@@ -41,10 +41,19 @@
   },
   "FETCH": {
     "TOOLS": {
-      "sra": "sra"
+      "sra": "sra",
+      "kingfisher": "kingfisher"
     },
     "ENV" : "",
     "BIN" : "",
+    "kingfisher": {
+      "comment": {
+        "DOWNLOAD": "Additional kingfisher get options, e.g. -m aws-http prefetch to select download methods (default: ena-ftp aws-http prefetch). Roughly 10x faster than sra for ENA-mirrored runs."
+      },
+      "OPTIONS": {
+        "DOWNLOAD": ""
+      }
+    },
     "sra": {
       "comment": {
         "PREFETCH":"SRA options here if any, paired is not required, will be resolved by rules. With the release of version 2.10.3 of sra-toolkit one has to configure to tool before running. Please do so and set the path to your config file as PREFETCH value. See https://github.com/ncbi/sra-tools/issues/291 for more info.",
@@ -223,10 +232,12 @@
   "MAPPING": {
     "TOOLS": {
       "star": "STAR",
+      "rustar": "rustar",
       "segemehl3": "segemehl.x",
       "segemehl": "segemehl.x",
       "hisat2": "hisat2",
       "bwa": "bwa mem",
+      "bwa2": "bwa2-mem",
       "bwameth": "bwameth.py",
       "bowtie2": "bowtie2",
       "minimap": "minimap2",
@@ -236,6 +247,18 @@
     },
     "ENV" : "",
     "BIN" : "",
+    "rustar": {
+      "comment": {
+        "INDEX": "Rust STAR reimplementation, STAR option names, but only a subset is implemented, --outSAMprimaryFlag and --outTmpDir are not",
+        "MAP": "mapping options",
+        "EXTENSION": "OPTIONAL, appendix for the index name"
+      },
+      "OPTIONS": {
+        "INDEX": "",
+        "MAP": "",
+        "EXTENSION": ""
+      }
+    },
     "star": {
       "comment": {
           "INDEX" : "Indexing options",
@@ -285,6 +308,18 @@
       }
     },
     "bwa": {
+      "comment": {
+        "INDEX" : "Indexing options",
+        "MAP": "Mapping options",
+        "EXTENSION" : "Prefix for index name, can be left empty."
+      },
+      "OPTIONS": {
+          "INDEX" : "",
+          "MAP": "",
+          "EXTENSION" : ""
+      }
+    },
+    "bwa2": {
       "comment": {
         "INDEX" : "Indexing options",
         "MAP": "Mapping options",
@@ -368,6 +403,7 @@
     "TOOLS": {
       "countreads": "featureCounts",
       "salmon": "salmon",
+      "kallisto": "kallisto",
       "oarfish": "oarfish",
       "alevinfry": "alevin-fry",
       "simpleaf": "simpleaf"
@@ -377,6 +413,16 @@
     "FEATURES": {
       "exon": "gene_id",
       "gene": "gene_id"
+    },
+    "kallisto": {
+      "comment": {
+        "INDEX": "Index building options, only used when no prebuilt kallisto index is set",
+        "QUANT": "Quantification options, runs kallisto quant on the FASTQ files"
+      },
+      "OPTIONS": {
+        "INDEX": "",
+        "QUANT": ""
+      }
     },
     "countreads": {
       "comment": {
@@ -450,8 +496,10 @@
   "PEAKS": {
     "TOOLS": {
       "macs2": "macs2",
+      "macs3": "macs3",
       "peaks": "peaks",
-      "piranha": "Piranha"
+      "piranha": "Piranha",
+      "scyphy": "piranha"
     },
     "ENV" : "",
     "BIN" : "",
@@ -462,6 +510,28 @@
     "ENV" : "",
     "BIN" : "",
     "IP": "",
+    "macs3": {
+      "CLIP": "",
+      "comment": {
+          "FINDPEAKS": "Set options for peak finding procedure"
+      },
+      "OPTIONS": {
+          "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100"
+      }
+    },
+    "scyphy": {
+      "CLIP": "",
+      "comment": {
+          "PREPROCESS": "Preprocessor options",
+          "FINDPEAKS": "Options for peak finder",
+          "SOFTCLIP": "Options for the cyPhyRNA-Seq softclip processing step"
+      },
+      "OPTIONS": {
+          "PREPROCESS": "",
+          "FINDPEAKS": "-b 100",
+          "SOFTCLIP": ""
+      }
+    },
     "macs2": {
       "CLIP": "",
       "comment": {
@@ -713,6 +783,40 @@
           "INDEX": "-d GENOMES/salmon_decoy",
           "QUANT": "--seqBias --gcBias",
           "DTU": ""
+      }
+    }
+  },
+  "CIRCS": {
+    "TOOLS": {
+      "ciri2": "ciri2"
+    },
+    "ENV" : "",
+    "BIN" : "",
+    "ciri2": {
+      "comment": {
+        "CIRC": "CIRI2 options; CIRCS needs BWA-mapped input, runs without output otherwise"
+      },
+      "OPTIONS": {
+        "CIRC": ""
+      }
+    }
+  },
+  "FUSIONS": {
+    "TOOLS": {
+      "starfusion": "STAR-Fusion"
+    },
+    "ENV" : "",
+    "BIN" : "",
+    "starfusion": {
+      "comment": {
+        "INDEX": "Path to a prebuilt CTAT genome lib directory; FUSIONS needs STAR chimeric input, runs without output otherwise",
+        "BUILD": "Options for building the CTAT genome lib when INDEX is not set",
+        "FUSION": "STAR-Fusion run options"
+      },
+      "OPTIONS": {
+        "INDEX": "",
+        "BUILD": "",
+        "FUSION": ""
       }
     }
   }

@@ -35,7 +35,8 @@
   },
   "FETCH": {
     "TOOLS": {
-      "sra": "sra"
+      "sra": "sra",
+      "kingfisher": "kingfisher"
     },
     "id": {
       "condition": {
@@ -143,10 +144,12 @@
   "MAPPING": {
     "TOOLS": {
       "star": "STAR",
+      "rustar": "rustar",
       "segemehl3": "segemehl.x",
       "segemehl": "segemehl.x",
       "hisat2": "hisat2",
       "bwa": "bwa mem",
+      "bwa2": "bwa2-mem",
       "bwameth": "bwameth.py",
       "minimap": "minimap2"
     },
@@ -214,7 +217,8 @@
   "COUNTING": {
     "TOOLS": {
       "countreads": "featureCounts",
-      "salmon": "salmon"
+      "salmon": "salmon",
+      "kallisto": "kallisto"
     },
     "FEATURES": {
       "exon": "Parent",
@@ -254,8 +258,10 @@
   "PEAKS": {
     "TOOLS": {
       "macs2": "macs2",
+      "macs3": "macs3",
       "peaks": "peaks",
-      "piranha": "Piranha"
+      "piranha": "Piranha",
+      "scyphy": "piranha"
     },
     "COMPARABLE" :
     {
