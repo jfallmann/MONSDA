@@ -174,6 +174,16 @@ never hardcodes the name `segemehl3`. `-d/-x/-q/-p/--threads` all present in
 `minimap2 -d/-t` and `fasterq-dump -O/-e/-t/--split-files` confirmed present
 in their own `--help`, matching workflows/minimap.smk and sra.smk.
 
+### kingfisher (checked, partial audit)
+`kingfisher get --help` inside the container only renders the short usage
+summary, so the manifest audits `-r/-m/-f/--download-threads` from it.
+`--full-help` needs man pages, which the minimized base image strips
+("unminimize" message), so `-t/--extraction-threads` and
+`--hide-download-progress` (also hardcoded in workflows/kingfisher.smk and
+kingfisher.nf) were confirmed manually against the real binary instead.
+Default download methods are `-m ena-ftp aws-http prefetch`; a user `-m` in
+`OPTIONS.DOWNLOAD` overrides them.
+
 ### picard (checked, no change needed)
 `MarkDuplicates --REMOVE_DUPLICATES/--ASSUME_SORT_ORDER/--TMP_DIR/--INPUT
 /--OUTPUT/--METRICS_FILE` all confirmed present in `picard MarkDuplicates

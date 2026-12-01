@@ -1253,8 +1253,15 @@ def test_fix_run_parameters_appends_missing_sjdb_gtf(monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    "tool,binary,options",
+    [
+        ("sra", "fasterq-dump", {"PREFETCH": "", "DOWNLOAD": ""}),
+        ("kingfisher", "kingfisher", {"DOWNLOAD": ""}),
+    ],
+)
 def test_fetch_snakemake_generation_does_not_require_reference(
-    tmp_path, monkeypatch, repo_paths
+    tmp_path, monkeypatch, repo_paths, tool, binary, options
 ):
     cfg = _settings(["SRR390728"], sequencing="paired")
     cfg.update(
@@ -1264,8 +1271,8 @@ def test_fetch_snakemake_generation_does_not_require_reference(
             "MAXTHREADS": "2",
             "VERSION": MONSDA.__version__,
             "FETCH": {
-                "TOOLS": {"sra": "fasterq-dump"},
-                "Test": {"sra": {"OPTIONS": {"PREFETCH": "", "DOWNLOAD": ""}}},
+                "TOOLS": {tool: binary},
+                "Test": {tool: {"OPTIONS": options}},
             },
         }
     )
@@ -1277,7 +1284,7 @@ def test_fetch_snakemake_generation_does_not_require_reference(
         str(configfile), ".", True, 2, False, "INFO", save=True, optionalargs=[]
     )
 
-    generated = tmp_path / "SubSnakes" / "Test_PreFETCH_sra_subsnake.smk"
+    generated = tmp_path / "SubSnakes" / f"Test_PreFETCH_{tool}_subsnake.smk"
     assert generated.is_file()
     result = subprocess.run(
         [
@@ -1285,7 +1292,7 @@ def test_fetch_snakemake_generation_does_not_require_reference(
             "-s",
             str(generated),
             "--configfile",
-            str(tmp_path / "SubSnakes" / "Test_PreFETCH_sra_subconfig.json"),
+            str(tmp_path / "SubSnakes" / f"Test_PreFETCH_{tool}_subconfig.json"),
             "--directory",
             str(tmp_path),
             "--list-rules",

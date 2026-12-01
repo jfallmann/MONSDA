@@ -36,6 +36,8 @@ This tells **MONSDA** version "1.1.1" to run the workflows "FETCH" and "MAPPING"
 
 "FETCH" will activate the environment "sra" and run the binary "fasterq-dump" with no extra options to fetch the sample from SRA.
 
+To download faster from ENA/AWS mirrors, use ``"kingfisher": "kingfisher"`` under FETCH->TOOLS instead (and the matching key under the condition); the output file names are identical.
+
 "MAPPING" will then run the executable "STAR" in environment "star" on the downloaded FASTQ file. First it will check for existence of the needed INDEX file, and as no INDEX file is defined in the config it will try to generate one. For that it will use the REFERENCE "GENOMES/Ecoli/ecoli.fa.gz" as well as the ANNOTATION GTF "GENOMES/Ecoli/ecoli.gtf.gz". GTF is always selected first and GFF is used as a fallback if no GTF is found. 
 After successfully building the *STAR* index, **MONSDA** will start mapping with *STAR* in "paired" mode and applying a set of options as can be seen under the "MAP" key in section "MAPPING"->"SIMPLE"->"star"->"OPTIONS". We do not define a pre- or suffix for output files, so "EXTENSION" can be skipped or left blank.
 
