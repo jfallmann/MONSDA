@@ -277,6 +277,15 @@ def run_snakemake(
         )
         config["MAXTHREADS"] = threads
 
+        if not any(
+            x in (optionalargs or [])
+            for x in ["--profile", "--workflow-profile", "--executor", "-e", "--slurm", "--cluster"]
+        ):
+            log.warning(
+                logid
+                + f"Most rules request MAXTHREADS ({threads}) threads and -j is capped at the same value, so locally only one job runs at a time. Lowering MAXTHREADS only shrinks each job. For parallel jobs use a cluster executor (--executor slurm or --profile), see the 'Run on Slurm' docs."
+            )
+
         if unlock:
             try:
                 pythonversion = (

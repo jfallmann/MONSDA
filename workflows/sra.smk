@@ -12,7 +12,7 @@ if paired == 'paired':
         container: "oras://jfallmann/monsda:"+FETCHENV+""
         params: ids = lambda wildcards: os.path.splitext(os.path.basename(wildcards.srafile))[0],
                 fpara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'FETCH', FETCHENV)['OPTIONS'].get('PREFETCH', ""),
-        shell: "export NCBI_SETTINGS=\"{params.fpara}\"; prefetch {params.ids} -o {output.prefetch} &> {log}"
+        shell: "export NCBI_SETTINGS=\"{params.fpara}\"; PFDIR=$(mktemp -d) && prefetch {params.ids} --output-directory $PFDIR &> {log} && mv $PFDIR/{params.ids}/{params.ids}.sra {output.prefetch} && rm -rf $PFDIR"
 
     rule get_from_sra:
         input: prefetch = rules.fetch_from_sra.output.prefetch
@@ -41,7 +41,7 @@ else:
         container: "oras://jfallmann/monsda:"+FETCHENV+""
         params: ids = lambda wildcards: os.path.splitext(os.path.basename(wildcards.srafile))[0],
                 fpara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'FETCH', FETCHENV)['OPTIONS'].get('PREFETCH', ""),
-        shell: "export NCBI_SETTINGS=\"{params.fpara}\"; prefetch {params.ids} -o {output.prefetch} &> {log}"
+        shell: "export NCBI_SETTINGS=\"{params.fpara}\"; PFDIR=$(mktemp -d) && prefetch {params.ids} --output-directory $PFDIR &> {log} && mv $PFDIR/{params.ids}/{params.ids}.sra {output.prefetch} && rm -rf $PFDIR"
 
     rule get_from_sra:
         input: prefetch = rules.fetch_from_sra.output.prefetch

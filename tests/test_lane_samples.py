@@ -1222,3 +1222,75 @@ def test_generated_configs_have_unique_sample_ids(fastq_cwd, repo_paths, engine)
                 step, cfg, samples, conditions, subdir, "INFO", combinations=combos
             )
         _assert_unique([job[1] for job in jobs], ["Test/S1", "Test/S10"])
+
+
+def test_prepare_with_empty_fastq_dir_is_noop(fastq_cwd):
+    (fastq_cwd / "FASTQ").mkdir()
+    cfg = _settings(["S1"], sequencing="paired")
+    assert mp.prepare_lane_split_fastqs(cfg) == 0
+
+
+def test_fix_run_parameters_appends_missing_sjdb_gtf(monkeypatch):
+    monkeypatch.setattr(
+        mp, "tool_params", lambda *a, **k: {"OPTIONS": {"INDEX": "--genomeSAindexNbases 8"}}
+    )
+    fix = mp.fixRunParameters.__wrapped__ if hasattr(mp.fixRunParameters, "__wrapped__") else mp.fixRunParameters
+    assert (
+        fix({}, "star", "S", None, "MAPPING", "INDEX", "--sjdbGTFfile", "--sjdbGTFfile ref.anno")
+        == "--genomeSAindexNbases 8 --sjdbGTFfile ref.anno"
+    )
+    monkeypatch.setattr(
+        mp, "tool_params", lambda *a, **k: {"OPTIONS": {"INDEX": "--sjdbGTFfile /x/a.gtf --sjdbOverhang 99"}}
+    )
+    assert (
+        fix({}, "star", "S", None, "MAPPING", "INDEX", "--sjdbGTFfile", "--sjdbGTFfile ref.anno")
+        == "--sjdbGTFfile ref.anno --sjdbOverhang 99"
+    )
+    monkeypatch.setattr(mp, "tool_params", lambda *a, **k: {"OPTIONS": {}})
+    assert (
+        fix({}, "star", "S", None, "MAPPING", "INDEX", "--sjdbGTFfile", "--sjdbGTFfile ref.anno")
+        == "--sjdbGTFfile ref.anno"
+    )
+
+
+def test_fetch_snakemake_generation_does_not_require_reference(
+    tmp_path, monkeypatch, repo_paths
+):
+    cfg = _settings(["SRR390728"], sequencing="paired")
+    cfg.update(
+        {
+            "WORKFLOWS": "FETCH",
+            "BINS": "",
+            "MAXTHREADS": "2",
+            "VERSION": MONSDA.__version__,
+            "FETCH": {
+                "TOOLS": {"sra": "fasterq-dump"},
+                "Test": {"sra": {"OPTIONS": {"PREFETCH": "", "DOWNLOAD": ""}}},
+            },
+        }
+    )
+    configfile = tmp_path / "config_fetch.json"
+    configfile.write_text(json.dumps(cfg))
+    monkeypatch.chdir(tmp_path)
+
+    mr.run_snakemake(
+        str(configfile), ".", True, 2, False, "INFO", save=True, optionalargs=[]
+    )
+
+    generated = tmp_path / "SubSnakes" / "Test_PreFETCH_sra_subsnake.smk"
+    assert generated.is_file()
+    result = subprocess.run(
+        [
+            shutil.which("snakemake"),
+            "-s",
+            str(generated),
+            "--configfile",
+            str(tmp_path / "SubSnakes" / "Test_PreFETCH_sra_subconfig.json"),
+            "--directory",
+            str(tmp_path),
+            "--list-rules",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
