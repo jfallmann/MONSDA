@@ -19,6 +19,16 @@ through the process of manually creating one, either using the cookiecutter exam
     monsda -j ${cpus} --configfile ${config.json} --directory ${PWD} --profile ${path_to_slurm_profile}
 
 
+With Snakemake 8 and newer you can alternatively use the executor plugin, e.g. ``--executor slurm`` together with
+``--default-resources slurm_account=${account} slurm_partition=${partition}``.
+
+.. note::
+
+    Most generated rules request ``MAXTHREADS`` threads and ``-j`` is capped at ``MAXTHREADS``. Run locally,
+    the scheduler therefore only has room for one job at a time, whatever the value of ``MAXTHREADS``, and
+    lowering it just makes each job smaller. To run many jobs concurrently, let every rule become its own
+    cluster job by using a Slurm profile or executor as shown above.
+
 Further adaptions like grouping of jobs and advanced configs for rule
 based performance increase will be tackled in future releases of **MONSDA**.
 

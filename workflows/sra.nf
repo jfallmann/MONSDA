@@ -30,7 +30,7 @@ process prefetch_sra{
         fn = reads+".sra"
         """
         export NCBI_SETTINGS=\"$FETCHPARAMS\"
-        prefetch $reads -o $fn &> prefetch.log
+        PFDIR=\$(mktemp -d) && prefetch $reads --output-directory \$PFDIR &> prefetch.log && mv \$PFDIR/${reads}/${reads}.sra $fn && rm -rf \$PFDIR
         """
 }
 

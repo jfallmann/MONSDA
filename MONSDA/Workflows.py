@@ -2630,7 +2630,7 @@ def nf_tool_params(
             )
 
         toolpar = list()
-        if "star" in [toolenv, toolbin]:
+        if subwork == "MAPPING" and any(t in ["star", "rustar"] for t in [toolenv, toolbin]):
             np['INDEX'] = mp.fixRunParameters(config, toolenv, sample, None, 'MAPPING', 'INDEX', "--sjdbGTFfile", "--sjdbGTFfile tmp_anno")
         for key, val in np.items():
             pars = val if val and val != "" else None

@@ -222,6 +222,8 @@ def test_qc_trimming_and_dedup_use_step_sequencing():
 
     assert "QC_PAIRED == 'paired'" in (WORKFLOWS / "fastqc.smk").read_text()
     assert "reads_for_mode(collection, QCPAIRED)" in (WORKFLOWS / "fastqc_dedup.nf").read_text()
+
+
     assert "TRIMMING_PAIRED == 'paired'" in (WORKFLOWS / "trimgalore.smk").read_text()
     assert "TRIMMINGPAIRED == 'paired'" in (WORKFLOWS / "trimgalore.nf").read_text()
     assert "DEDUP_PAIRED == 'paired'" in (WORKFLOWS / "umitools.smk").read_text()
@@ -231,3 +233,8 @@ def test_qc_trimming_and_dedup_use_step_sequencing():
     rustqc_nf = (WORKFLOWS / "rustqc.nf").read_text()
     assert "rustqc_stranded(QC_STRANDED)" in rustqc_smk
     assert "rustqc_stranded(QCSTRANDED" in rustqc_nf
+
+
+def test_sra_nextflow_prefetch_uses_unambiguous_groovy_filename():
+    text = (WORKFLOWS / "sra.nf").read_text()
+    assert "${reads}/${reads}.sra" in text

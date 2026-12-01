@@ -262,7 +262,7 @@ def _discover_condition(
             )
             log.error(scriptname + ".Params_get_samples_from_dir: " + error_msg)
             raise ValueError(error_msg)
-    return samples, []
+    return samples, {}
 
 
 def samplesheet_to_settings(samplesheet_path: str) -> dict:
@@ -510,6 +510,8 @@ def prepare_lane_split_fastqs(config: dict, max_workers: Optional[int] = None) -
         list(k) for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES")
     ]:
         samples, matched = _discover_condition(search, config, None, cache)
+        if not matched:
+            continue
         sequencing = str(
             mu.sub_dict(config["SETTINGS"], search).get("SEQUENCING") or ""
         ).split(",")[0]
@@ -2226,6 +2228,8 @@ def fixRunParameters(
     para = tool_params(sample, runstate, config, workflow, env)["OPTIONS"].get(step, "")
     if paramToFix in para and fixedParam:
         return re.sub(paramToFix + r" [0-9a-zA-Z\.\_\-\\/]+", fixedParam, para)
+    elif fixedParam:
+        return f"{para} {fixedParam}".strip()
     else:
         log.warning(
             f"No parameter to fix {paramToFix} in INDEX options or fix {fixedParam} defined for {para}!"
