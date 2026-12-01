@@ -41,17 +41,19 @@ PREPROCESSING
 FETCH
 #####
 
-Downloads files from SRA
+Downloads files from SRA/ENA. Both tools write ``FASTQ/<condition>/<sample>_R1.fastq.gz`` and ``_R2`` (paired) or ``<sample>.fastq.gz`` (single), so downstream steps do not depend on the choice. *kingfisher* tries ENA and AWS mirrors that ship FASTQ directly and only falls back to ``prefetch``, which was about 10 times faster than the ``sra`` route for a 7.2 million read pair run (run SRR390728, 1.5 vs 15.7 minutes, one test run, so treat it as indicative). Use ``DOWNLOAD`` under OPTIONS to pass extra ``kingfisher get`` flags, e.g. ``-m aws-http prefetch`` to choose the download methods (default ``-m ena-ftp aws-http prefetch``).
 
 .. table:: 
   :widths: 10, 40, 10, 10, 10, 10, 10
   :class: tight-table
 
-  +------------------------+------------------------------------------------------------------------------------+------+---------------+---------------------------------------------+----------------+---------+
-  | TOOL                   | DESCRIPTION                                                                        | ENV  | BIN           | LINK                                        | INPUT          | OUTPUT  |
-  +========================+====================================================================================+======+===============+=============================================+================+=========+
-  | SRAtools fasterq-dump  | The fasterq-dump tool extracts data in FASTQ- or FASTA-format from SRA-accessions  | sra  | fasterq-dump  | `sra <https://github.com/ncbi/sra-tools>`_  | SRA accession  | FASTQ   |
-  +------------------------+------------------------------------------------------------------------------------+------+---------------+---------------------------------------------+----------------+---------+
+  +-----------------------+-----------------------------------------------------------------------------------+------------+--------------+--------------------------------------------------------------+-------------------+--------+
+  | TOOL                  | DESCRIPTION                                                                       | ENV        | BIN          | LINK                                                         | INPUT             | OUTPUT |
+  +=======================+===================================================================================+============+==============+==============================================================+===================+========+
+  | SRAtools fasterq-dump | The fasterq-dump tool extracts data in FASTQ- or FASTA-format from SRA-accessions | sra        | fasterq-dump | `sra <https://github.com/ncbi/sra-tools>`_                   | SRA accession     | FASTQ  |
+  +-----------------------+-----------------------------------------------------------------------------------+------------+--------------+--------------------------------------------------------------+-------------------+--------+
+  | kingfisher            | Downloads FASTQ from ENA/AWS mirrors with fallback to NCBI prefetch               | kingfisher | kingfisher   | `kingfisher <https://github.com/wwood/kingfisher-download>`_ | SRA/ENA accession | FASTQ  |
+  +-----------------------+-----------------------------------------------------------------------------------+------------+--------------+--------------------------------------------------------------+-------------------+--------+
 
 
 BASECALL

@@ -399,6 +399,20 @@ tools:
         expected_flags: ["-O", "--outdir", "-e", "--threads", "-S", "--split-files"]
         source_refs: [workflows/sra.smk]
 
+  kingfisher:
+    container: kingfisher
+    binary: kingfisher
+    known_gap: true
+    gap_reason: "kingfisher container not pushed to the container dir yet (containers/apptainer/kingfisher.def added); flip known_gap to false once kingfisher-<version>.sif is there"
+    invocations:
+      # only the short --help renders inside the container: --full-help needs
+      # man pages, which the minimized base image strips, so -t (extraction
+      # threads) and --hide-download-progress cannot be audited automatically
+      - name: help
+        args: ["get", "--help"]
+        expected_flags: ["-r", "-m", "-f", "--download-threads"]
+        source_refs: [workflows/kingfisher.smk, workflows/kingfisher.nf]
+
   picard:
     container: picard
     binary: picard

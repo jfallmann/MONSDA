@@ -27,6 +27,22 @@ installed release instead of the change.
 MONSDA aborts early if `nextflow` is missing, so `--nextflow` runs need that
 PATH.
 
+### Test for real (default for every change)
+
+The unit and snapshot tests are necessary but not sufficient. A change to a
+workflow template, a tool option or a version pin is verified only when
+
+- the real tool has run in its pinned conda env (confirm each changed flag is
+  accepted by that version, never assume it from docs),
+- through a workflow MONSDA generated itself (see the gotchas below: generate
+  with `--save`, then run the Snakemake or Nextflow call with conda envs, for
+  both engines if both templates changed), on real input data,
+- and the outputs were checked (file names expected by downstream steps,
+  `gzip -t`, record counts).
+
+State explicitly in the report what was not run (e.g. a download method or
+engine that could not be exercised).
+
 ### Running the test suite (always: against the installed wheel)
 
 This is the only way to run the tests. Never run pytest in the working tree or

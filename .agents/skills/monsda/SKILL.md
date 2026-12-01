@@ -112,6 +112,13 @@ through unchanged.
   reuse an existing env, `MONSDA_TEST_FRESH=1` to rebuild it. On a cluster
   submit it as a Slurm job with `--time`. Report which tests failed because of
   missing R packages (GSVA, decoupleR) separately from real failures.
+- Test for real. A template or option change is only verified once the real
+  tool has run through a workflow that MONSDA generated (`--save`, then run
+  the Snakemake/Nextflow call from `JOBS/MONSDA.commands` with conda envs on
+  real input data), and the outputs were checked (names, `gzip -t`, counts).
+  Reading the generated shell, or typing the tool command by hand, does not
+  count. When changing a tool option or version pin, run that tool in the pinned
+  env to confirm the flag is accepted. Say explicitly what was not run.
 - If you are working inside a MONSDA git checkout rather than an installed
   release, see this repo's `AGENTS.md` for the dev-only gotchas (symlinks
   under `MONSDA/MONSDA`, PATH for `snakemake`/`nextflow`, golden-file tests).

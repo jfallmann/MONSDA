@@ -238,3 +238,13 @@ def test_qc_trimming_and_dedup_use_step_sequencing():
 def test_sra_nextflow_prefetch_uses_unambiguous_groovy_filename():
     text = (WORKFLOWS / "sra.nf").read_text()
     assert "${reads}/${reads}.sra" in text
+
+
+def test_kingfisher_templates_emit_mate_suffixes_like_sra():
+    smk = (WORKFLOWS / "kingfisher.smk").read_text()
+    nf = (WORKFLOWS / "kingfisher.nf").read_text()
+    assert 'expand("FASTQ/{{srafile}}_{read}.fastq.gz", read=[\'R1\',\'R2\'])' in smk
+    assert "_1.fastq.gz" in smk and "_R1.fastq.gz" in nf
+    assert "workflow FETCH{" in nf
+    assert "emit:\n    fetched" in nf
+    assert "-f fastq.gz" in smk and "-f fastq.gz" in nf

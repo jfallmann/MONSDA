@@ -1,0 +1,8 @@
+name: kingfisher
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python =3.14.10
+  - kingfisher =0.5.0
