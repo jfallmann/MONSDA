@@ -34,6 +34,8 @@ CIRCS -> Circular RNA identification
 
 FUSIONS -> Fusion gene detection
 
+DAP -> Differential abundance of proteins and phosphosites from quantified mass spectrometry tables
+
 
 PREPROCESSING
 =============
@@ -448,3 +450,126 @@ is resource intensive, so the bundled cluster profile sets a long runtime for th
   | STAR-Fusion | STAR-Fusion identifies candidate fusion transcripts from the chimeric alignments produced by the STAR aligner using a CTAT genome resource library. | starfusion | STAR-Fusion | `starfusion <https://github.com/STAR-Fusion/STAR-Fusion/wiki>`_ | Chimeric.out.junction / FASTQ | TSV    |
   +-------------+-----------------------------------------------------------------------------------------------------------------------------------------------------+------------+-------------+-----------------------------------------------------------------+-------------------------------+--------+
 
+
+DAP
+###############
+
+Differential abundance of proteins and PTM sites (v1: phosphosites) from **already quantified**
+mass spectrometry tables, e.g. the protein and peptide exports a core facility delivers from
+Proteome Discoverer. DAP never sees raw files: database search and quantification are done.
+It is a table based step, it needs no FASTQ and can share a config with read data steps.
+
+**Condition tree.** Proteomics gets its own SETTINGS leaf, a sibling of the RNA-seq leaf of the
+same experiment, so both can have different numbers of replicates. A leaf is a *table leaf* if
+the ``DAP`` section configures it; FASTQ based steps ignore table leaves and a table leaf must not
+be configured for a FASTQ step. In a table leaf
+
+* ``MASSSPEC`` names the quantification chemistry, the counterpart of ``SEQUENCING``
+  (comma separated, first field the chemistry, default ``TMT``; v1 supports ``TMT`` only, further
+  fields are reserved qualifiers, e.g. ``TMT,MS3``). ``SEQUENCING`` is an error here.
+* ``SAMPLES`` are the channel ids as they occur in the intensity column names, e.g. ``128N`` for
+  ``protAb.128N`` (unique within the leaf, multi-plex designs use e.g. ``F1.128N``).
+* ``GROUPS`` is the condition (time point), ``BATCHES`` the plex, the replicate number is the
+  order within a group. Use the same ``GROUPS`` labels as in the RNA-seq leaf.
+
+.. code-block:: json
+
+    "SETTINGS": {"Zebrafish": {
+        "RNAseq":     {"SAMPLES": ["..."], "GROUPS": ["1_hpf", "..."], "SEQUENCING": "paired", "...": "..."},
+        "Proteomics": {"MASSSPEC": "TMT",
+                       "SAMPLES": ["126", "127N", "127C", "..."],
+                       "GROUPS":  ["1_hpf", "1_hpf", "1_hpf", "..."],
+                       "BATCHES": ["1", "1", "1", "..."]}}},
+    "DAP": {
+        "TOOLS": {"limma": "limma"},
+        "COMPARABLE": {},
+        "CUTOFFS": {"padj": 0.05, "lfc": 1},
+        "Zebrafish": {"Proteomics": {"limma": {"OPTIONS": {
+            "LEVELS": ["1_hpf", "3_hpf", "6_hpf", "24_hpf"],
+            "TEST": "all", "CONTROL": null, "FDR": "BH",
+            "FILTER": {"thr": 0, "fraction": 0.66},
+            "IMPUTE": "MinProb",
+            "ANNOTATION": "TABLES/protein_annotation.tsv",
+            "ARMS": {
+                "proteome": {"table": "TABLES/proteinResult.txt", "intensity_template": "protAb.{sample}",
+                             "accession_col": "Master", "accession_split": ";", "gene_col": "Gene.Symbol",
+                             "require_min": {"nPsms": 2}, "duplicate_policy": "flag"},
+                "phospho":  {"table": "TABLES/peptideResult.txt", "intensity_template": "X{sample}.norm2",
+                             "accession_col": "Master.Protein.Accessions", "peptide_id_col": "pepG",
+                             "protein_correction": "none",
+                             "sites": {"enabled": true, "fasta": "TABLES/searched_targets.fasta",
+                                       "mod_name": "Phospho", "allow_il": true, "aggregation": "none"}}},
+            "ENRICHMENT": {"enabled": true, "organism": "drerio", "allow_network": true},
+            "CLUSTER": {"enabled": true, "arms": ["phospho"], "k": 6, "seed": 42},
+            "KINASE": {"enabled": true, "network": "TABLES/kinase_substrate_sites.tsv", "methods": ["ulm"]}}}}}}
+
+``configs/tutorial_dap.json`` is a complete example with an RNA-seq and a proteomics leaf.
+
+**Arms.** Each entry of ``ARMS`` is one table: ``intensity_template`` expands ``{sample}`` to the
+intensity column of every channel, ``accession_col`` (first token before ``accession_split`` is
+used), optional ``contaminant_col``/``contaminant_value``, ``require_min`` (column -> minimum, e.g.
+PSM count), ``duplicate_policy`` for several rows of one gene/site (``flag``, ``best``, ``mean``;
+never summed). ``ANNOTATION`` is a TSV with ``accession`` plus e.g. ``gene_symbol`` and
+``ensembl_gene``. A phospho arm enables ``sites``: PTM positions are mapped from peptide to protein
+coordinates by locating each peptide in the searched (target) FASTA, using the ``Modifications``
+column (``S3(Phospho)``) as the source of truth, I/L tolerant on request; features are named
+``GENE_S123``. ``aggregation`` (``none``, ``mean``, ``best``) combines peptides on the same site.
+``protein_correction: subtract`` (limma tool only) tests site minus parent protein abundance, so a
+site change is not just a protein abundance change.
+
+**Statistics**, the same in both tools (on identical input the limma tool gives DEP2's results):
+log2, keep a feature if at least one group has at most ``thr`` missing values and the
+valid fraction is at least ``fraction``, VSN, impute only if values are missing (``knn`` for
+missing at random, ``MinProb``/``QRILC``/``MinDet``/``zero`` for left censored, ``none`` to keep
+NA; the number of imputed values is reported), limma ``~0+condition`` (``+batch`` with several
+plexes), moderated t, BH. ``TEST``: ``all`` pairwise contrasts in ``LEVELS`` order (named
+``earlier_vs_later``, log2FC = earlier - later), ``control`` against ``CONTROL``, or ``manual``
+via ``COMPARABLE`` (same format as DE; the limma tool also pools groups). A feature is significant
+in a contrast with ``padj <= CUTOFFS.padj`` and ``|log2FC| >= CUTOFFS.lfc``, and overall if it is
+significant in any contrast. The lfc cutoff is a filter on the result, not a test against it.
+
+**Tools.**
+
+.. table::
+  :widths: 10, 50, 10, 30
+  :class: tight-table
+
+  +-------+--------------------------------------------------------------------------------------------+-----------+----------------------------------------------------+
+  | TOOL  | DESCRIPTION                                                                                | ENV       | LINK                                               |
+  +=======+============================================================================================+===========+====================================================+
+  | limma | Bioconda only implementation of the DEP2 statistics (limma, vsn, MsCoreUtils, imputeLCMD), | limma_DAP | `limma <https://bioconductor.org/packages/limma>`_ |
+  |       | plus site minus protein correction and pooled contrasts. Default.                          |           |                                                    |
+  +-------+--------------------------------------------------------------------------------------------+-----------+----------------------------------------------------+
+  | dep2  | DEP2 itself (``make_se``, ``filter_se``, ``normalize_vsn``, ``impute``, ``test_diff``,     | dep2_DAP  | `DEP2 <https://github.com/mildpiggy/DEP2>`_        |
+  |       | ``add_rejections``, ``get_tc_cluster``). DEP2 is only on GitHub and is installed at a      |           |                                                    |
+  |       | pinned commit after the conda env is created (Snakemake post-deploy hook, ``dap_install``  |           |                                                    |
+  |       | rule/process, container build); needs network once.                                        |           |                                                    |
+  +-------+--------------------------------------------------------------------------------------------+-----------+----------------------------------------------------+
+
+**Downstream of the test**, each in its own job so a failure never discards the DA results (each
+writes a ``status.txt``):
+
+* ``ENRICHMENT``: GO over-representation with g:Profiler, significant genes against the detected
+  genes of the arm as background, also per cluster. g:Profiler is a web service, without
+  ``allow_network`` it is skipped.
+* ``CLUSTER``: fuzzy c-means time course clustering (TCseq) of the significant features on the row
+  centred group means, ``k`` clusters, fixed ``seed``; needs at least 3 groups.
+* ``KINASE``: kinase activity per contrast with decoupleR (``methods``: ``ulm``, ``wsum``, ``mlm``,
+  ``viper``, ``norm_wmean``) on the site level t statistics, for arms with sites. ``network`` is a
+  TSV with ``source`` (kinase), ``target`` (site as ``GENE_S123``) and optional ``mor``, or
+  ``omnipath`` (needs ``allow_network``). OmniPath is a human network; for other organisms supply a
+  site level network for that organism.
+
+**Outputs** under ``DAP/<tool>/<condition path>/`` (logs under ``LOGS/DAP/<tool>/...``):
+``Tables/DAP_<arm>_results.tsv.gz`` (name, ID, accession, annotation, valid values per group,
+imputed count, per contrast ``_log2FC``, ``_CI.L``, ``_CI.R``, ``_t``, ``_pvalue``, ``_padj``,
+``_significant``, overall ``significant``, group means), ``Tables/DAP_<arm>_normalized.tsv.gz``
+(the matrix that was tested), ``Tables/DAP_<arm>_duplicate_groups.tsv``, ``Sites/`` (site positions
+and mapping report), ``Figures/DAP_<arm>_volcano.pdf``, ``QC/`` (PDF plus MultiQC custom content:
+intensity distributions, missing values, mean-sd, PCA, correlation, CV, row counts per filter),
+``MultiQC/multiqc_report.html``, ``Enrichment/``, ``Clusters/``, ``Kinase/``, ``DAP_summary.tsv``
+(significant, up and down per arm and contrast) and ``DAP_<arm>_objects.rds``.
+
+Not yet supported: other input formats (MaxQuant, DIA-NN, FragPipe, Spectronaut), label free or
+DIA data, SDRF sample sheets, IRS normalisation for multi-plex TMT with a pooled reference
+channel, and the configurator.

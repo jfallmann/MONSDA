@@ -70,6 +70,83 @@ _FASTQ_SUFFIX = (
     r"(?:_L(?P<lane2>\d{1,3}))?(?:_(?P<chunk>\d+))?\.fastq\.gz$"
 )
 
+# Workflow steps that analyse a quantified table instead of reads. Their
+# SETTINGS leaves carry no FASTQ files, so every FASTQ based step skips them.
+TABLE_STEPS = ("DAP",)
+# Quantification chemistries a SETTINGS leaf may declare under MASSSPEC.
+MASSSPEC_SUPPORTED = ("TMT",)
+MASSSPEC_DEFAULT = "TMT"
+
+
+def table_conditions(config: dict) -> list:
+    """SETTINGS leaves analysed from a quantified table (e.g. proteomics).
+
+    A leaf is table based if it declares MASSSPEC or if a step in TABLE_STEPS
+    is configured for it. This only depends on the config, not on WORKFLOWS,
+    so disabling DAP never turns a proteomics leaf into a FASTQ leaf.
+
+    Parameters
+    ----------
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    list
+        list of key tuples, empty for every config without table leaves
+    """
+    ret = list()
+    if not isinstance(config, dict) or not mu.dict_inst(config.get("SETTINGS")):
+        return ret
+    for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES"):
+        leaf = mu.sub_dict(config["SETTINGS"], list(k))
+        covered = mu.dict_inst(leaf) and leaf.get("MASSSPEC")
+        for step in TABLE_STEPS:
+            if covered:
+                break
+            if mu.dict_inst(config.get(step)) and len(
+                mu.get_from_dict(config[step], list(k))
+            ):
+                covered = True
+        if covered and tuple(k) not in ret:
+            ret.append(tuple(k))
+    return ret
+
+
+def sequencing_keysets(config: dict) -> list:
+    """SETTINGS leaves holding read data, i.e. all leaves but table leaves.
+
+    Identical to keysets_from_dict(config['SETTINGS'], 'SAMPLES') for every
+    config that has no table leaves.
+    """
+    tables = set(table_conditions(config))
+    return [
+        list(k)
+        for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES")
+        if tuple(k) not in tables
+    ]
+
+
+def resolve_massspec(massval: str = None) -> tuple:
+    """Resolve a MASSSPEC value (e.g. 'TMT' or 'TMT,MS3') into
+    (chemistry, qualifiers), the analogue of resolve_sequencing for table leaves.
+
+    Raises
+    ------
+    ValueError
+        if the chemistry is not supported (yet)
+    """
+    if massval is None or str(massval).strip() == "":
+        massval = MASSSPEC_DEFAULT
+    parts = [p.strip() for p in str(massval).split(",") if p.strip()]
+    chemistry = parts[0].upper()
+    if chemistry not in MASSSPEC_SUPPORTED:
+        raise ValueError(
+            f"MASSSPEC '{massval}': quantification chemistry '{parts[0]}' is not "
+            f"yet supported, supported: {', '.join(MASSSPEC_SUPPORTED)}"
+        )
+    return chemistry, parts[1:]
+
 
 class _FastqName(NamedTuple):
     """Parsed technical suffix of a FASTQ file name."""
@@ -282,10 +359,16 @@ def samplesheet_to_settings(samplesheet_path: str) -> dict:
       TYPE       - sample type label                  [optional]
       BATCH      - batch label                        [optional]
       IP         - IP protocol info (for PEAKS)       [optional]
+      MASSSPEC   - quantification chemistry of a proteomics (DAP) condition,
+                   e.g. ``TMT``, instead of SEQUENCING [optional]
 
     Per-condition metadata (SEQUENCING, REFERENCE, …) only needs to be present
     on the first row for that condition; subsequent rows may leave those cells
     empty (fill-down behaviour).
+
+    A condition with MASSSPEC is a table leaf: its SAMPLES are channel ids
+    (e.g. TMT ``126``, ``127N``), it gets only SAMPLES, GROUPS, BATCHES and
+    MASSSPEC and no sequencing or genome keys.
 
     Parameters
     ----------
@@ -364,18 +447,41 @@ def samplesheet_to_settings(samplesheet_path: str) -> dict:
                 "PREFIX",
                 "DECOY",
                 "IP",
+                "MASSSPEC",
             ):
                 val = row.get(key, "")
                 if val:
                     cond_meta[condition_str][key] = val
 
             meta = cond_meta[condition_str]
+            if meta.get("MASSSPEC") and meta.get("SEQUENCING"):
+                raise ValueError(
+                    f"Samplesheet condition '{condition_str}' sets SEQUENCING and MASSSPEC, "
+                    "a condition is either sequencing or proteomics (table) data"
+                )
 
             # --- navigate / create nested dict path ---
             path_parts = [p.strip() for p in condition_str.split("/") if p.strip()]
             node = settings
             for part in path_parts:
                 node = node.setdefault(part, {})
+
+            if meta.get("MASSSPEC"):
+                if "SAMPLES" in node and "MASSSPEC" not in node:
+                    raise ValueError(
+                        f"Samplesheet condition '{condition_str}': MASSSPEC must be set on "
+                        "its first row"
+                    )
+                if "SAMPLES" not in node:
+                    resolve_massspec(meta["MASSSPEC"])  # unsupported chemistry fails here
+                    node["SAMPLES"] = []
+                    node["GROUPS"] = []
+                    node["BATCHES"] = []
+                    node["MASSSPEC"] = meta["MASSSPEC"]
+                node["SAMPLES"].append(sample_name)
+                node["GROUPS"].append(row.get("GROUP", ""))
+                node["BATCHES"].append(row.get("BATCH", ""))
+                continue
 
             # --- initialise leaf node on first encounter ---
             if "SAMPLES" not in node:
@@ -506,9 +612,7 @@ def prepare_lane_split_fastqs(config: dict, max_workers: Optional[int] = None) -
     merge_tasks: list = []
     targets = set()
 
-    for search in [
-        list(k) for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES")
-    ]:
+    for search in sequencing_keysets(config):
         samples, matched = _discover_condition(search, config, None, cache)
         if not matched:
             continue
@@ -607,9 +711,7 @@ def get_samples(config: dict) -> list():
     logid = scriptname + ".Params_get_samples: "
     cache = {}
     RETSAMPLES = list()
-    for search in [
-        list(k) for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES")
-    ]:
+    for search in sequencing_keysets(config):
         samples, matched = _discover_condition(search, config, None, cache)
         log.debug(logid + "SAMPLECHECK: " + str(matched))
         if not matched:
@@ -664,9 +766,7 @@ def get_samples_postprocess(config: dict, subwork: str) -> list:
     logid = scriptname + ".Params_get_samples_postprocess: "
     cache = {}
     RETSAMPLES = list()
-    for search in [
-        list(k) for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES")
-    ]:
+    for search in sequencing_keysets(config):
         samples, matched = _discover_condition(search, config, None, cache)
         by_sample = defaultdict(list)
         for path, sample in matched.items():
@@ -713,9 +813,7 @@ def check_samples(config: dict) -> bool:
     """
     logid = scriptname + ".Params_check_samples: "
     cache = {}
-    for search in [
-        list(k) for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES")
-    ]:
+    for search in sequencing_keysets(config):
         samples = _configured_samples(search, config)
         directory = os.sep.join(["FASTQ"] + list(search))
         log.debug(logid + "SEARCHING: " + directory)
@@ -910,7 +1008,7 @@ def basecall_samples(config: dict) -> list:
 
 
 @check_run
-def get_conditions(config: dict, stage: str = "SETTINGS") -> list:
+def get_conditions(config: dict, stage: str = "SETTINGS", table: bool = False) -> list:
     """Get conditions from config file based on stage
 
     Parameters
@@ -919,6 +1017,10 @@ def get_conditions(config: dict, stage: str = "SETTINGS") -> list:
         config json file parsed by snakemake.common.configfile
     stage : str
         stage to check
+    table : bool
+        False (default): only conditions holding read data, True: only table
+        based conditions (see table_conditions). For a config without table
+        leaves the default returns every condition, as before.
 
     Returns
     -------
@@ -928,8 +1030,10 @@ def get_conditions(config: dict, stage: str = "SETTINGS") -> list:
 
     logid = scriptname + ".Params_conditions: "
     ret = list()
+    tables = set(table_conditions(config)) if stage == "SETTINGS" else set()
     for k in mu.keysets_from_dict(config[stage], "SAMPLES"):
-        ret.append(k)
+        if (tuple(k) in tables) == table:
+            ret.append(k)
     log.debug(logid + str(ret))
     return sorted(list(set(ret)))
 
@@ -1005,7 +1109,7 @@ def sampleslong(config: dict, nocheck: str = None) -> list:  # type: ignore
     log.debug(logid + f"Check: {nocheck}")
     tosearch = list()
     ret = list()
-    for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES"):
+    for k in sequencing_keysets(config):
         tosearch.append(list(k))
     log.debug(logid + "tosearch: " + str(tosearch))
     for search in tosearch:

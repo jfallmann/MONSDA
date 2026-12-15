@@ -1,6 +1,6 @@
 {
   "comment":{
-    "WORKFLOWS": "Select workflows you want to run, possible values: FETCH, MAPPING, QC, DEDUP, TRIMMING, COUNTING, TRACKS, PEAKS, DE, DEU, DAS, DTU, CIRCS, FUSIONS",
+    "WORKFLOWS": "Select workflows you want to run, possible values: FETCH, MAPPING, QC, DEDUP, TRIMMING, COUNTING, TRACKS, PEAKS, DE, DEU, DAS, DTU, CIRCS, FUSIONS, DAP",
     "BINS": "Where to find the scripts used in the workflow, per default the scripts directory that comes with MONSDA. ONLY CHANGE IF YOU KNOW WHAT YOU ARE DOING!",
     "MAXTHREADS": "Maximum number of cores to use, make sure this fits your needs, acts as upper cap.",
     "VERSION": "Version of MONSDA to use, needs to match installed version"
@@ -21,7 +21,9 @@
       "PREFIX": "if needed, prefix for mapping software can be set here",
       "GTF": "set path to gtf, '.gtf', '.gtf.gz' or '.gtf.bgz' ending expected, THIS WILL BE USED WHENEVER POSSIBLE OR NOT DEFINED OTHERWISE",
       "GFF": "set path to gff, '.gff', '.gff.gz' or '.gff.bgz' ending expected. THIS WILL BE USED WHEN GTF IS NOT AVAILABLE BUT ANNOTATION IS REQUIRED OR IF TOOL REQUIRES GFF FORMAT",
-      "IP": "OPTIONAL if PEAKS is run and files need specific processing, eg. for iCLIP protocol"
+      "IP": "OPTIONAL if PEAKS is run and files need specific processing, eg. for iCLIP protocol",
+      "MASSSPEC": "Only for proteomics (DAP) conditions, instead of SEQUENCING: quantification chemistry of the table, currently only TMT. Such a condition has no FASTQ files, its SAMPLES are the TMT channel ids as they occur in the intensity column headers (e.g. 126,127N,127C), GROUPS the condition per channel and BATCHES the plex",
+      "SAMPLES": "Comma separated sample names of this condition. For a proteomics (MASSSPEC) condition these are the TMT channel ids as they occur in the intensity column headers of the table, e.g. 126,127N,127C"
     },
     "SAMPLES": [],
     "GROUPS": [],
@@ -817,6 +819,189 @@
         "INDEX": "",
         "BUILD": "",
         "FUSION": ""
+      }
+    }
+  },
+
+  "DAP": {
+    "comment": {
+      "DAP": "Differential abundance of proteins/phosphosites from quantified tables (e.g. Proteome Discoverer TMT exports), no FASTQ. Runs only on conditions with MASSSPEC in SETTINGS; such conditions must not be configured for FASTQ based steps. limma (bioconda) is the default, dep2 runs DEP2 (installed from GitHub on first use)",
+      "COMPARABLE": "Optional manual contrasts, same format as DE ({name: [[groups A], [groups B]]}); empty uses OPTIONS.TEST",
+      "CUTOFFS": "Significance: padj and absolute log2 fold change; the lfc cutoff filters computed statistics, it is not tested"
+    },
+    "TOOLS": {
+      "limma": "limma",
+      "dep2": "dep2"
+    },
+    "ENV": "",
+    "BIN": "",
+    "COMPARABLE": {},
+    "CUTOFFS": {
+      "padj": "0.05",
+      "lfc": "1"
+    },
+    "limma": {
+      "comment": {
+        "LEVELS": "Order of the GROUPS, e.g. time points in time order; first-to-later contrasts are named <earlier>_vs_<later>. Empty uses the order in which GROUPS first appear",
+        "TEST": "all (every pairwise contrast), control (every group vs CONTROL) or manual (contrasts from DAP.COMPARABLE, used whenever COMPARABLE is not empty)",
+        "CONTROL": "Reference group for TEST control, null otherwise",
+        "FDR": "Multiple testing correction, BH",
+        "FILTER": "Missing value filter before normalisation, DEP2 filter_se semantics: keep features with at most 'thr' missing values in at least one group, 'fraction' is the minimum fraction of valid values over all samples",
+        "IMPUTE": "Imputation, only applied when values are missing. limma: knn, MinProb, QRILC, MinDet, zero, none; dep2 additionally bpca, MLE, man, min, mixed, nbavg. knn for missing at random, MinProb/QRILC for left censored (low intensity) missingness",
+        "ANNOTATION": "Optional TSV joining accessions to gene_symbol/ensembl_gene (first column = accession), used for labels and enrichment",
+        "ARMS": "One entry per input table (e.g. proteome, phospho): table = path to the quantified table (e.g. Proteome Discoverer export), intensity_template = column name pattern with {sample} for the channel id, accession_col (+ accession_split), optional gene_col, peptide_id_col (peptide tables), contaminant_col/contaminant_value, require_min = {column: minimum}, duplicate_policy flag|best|mean, protein_correction none|subtract (limma only, site minus protein), sites = phospho site mapping with the searched FASTA (enabled, fasta, mod_name, allow_il, aggregation none|mean|best). Set enabled false to skip an arm",
+        "ENRICHMENT": "g:Profiler GO enrichment of significant features against the detected background: enabled, organism (g:Profiler code, e.g. hsapiens, drerio), gene_id_col, allow_network (needs internet)",
+        "CLUSTER": "Time-course clustering (TCseq) of significant features: enabled, arms, k, seed; needs at least 3 groups",
+        "KINASE": "Kinase activity (decoupleR) on site arms: enabled, network (TSV source/target/mor with site labels, or 'omnipath' for human), organism, allow_network, methods (ulm, wsum, mlm, viper, norm_wmean), minsize"
+      },
+      "OPTIONS": {
+        "LEVELS": [],
+        "TEST": "all",
+        "CONTROL": null,
+        "FDR": "BH",
+        "FILTER": {
+          "thr": 0,
+          "fraction": 0.66
+        },
+        "IMPUTE": "knn",
+        "ANNOTATION": "",
+        "ARMS": {
+          "proteome": {
+            "enabled": true,
+            "table": "",
+            "intensity_template": "Abundance.{sample}",
+            "accession_col": "Accession",
+            "accession_split": ";",
+            "contaminant_col": null,
+            "contaminant_value": "True",
+            "require_min": {},
+            "duplicate_policy": "flag"
+          },
+          "phospho": {
+            "enabled": false,
+            "table": "",
+            "intensity_template": "Abundance.{sample}",
+            "accession_col": "Master.Protein.Accessions",
+            "accession_split": ";",
+            "peptide_id_col": "Annotated.Sequence",
+            "contaminant_col": null,
+            "contaminant_value": "True",
+            "require_min": {},
+            "duplicate_policy": "flag",
+            "protein_correction": "none",
+            "sites": {
+              "enabled": true,
+              "fasta": "",
+              "mod_name": "Phospho",
+              "allow_il": true,
+              "aggregation": "none"
+            }
+          }
+        },
+        "ENRICHMENT": {
+          "enabled": false,
+          "organism": "hsapiens",
+          "gene_id_col": "ensembl_gene",
+          "allow_network": true
+        },
+        "CLUSTER": {
+          "enabled": false,
+          "arms": [],
+          "k": 6,
+          "seed": 42
+        },
+        "KINASE": {
+          "enabled": false,
+          "network": "",
+          "organism": "human",
+          "allow_network": false,
+          "methods": [
+            "ulm"
+          ],
+          "minsize": 5
+        }
+      }
+    },
+    "dep2": {
+      "comment": {
+        "LEVELS": "Order of the GROUPS, e.g. time points in time order; first-to-later contrasts are named <earlier>_vs_<later>. Empty uses the order in which GROUPS first appear",
+        "TEST": "all (every pairwise contrast), control (every group vs CONTROL) or manual (contrasts from DAP.COMPARABLE, used whenever COMPARABLE is not empty)",
+        "CONTROL": "Reference group for TEST control, null otherwise",
+        "FDR": "Multiple testing correction, BH",
+        "FILTER": "Missing value filter before normalisation, DEP2 filter_se semantics: keep features with at most 'thr' missing values in at least one group, 'fraction' is the minimum fraction of valid values over all samples",
+        "IMPUTE": "Imputation, only applied when values are missing. limma: knn, MinProb, QRILC, MinDet, zero, none; dep2 additionally bpca, MLE, man, min, mixed, nbavg. knn for missing at random, MinProb/QRILC for left censored (low intensity) missingness",
+        "ANNOTATION": "Optional TSV joining accessions to gene_symbol/ensembl_gene (first column = accession), used for labels and enrichment",
+        "ARMS": "One entry per input table (e.g. proteome, phospho): table = path to the quantified table (e.g. Proteome Discoverer export), intensity_template = column name pattern with {sample} for the channel id, accession_col (+ accession_split), optional gene_col, peptide_id_col (peptide tables), contaminant_col/contaminant_value, require_min = {column: minimum}, duplicate_policy flag|best|mean, protein_correction none|subtract (limma only, site minus protein), sites = phospho site mapping with the searched FASTA (enabled, fasta, mod_name, allow_il, aggregation none|mean|best). Set enabled false to skip an arm",
+        "ENRICHMENT": "g:Profiler GO enrichment of significant features against the detected background: enabled, organism (g:Profiler code, e.g. hsapiens, drerio), gene_id_col, allow_network (needs internet)",
+        "CLUSTER": "Time-course clustering (TCseq) of significant features: enabled, arms, k, seed; needs at least 3 groups",
+        "KINASE": "Kinase activity (decoupleR) on site arms: enabled, network (TSV source/target/mor with site labels, or 'omnipath' for human), organism, allow_network, methods (ulm, wsum, mlm, viper, norm_wmean), minsize"
+      },
+      "OPTIONS": {
+        "LEVELS": [],
+        "TEST": "all",
+        "CONTROL": null,
+        "FDR": "BH",
+        "FILTER": {
+          "thr": 0,
+          "fraction": 0.66
+        },
+        "IMPUTE": "knn",
+        "ANNOTATION": "",
+        "ARMS": {
+          "proteome": {
+            "enabled": true,
+            "table": "",
+            "intensity_template": "Abundance.{sample}",
+            "accession_col": "Accession",
+            "accession_split": ";",
+            "contaminant_col": null,
+            "contaminant_value": "True",
+            "require_min": {},
+            "duplicate_policy": "flag"
+          },
+          "phospho": {
+            "enabled": false,
+            "table": "",
+            "intensity_template": "Abundance.{sample}",
+            "accession_col": "Master.Protein.Accessions",
+            "accession_split": ";",
+            "peptide_id_col": "Annotated.Sequence",
+            "contaminant_col": null,
+            "contaminant_value": "True",
+            "require_min": {},
+            "duplicate_policy": "flag",
+            "protein_correction": "none",
+            "sites": {
+              "enabled": true,
+              "fasta": "",
+              "mod_name": "Phospho",
+              "allow_il": true,
+              "aggregation": "none"
+            }
+          }
+        },
+        "ENRICHMENT": {
+          "enabled": false,
+          "organism": "hsapiens",
+          "gene_id_col": "ensembl_gene",
+          "allow_network": true
+        },
+        "CLUSTER": {
+          "enabled": false,
+          "arms": [],
+          "k": 6,
+          "seed": 42
+        },
+        "KINASE": {
+          "enabled": false,
+          "network": "",
+          "organism": "human",
+          "allow_network": false,
+          "methods": [
+            "ulm"
+          ],
+          "minsize": 5
+        }
       }
     }
   }
