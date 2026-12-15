@@ -1,0 +1,111 @@
+{
+    "WORKFLOWS": "MAPPING,DAP",
+    "BINS": "",
+    "MAXTHREADS": "4",
+    "VERSION": "1.6.2",
+    "SETTINGS": {
+        "Zebrafish": {
+            "RNAseq": {
+                "SAMPLES": ["RNA_1hpf_1", "RNA_1hpf_2", "RNA_24hpf_1", "RNA_24hpf_2"],
+                "GROUPS": ["1_hpf", "1_hpf", "24_hpf", "24_hpf"],
+                "SEQUENCING": "paired",
+                "REFERENCE": "GENOMES/Zebrafish/danio_rerio.fa.gz",
+                "ANNOTATION": {
+                    "GTF": "GENOMES/Zebrafish/danio_rerio.gtf.gz",
+                    "GFF": ""
+                }
+            },
+            "Proteomics": {
+                "MASSSPEC": "TMT",
+                "SAMPLES": ["126", "127N", "127C", "128N", "128C", "129N"],
+                "GROUPS": ["1_hpf", "1_hpf", "1_hpf", "24_hpf", "24_hpf", "24_hpf"],
+                "BATCHES": ["1", "1", "1", "1", "1", "1"]
+            }
+        }
+    },
+    "MAPPING": {
+        "TOOLS": {
+            "star": "STAR"
+        },
+        "Zebrafish": {
+            "RNAseq": {
+                "star": {
+                    "OPTIONS": {
+                        "INDEX": "",
+                        "MAP": "--outSAMprimaryFlag AllBestScore --outFilterMultimapNmax 20",
+                        "EXTENSION": ""
+                    }
+                }
+            }
+        }
+    },
+    "DAP": {
+        "TOOLS": {
+            "limma": "limma"
+        },
+        "COMPARABLE": {},
+        "CUTOFFS": {
+            "padj": 0.05,
+            "lfc": 1
+        },
+        "Zebrafish": {
+            "Proteomics": {
+                "limma": {
+                    "OPTIONS": {
+                        "LEVELS": ["1_hpf", "24_hpf"],
+                        "TEST": "all",
+                        "CONTROL": null,
+                        "FDR": "BH",
+                        "FILTER": {
+                            "thr": 0,
+                            "fraction": 0.66
+                        },
+                        "IMPUTE": "MinProb",
+                        "ANNOTATION": "TABLES/protein_annotation.tsv",
+                        "ARMS": {
+                            "proteome": {
+                                "table": "TABLES/proteinResult.txt",
+                                "intensity_template": "protAb.{sample}",
+                                "accession_col": "Master",
+                                "accession_split": ";",
+                                "gene_col": "Gene.Symbol",
+                                "require_min": {
+                                    "nPsms": 2
+                                },
+                                "duplicate_policy": "flag"
+                            },
+                            "phospho": {
+                                "table": "TABLES/peptideResult.txt",
+                                "intensity_template": "X{sample}.norm2",
+                                "accession_col": "Master.Protein.Accessions",
+                                "accession_split": ";",
+                                "peptide_id_col": "pepG",
+                                "duplicate_policy": "flag",
+                                "protein_correction": "none",
+                                "sites": {
+                                    "enabled": true,
+                                    "fasta": "TABLES/searched_targets.fasta",
+                                    "mod_name": "Phospho",
+                                    "allow_il": true,
+                                    "aggregation": "none"
+                                }
+                            }
+                        },
+                        "ENRICHMENT": {
+                            "enabled": true,
+                            "organism": "drerio",
+                            "gene_id_col": "ensembl_gene",
+                            "allow_network": true
+                        },
+                        "CLUSTER": {
+                            "enabled": false
+                        },
+                        "KINASE": {
+                            "enabled": false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

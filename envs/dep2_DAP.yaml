@@ -1,0 +1,57 @@
+name: dep2_DAP
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.12.16
+  - r-base=4.5.3
+  - r-jsonlite=2.0.0
+  - r-readr=2.2.0
+  - r-dplyr=1.2.1
+  - r-ggplot2=4.0.5
+  - r-hexbin=1.28.6
+  - r-gprofiler2=0.2.4
+  - r-imputelcmd=2.1
+  - bioconductor-limma=3.66.0
+  - bioconductor-vsn=3.78.1
+  - bioconductor-mscoreutils=1.22.1
+  - bioconductor-impute=1.84.0
+  - bioconductor-tcseq=1.34.0
+  - bioconductor-decoupler=2.16.0
+  - bioconductor-omnipathr=4.0.3
+  # DEP2 is installed from GitHub at a pinned commit by the dap_install step
+  # (scripts/Analysis/DAP/install_dep2.R); everything it imports comes from here
+  - r-remotes=2.5.0
+  - r-biocmanager=1.30.27
+  - r-r6=2.6.1
+  - r-rlang=1.3.0
+  - r-pak=0.11.2
+  - r-assertthat=0.2.1
+  - r-purrr=1.2.2
+  - r-tidyr=1.3.2
+  - r-tibble=3.3.1
+  - r-data.table=1.18.6.1
+  - r-missforest=1.6.1
+  - r-fdrtool=1.2.18
+  - r-lazyeval=0.2.3
+  - r-rcolorbrewer=1.1_3
+  - r-circlize=0.4.18
+  - r-dt=0.34.0
+  - r-glmnet=5.0
+  - r-ggrepel=0.9.8
+  - r-ggvenndiagram=1.5.7
+  - r-rtsne=0.17
+  - r-umap=0.2.10.0
+  - r-abind=1.4_8
+  - r-downloader=0.4.1
+  - r-complexupset=1.3.3
+  - bioconductor-summarizedexperiment=1.40.0
+  - bioconductor-s4vectors=0.48.1
+  - bioconductor-msnbase=2.36.0
+  - bioconductor-qfeatures=1.20.0
+  - bioconductor-deseq2=1.50.2
+  - bioconductor-qvalue=2.44.0
+  - bioconductor-complexheatmap=2.26.1
+  - bioconductor-consensusclusterplus=1.74.0
+  - bioconductor-fgsea=1.36.2

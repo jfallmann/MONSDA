@@ -1,0 +1,22 @@
+name: limma_DAP
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.12.16
+  - r-base=4.5.3
+  - r-jsonlite=2.0.0
+  - r-readr=2.2.0
+  - r-dplyr=1.2.1
+  - r-ggplot2=4.0.5
+  - r-hexbin=1.28.6
+  - r-gprofiler2=0.2.4
+  - r-imputelcmd=2.1
+  - bioconductor-limma=3.66.0
+  - bioconductor-vsn=3.78.1
+  - bioconductor-mscoreutils=1.22.1
+  - bioconductor-impute=1.84.0
+  - bioconductor-tcseq=1.34.0
+  - bioconductor-decoupler=2.16.0
+  - bioconductor-omnipathr=4.0.3

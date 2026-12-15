@@ -216,6 +216,13 @@ The *Configurator* helps you to assign samples to conditions. If you have activa
 Otherwise you have to add paths where your samples are stored. The *Configurator* finds every file with ".fastq.gz" ending and presents it for assignment.
 At the same time, the condition-Tree is displayed with an arrow indicating the condition to which samples are assigned.
 
+Proteomics conditions (DAP)
+---------------------------
+
+If **DAP** is selected next to FASTQ based workflows, the *Configurator* first asks which conditions hold proteomics tables; with DAP as the only workflow every condition is a proteomics condition. Proteomics conditions get no FASTQ assignment. In the settings step the *Configurator* asks for their TMT channel ids, which become ``SAMPLES``, for ``GROUPS`` and optionally ``BATCHES`` (the plex), and sets ``MASSSPEC`` (``TMT``) instead of ``SEQUENCING``, reference and annotation. DAP options are only written for proteomics conditions, FASTQ based workflows only for the others. Options that are lists or nested dicts (``LEVELS``, ``FILTER``, ``ARMS``, ``ENRICHMENT``, ...) are edited as JSON, an empty answer keeps the default, and ``LEVELS`` is prefilled with the ``GROUPS`` in order of first appearance. Afterwards set the table paths and column names in ``OPTIONS.ARMS`` of the written config (see :ref:`WFoverview`).
+
+A samplesheet marks proteomics conditions with the optional ``MASSSPEC`` column (on the first row of the condition); such rows only fill ``SAMPLES``, ``GROUPS`` and ``BATCHES``. The web Configurator uses the same rule: it writes DAP only for conditions with ``MASSSPEC``, all other workflows only for the remaining ones, and its project wizard creates no FASTQ folders for proteomics conditions.
+
 
 
 Make Settings for Conditions

@@ -26,6 +26,15 @@ RUN if [ "${ENVIRONMENT}" = "monsda" ]; then \
 RUN conda env create --yes --prefix /opt/conda/envs/monsda --file /tmp/environment.yaml \
     && conda clean --all --yes
 
+# DEP2 (DAP step) is GitHub only: run the env's post-deploy hook, the same one
+# Snakemake runs after creating the conda env. Only for dep2_DAP, other hooks
+# are not part of their images.
+COPY envs/*.post-deploy.sh /tmp/postdeploy/
+RUN if [ "${ENVIRONMENT}" = "dep2_DAP" ]; then \
+      CONDA_PREFIX=/opt/conda/envs/monsda bash /tmp/postdeploy/dep2_DAP.post-deploy.sh \
+      && conda clean --all --yes; \
+    fi
+
 ENV PATH="/opt/conda/envs/monsda/bin:${PATH}"
 ENV MONSDA_VERSION="${MONSDA_VERSION}"
 

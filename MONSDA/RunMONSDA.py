@@ -60,6 +60,7 @@ import MONSDA.Params as mp
 import MONSDA.Utils as mu
 import MONSDA.Versions as mv
 import MONSDA.Workflows as mw
+from MONSDA.extras.DAP import DAPConfigError, dap_jobs
 from MONSDA.extras.PostDE import load_postde_config
 
 
@@ -189,6 +190,15 @@ def _snakemake_job_command(smko, confo, threads, workdir, rest, pull_apptainer_o
     if pull_apptainer_only:
         return f"python3 -m MONSDA.extras.PullContainers -j {threads} -s {smko} --configfile {confo} --directory {workdir} {rest}"
     return f"snakemake -j {threads} -s {smko} --configfile {confo} --directory {workdir} --printshellcmds --show-failed-logs{extra_opts} {rest}"
+
+
+def _fastq_steps(preprocess, subworkflows, postprocess) -> list:
+    """Configured steps that work on FASTQ derived data (all but TABLE_STEPS)."""
+    return [
+        x
+        for x in (preprocess or []) + (subworkflows or []) + (postprocess or [])
+        if x not in mp.TABLE_STEPS
+    ]
 
 
 def _fastq_available() -> bool:
@@ -391,13 +401,17 @@ def run_snakemake(
         ONCE FILES ARE DOWNLOADED WE CAN START OTHER PREPROCESSING STEPS
         """
         mu.makeoutdir("TMP")
-        merged_lane_fastqs = mp.prepare_lane_split_fastqs(config)
-        if merged_lane_fastqs:
-            log.info(
-                logid
-                + f"Prepared {merged_lane_fastqs} lane-merged FASTQ files before sample collection"
-            )
-        SAMPLES = mp.get_samples(config) if SAMPLES is None or _fastq_available() else SAMPLES
+        if _fastq_steps(preprocess, subworkflows, postprocess):
+            merged_lane_fastqs = mp.prepare_lane_split_fastqs(config)
+            if merged_lane_fastqs:
+                log.info(
+                    logid
+                    + f"Prepared {merged_lane_fastqs} lane-merged FASTQ files before sample collection"
+                )
+            SAMPLES = mp.get_samples(config) if SAMPLES is None or _fastq_available() else SAMPLES
+        else:
+            log.info(logid + "Only table based steps configured, no FASTQ samples needed")
+            SAMPLES = []
         log.info(logid + "SAMPLES: " + str(SAMPLES))
 
         if preprocess:
@@ -493,23 +507,29 @@ def run_snakemake(
         mu.makeoutdir("TMP")
         if postprocess:
             for subwork in postprocess:
-                SAMPLES = mp.get_samples_postprocess(config, subwork)
-                log.info(logid + f"POSTPROCESSING {subwork} with SAMPLES: {SAMPLES}")
-                combinations = (
-                    mw.get_combo(subworkflows, config, conditions)
-                    if subworkflows
-                    else None
-                )
+                if subwork in mp.TABLE_STEPS:
+                    log.info(logid + f"POSTPROCESSING {subwork} from quantified tables")
+                    jobs = mw.make_dap(config, subdir, loglevel)
+                    if jobs is None:
+                        sys.exit(f"Generating the {subwork} workflows failed, see LOGS/MONSDA.log")
+                else:
+                    SAMPLES = mp.get_samples_postprocess(config, subwork)
+                    log.info(logid + f"POSTPROCESSING {subwork} with SAMPLES: {SAMPLES}")
+                    combinations = (
+                        mw.get_combo(subworkflows, config, conditions)
+                        if subworkflows
+                        else None
+                    )
 
-                jobs = mw.make_post(
-                    subwork,
-                    config,
-                    SAMPLES,
-                    conditions,
-                    subdir,
-                    loglevel,
-                    combinations=combinations,
-                )
+                    jobs = mw.make_post(
+                        subwork,
+                        config,
+                        SAMPLES,
+                        conditions,
+                        subdir,
+                        loglevel,
+                        combinations=combinations,
+                    )
                 jobstorun = list()
 
                 for job in jobs:
@@ -749,13 +769,17 @@ def run_nextflow(
         ONCE FILES ARE DOWNLOAD WE CAN START OTHER PREPROCESSING STEPS
         """
         mu.makeoutdir("TMP")
-        merged_lane_fastqs = mp.prepare_lane_split_fastqs(config)
-        if merged_lane_fastqs:
-            log.info(
-                logid
-                + f"Prepared {merged_lane_fastqs} lane-merged FASTQ files before sample collection"
-            )
-        SAMPLES = mp.get_samples(config) if SAMPLES is None or _fastq_available() else SAMPLES
+        if _fastq_steps(preprocess, subworkflows, postprocess):
+            merged_lane_fastqs = mp.prepare_lane_split_fastqs(config)
+            if merged_lane_fastqs:
+                log.info(
+                    logid
+                    + f"Prepared {merged_lane_fastqs} lane-merged FASTQ files before sample collection"
+                )
+            SAMPLES = mp.get_samples(config) if SAMPLES is None or _fastq_available() else SAMPLES
+        else:
+            log.info(logid + "Only table based steps configured, no FASTQ samples needed")
+            SAMPLES = []
         log.info(logid + "SAMPLES: " + str(SAMPLES))
         conditions = mp.get_conditions(config)
         log.info(logid + "CONDITIONS: " + str(conditions))
@@ -862,25 +886,31 @@ def run_nextflow(
         mu.makeoutdir("TMP")
         if postprocess:
             for subwork in postprocess:
-                SAMPLES = mp.get_samples_postprocess(config, subwork)
-                log.info(logid + "POSTPROCESSING SAMPLES: " + str(SAMPLES))
-                combinations = (
-                    mw.get_combo(subworkflows, config, conditions)
-                    if subworkflows
-                    else None
-                )
-                log.debug(logid + "POSTPROCESSING WITH COMBOS: " + str(combinations))
+                if subwork in mp.TABLE_STEPS:
+                    log.info(logid + f"POSTPROCESSING {subwork} from quantified tables")
+                    jobs = mw.nf_make_dap(config, subdir, loglevel, writeout=writeout)
+                    if jobs is None:
+                        sys.exit(f"Generating the {subwork} workflows failed, see LOGS/MONSDA.log")
+                else:
+                    SAMPLES = mp.get_samples_postprocess(config, subwork)
+                    log.info(logid + "POSTPROCESSING SAMPLES: " + str(SAMPLES))
+                    combinations = (
+                        mw.get_combo(subworkflows, config, conditions)
+                        if subworkflows
+                        else None
+                    )
+                    log.debug(logid + "POSTPROCESSING WITH COMBOS: " + str(combinations))
 
-                jobs = mw.nf_make_post(
-                    subwork,
-                    config,
-                    SAMPLES,
-                    conditions,
-                    subdir,
-                    loglevel,
-                    combinations=combinations,
-                    writeout=writeout,
-                )
+                    jobs = mw.nf_make_post(
+                        subwork,
+                        config,
+                        SAMPLES,
+                        conditions,
+                        subdir,
+                        loglevel,
+                        combinations=combinations,
+                        writeout=writeout,
+                    )
                 jobstorun = list()
 
                 for job in jobs:
@@ -1124,6 +1154,15 @@ def main():
             load_postde_config(config)
         except ValueError as err:
             sys.exit("DE.POSTDE config invalid: " + str(err))
+
+        if any(
+            x.strip() in mp.TABLE_STEPS for x in str(config.get("WORKFLOWS", "")).split(",")
+        ):
+            try:
+                dap_jobs(config)
+            except DAPConfigError as err:
+                log.error(str(err))
+                sys.exit(str(err))
 
         MIN_PYTHON = (3, 11)
         if sys.version_info < MIN_PYTHON:

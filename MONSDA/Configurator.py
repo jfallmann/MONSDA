@@ -40,6 +40,11 @@ comparable_workflows = ["DE", "DEU", "DAS", "DTU", "PEAKS"]
 quantifying_workflows = ["COUNTING"]
 IP_workflows = ["PEAKS"]
 index_prefix_workflows = ["MAPPING"]
+# steps reading quantified tables instead of FASTQ, same as Params.TABLE_STEPS
+# (not imported: importing Params sets up logging in the working directory).
+# Their conditions are proteomics leaves marked by MASSSPEC in SETTINGS.
+table_workflows = ["DAP"]
+massspec_chemistries = ["TMT"]  # Params.MASSSPEC_SUPPORTED
 
 
 parser = argparse.ArgumentParser(
@@ -113,6 +118,8 @@ class PROJECT:
         self.settingsDict = NestedDefaultDict()
         self.settingsList = []
         self.postde = {"enabled": False}
+        # proteomics (MASSSPEC, DAP) conditions as "A:B:C", no FASTQ
+        self.tableConditions = []
 
 
 class GUIDE:
@@ -338,6 +345,67 @@ def get_conditions_from_settings(root, keylist=[]):
         keylist.append(k)
         yield from get_conditions_from_settings(v, keylist)
         keylist.pop()
+
+
+def _settings_leaf(condition):
+    """SETTINGS node of condition 'A:B:C' without creating keys, {} if absent."""
+    node = project.settingsDict
+    for key in condition.split(":"):
+        if not isinstance(node, dict) or key not in node:
+            return {}
+        node = node[key]
+    return node if isinstance(node, dict) else {}
+
+
+def get_table_conditions():
+    """Proteomics conditions ('A:B:C'): selected in this session or declaring
+    MASSSPEC in SETTINGS (samplesheet, config loaded for modification)."""
+    conds = list(getattr(project, "tableConditions", None) or [])
+    for cond in get_conditions_from_settings(project.settingsDict, []):
+        if _settings_leaf(cond).get("MASSSPEC") and cond not in conds:
+            conds.append(cond)
+    return conds
+
+
+def workflow_applies(workflow, maplist):
+    """Table steps (DAP) run on proteomics conditions only, all other steps
+    never on them."""
+    is_table = ":".join(maplist) in get_table_conditions()
+    return is_table == (workflow in table_workflows)
+
+
+def _drop_path(root, path):
+    """Delete root[path...] if present and remove parents it leaves empty."""
+    nodes = [root]
+    for key in path[:-1]:
+        if not isinstance(nodes[-1], dict) or key not in nodes[-1]:
+            return
+        nodes.append(nodes[-1][key])
+    if not isinstance(nodes[-1], dict) or path[-1] not in nodes[-1]:
+        return
+    del nodes[-1][path[-1]]
+    for i in range(len(path) - 1, 0, -1):
+        if isinstance(nodes[i], dict) and not nodes[i]:
+            del nodes[i - 1][path[i - 1]]
+        else:
+            break
+
+
+def prune_workflow_conditions(final_dict):
+    """Remove condition entries a workflow does not apply to, e.g. MAPPING on a
+    proteomics condition or DAP on a sequencing condition (adding conditions
+    in modify mode creates them for every workflow)."""
+    tables = get_table_conditions()
+    if not tables:
+        return
+    conditions = set(get_conditions_from_dict(project.conditionsDict, []))
+    conditions.update(get_conditions_from_settings(final_dict.get("SETTINGS", {}), []))
+    for wf in list(project.workflowsDict.keys()):
+        if not isinstance(final_dict.get(wf), dict):
+            continue
+        for cond in conditions:
+            if not workflow_applies(wf, cond.split(":")):
+                _drop_path(final_dict[wf], cond.split(":"))
 
 
 def getPathesFromDict(d, value=None):
@@ -814,11 +882,65 @@ def create_condition_tree():
     return add_sample_dirs()
 
 
+def _parse_numbers(answer, valid):
+    """'1,3-5' -> ['1', '3', '4', '5'], only numbers in valid."""
+    out = []
+    for part in [x for x in answer.split(",") if x]:
+        if "-" in part:
+            s, e = part.split("-", 1)
+            if s.isdigit() and e.isdigit():
+                out.extend(str(i) for i in range(int(s), int(e) + 1))
+        else:
+            out.append(part)
+    return [x for x in out if x in valid]
+
+
+def select_table_conditions(conditions):
+    """Mark which of these conditions hold proteomics tables (DAP) instead of
+    FASTQ. Asked only when a table workflow is selected next to FASTQ based
+    ones; with table workflows only, every condition is a proteomics one."""
+    wfs = set(project.workflowsDict.keys())
+    if not wfs & set(table_workflows) or not conditions:
+        return
+    names = [":".join(c) for c in conditions]
+    if wfs <= set(table_workflows):
+        chosen = names
+    else:
+        prGreen("\nPROTEOMICS CONDITIONS")
+        opts = {str(i + 1): n for i, n in enumerate(names)}
+        while True:
+            guide.display(
+                question="enter the numbers of the proteomics conditions comma separated (DAP: quantified tables, no FASTQ; the others are sequencing conditions)",
+                options=opts,
+                proof=list(opts.keys()),
+            )
+            chosen = [opts[x] for x in _parse_numbers(guide.answer, opts)]
+            if chosen:
+                break
+        guide.clear(len(opts) + 3)
+    existing = list(getattr(project, "tableConditions", None) or [])
+    project.tableConditions = existing + [n for n in chosen if n not in existing]
+    prCyan(f"   Proteomics conditions: {', '.join(chosen)}")
+
+
 def add_sample_dirs(only_conditions=None):
     pickle_unfinished("add_sample_dirs")
     # project.current_func_arg = only_conditions
     if args.samplesheet and only_conditions is None and project.mode in ["project", "config"]:
         return assign_samplesheet()
+    conds = (
+        only_conditions
+        if only_conditions is not None
+        else [p.split(":") for p in get_conditions_from_dict(project.conditionsDict, [])]
+    )
+    select_table_conditions(conds)
+    tables = get_table_conditions()
+    if conds and all(":".join(c) in tables for c in conds):
+        # only proteomics conditions: no FASTQ, channels are set in set_settings
+        if project.mode in ["project", "config"]:
+            project.settingsDict = decouple(project.conditionsDict)
+        show_settings()
+        return set_settings()
     if "FETCH" in project.workflowsDict.keys():
         return assign_SRA(only_conditions)
     print("\n  FASTQ files:")
@@ -978,6 +1100,7 @@ def assign_SRA(only_conditions=None):
             if (
                 "SAMPLES"
                 in get_by_path(project.settingsDict, condition.split(":")).keys()
+                or condition in get_table_conditions()
             ):
                 continue
 
@@ -1057,6 +1180,7 @@ def assign_samples(only_conditions=None):
             if (
                 "SAMPLES"
                 in get_by_path(project.settingsDict, condition.split(":")).keys()
+                or condition in get_table_conditions()
             ):
                 continue
             if er == 0:
@@ -1140,6 +1264,74 @@ def assign_samples(only_conditions=None):
     return set_settings()
 
 
+def _settings_leaf_for_write(maplist):
+    node = project.settingsDict
+    for key in maplist:
+        if not isinstance(node.get(key), dict):
+            node[key] = {}
+        node = node[key]
+    return node
+
+
+def set_table_settings(maplist):
+    """SETTINGS of a proteomics (DAP) condition: SAMPLES are channel ids,
+    MASSSPEC replaces SEQUENCING, GROUPS (required) and BATCHES (plex). No
+    reference or annotation; values given by a samplesheet are kept."""
+    comments = project.commentsDict["SETTINGS"]["comment"]
+    leaf = _settings_leaf_for_write(maplist)
+    leaf.pop("SEQUENCING", None)
+    prPurple("   proteomics condition (DAP): quantified tables, no FASTQ\n")
+
+    samples = [str(x) for x in (leaf.get("SAMPLES") or [])]
+    while not samples:
+        print("   SAMPLES (TMT channel ids):")
+        guide.display(question=comments["SAMPLES"])
+        answer = [x for x in guide.answer.split(",") if x]
+        if answer and len(set(answer)) == len(answer):
+            samples = answer
+        else:
+            prRed("   channel ids are required and must be unique")
+    leaf["SAMPLES"] = samples
+    guide.clear(4)
+    prCyan(f"   SAMPLES: {', '.join(samples)}")
+
+    massspec = str(leaf.get("MASSSPEC") or "")
+    if not massspec:
+        if len(massspec_chemistries) == 1:
+            massspec = massspec_chemistries[0]
+        else:
+            opts = {str(i + 1): c for i, c in enumerate(massspec_chemistries)}
+            print("   MASSSPEC:")
+            guide.display(question=comments["MASSSPEC"], options=opts, proof=list(opts))
+            massspec = opts[guide.answer]
+            guide.clear(len(opts) + 4)
+    leaf["MASSSPEC"] = massspec
+    prCyan(f"   MASSSPEC: {massspec}")
+
+    for key, required in (("GROUPS", True), ("BATCHES", False)):
+        values = [str(x) for x in (leaf.get(key) or [])]
+        if len(values) == len(samples) and all(values):
+            prCyan(f"   {key}: {', '.join(values)}")
+            continue
+        while True:
+            print(f"   {key}:")
+            guide.display(
+                question=f"{comments[key]} ({len(samples)} channels: {', '.join(samples)})"
+            )
+            values = [x for x in guide.answer.split(",")] if guide.answer else []
+            if len(values) == len(samples) and all(values):
+                break
+            if not values and not required:
+                break
+            prRed(f"   {key} needs one entry per channel ({len(samples)})")
+        guide.clear(4)
+        if values:
+            leaf[key] = values
+        else:
+            leaf.pop(key, None)
+        prCyan(f"   {key}: {', '.join(values) if values else '-'}")
+
+
 def set_settings():
     pickle_unfinished("set_settings")
     prGreen("\nGENERAL SETTINGS")
@@ -1156,6 +1348,10 @@ def set_settings():
             if maplist in project.finished_set_maplists:
                 continue
             prRed(f"\n   Condition:   {' : '.join(maplist)} \n")
+            if ":".join(maplist) in get_table_conditions():
+                set_table_settings(maplist)
+                project.finished_set_maplists.append(maplist)
+                continue
             seq = ""
             strand = ""
             for k in project.samplesDict.keys():
@@ -1536,6 +1732,8 @@ def fillup_workflows():
         fillupDict[wf]["on"] = []
         fillupDict[wf]["off"] = []
         for condition in conditions:
+            if not workflow_applies(wf, condition):
+                continue  # proteomics vs sequencing conditions
             if not get_by_path(project.workflowsDict, [wf] + condition):
                 fillupDict[wf]["off"].append(condition)
             if get_by_path(project.workflowsDict, [wf] + condition):
@@ -1560,6 +1758,16 @@ def fillup_workflows():
                 toadd = get_by_path(project.workflowsDict, [wf] + copy_con)
                 setInDict(project.workflowsDict, [wf] + off_con, toadd)
     return finalize()
+
+
+def _group_levels(setting):
+    """GROUPS of these conditions in order of first appearance (DAP LEVELS)."""
+    levels = []
+    for maplist in setting:
+        for g in _settings_leaf(":".join(maplist)).get("GROUPS") or []:
+            if str(g) and str(g) not in levels:
+                levels.append(str(g))
+    return levels
 
 
 def set_workflows(wf=None):
@@ -1645,7 +1853,7 @@ def set_workflows(wf=None):
             if (
                 workflow == "PEAKS"
                 and "macs" in ", ".join(tools_to_use.keys())
-                or workflow in comparable_workflows
+                or workflow in comparable_workflows + table_workflows
             ):
                 prRed("\n   Settings for differential Analyses:\n")
 
@@ -1671,15 +1879,23 @@ def set_workflows(wf=None):
             if (
                 workflow == "PEAKS"
                 and "macs2" in ", ".join(tools_to_use.keys())
-                or workflow in comparable_workflows
+                or workflow in comparable_workflows + table_workflows
                 and not project.workflowsDict[workflow]["COMPARABLE"]
             ):
                 project.workflowsDict[workflow]["COMPARABLE"]
-                project.workflowsDict[workflow]["EXCLUDE"] = []
+                if workflow not in table_workflows:
+                    project.workflowsDict[workflow]["EXCLUDE"] = []
                 prCyan("      Comparables:\n")
+                if workflow in table_workflows:
+                    print(
+                        "      without contrasts OPTIONS.TEST decides (default all pairwise)\n"
+                    )
                 groups = set()
                 conditions = get_conditions_from_dict(project.conditionsDict)
                 for condition in conditions:
+                    # only groups of the conditions this workflow runs on
+                    if not workflow_applies(workflow, condition.split(":")):
+                        continue
                     groups.update(
                         get_by_path(
                             project.settingsDict, condition.split(":") + ["GROUPS"]
@@ -1688,7 +1904,9 @@ def set_workflows(wf=None):
                 if len(groups) < 2:
                     guide.clear(2)
                     prCyan("      Comparables: No Groups found\n")
-                    project.workflowsDict[workflow]["COMPARABLE"] = ""
+                    project.workflowsDict[workflow]["COMPARABLE"] = (
+                        {} if workflow in table_workflows else ""
+                    )
                 else:
                     while True:
                         guide.display(
@@ -1733,7 +1951,9 @@ def set_workflows(wf=None):
                 guide.clear(1)
 
             for setting in project.settingsList:
-                if setting in project.finished_settings:
+                # DAP only on proteomics conditions, the rest never on them
+                setting = [m for m in setting if workflow_applies(workflow, m)]
+                if not setting or setting in project.finished_settings:
                     continue
                 prRed(
                     f"\n   Selected Conditions:   {' / '.join([':'.join(c) for c in setting])}"
@@ -1753,18 +1973,40 @@ def set_workflows(wf=None):
                     for option in project.baseDict[workflow][tool]["OPTIONS"]:
                         print(f"      Option: '{option}'")
                         call = project.baseDict[workflow][tool]["OPTIONS"][option]
+                        # structured options (DAP: lists, nested dicts) are
+                        # edited as JSON
+                        structured = not isinstance(call, str)
+                        if workflow in table_workflows and option == "LEVELS" and not call:
+                            call = _group_levels(setting)
+                        spec = json.dumps(call) if structured else call
                         guide.toclear = 0
-                        guide.display(
-                            question=f"{project.commentsDict[workflow][tool]['comment'][option]}",
-                            spec=call,
-                            whitespace=True,
-                        )
-                        optsDict = guide.answer
+                        while True:
+                            guide.display(
+                                question=f"{project.commentsDict[workflow][tool]['comment'][option]}",
+                                spec=spec,
+                                whitespace=True,
+                            )
+                            optsDict = guide.answer
+                            if not structured:
+                                # DAP options are enums, empty keeps the default
+                                if workflow in table_workflows and not optsDict.strip():
+                                    optsDict = call
+                                break
+                            try:
+                                optsDict = (
+                                    json.loads(guide.answer)
+                                    if guide.answer.strip()
+                                    else call
+                                )
+                                break
+                            except ValueError:
+                                prRed("      not valid JSON, try again")
+                                spec = guide.answer
                         for maplist in setting:
                             setInDict(
                                 project.workflowsDict,
                                 [workflow] + maplist + [tool, "OPTIONS", option],
-                                optsDict,
+                                copy.deepcopy(optsDict),
                             )
                         project.finished_maplists.append(maplist)
                         guide.clear(4)
@@ -1839,6 +2081,11 @@ def finalize():
     final_dict["VERSION"] = __version__
     final_dict["SETTINGS"] = project.settingsDict
     final_dict.update(project.workflowsDict)
+    prune_workflow_conditions(final_dict)
+    if set(project.workflowsDict.keys()) & set(table_workflows) and not get_table_conditions():
+        prRed(
+            "   DAP needs proteomics conditions (MASSSPEC), add one via 'add conditions'"
+        )
     configure_postde(final_dict)
 
     if project.subname:
@@ -1939,6 +2186,8 @@ def create_project(final_dict):
         # link reference and annotation
         for setting in project.settingsList:
             for condition in setting:
+                if ":".join(condition) in get_table_conditions():
+                    continue  # proteomics: no genome files
                 ref = get_by_path(project.settingsDict, condition + ["REFERENCE"])
                 if os.path.isfile(ref):
                     if not os.path.exists(os.path.join(gen, os.path.basename(ref))):

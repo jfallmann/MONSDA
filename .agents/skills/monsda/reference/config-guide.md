@@ -180,6 +180,13 @@ the first run and writes `<config>_with_settings.json` for reuse), or let
 `monsda_configure --samplesheet file.csv` do it when scaffolding a brand-new
 project.
 
+An optional `MASSSPEC` column (e.g. `TMT`, on the first row of a condition)
+marks a proteomics leaf for the table step `DAP`: its `SAMPLES` are the TMT
+channel ids, it gets only `SAMPLES`/`GROUPS`/`BATCHES`/`MASSSPEC` and no
+sequencing or genome keys. Both configurators write `DAP` only for such leaves
+and FASTQ steps only for the others; fill in the table paths in
+`DAP.<ID>.<COND>.<tool>.OPTIONS.ARMS` afterwards.
+
 ## PostDE (optional enrichment on top of DE)
 
 Only for the `DE` workflow with `deseq2`/`edger` (not DEU/DAS/DTU). Configured

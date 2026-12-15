@@ -1,0 +1,208 @@
+{
+  "WORKFLOWS": "DAP",
+  "BINS": "",
+  "MAXTHREADS": "2",
+  "VERSION": "FIXME",
+  "SETTINGS": {
+    "Zebrafish": {
+      "Proteomics": {
+        "MASSSPEC": "TMT",
+        "SAMPLES": [
+          "126",
+          "127N",
+          "127C",
+          "128N",
+          "128C",
+          "129N",
+          "129C",
+          "130N",
+          "130C",
+          "131N",
+          "131C",
+          "132N"
+        ],
+        "GROUPS": [
+          "1_hpf",
+          "1_hpf",
+          "1_hpf",
+          "3_hpf",
+          "3_hpf",
+          "3_hpf",
+          "6_hpf",
+          "6_hpf",
+          "6_hpf",
+          "24_hpf",
+          "24_hpf",
+          "24_hpf"
+        ],
+        "BATCHES": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1"
+        ]
+      }
+    }
+  },
+  "DAP": {
+    "TOOLS": {
+      "limma": "limma",
+      "dep2": "dep2"
+    },
+    "COMPARABLE": {},
+    "CUTOFFS": {
+      "padj": 0.05,
+      "lfc": 1
+    },
+    "Zebrafish": {
+      "Proteomics": {
+        "limma": {
+          "OPTIONS": {
+            "LEVELS": [
+              "1_hpf",
+              "3_hpf",
+              "6_hpf",
+              "24_hpf"
+            ],
+            "TEST": "all",
+            "FILTER": {
+              "thr": 0,
+              "fraction": 0.66
+            },
+            "IMPUTE": "MinProb",
+            "ANNOTATION": "DAP/annotation.tsv",
+            "ARMS": {
+              "proteome": {
+                "table": "DAP/proteinResult.txt",
+                "intensity_template": "protAb.{sample}",
+                "accession_col": "Master",
+                "accession_split": ";",
+                "gene_col": "Gene.Symbol",
+                "contaminant_col": "Contaminant",
+                "contaminant_value": "True",
+                "require_min": {
+                  "nPsms": 2
+                },
+                "duplicate_policy": "flag"
+              },
+              "phospho": {
+                "table": "DAP/peptideResult.txt",
+                "intensity_template": "X{sample}.norm2",
+                "accession_col": "Master.Protein.Accessions",
+                "accession_split": ";",
+                "peptide_id_col": "pepG",
+                "duplicate_policy": "flag",
+                "protein_correction": "subtract",
+                "sites": {
+                  "enabled": true,
+                  "fasta": "DAP/targets.fasta",
+                  "mod_name": "Phospho",
+                  "allow_il": true,
+                  "aggregation": "none"
+                }
+              }
+            },
+            "ENRICHMENT": {
+              "enabled": true,
+              "organism": "drerio",
+              "allow_network": false
+            },
+            "CLUSTER": {
+              "enabled": true,
+              "arms": [
+                "phospho"
+              ],
+              "k": 4,
+              "seed": 42
+            },
+            "KINASE": {
+              "enabled": true,
+              "network": "DAP/kinase_network.tsv",
+              "methods": [
+                "ulm"
+              ],
+              "minsize": 5
+            }
+          }
+        },
+        "dep2": {
+          "OPTIONS": {
+            "LEVELS": [
+              "1_hpf",
+              "3_hpf",
+              "6_hpf",
+              "24_hpf"
+            ],
+            "TEST": "all",
+            "FILTER": {
+              "thr": 0,
+              "fraction": 0.66
+            },
+            "IMPUTE": "MinProb",
+            "ANNOTATION": "DAP/annotation.tsv",
+            "ARMS": {
+              "proteome": {
+                "table": "DAP/proteinResult.txt",
+                "intensity_template": "protAb.{sample}",
+                "accession_col": "Master",
+                "accession_split": ";",
+                "gene_col": "Gene.Symbol",
+                "contaminant_col": "Contaminant",
+                "contaminant_value": "True",
+                "require_min": {
+                  "nPsms": 2
+                },
+                "duplicate_policy": "flag"
+              },
+              "phospho": {
+                "table": "DAP/peptideResult.txt",
+                "intensity_template": "X{sample}.norm2",
+                "accession_col": "Master.Protein.Accessions",
+                "accession_split": ";",
+                "peptide_id_col": "pepG",
+                "duplicate_policy": "flag",
+                "protein_correction": "none",
+                "sites": {
+                  "enabled": true,
+                  "fasta": "DAP/targets.fasta",
+                  "mod_name": "Phospho",
+                  "allow_il": true,
+                  "aggregation": "none"
+                }
+              }
+            },
+            "ENRICHMENT": {
+              "enabled": true,
+              "organism": "drerio",
+              "allow_network": false
+            },
+            "CLUSTER": {
+              "enabled": true,
+              "arms": [
+                "phospho"
+              ],
+              "k": 4,
+              "seed": 42
+            },
+            "KINASE": {
+              "enabled": true,
+              "network": "DAP/kinase_network.tsv",
+              "methods": [
+                "ulm"
+              ],
+              "minsize": 5
+            }
+          }
+        }
+      }
+    }
+  }
+}

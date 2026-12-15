@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from snakemake.common.configfile import load_configfile
 
 from . import _version
-from .Params import samplesheet_to_settings
+from .Params import TABLE_STEPS, resolve_massspec, samplesheet_to_settings
 from .extras.PostDE import POSTDE_DEFAULTS, load_postde_config
 
 __version__ = _version.get_versions()["version"]
@@ -155,6 +155,52 @@ def get_condition_paths_from_settings(settings: Dict[str, Any]) -> List[List[str
     return out
 
 
+def is_table_leaf(node: Any) -> bool:
+    """A SETTINGS leaf with MASSSPEC holds quantified table data (DAP), no FASTQ.
+
+    Same rule as Params.table_conditions, which MONSDA applies at run time.
+    """
+    return isinstance(node, dict) and bool(node.get("MASSSPEC"))
+
+
+def _settings_leaf(settings: Dict[str, Any], path: List[str]) -> Dict[str, Any]:
+    node: Any = settings
+    for key in path:
+        node = node.get(key, {}) if isinstance(node, dict) else {}
+    return node if isinstance(node, dict) else {}
+
+
+def split_condition_paths(
+    settings: Dict[str, Any],
+) -> "tuple[List[List[str]], List[List[str]]]":
+    """(sequencing leaves, table leaves) of SETTINGS."""
+    seq: List[List[str]] = []
+    table: List[List[str]] = []
+    for path in get_condition_paths_from_settings(settings):
+        (table if is_table_leaf(_settings_leaf(settings, path)) else seq).append(path)
+    return seq, table
+
+
+def fill_dap_levels(
+    block: Dict[str, Any], settings: Dict[str, Any], table_paths: List[List[str]]
+) -> None:
+    """Prefill empty OPTIONS.LEVELS with the GROUPS of each proteomics leaf in
+    order of first appearance, so the time/condition order is explicit."""
+    for path in table_paths:
+        groups = _settings_leaf(settings, path).get("GROUPS") or []
+        levels: List[str] = []
+        for g in groups:
+            if str(g) and str(g) not in levels:
+                levels.append(str(g))
+        if len(levels) != len(set(map(str, groups))):
+            continue  # empty group labels, leave LEVELS to the user
+        node = _settings_leaf(block, path)
+        for tooldef in node.values():
+            opts = tooldef.get("OPTIONS") if isinstance(tooldef, dict) else None
+            if isinstance(opts, dict) and not opts.get("LEVELS"):
+                opts["LEVELS"] = levels
+
+
 def build_workflow_block(
     workflow_name: str,
     workflow_template: Dict[str, Any],
@@ -201,7 +247,10 @@ def build_config(req: BuildConfigRequest) -> Dict[str, Any]:
                 status_code=400,
                 detail=f"Samplesheet does not exist: {samplesheet_path}",
             )
-        settings = samplesheet_to_settings(samplesheet_path)
+        try:
+            settings = samplesheet_to_settings(samplesheet_path)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
     else:
         raise HTTPException(
             status_code=400,
@@ -214,6 +263,21 @@ def build_config(req: BuildConfigRequest) -> Dict[str, Any]:
             status_code=400,
             detail="No condition leaves with SAMPLES found in SETTINGS.",
         )
+    seq_paths, table_paths = split_condition_paths(settings)
+    for path in table_paths:
+        leaf = _settings_leaf(settings, path)
+        if leaf.get("SEQUENCING"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Condition {'/'.join(path)} sets SEQUENCING and MASSSPEC, "
+                "a condition is either sequencing or proteomics (table) data.",
+            )
+        try:
+            resolve_massspec(leaf.get("MASSSPEC"))
+        except ValueError as err:
+            raise HTTPException(
+                status_code=400, detail=f"Condition {'/'.join(path)}: {err}"
+            )
 
     workflows = req.workflows or []
     if not workflows:
@@ -237,14 +301,29 @@ def build_config(req: BuildConfigRequest) -> Dict[str, Any]:
         "SETTINGS": settings,
     }
 
+    # proteomics (MASSSPEC) leaves only get table steps (DAP), all others only
+    # the FASTQ based steps; without MASSSPEC leaves nothing changes
     for wf in workflows:
+        wf_paths = table_paths if wf in TABLE_STEPS else seq_paths
+        if not wf_paths:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"{wf} needs at least one proteomics condition, set MASSSPEC "
+                    "(e.g. TMT) for it in SETTINGS or in the samplesheet column MASSSPEC."
+                    if wf in TABLE_STEPS
+                    else f"{wf} needs at least one sequencing condition (without MASSSPEC)."
+                ),
+            )
         wf_template = template.get(wf, {})
         final_config[wf] = build_workflow_block(
             wf,
             wf_template,
-            condition_paths,
+            wf_paths,
             req.tools.get(wf, []),
         )
+        if wf in TABLE_STEPS:
+            fill_dap_levels(final_config[wf], settings, wf_paths)
 
     if "DE" in final_config:
         if req.postde and req.postde.get("enabled"):
@@ -343,13 +422,17 @@ def parse_samplesheet(req: SamplesheetRequest) -> Dict[str, Any]:
     path = os.path.abspath(req.samplesheet_path.strip())
     if not os.path.isfile(path):
         raise HTTPException(status_code=400, detail=f"Samplesheet not found: {path}")
-    settings = samplesheet_to_settings(path)
+    try:
+        settings = samplesheet_to_settings(path)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
     return {
         "samplesheet": path,
         "settings": settings,
         "conditions": [
             "/".join(p) for p in get_condition_paths_from_settings(settings)
         ],
+        "table_conditions": ["/".join(p) for p in split_condition_paths(settings)[1]],
     }
 
 
@@ -423,14 +506,19 @@ def create_project(req: ProjectRequest) -> Dict[str, Any]:
             cond_key = "/".join(cond_path)
             cond_info = cond_lookup.get(cond_key)
 
-            # Create condition subdirectories under FASTQ
-            cond_dir = os.path.join(fastq_dir, *cond_path)
-            os.makedirs(cond_dir, exist_ok=True)
-
             # Walk to the leaf node to find SAMPLES
             node = settings
             for key in cond_path:
                 node = node.get(key, {})
+
+            # proteomics leaves read their tables from DAP OPTIONS.ARMS, they
+            # have no FASTQ, sequencing or genome files to link
+            if is_table_leaf(node):
+                continue
+
+            # Create condition subdirectories under FASTQ
+            cond_dir = os.path.join(fastq_dir, *cond_path)
+            os.makedirs(cond_dir, exist_ok=True)
 
             samples = node.get("SAMPLES", [])
 
@@ -772,6 +860,7 @@ def root() -> str:
     <div id="templateStatus" class="muted"></div>
     <div id="workflowSummary" class="muted"></div>
     <div id="workflowChooser" class="workflow-grid"></div>
+    <div id="dapNote" class="muted" style="margin-top:10px;">DAP (proteomics differential abundance) runs from quantified tables, not FASTQ, and only on conditions with <b>MASSSPEC</b> (e.g. TMT, samplesheet column MASSSPEC). Their SAMPLES are the channel ids, GROUPS the condition and BATCHES the plex. The table paths go into DAP OPTIONS.ARMS of the written config; LEVELS is prefilled from GROUPS.</div>
     <div style="margin-top:14px; border-top:1px solid #e2e8f0; padding-top:12px;">
       <label class="wf-chip" style="display:inline-flex; margin-bottom:6px;">
         <input type="checkbox" id="postdeEnabled" /> PostDE (GO/GSEA/GSVA/decoupleR/dream)
@@ -1363,6 +1452,8 @@ async function createProject() {
     const conditionFiles = [];
     document.querySelectorAll('.cond-card').forEach(card => {
       const cond = card.dataset.condition;
+      // proteomics (MASSSPEC) conditions have no FASTQ or genome files
+      if (card.dataset.table === '1') return;
       // Determine FASTQ mode
       const modeRadio = card.querySelector('input[type="radio"][value="files"]:checked');
       const useFiles = !!modeRadio;
@@ -1422,6 +1513,10 @@ function loadProjectConditions() {
   function walkSettings(node, path) {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node.SAMPLES)) {
+      if (node.MASSSPEC) {
+        conditions.push({ path: path.join('/'), samples: node.SAMPLES, massspec: String(node.MASSSPEC) });
+        return;
+      }
       const seqParts = String(node.SEQUENCING || 'paired').split(',');
       conditions.push({ path: path.join('/'), samples: node.SAMPLES, sequencing: seqParts[0] || 'paired', strand: seqParts[1] || 'unstranded', reference: node.REFERENCE || '', gtf: (node.ANNOTATION && node.ANNOTATION.GTF) || '', gff: (node.ANNOTATION && node.ANNOTATION.GFF) || '', decoy: node.DECOY || '' });
       return;
@@ -1449,6 +1544,18 @@ function loadProjectConditions() {
     const card = document.createElement('div');
     card.className = 'cond-card';
     card.dataset.condition = c.path;
+    if (c.massspec) {
+      card.dataset.table = '1';
+      card.innerHTML = `
+      <div class="cond-card-header">
+        <span class="cond-badge">${escHtml(c.path)}</span>
+        <span class="cond-samples">${escHtml(samplesStr)}</span>
+      </div>
+      <div class="muted">Proteomics condition (MASSSPEC ${escHtml(c.massspec)}): analysed by DAP from quantified tables, no FASTQ or genome files. Set the table paths in DAP OPTIONS.ARMS of the config.</div>
+    `;
+      wizard.appendChild(card);
+      return;
+    }
     card.innerHTML = `
       <div class="cond-card-header">
         <span class="cond-badge">${escHtml(c.path)}</span>

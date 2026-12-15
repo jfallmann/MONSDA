@@ -286,6 +286,11 @@ def collect_versions(config, steps, envdir):
             tools.setdefault(env, ["unknown", set()])[1].update(envsteps)
             continue
         packages = relevant_packages(env, parse_env_yaml(yamlfile))
+        if not packages and env == "dep2":
+            # DEP2 is installed from GitHub at a pinned commit, not from conda
+            from MONSDA.extras.DAP import DEP2_REF
+
+            packages = {"DEP2": "git:" + DEP2_REF[:12]}
         if not packages:
             log.warning(
                 logid

@@ -1,0 +1,31 @@
+Bootstrap: docker
+From: condaforge/miniforge3:latest
+
+%files
+    ${HOME}/MONSDA/envs/dep2_DAP.yaml /opt/envs/
+    ${HOME}/MONSDA/envs/dep2_DAP.post-deploy.sh /opt/envs/
+    ${HOME}/MONSDA/scripts /opt/MONSDA/
+
+%environment
+
+%post
+    find /opt/MONSDA/scripts -type f \( -name '*.py' -o -name '*.R' -o -name '*.sh' -o -name '*.pl' \) -exec chmod a+x {} +
+    ls -alrt /opt/envs
+    chmod -R +x /opt/envs/dep2_DAP.yaml
+
+    ENV_NAME=dep2_DAP
+    echo ". /opt/conda/etc/profile.d/conda.sh" >> $APPTAINER_ENVIRONMENT
+    echo "conda activate $ENV_NAME" >> $APPTAINER_ENVIRONMENT
+
+    . /opt/conda/etc/profile.d/conda.sh
+    conda env create -f /opt/envs/dep2_DAP.yaml -p /opt/conda/envs/$ENV_NAME
+    conda activate $ENV_NAME
+
+    # DEP2 is GitHub only, install it at the pinned commit (same hook Snakemake
+    # runs after creating the conda env)
+    bash /opt/envs/dep2_DAP.post-deploy.sh
+
+    conda clean --all
+
+%runscript
+    exec "$@"
