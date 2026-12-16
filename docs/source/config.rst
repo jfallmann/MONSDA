@@ -83,7 +83,14 @@ The next key-level is the *OPTIONS* key which is where you can define additional
 
 .. literalinclude:: ../../configs/template.json
     :language: json
-    :lines: 25-203
+    :lines: 25-222
+
+.. _config-samplesheet-demux:
+
+Demultiplexing barcodes in the samplesheet
+------------------------------------------
+
+For pooled data (see the DEMUX step in :ref:`WFoverview`) the samplesheet given with ``--samplesheet`` can carry two optional columns, ``POOL`` and ``BARCODE``. A row with a ``POOL`` assigns the sample of that row to the pool of that name in ``DEMUX.POOLS`` and needs a ``BARCODE`` (segments in read order joined by ``-``, e.g. ``ACGTACGT-TTGACCAA``); rows without ``POOL`` are not demultiplexed. The barcodes are merged into the ``BARCODES`` of the pool, a sample with different barcodes in config and samplesheet is an error. The existing ``INDEX`` column is the mapper index and can not be used for this. Pool level keys (``TOOL``, ``INPUT``, ``READ_STRUCTURE``, ``OPTIONS``) stay in the config, see ``configs/samplesheet_template.csv`` for the columns.
 
 MONSDA further supports postprocessing steps like DE/DEU/DAS/DTU-Analysis for a defined (sub)-set of samples. These workflows act on 'GROUPS', which have to be defined in the 'SETTINGS'. This allows users to compare samples across the condition tree. In case samples have been collected in batches or users want to define types for samples which will be considered in the respective design matrix of all provided R scripts, the settings for these steps may look as follows:
 

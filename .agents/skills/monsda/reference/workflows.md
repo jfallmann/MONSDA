@@ -8,6 +8,7 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 |---|---|---|
 | `FETCH` | Download from SRA/ENA | `sra: fasterq-dump` (prefetch + fasterq-dump, `OPTIONS.PREFETCH`/`DOWNLOAD`), `kingfisher: kingfisher` (ENA/AWS FASTQ mirrors, falls back to prefetch, roughly 10x faster in one test; `OPTIONS.DOWNLOAD` = extra `kingfisher get` flags, default `-m ena-ftp aws-http prefetch`) |
 | `BASECALL` | FAST5/POD5 -> FASTQ | `guppy: $PATH_TO_LOCAL_BIN` (no conda pkg), `dorado: $PATH_TO_LOCAL_BIN` (no conda pkg) |
+| `DEMUX` | Demultiplex pooled Illumina data (BCL run folder, FASTQ + index reads or unaligned BAM) into per-sample FASTQ; runs first, not combinable with `FETCH`/`BASECALL` | `fqtk: fqtk`, `multx: fastq-multx`, `bclconvert: $PATH_TO_LOCAL_BIN` (no conda pkg), `bcl2fastq: $PATH_TO_LOCAL_BIN` (no conda pkg); tool chosen per pool |
 | `QC` | QC of FASTQ/BAM (runs standalone pre-processing, or again post-processing for any later step) | `fastqc: fastqc` (FASTQ/BAM, includes MultiQC), `rustqc: rustqc` (BAM only, includes MultiQC, has a strandedness guard — aborts the run if inferred strandedness conflicts with `SEQUENCING`) |
 | `TRIMMING` | Adapter/quality trimming | `trimgalore: trim_galore`, `cutadapt: cutadapt`, `bbduk: bbduk`, `fastp: fastp` |
 | `MAPPING` | Align to reference | `hisat2: hisat2`, `star: STAR` (also used for `STARsolo` single-cell mode), `rustar: rustar` (Rust STAR reimplementation), `segemehl2`/`segemehl3`/`segemehl2bisulfite`/`segemehl3bisulfite: segemehl.x`, `bwa: bwa mem`, `bwa2: bwa2-mem`, `bwameth: bwameth.py`, `bowtie2: bowtie2` (no native stranded-protocol flag, so the strandedness part of `SEQUENCING` is not forwarded to it), `minimap: minimap2` (long-read, use `-x map-ont`/`-x map-pb` in OPTIONS), `salmonalign: salmon` (alignment mode), `rammap: rammap` (long-read, not on bioconda), `piscem: piscem` (single-cell only, emits RAD for `alevinfry`) |
@@ -22,6 +23,42 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 | `CIRCS` | circRNA detection | `ciri2: $Path_to_CIRI2.pl` (install locally, no conda pkg) |
 | `FUSIONS` | Fusion gene detection | `starfusion: STAR-Fusion` — needs `MAPPING` with `star` and chimeric output enabled (`--chimSegmentMin 12 --chimOutType Junctions` in the STAR `MAP` OPTIONS), or set `FUSIONS.OPTIONS.FASTQ = "true"` to run directly on trimmed FASTQ instead. Needs a CTAT genome resource dir in `INDEX` (auto-built from `REFERENCE`+`ANNOTATION` if missing — slow). |
 | `DAP` | Differential abundance of proteins/phosphosites from already quantified MS tables (v1: Proteome Discoverer style TMT exports, no raw files, no FASTQ) | `limma: limma` (bioconda, DEP2 statistics, plus site-minus-protein correction and pooled contrasts), `dep2: dep2` (DEP2 from GitHub at a pinned commit, installed after env creation, needs network once). Table leaf of its own next to the RNA-seq leaf: `MASSSPEC` (default `TMT`) instead of `SEQUENCING`, `SAMPLES` = TMT channel ids inside the intensity column names, `GROUPS` = condition, `BATCHES` = plex; a leaf configured for DAP must not be configured for any FASTQ step. Arms, sites, enrichment, time-course clustering and kinase activity go in the tool `OPTIONS`, see `configs/tutorial_dap.json` and the DAP section of `docs/source/workflows.rst`. |
+
+## DEMUX pools
+
+Samples stay in `SETTINGS` as if already demultiplexed (plain name if unique in
+the condition tree, else the `cond/path/sample` key). `DEMUX` holds
+`TOOLS` and `POOLS`; each pool has `TOOL` (optional with a single tool),
+`INPUT` (FASTQ list, one unaligned `.bam`, or an Illumina run folder for the BCL
+tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
+`LANES` (run folder only) and `OPTIONS` (`MISMATCHES`: `"auto"` or int,
+`EXTRA`: str). Pool names: letters, digits, `.`, `_`, `-`, not starting with
+`.` or `-`. See `configs/tutorial_demux.json`.
+
+- Read structure: fqtk syntax, `<n><op>` pairs, op in `T B M S C`, last length
+  may be `+`; one per input FASTQ, for run folders one per read of
+  `RunInfo.xml` (may be omitted, derived from barcode lengths). One or two `T`
+  reads decide single- or paired-end output.
+- Barcode: segments in read order joined by `-`, uppercase (`ACGTACGT-TTGACCAA`
+  for i7-i5). Wrong segment lengths fail with the pool, sample and expected
+  lengths.
+- `MISMATCHES: "auto"` follows the facility rule: 0 if every segment is shorter
+  than 7 nt, 2 if every segment is longer than 10 nt, else 1. Note that
+  fastq-multx `-m` counts mismatches over the union of both index reads, so a
+  dual index is stricter with multx than with bcl-convert, bcl2fastq and fqtk
+  (per-index semantics).
+- multx takes only whole index reads (`<n>B`) or a leading inline R1 barcode
+  (`<n>B+T`, two-pass rescue); BCL tools reject inline barcodes in non-index
+  reads (not supported yet). Anything else needs fqtk.
+- Outputs: `FASTQ/<cond>/<sample>_R1.fastq.gz` and `_R2` (paired) or
+  `<sample>.fastq.gz`; side outputs in `DEMUX/<pool>/`, logs in
+  `LOGS/DEMUX/<pool>/<tool>.log`. A sample without reads gets an empty FASTQ
+  plus a WARNING; a pool where every sample is empty fails. A finished demux is
+  not repeated.
+- Facility BAMs: the index read is taken from the `BC` tag via
+  `samtools fastq`; still to be confirmed on a real facility BAM.
+- Not yet supported: tool chaining within a pool, AVITI/10x, UMI header
+  handling, MultiQC sections for fqtk/multx, Configurator support.
 
 ## BASECALL raw signal (`RAW/<condition-path>`)
 

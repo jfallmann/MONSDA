@@ -61,8 +61,17 @@ Read the reference files below on demand (do not load all of them up front):
 
 ## Preprocessing
 
+Pooled Illumina data (BCL run folder, FASTQ with index reads, or a facility
+unaligned BAM) goes through the `DEMUX` step: list the samples in `SETTINGS` as
+if already demultiplexed and describe pools, tools (`fqtk`, `multx`,
+`bclconvert`, `bcl2fastq`), read structures and barcodes under `DEMUX` (see
+`reference/workflows.md` and `configs/tutorial_demux.json`). `DEMUX` runs first
+and cannot be combined with `FETCH`/`BASECALL`. Barcodes may also come from
+`POOL`/`BARCODE` samplesheet columns.
+
 UMIs that sit in a separate read instead of inline in R1/R2 have to be
-prepended to the mate before MONSDA sees the data; MONSDA has no step for it.
+prepended to the mate before MONSDA sees the data; `DEMUX` does not do this,
+`addUMI.py` stays for separate UMI reads.
 
 - From the repo root:
   `python scripts/Preprocessing/addUMI.py --umi-fastq sample_UMI.fastq.gz sample_R1.fastq.gz`
@@ -82,7 +91,7 @@ prepended to the mate before MONSDA sees the data; MONSDA has no step for it.
   `sample_R2.fastq.gz`) and the untouched other mate under its original
   matched basename. Do not stage the UMI FASTQ as a mate.
 
-Run `addUMI.py` before MONSDA; do not add it to `WORKFLOWS`. For the MONSDA
+Run `addUMI.py` before MONSDA; do not add it to `WORKFLOWS` (`DEMUX` is the only preprocessing step with its own `WORKFLOWS` entry besides `FETCH`/`BASECALL`). For the MONSDA
 `DEDUP` step, select `umitools` (`umi_tools`) and set `OPTIONS.EXTRACT` to the
 `umi_tools extract` barcode pattern for the mate and UMI length you prepended
 (`--bc-pattern` with one `N` per UMI base for R1, `--bc-pattern2` for R2), then

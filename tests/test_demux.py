@@ -527,6 +527,7 @@ import os  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
+import sys  # noqa: E402
 
 import MONSDA  # noqa: E402
 
@@ -1334,3 +1335,53 @@ def test_demux_with_fetch_rejected(raw, mw):
     cfg["WORKFLOWS"] = "BASECALL,DEMUX"
     with pytest.raises(ValueError, match="DEMUX cannot be combined"):
         mw.nf_get_processes(cfg)
+
+
+# --- packaging, tutorial config, validator -----------------------------------------
+
+TUTORIAL = REPO / "configs" / "tutorial_demux.json"
+
+
+def _tutorial(tmp_path):
+    """The tutorial config with the installed VERSION and its RAW inputs created."""
+    cfg = json.loads(TUTORIAL.read_text())
+    cfg["VERSION"] = MONSDA.__version__
+    for pool in cfg["DEMUX"]["POOLS"].values():
+        for f in pool["INPUT"]:
+            p = tmp_path / f
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"x")
+    path = tmp_path / "config_tutorial_demux.json"
+    path.write_text(json.dumps(cfg))
+    return cfg, str(path)
+
+
+def test_tutorial_demux_config_generates(raw, mw):
+    _require_engine("smk")
+    cfg, configfile = _tutorial(raw)
+    assert cfg["WORKFLOWS"].startswith("DEMUX")
+    mr.run_snakemake(configfile, ".", False, 2, None, "INFO", save=True, optionalargs=[])
+    first = _commands(raw)[0]
+    assert "PreDEMUX_fqtk_subsnake.smk" in first, first
+    assert (raw / "SubSnakes" / "PreDEMUX_fqtk_subsnake.smk").is_file()
+
+
+def test_wheel_ships_demux_files():
+    for tool in ("fqtk", "multx", "bclconvert", "bcl2fastq", "demux_common"):
+        for ext in ("smk", "nf"):
+            assert (REPO / "workflows" / f"{tool}.{ext}").is_file(), (tool, ext)
+    for tool in ("fqtk", "multx", "bclconvert", "bcl2fastq"):
+        assert (REPO / "envs" / f"{tool}.yaml").is_file(), tool
+    assert TUTORIAL.is_file()
+
+
+def test_validate_config_accepts_demux(tmp_path):
+    validator = REPO / ".agents" / "skills" / "monsda" / "scripts" / "validate_config.py"
+    if not validator.is_file():
+        pytest.skip("skill scripts are not part of this tree")
+    _, configfile = _tutorial(tmp_path)
+    result = subprocess.run(
+        [sys.executable, str(validator), configfile], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "not in the known step" not in result.stdout, result.stdout

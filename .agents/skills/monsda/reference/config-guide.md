@@ -168,7 +168,7 @@ If the user can provide a CSV/TSV, skip writing `SETTINGS` by hand. Columns
 (see `configs/samplesheet_template.csv`):
 
 ```
-CONDITION,SAMPLE,GROUP,SEQUENCING,REFERENCE,GTF,GFF,INDEX,PREFIX,DECOY,TYPE,BATCH,IP
+CONDITION,SAMPLE,GROUP,SEQUENCING,REFERENCE,GTF,GFF,INDEX,PREFIX,DECOY,TYPE,BATCH,IP,POOL,BARCODE
 ```
 
 `CONDITION` is a `/`-separated path that becomes the condition-tree branch
@@ -186,6 +186,12 @@ channel ids, it gets only `SAMPLES`/`GROUPS`/`BATCHES`/`MASSSPEC` and no
 sequencing or genome keys. Both configurators write `DAP` only for such leaves
 and FASTQ steps only for the others; fill in the table paths in
 `DAP.<ID>.<COND>.<tool>.OPTIONS.ARMS` afterwards.
+
+Optional `POOL` and `BARCODE` columns feed the `DEMUX` step: a row with a `POOL`
+needs a `BARCODE` (segments joined by `-`) and is merged into
+`DEMUX.POOLS.<pool>.BARCODES`; a different barcode for the same sample in the
+config is an error. Pool level keys (`TOOL`, `INPUT`, `READ_STRUCTURE`) stay in
+the config. `INDEX` is the mapper index, not a barcode.
 
 ## PostDE (optional enrichment on top of DE)
 

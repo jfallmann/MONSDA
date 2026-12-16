@@ -46,7 +46,7 @@ rm -rf "$STAGE/tests/LOGS" "$STAGE/tests/tool_audit/__pycache__"
 for d in workflows envs scripts configs; do
     ln -s "$SHARE/$d" "$STAGE/$d"
 done
-for d in containers docker .github; do
+for d in containers docker .github .agents; do
     [ -e "$REPO/$d" ] && ln -s "$REPO/$d" "$STAGE/$d"
 done
 

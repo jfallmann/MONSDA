@@ -413,6 +413,41 @@ tools:
         expected_flags: ["-r", "-m", "-f", "--download-threads"]
         source_refs: [workflows/kingfisher.smk, workflows/kingfisher.nf]
 
+  fqtk:
+    container: fqtk
+    binary: fqtk
+    known_gap: true
+    gap_reason: "fqtk container not pushed to the container dir yet (containers/apptainer/fqtk.def added); flip known_gap to false once fqtk-<version>.sif is there"
+    invocations:
+      - name: demux
+        args: ["demux", "--help"]
+        expected_flags: ["--inputs", "--read-structures", "--sample-metadata", "--output", "--max-mismatches"]
+        source_refs: [workflows/fqtk.smk, workflows/fqtk.nf]
+
+  multx:
+    container: multx
+    binary: fastq-multx
+    known_gap: true
+    gap_reason: "multx container not pushed to the container dir yet (containers/apptainer/multx.def added); flip known_gap to false once multx-<version>.sif is there"
+    invocations:
+      - name: help
+        args: ["-h"]
+        expect_exit: [0, 1]
+        expected_flags: ["-B", "-m", "-b", "-e", "-o"]
+        source_refs: [workflows/multx.smk, workflows/multx.nf]
+
+  bclconvert:
+    container: bclconvert
+    binary: bcl-convert
+    known_gap: true
+    gap_reason: "bcl-convert is proprietary software, not on conda or in a MONSDA container; the user supplies the binary via DEMUX TOOLS"
+
+  bcl2fastq:
+    container: bcl2fastq
+    binary: bcl2fastq
+    known_gap: true
+    gap_reason: "bcl2fastq is proprietary software, not on conda or in a MONSDA container; the user supplies the binary via DEMUX TOOLS"
+
   picard:
     container: picard
     binary: picard

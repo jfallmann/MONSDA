@@ -18,7 +18,7 @@ import os
 import sys
 
 KNOWN_WORKFLOW_STEPS = {
-    "FETCH", "BASECALL", "QC", "TRIMMING", "MAPPING", "DEDUP", "COUNTING",
+    "FETCH", "BASECALL", "DEMUX", "QC", "TRIMMING", "MAPPING", "DEDUP", "COUNTING",
     "TRACKS", "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS",
 }
 

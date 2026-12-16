@@ -8,6 +8,8 @@ FETCH -> Download from SRA
 
 BASECALL -> Call bases from FAST5 or POD5
 
+DEMUX -> Demultiplex pooled Illumina data (BCL run folder, FASTQ or unaligned BAM)
+
 QC -> Quality Control of FASTQ/BAM files
 
 TRIMMING -> Trim adaptor remnants
@@ -120,6 +122,99 @@ claimed by two samples. Matching is exact: ``S1`` never picks up ``S10.fast5`` o
     directory. A sample whose raw files were only reachable through a name prefix, for
     example ``S1_run1.fast5`` next to a configured sample ``S1``, now has to be described
     by a per-sample directory or an explicit ``.list`` file.
+
+DEMUX
+#####
+
+Demultiplexes pooled sequencing data into one FASTQ pair (or file) per sample. DEMUX runs as first stage, before any other step, and can not be combined with FETCH or BASECALL in the same config. Samples are listed in ``SETTINGS`` exactly as if they were already demultiplexed (condition tree, ``SAMPLES``, ``SEQUENCING``); the ``DEMUX`` section only says which pool of reads holds which sample and with which barcode. Downstream steps then find ``FASTQ/<condition>/<sample>_R1.fastq.gz`` and ``_R2`` (paired) or ``<sample>.fastq.gz`` (single) like for any other FASTQ source. A finished demultiplexing is not repeated: when all expected FASTQ files exist, MONSDA skips the step.
+
+.. table:: 
+  :widths: 10, 40, 10, 10, 10, 10, 10
+  :class: tight-table
+
+  +-------------+---------------------------------------------------------------------------------------------------------------------+------------+-------------+---------------------------------------------------------------------------------------------------------------+----------------+--------+
+  | TOOL        | DESCRIPTION                                                                                                         | ENV        | BIN         | LINK                                                                                                          | INPUT          | OUTPUT |
+  +=============+=====================================================================================================================+============+=============+===============================================================================================================+================+========+
+  | fqtk        | Fast demultiplexer for FASTQ and unaligned BAM, any read structure (index reads, inline barcodes, UMIs)             | fqtk       | fqtk        | `fqtk <https://github.com/fulcrumgenomics/fqtk>`_                                                             | FASTQ/BAM      | FASTQ  |
+  +-------------+---------------------------------------------------------------------------------------------------------------------+------------+-------------+---------------------------------------------------------------------------------------------------------------+----------------+--------+
+  | fastq-multx | Demultiplexes FASTQ by whole index reads or a leading inline R1 barcode, with a two-pass rescue for inline barcodes | multx      | fastq-multx | `fastq-multx <https://github.com/brwnj/fastq-multx>`_                                                         | FASTQ/BAM      | FASTQ  |
+  +-------------+---------------------------------------------------------------------------------------------------------------------+------------+-------------+---------------------------------------------------------------------------------------------------------------+----------------+--------+
+  | bcl-convert | Illumina BCL to FASTQ conversion and demultiplexing, proprietary, binary supplied by the user                       | bclconvert | bcl-convert | `bcl-convert <https://support.illumina.com/sequencing/sequencing_software/bcl-convert.html>`_                 | BCL run folder | FASTQ  |
+  +-------------+---------------------------------------------------------------------------------------------------------------------+------------+-------------+---------------------------------------------------------------------------------------------------------------+----------------+--------+
+  | bcl2fastq   | Legacy Illumina BCL to FASTQ conversion and demultiplexing, proprietary, binary supplied by the user                | bcl2fastq  | bcl2fastq   | `bcl2fastq <https://support.illumina.com/sequencing/sequencing_software/bcl2fastq-conversion-software.html>`_ | BCL run folder | FASTQ  |
+  +-------------+---------------------------------------------------------------------------------------------------------------------+------------+-------------+---------------------------------------------------------------------------------------------------------------+----------------+--------+
+
+The tool is chosen per pool (``TOOL``, optional when ``TOOLS`` lists a single tool), so one config can demultiplex a run folder with bcl-convert and a FASTQ pool with fqtk. MONSDA generates one sub-workflow per tool.
+
+.. code-block:: json
+
+    "DEMUX": {
+      "TOOLS": {"fqtk": "fqtk"},
+      "POOLS": {
+        "lane1": {
+          "TOOL": "fqtk",
+          "INPUT": ["RAW/lane1_R1.fastq.gz", "RAW/lane1_R2.fastq.gz", "RAW/lane1_I1.fastq.gz"],
+          "READ_STRUCTURE": "+T +T 8B",
+          "BARCODES": {"WT_1": "ACGTACGT", "WT_2": "TTGACCAA", "KO_1": "GGCATTCA"},
+          "OPTIONS": {"MISMATCHES": "auto", "EXTRA": ""}
+        }
+      }
+    }
+
+See ``configs/tutorial_demux.json`` for a complete config.
+
+Pool keys
+---------
+
+* ``TOOL``: one of ``fqtk``, ``multx``, ``bclconvert``, ``bcl2fastq`` (must be listed in ``TOOLS``).
+* ``INPUT``: a list of FASTQ files (reads and index reads), a single unaligned ``.bam``, or an Illumina run folder directory (bcl-convert, bcl2fastq). The tools check the input type: BCL tools need a run folder, fqtk and multx need FASTQ or BAM.
+* ``READ_STRUCTURE``: space separated, one entry per input FASTQ. For a run folder, one entry per read of ``RunInfo.xml`` in that order; it may then be left out and is derived from the barcode lengths.
+* ``BARCODES``: ``{"sample": "barcode"}`` or the path of a TSV file with ``sample<TAB>barcode`` per line (a header starting with ``sample`` is skipped). Barcodes may also come from the samplesheet, see below.
+* ``LANES``: run folder pools only, lane numbers separated by commas, empty for all lanes.
+* ``OPTIONS``: ``MISMATCHES`` (``"auto"`` or an integer) and ``EXTRA`` (string appended to the tool call).
+
+Pool names may only contain letters, digits, ``.``, ``_`` and ``-`` and must not start with ``.`` or ``-``. A sample belongs to exactly one pool.
+
+Sample names are resolved against ``SETTINGS``: a plain name works when it is unique across the condition tree, otherwise use the full ``condition/path/sample`` key. A name that is not found or ambiguous stops MONSDA with an error before any job runs, as does a pool whose pairedness does not match the ``SEQUENCING`` of the condition of its samples.
+
+Read structures
+---------------
+
+The syntax is that of fqtk: a read structure is a series of ``<length><operation>`` pairs, the last length may be ``+`` for "the rest of the read". Operations are ``T`` template (the reads kept), ``B`` sample barcode, ``M`` molecular barcode (UMI), ``S`` skip and ``C`` cellular barcode. There is one read structure per input FASTQ, e.g. ``+T +T 8B`` for R1, R2 and an 8 nt index read, or ``8B+T`` for an inline barcode at the start of R1. One or two ``T`` reads decide single-end or paired-end output.
+
+Barcodes
+--------
+
+The barcode of a sample is the list of its barcode segments in read order joined by ``-``, uppercase, e.g. ``ACGTACGT`` for a single index or ``ACGTACGT-TTGACCAA`` for i7-i5. fqtk gets the segments concatenated without separator. Lowercase letters and surrounding whitespace are normalised; a barcode whose segment lengths do not match the ``B`` segments of ``READ_STRUCTURE`` stops MONSDA with an error naming the pool, the sample and the expected lengths. Two samples of a pool may not share a barcode.
+
+Barcodes can also be given in the samplesheet (``--samplesheet``), see :ref:`config-samplesheet-demux`, and may be mixed with the config. A sample listed in both with different barcodes is an error.
+
+Mismatches
+----------
+
+``MISMATCHES: "auto"`` (default) follows the rule of the VBCF facility pipeline: 0 mismatches if every barcode segment is shorter than 7 nt, 2 if every segment is longer than 10 nt, otherwise 1. An integer overrides it.
+
+.. note::
+
+    fastq-multx ``-m`` counts mismatches over the union of both index reads, a dual index is therefore stricter with multx than with bcl-convert, bcl2fastq and fqtk, which apply the allowed mismatches to each index separately.
+
+Inputs
+------
+
+* **FASTQ**: all tools; list the read files and index files in the order of the read structures.
+* **Unaligned BAM** (facility BAM): fqtk and multx convert it with ``samtools fastq`` inside the same job, the index read is taken from the ``BC`` tag. Reading the index from the BC tag is still to be confirmed on a real facility BAM.
+* **Run folder**: bcl-convert and bcl2fastq read the BCL files directly. MONSDA writes the sample sheet for the pool (``SubSnakes/`` or ``SubFlows/``, ``PreDEMUX_<pool>_SampleSheet.csv``) and names the samples ``S1`` to ``Sn`` for the tool, so sample names never reach the tool. Barcodes inline in a non-index read are not supported yet for BCL tools.
+* multx accepts only whole index reads (``<n>B`` reads) or a leading inline barcode of R1 (``<n>B+T``); inline barcodes are demultiplexed in two passes, the second one retries the unmatched reads after trimming their first base, which rescues barcodes shifted by one base. Everything else needs fqtk.
+
+Outputs
+-------
+
+Besides the sample FASTQ files, side outputs go to ``DEMUX/<pool>/`` (unmatched or undetermined reads, metrics, the generated sample sheets) and logs to ``LOGS/DEMUX/<pool>/<tool>.log``. A single sample without reads gets an empty gzip FASTQ and a WARNING in the log, so later steps find their input. A pool in which no sample gets reads fails, usually a sign for wrong barcodes (i5 orientation), a wrong BC tag or a wrong ``READ_STRUCTURE``.
+
+Not yet supported
+-----------------
+
+Chaining several tools within one pool (e.g. BCL split by index, then inline split), AVITI and 10x data, UMI handling in read headers, MultiQC sections for fqtk and multx, and the Configurator. The old ``scripts/Preprocessing/multx_standalone.smk`` is left untouched.
 
 QUALITY CONTROL I
 ##################

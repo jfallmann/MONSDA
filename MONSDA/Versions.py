@@ -32,6 +32,8 @@ SKIP_PACKAGES = frozenset(
 # several other tools, like rustqc, map to all modules they produce output for
 MULTIQC_MODULES = {
     "bbmap": "bbmap",
+    "bcl2fastq": "bcl2fastq",
+    "bclconvert": "bclconvert",
     "bbduk": "bbduk",
     "bismark": "bismark",
     "bowtie2": "bowtie2",
