@@ -527,22 +527,102 @@ qc_plots <- function(raw, filtered, norm, final, design, arm, outdir, counts) {
     invisible(qdir)
 }
 
-volcano_pdf <- function(tbl, contrasts, cutoffs, path) {
+## Human readable plot labels. `name` stays the feature key (tables, clusters
+## and joins use it); for a gene keyed proteome it is the Ensembl gene id, so a
+## leading Ensembl id is swapped for the gene symbol where one is known:
+## ENSDARG...(.1) -> symbol(.1), ENSDARG..._unplaced_<pep> -> symbol_unplaced_<pep>.
+## Site labels already start with the symbol and stay as they are.
+display_labels <- function(tbl) {
+    nm <- as.character(tbl$name)
+    sym <- if ("gene_symbol" %in% colnames(tbl)) dplyr::na_if(as.character(tbl$gene_symbol), "") else NA_character_
+    ens <- if ("ensembl_gene" %in% colnames(tbl)) dplyr::na_if(as.character(tbl$ensembl_gene), "") else NA_character_
+    swap <- (!is.na(sym) & startsWith(nm, ens)) %in% TRUE
+    nm[swap] <- paste0(sym[swap], substring(nm[swap], nchar(ens[swap]) + 1L))
+    nm
+}
+
+## One page per contrast. The n_label most significant features per direction
+## (by padj) are labelled with display_labels(); ggrepel keeps labels apart.
+volcano_pdf <- function(tbl, contrasts, cutoffs, path, n_label = 10) {
+    lab <- display_labels(tbl)
     grDevices::pdf(path, width = 9, height = 8)
     for (x in contrasts) {
         cn <- x$name
-        fc <- tbl[[paste0(cn, "_log2FC")]]
-        pa <- tbl[[paste0(cn, "_padj")]]
-        sig <- tbl[[paste0(cn, "_significant")]] %in% TRUE
-        ok <- is.finite(fc) & is.finite(pa)
-        y <- -log10(pmax(pa, .Machine$double.xmin))
-        graphics::plot(fc[ok], y[ok], pch = 20, col = ifelse(sig[ok], "firebrick", "grey60"),
-                       xlab = "log2 fold change", ylab = "-log10 adjusted p",
-                       main = paste0(cn, "  (", sum(sig), " significant)"))
-        graphics::abline(v = c(-1, 1) * cutoffs$lfc, h = -log10(cutoffs$padj), lty = 2, col = "grey40")
-        top <- utils::head(order(pa, na.last = NA)[sig[order(pa, na.last = NA)]], 15)
-        if (length(top)) graphics::text(fc[top], y[top], tbl$name[top], cex = 0.5, pos = 3)
+        d <- data.frame(fc = tbl[[paste0(cn, "_log2FC")]], pa = tbl[[paste0(cn, "_padj")]],
+                        sig = tbl[[paste0(cn, "_significant")]] %in% TRUE, label = lab,
+                        stringsAsFactors = FALSE)
+        nsig <- sum(d$sig)
+        d <- d[is.finite(d$fc) & is.finite(d$pa), , drop = FALSE]
+        d$y <- -log10(pmax(d$pa, .Machine$double.xmin))
+        d <- d[order(d$sig, -d$pa), , drop = FALSE]  # significant points drawn on top
+        hits <- d[d$sig & !is.na(d$label), , drop = FALSE]
+        hits <- hits[order(hits$pa), , drop = FALSE]
+        hits <- rbind(utils::head(hits[hits$fc > 0, , drop = FALSE], n_label),
+                      utils::head(hits[hits$fc < 0, , drop = FALSE], n_label))
+        p <- ggplot2::ggplot(d, ggplot2::aes(x = .data$fc, y = .data$y)) +
+            ggplot2::geom_point(ggplot2::aes(colour = .data$sig), size = 0.8, show.legend = FALSE) +
+            ggplot2::scale_colour_manual(values = c(`FALSE` = "grey60", `TRUE` = "firebrick")) +
+            ggplot2::geom_vline(xintercept = c(-1, 1) * cutoffs$lfc, linetype = 2, colour = "grey40") +
+            ggplot2::geom_hline(yintercept = -log10(cutoffs$padj), linetype = 2, colour = "grey40") +
+            ggrepel::geom_text_repel(data = hits, ggplot2::aes(label = .data$label), size = 2.6,
+                                     max.overlaps = Inf, min.segment.length = 0, box.padding = 0.4,
+                                     segment.colour = "grey40", segment.size = 0.3, seed = 42) +
+            ggplot2::labs(x = "log2 fold change", y = "-log10 adjusted p",
+                          title = paste0(cn, "  (", nsig, " significant)")) +
+            ggplot2::theme_bw() +
+            ggplot2::theme(panel.grid.minor = ggplot2::element_blank(),
+                           plot.title = ggplot2::element_text(hjust = 0.5, face = "bold"))
+        print(p)
     }
+    grDevices::dev.off()
+}
+
+## Lookup table for a clustering result: gene, gene id and cluster per feature
+## (feature = the `name` key, a site label for site arms).
+cluster_gene_table <- function(res, tbl) {
+    i <- match(res$name, tbl$name)
+    col <- function(cl) if (cl %in% colnames(tbl)) dplyr::na_if(as.character(tbl[[cl]][i]), "") else rep(NA_character_, length(i))
+    acc <- col("accession")
+    out <- data.frame(gene = dplyr::coalesce(col("gene_symbol"), acc),
+                      gene_id = dplyr::coalesce(col("ensembl_gene"), acc),
+                      cluster = as.integer(res$cluster), feature = res$name,
+                      membership = res$membership, stringsAsFactors = FALSE)
+    out[order(out$cluster, tolower(out$gene), out$gene, out$feature, method = "radix"), , drop = FALSE]
+}
+
+## Heatmap of the clustered features: rows grouped by cluster in `res` order
+## (cluster, then membership), labelled by cluster rather than per row (the
+## features are listed in DAP_<arm>_cluster_genes.tsv), columns as in `mat`.
+cluster_heatmap_pdf <- function(mat, res, path) {
+    keep <- res$name[res$name %in% rownames(mat)]
+    if (!length(keep)) return(invisible(NULL))
+    m <- mat[keep, , drop = FALSE]
+    clu <- res$cluster[match(keep, res$name)]
+    n <- table(clu)
+    strip <- paste0("cluster ", clu, "\n(n=", n[as.character(clu)], ")")
+    lim <- max(0.5, signif(stats::quantile(abs(m), 0.99, na.rm = TRUE, names = FALSE), 2))
+    d <- data.frame(row = rep(seq_len(nrow(m)), ncol(m)),
+                    sample = factor(rep(colnames(m), each = nrow(m)), levels = colnames(m)),
+                    value = pmax(pmin(as.vector(m), lim), -lim),
+                    cluster = factor(rep(strip, ncol(m)), levels = unique(strip)))
+    p <- ggplot2::ggplot(d, ggplot2::aes(x = .data$sample, y = .data$row, fill = .data$value)) +
+        ggplot2::geom_raster() +
+        ggplot2::facet_grid(rows = ggplot2::vars(.data$cluster), scales = "free_y", space = "free_y",
+                            switch = "y") +
+        ggplot2::scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", midpoint = 0,
+                                      limits = c(-lim, lim), na.value = "grey85", name = "centred\nvalue") +
+        ggplot2::scale_y_reverse(expand = c(0, 0)) +
+        ggplot2::scale_x_discrete(expand = c(0, 0)) +
+        ggplot2::labs(x = NULL, y = NULL, title = paste0(nrow(m), " features in ", length(n), " clusters")) +
+        ggplot2::theme_minimal() +
+        ggplot2::theme(axis.text.y = ggplot2::element_blank(), axis.ticks.y = ggplot2::element_blank(),
+                       panel.grid = ggplot2::element_blank(),
+                       panel.spacing.y = grid::unit(1.5, "mm"),
+                       strip.placement = "outside",
+                       strip.text.y.left = ggplot2::element_text(angle = 0, hjust = 1),
+                       axis.text.x = ggplot2::element_text(angle = 90, hjust = 1, vjust = 0.5, size = 7))
+    grDevices::pdf(path, width = max(7, 3 + 0.18 * ncol(m)), height = 10)
+    print(p)
     grDevices::dev.off()
 }
 

@@ -565,11 +565,16 @@ writes a ``status.txt``):
 imputed count, per contrast ``_log2FC``, ``_CI.L``, ``_CI.R``, ``_t``, ``_pvalue``, ``_padj``,
 ``_significant``, overall ``significant``, group means), ``Tables/DAP_<arm>_normalized.tsv.gz``
 (the matrix that was tested), ``Tables/DAP_<arm>_duplicate_groups.tsv``, ``Sites/`` (site positions
-and mapping report), ``Figures/DAP_<arm>_volcano.pdf``, ``QC/`` (PDF plus MultiQC custom content:
-intensity distributions, missing values, mean-sd, PCA, correlation, CV, row counts per filter),
-``MultiQC/multiqc_report.html``, ``Enrichment/``, ``Clusters/``, ``Kinase/``, ``DAP_summary.tsv``
+and mapping report), ``Figures/DAP_<arm>_volcano.pdf`` (one page per contrast, the 10 most
+significant features per direction labelled with their gene symbol), ``QC/`` (PDF plus MultiQC
+custom content: intensity distributions, missing values, mean-sd, PCA, correlation, CV, row counts
+per filter), ``MultiQC/multiqc_report.html``, ``Enrichment/``, ``Clusters/<arm>/``
+(``DAP_<arm>_clusters.tsv`` with membership and cluster profiles, ``DAP_<arm>_cluster_genes.tsv``
+listing ``gene``, ``gene_id``, ``cluster``, ``feature`` and ``membership`` to look up which gene
+sits in which cluster, ``DAP_<arm>_cluster_heatmap.pdf`` with rows grouped and labelled by
+cluster, ``DAP_<arm>_cluster_profiles.pdf`` and per cluster GO), ``Kinase/``, ``DAP_summary.tsv``
 (significant, up and down per arm and contrast) and ``DAP_<arm>_objects.rds``.
 
 Not yet supported: other input formats (MaxQuant, DIA-NN, FragPipe, Spectronaut), label free or
-DIA data, SDRF sample sheets, IRS normalisation for multi-plex TMT with a pooled reference
-channel, and the configurator.
+DIA data, SDRF sample sheets and IRS normalisation for multi-plex TMT with a pooled reference
+channel.

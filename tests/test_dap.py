@@ -263,6 +263,31 @@ def test_dep2_commit_is_pinned_consistently():
         assert pins == {DEP2_REF}, f
 
 
+def test_dap_envs_pin_every_r_package_the_scripts_call():
+    """Every pkg:: namespace in the DAP R scripts is pinned in the tool envs:
+    shared code paths in both, the DEP2 only ones in dep2_DAP."""
+    base = {"base", "graphics", "grDevices", "grid", "methods", "stats", "tools", "utils"}
+    dep2_only = {"DEP2", "MSnbase", "remotes", "SummarizedExperiment"}
+    used = set()
+    for f in SCRIPTS.glob("*.R"):
+        used |= set(re.findall(r"\b([A-Za-z][A-Za-z0-9.]*)::", f.read_text()))
+    assert {"ggplot2", "ggrepel"} <= used
+
+    def pinned(pkg, env):
+        text = (REPO / "envs" / f"{env}.yaml").read_text().lower()
+        return any(
+            re.search(rf"^\s*-\s*{prefix}{re.escape(pkg.lower())}=", text, re.M)
+            for prefix in ("r-", "bioconductor-")
+        )
+
+    for pkg in sorted(used - base):
+        envs = ["dep2_DAP"] if pkg in dep2_only else ["limma_DAP", "dep2_DAP"]
+        for env in envs:
+            if pkg == "DEP2":  # GitHub only, installed by install_dep2.R
+                continue
+            assert pinned(pkg, env), f"{pkg} is used by the DAP scripts but not pinned in {env}.yaml"
+
+
 # ----------------------------------------------------------- generation ---
 
 
@@ -416,7 +441,7 @@ def test_dap_summary_counts(tmp_path):
 
 # -------------------------------------------------------------------- R ---
 
-DAP_R_PACKAGES = ("jsonlite", "readr", "dplyr", "limma", "vsn", "MsCoreUtils", "imputeLCMD")
+DAP_R_PACKAGES = ("jsonlite", "readr", "dplyr", "ggplot2", "ggrepel", "limma", "vsn", "MsCoreUtils", "imputeLCMD")
 
 
 @pytest.fixture
