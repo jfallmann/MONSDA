@@ -517,3 +517,372 @@ def test_samplesheet_template_still_parses():
         "SAMPLES", "GROUPS", "TYPES", "BATCHES", "SEQUENCING", "REFERENCE",
         "INDEX", "PREFIX", "IP", "ANNOTATION", "DECOY",
     }
+
+
+# --- sub-workflow generation and fqtk templates --------------------------------
+
+import gzip  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import shlex  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+import MONSDA  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def mw(monkeypatch):
+    """MONSDA.Workflows reading the templates and envs of this tree."""
+    pytest.importorskip("snakemake")
+    import MONSDA.Workflows as workflows
+
+    monkeypatch.setattr(workflows, "workflowpath", str(REPO / "workflows"))
+    monkeypatch.setattr(workflows, "envpath", str(REPO / "envs") + os.sep)
+    return workflows
+
+
+def _runnable(cfg):
+    """Top level keys every generated sub-workflow needs."""
+    for leaf in md._conditions(cfg):
+        node = cfg["SETTINGS"]
+        for part in leaf[0].split("/"):
+            node = node[part]
+        node.update(
+            {"REFERENCE": "", "DECOY": "", "ANNOTATION": {"GTF": "", "GFF": ""}, "IP": ""}
+        )
+    cfg.update({"BINS": "", "MAXTHREADS": "2", "VERSION": MONSDA.__version__})
+    return cfg
+
+
+def _skeleton(subdir):
+    import MONSDA.Params as mp
+
+    mp.create_skeleton(subdir, None)
+
+
+def test_pool_tools_groups_tools(raw):
+    _runfolder(raw)
+    cfg = _demux_config(
+        {"lane1": _fq_pool(), "r": _bcl_pool(BARCODES={"KO_1": "ACGTACGT-TTGACCAA"})},
+        {("Test", "WT"): (["WT_1", "WT_2"], "paired"), ("Test", "KO"): (["KO_1"], "paired")},
+        tools={"fqtk": "fqtk", "bclconvert": "bcl-convert"},
+    )
+    assert md.pool_tools(cfg) == {"bclconvert": ["r"], "fqtk": ["lane1"]}
+
+
+def test_fqtk_samplesheet(raw):
+    pool = _fq_pool(
+        INPUT=["RAW/p_R1.fastq.gz", "RAW/p_R2.fastq.gz", "RAW/p_I1.fastq.gz", "RAW/q_R1.fastq.gz"],
+        READ_STRUCTURE="+T +T 8B 8B",
+        BARCODES={"WT_1": "acgtacgt-ttgaccaa", "WT_2": "AAAAAAAA-CCCCCCCC"},
+    )
+    man = md.demux_manifest(_demux_config({"lane1": pool}, PAIRED))["lane1"]
+    assert md.fqtk_samplesheet(man) == (
+        "sample_id\tbarcode\nS1\tACGTACGTTTGACCAA\nS2\tAAAAAAAACCCCCCCC\n"
+    )
+
+
+def _bam_pool(raw, structure, settings=PAIRED, barcodes=None):
+    pool = {
+        "TOOL": "fqtk",
+        "INPUT": "RAW/pool.bam",
+        "READ_STRUCTURE": structure,
+        "BARCODES": barcodes or {"WT_1": "ACGTACGT", "WT_2": "TTGACCAA"},
+    }
+    return md.demux_job_manifest(_demux_config({"b": pool}, settings), "fqtk")["b"]
+
+
+def test_bam_to_fastq_layout(raw):
+    pool = _bam_pool(raw, "+T +T 8B")
+    assert pool["bam_fastqs"] == ["R1.fq.gz", "R2.fq.gz", "I1.fq.gz"]
+    cmd = pool["bam2fastq"]
+    assert "samtools fastq" in cmd
+    assert '-1 "$fqdir/R1.fq.gz" -2 "$fqdir/R2.fq.gz"' in cmd
+    assert '--i1 "$fqdir/I1.fq.gz"' in cmd and "--i2" not in cmd
+    assert "--index-format i8 " in cmd and cmd.rstrip().endswith('"$bam" 2>> "$log"')
+
+    # dual index: the separator in the BC tag decides the format at runtime
+    pool = _bam_pool(
+        raw, "+T +T 8B 6B2S", barcodes={"WT_1": "ACGTACGT-TTGACC", "WT_2": "TTGACCAA-ACGTAC"}
+    )
+    assert pool["bam_fastqs"] == ["R1.fq.gz", "R2.fq.gz", "I1.fq.gz", "I2.fq.gz"]
+    cmd = pool["bam2fastq"]
+    assert "fmt=i8i8;" in cmd and "fmt='i*i*'" in cmd and '--index-format "$fmt"' in cmd
+
+    # inline barcode only, single end, structures without T are index reads
+    single = {("Test", "WT"): (["WT_1", "WT_2"], "single")}
+    pool = _bam_pool(raw, "8B+T", single)
+    assert pool["bam_fastqs"] == ["R1.fq.gz"]
+    assert '-0 "$fqdir/R1.fq.gz"' in pool["bam2fastq"]
+    assert "--i1" not in pool["bam2fastq"] and "--index-format" not in pool["bam2fastq"]
+    pool = _bam_pool(raw, "8B +T", single)
+    assert pool["bam_fastqs"] == ["I1.fq.gz", "R1.fq.gz"]
+
+    # FASTQ pools carry no BAM fields
+    fq = md.demux_job_manifest(_demux_config({"lane1": _fq_pool()}, PAIRED), "fqtk")
+    assert fq == md.demux_manifest(_demux_config({"lane1": _fq_pool()}, PAIRED), "fqtk")
+
+
+def test_make_demux_one_job_per_tool(raw, mw):
+    settings = {("Test", "WT"): (["WT_1", "WT_2", "WT_3", "WT_4"], "paired")}
+    pools = {
+        "lane1": _fq_pool(),
+        "lane2": _fq_pool(BARCODES={"WT_3": "ACGTACGT", "WT_4": "TTGACCAA"}),
+    }
+    cfg = _runnable(_demux_config(pools, settings))
+    cfg["MAPPING"] = {"TOOLS": {"star": "STAR"}}
+    cfg["RUNDEDUP"] = "enabled"
+    _skeleton("SubSnakes")
+    jobs = mw.make_demux(cfg, "SubSnakes", "INFO")
+    assert [[os.path.basename(x) for x in job] for job in jobs] == [
+        ["PreDEMUX_fqtk_subsnake.smk", "PreDEMUX_fqtk_subconfig.json"]
+    ]
+    smko, confo = jobs[0]
+    assert os.path.isabs(smko) and os.path.isabs(confo)
+    conf = json.loads(Path(confo).read_text())
+    assert conf["DEMUXENV"] == "fqtk" and conf["DEMUXBIN"] == "fqtk"
+    mfile = Path(conf["DEMUX_MANIFEST"])
+    assert mfile.is_absolute() and mfile.name == "PreDEMUX_fqtk.manifest.json"
+    assert mfile.parent == Path(smko).parent
+    assert "MAPPING" not in conf and "RUNDEDUP" not in conf
+    assert conf["SETTINGS"] == cfg["SETTINGS"] and conf["DEMUX"] == cfg["DEMUX"]
+    man = json.loads(mfile.read_text())
+    assert sorted(man) == ["lane1", "lane2"]
+    assert man == md.demux_manifest(cfg, "fqtk")
+    text = Path(smko).read_text()
+    assert "rule themall:" in text and "rule demux_fqtk:" in text and "rule demux_link:" in text
+    assert text.index("rule themall:") < text.index("rule demux_link:")
+
+    _skeleton("SubFlows")
+    jobs = mw.nf_make_demux(cfg, "SubFlows", "INFO")
+    assert len(jobs) == 1
+    nfo, confo, tp, params = jobs[0]
+    assert os.path.basename(nfo) == "PreDEMUX_fqtk_subflow.nf"
+    assert os.path.basename(confo) == "PreDEMUX_fqtk_subconfig.json"
+    assert tp == ""
+    assert shlex.split(params["DEMUX_MANIFEST"])[0] == str(Path(nfo).parent / mfile.name)
+    publish = Path(shlex.split(params["DEMUX_PUBLISH"])[0])
+    assert publish.name == "PreDEMUX_fqtk.publish.json"
+    assert json.loads(publish.read_text()) == md.demux_outputs(man)
+    assert params["DEMUXENV"] == "fqtk" and shlex.split(params["DEMUXBIN"]) == ["fqtk"]
+    assert params["SAMPLES"] == ",".join(md.demux_samples(cfg))
+    nf = Path(nfo).read_text()
+    assert "process demux_fqtk" in nf and "workflow DEMUX" in nf
+    # nf_paramize turns the header channel dummy into its getter dummy()
+    assert nf.rstrip().endswith("workflow {\n    DEMUX(dummy())\n}")
+
+
+def test_make_demux_pools_span_conditions(raw, mw):
+    settings = {("Test", "WT"): (["WT_1"], "paired"), ("Test", "KO"): (["KO_1"], "paired")}
+    cfg = _runnable(
+        _demux_config({"lane1": _fq_pool(BARCODES={"WT_1": "ACGTACGT", "KO_1": "TTGACCAA"})}, settings)
+    )
+    _skeleton("SubSnakes")
+    jobs = mw.make_demux(cfg, "SubSnakes", "INFO")
+    assert len(jobs) == 1
+    smko, confo = jobs[0]
+    man = json.loads(Path(json.loads(Path(confo).read_text())["DEMUX_MANIFEST"]).read_text())
+    expected = {
+        "FASTQ/Test/WT/WT_1_R1.fastq.gz",
+        "FASTQ/Test/WT/WT_1_R2.fastq.gz",
+        "FASTQ/Test/KO/KO_1_R1.fastq.gz",
+        "FASTQ/Test/KO/KO_1_R2.fastq.gz",
+    }
+    assert set(md.demux_outputs(man).values()) == expected
+    if not shutil.which("snakemake"):
+        pytest.skip("snakemake not on PATH, dry run of themall not checked")
+    result = subprocess.run(
+        [shutil.which("snakemake"), "-n", "-s", smko, "--configfile", confo,
+         "--directory", ".", "--nolock"],
+        capture_output=True, text=True, timeout=300,
+    )
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    for path in expected:
+        assert path in out, (path, out)
+    assert "demux_fqtk" in out
+
+
+STUB_FQTK = r'''#!/usr/bin/env python3
+import gzip, os, sys
+args = sys.argv[1:]
+with open(os.environ["STUB_LOG"], "a") as fh:
+    fh.write("fqtk " + " ".join(args) + "\n")
+assert args[0] == "demux", args
+opts, key = {}, None
+for a in args[1:]:
+    if a.startswith("--"):
+        key = a[2:]
+        opts[key] = []
+    else:
+        opts[key].append(a)
+inputs, structures = opts["inputs"], opts["read-structures"]
+assert len(inputs) == len(structures), (inputs, structures)
+for i in inputs:
+    assert os.path.isfile(i), i
+assert int(opts["threads"][0]) >= 5, opts["threads"]
+out = opts["output"][0]
+assert os.path.isdir(out), out
+nt = sum("T" in s for s in structures)
+skip = set(os.environ.get("STUB_FQTK_SKIP", "").split(","))
+rows = [line.rstrip("\n").split("\t") for line in open(opts["sample-metadata"][0])]
+assert rows[0] == ["sample_id", "barcode"], rows
+for sid, bc in rows[1:]:
+    assert "-" not in bc, bc
+    if sid in skip:
+        continue
+    for r in range(1, nt + 1):
+        with gzip.open(os.path.join(out, f"{sid}.R{r}.fq.gz"), "wt") as f:
+            f.write(f"@{sid}_{r}\n{bc}\n+\n{'I' * len(bc)}\n")
+with gzip.open(os.path.join(out, "unmatched.R1.fq.gz"), "wt") as f:
+    f.write("")
+with open(os.path.join(out, "demux-metrics.txt"), "w") as f:
+    f.write("sample_id\ttemplates\n")
+print("stub fqtk done")
+'''
+
+STUB_SAMTOOLS = r'''#!/usr/bin/env python3
+import gzip, os, sys
+args = sys.argv[1:]
+with open(os.environ["STUB_LOG"], "a") as fh:
+    fh.write("samtools " + " ".join(args) + "\n")
+assert args[0] == "fastq", args
+seqs = {"-0": "AAAA", "-1": "AAAA", "-2": "CCCC", "--i1": "ACGTACGT", "--i2": "TTGACCAA"}
+i, files = 1, {}
+while i < len(args) - 1:
+    if args[i] in seqs:
+        files[args[i]] = args[i + 1]
+        i += 2
+    elif args[i] in ("--index-format", "-@", "--barcode-tag"):
+        i += 2
+    else:
+        i += 1
+assert os.path.isfile(args[-1]), args[-1]
+for flag, path in files.items():
+    with gzip.open(path, "wt") as f:
+        f.write(f"@r\n{seqs[flag]}\n+\n{'I' * len(seqs[flag])}\n")
+'''
+
+
+@pytest.fixture
+def demux_dir(tmp_path, monkeypatch):
+    raw = tmp_path / "RAW"
+    raw.mkdir()
+    for name in ("p_R1.fastq.gz", "p_R2.fastq.gz", "p_I1.fastq.gz"):
+        with gzip.open(raw / name, "wt") as fh:
+            fh.write("@r\nACGT\n+\nIIII\n")
+    (raw / "pool.bam").write_bytes(b"BAM\x01")
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    for name, body in (("fqtk", STUB_FQTK), ("samtools", STUB_SAMTOOLS)):
+        (stubs / name).write_text(body)
+        (stubs / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(stubs) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("STUB_LOG", str(tmp_path / "stub.log"))
+    monkeypatch.chdir(tmp_path)
+    yield tmp_path
+
+
+def _require_engine(engine):
+    if not shutil.which("nextflow" if engine == "nf" else "snakemake"):
+        pytest.skip(f"{engine} not on PATH")
+
+
+ENGINE_SAMPLES = {("Test", "WT"): (["WT_1", "WT.2"], "paired")}
+
+
+def _engine_config(**kw):
+    pool = {
+        "TOOL": "fqtk",
+        "INPUT": ["RAW/p_R1.fastq.gz", "RAW/p_R2.fastq.gz", "RAW/p_I1.fastq.gz"],
+        "READ_STRUCTURE": "+T +T 8B",
+        "BARCODES": {"WT_1": "ACGTACGT", "WT.2": "TTGACCAA"},
+    }
+    pool.update(kw)
+    return _runnable(_demux_config({"lane1": pool}, ENGINE_SAMPLES))
+
+
+def _run_demux(mw, engine, cfg, root):
+    if engine == "nf":
+        _skeleton("SubFlows")
+        jobs = mw.nf_make_demux(cfg, "SubFlows", "INFO")
+        assert len(jobs) == 1, jobs
+        nfo, _confo, tp, params = jobs[0]
+        pars = " ".join(f"--{key} {value}" for key, value in params.items())
+        result = subprocess.run(
+            f"nextflow -log {root}/run.log run {nfo} -w {root}/NextFlowWork {pars} {tp}",
+            shell=True, capture_output=True, text=True, timeout=600,
+            env={**os.environ, "JAVA_TOOL_OPTIONS": "-XX:-UseContainerSupport"},
+        )
+    else:
+        _skeleton("SubSnakes")
+        jobs = mw.make_demux(cfg, "SubSnakes", "INFO")
+        assert len(jobs) == 1, jobs
+        smko, confo = jobs[0]
+        result = subprocess.run(
+            [shutil.which("snakemake"), "-p", "-j", "2", "-s", smko, "--configfile",
+             confo, "--directory", ".", "--nolock"],
+            capture_output=True, text=True, timeout=600,
+        )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result
+
+
+def _gz(path):
+    assert Path(path).is_file(), path
+    with gzip.open(path, "rt") as fh:
+        return fh.read()
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_fqtk_workflow(demux_dir, mw, engine):
+    _require_engine(engine)
+    cfg = _engine_config()
+    _run_demux(mw, engine, cfg, demux_dir)
+    for sample, barcode in (("WT_1", "ACGTACGT"), ("WT.2", "TTGACCAA")):
+        for read in ("R1", "R2"):
+            text = _gz(demux_dir / "FASTQ" / "Test" / "WT" / f"{sample}_{read}.fastq.gz")
+            assert text.splitlines()[1] == barcode, (sample, read, text)
+    assert (demux_dir / "DEMUX" / "lane1" / "demux-metrics.txt").is_file()
+    assert (demux_dir / "DEMUX" / "lane1" / "samples.tsv").is_file()
+    assert (demux_dir / "LOGS" / "DEMUX" / "lane1" / "fqtk.log").is_file()
+    calls = (demux_dir / "stub.log").read_text().splitlines()
+    assert len(calls) == 1 and "--max-mismatches 1" in calls[0], calls
+    if engine == "smk":
+        # a finished demux is not redone
+        again = _run_demux(mw, engine, cfg, demux_dir)
+        assert "Nothing to be done" in again.stdout + again.stderr
+        assert len((demux_dir / "stub.log").read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_fqtk_zero_read_sample_gets_empty_fastq(demux_dir, mw, monkeypatch, engine):
+    _require_engine(engine)
+    cfg = _engine_config()
+    skipped = md.demux_manifest(cfg)["lane1"]["samples"]["Test/WT/WT.2"]["tool_id"]
+    monkeypatch.setenv("STUB_FQTK_SKIP", skipped)
+    _run_demux(mw, engine, cfg, demux_dir)
+    for read in ("R1", "R2"):
+        assert _gz(demux_dir / "FASTQ" / "Test" / "WT" / f"WT.2_{read}.fastq.gz") == ""
+        assert _gz(demux_dir / "FASTQ" / "Test" / "WT" / f"WT_1_{read}.fastq.gz")
+    logtext = (demux_dir / "LOGS" / "DEMUX" / "lane1" / "fqtk.log").read_text()
+    assert "WARNING" in logtext and skipped in logtext, logtext
+
+
+def test_fqtk_bam_input(demux_dir, mw):
+    _require_engine("smk")
+    cfg = _engine_config(INPUT="RAW/pool.bam")
+    result = _run_demux(mw, "smk", cfg, demux_dir)
+    out = result.stdout + result.stderr
+    assert "samtools fastq" in out and "--i1" in out and "--index-format i8" in out, out
+    calls = (demux_dir / "stub.log").read_text().splitlines()
+    assert calls[0].startswith("samtools fastq") and "--index-format i8" in calls[0], calls
+    fqtk = [c for c in calls if c.startswith("fqtk")]
+    assert len(fqtk) == 1 and "R1.fq.gz" in fqtk[0] and "I1.fq.gz" in fqtk[0], fqtk
+    for sample in ("WT_1", "WT.2"):
+        for read in ("R1", "R2"):
+            assert _gz(demux_dir / "FASTQ" / "Test" / "WT" / f"{sample}_{read}.fastq.gz")
+    assert not list((demux_dir / "DEMUX" / "lane1").glob("bam2fastq*"))

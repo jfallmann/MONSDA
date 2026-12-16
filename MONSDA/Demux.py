@@ -510,3 +510,94 @@ def demux_done(config: dict) -> bool:
     """True if every expected output exists and is non-empty."""
     outs = demux_outputs(demux_manifest(config)).values()
     return all(os.path.isfile(o) and os.path.getsize(o) > 0 for o in outs)
+
+
+# --- template support -----------------------------------------------------------
+# Values the DEMUX templates of both engines need per pool. They are computed
+# here once and stored in the per tool manifest (see demux_job_manifest), so the
+# Snakemake and Nextflow templates do not each reimplement them.
+
+
+def fqtk_samplesheet(pool: dict) -> str:
+    """fqtk `--sample-metadata` TSV: tool ids and barcodes with the segments concatenated."""
+    rows = ["sample_id\tbarcode"]
+    for info in pool["samples"].values():
+        rows.append(f"{info['tool_id']}\t{info['barcode'].replace('-', '')}")
+    return "\n".join(rows) + "\n"
+
+
+def bam_fastq_files(pool: dict) -> list:
+    """FASTQ `samtools fastq` writes for each read structure of a BAM pool, in structure order.
+
+    Structures with a template (T) segment are the reads (R1, R2 in order), the
+    others are index reads (I1, I2 in order) filled from the BC tag.
+    """
+    ret = []
+    nread = nindex = 0
+    for rs in pool["read_structures"]:
+        if any(op == "T" for _, op in parse_read_structure(rs)):
+            nread += 1
+            ret.append(f"R{nread}.fq.gz")
+        else:
+            nindex += 1
+            ret.append(f"I{nindex}.fq.gz")
+    if nindex > 2:
+        raise ValueError(
+            f"BAM input supports at most two index reads, READ_STRUCTURE "
+            f"{pool['read_structures']} has {nindex}"
+        )
+    return ret
+
+
+def _index_length(rs: str) -> str:
+    segs = parse_read_structure(rs)
+    if any(n is None for n, _ in segs):
+        return "*"
+    return str(sum(n for n, _ in segs))
+
+
+def bam_to_fastq_cmd(pool: dict) -> str:
+    """Shell snippet converting the BAM of a pool to one FASTQ per read structure.
+
+    Uses the shell variables `bam` (input BAM), `fqdir` (output directory),
+    `threads` and `log` (appended to), which the template sets. One index read
+    is read with `--index-format i<len>`. For two index reads the BC tag of the
+    first record decides: with a separator (e.g. ACGTACGT-TTGACCAA) `i*i*`,
+    else `i<len1>i<len2>`; a fixed format would shift one of the two cases.
+    """
+    files = bam_fastq_files(pool)
+    reads = [f for f in files if f.startswith("R")]
+    index = sorted(
+        (f, rs) for f, rs in zip(files, pool["read_structures"]) if f.startswith("I")
+    )
+    args = ["samtools fastq -n -@ \"$threads\""]
+    if len(reads) == 2:
+        args.append('-1 "$fqdir/R1.fq.gz" -2 "$fqdir/R2.fq.gz"')
+    else:
+        args.append('-0 "$fqdir/R1.fq.gz"')
+    for f, _ in index:
+        args.append(f'--{f[:2].lower()} "$fqdir/{f}"')
+    pre = 'mkdir -p "$fqdir"; '
+    if index:
+        fmt = "".join(f"i{_index_length(rs)}" for _, rs in index)
+        if len(index) == 2:
+            pre += (
+                f"fmt={fmt}; "
+                "bc=$(samtools view \"$bam\" | head -n 1 | tr '\\t' '\\n' | grep '^BC:Z:' || true); "
+                "case \"${bc#BC:Z:}\" in *[!ACGTNacgtn]*) fmt='i*i*';; esac; "
+            )
+            args.append('--index-format "$fmt"')
+        else:
+            args.append(f"--index-format {fmt}")
+    return pre + " ".join(args) + ' "$bam" 2>> "$log"'
+
+
+def demux_job_manifest(config: dict, tool: str) -> dict:
+    """Manifest of one tool's DEMUX job: `demux_manifest` plus the template fields
+    `bam_fastqs` and `bam2fastq` for BAM pools."""
+    manifest = demux_manifest(config, tool)
+    for pool in manifest.values():
+        if pool["input_type"] == "bam":
+            pool["bam_fastqs"] = bam_fastq_files(pool)
+            pool["bam2fastq"] = bam_to_fastq_cmd(pool)
+    return manifest
