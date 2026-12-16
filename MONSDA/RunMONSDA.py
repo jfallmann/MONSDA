@@ -56,6 +56,7 @@ log = setup_logger(
     datefmt="%m-%d %H:%M",
 )
 
+import MONSDA.Demux as mdx
 import MONSDA.Params as mp
 import MONSDA.Utils as mu
 import MONSDA.Versions as mv
@@ -339,7 +340,7 @@ def run_snakemake(
         SAMPLES = None
         if preprocess:
             for proc in [
-                x for x in preprocess if config.get(x) and x in ["FETCH", "BASECALL"]
+                x for x in preprocess if config.get(x) and x in ["FETCH", "BASECALL", "DEMUX"]
             ]:
                 log.info(logid + "Preprocess " + str(proc))
                 if proc not in config:
@@ -358,8 +359,11 @@ def run_snakemake(
                 elif proc == "BASECALL":
                     SAMPLES = mp.basecall_samples(config)
                     preprocess.remove(proc)
+                elif proc == "DEMUX":
+                    SAMPLES = mdx.demux_samples(config)
+                    preprocess.remove(proc)
                 else:
-                    continue  # We only want download/basecall here
+                    continue  # We only want download/basecall/demux here
 
                 log.debug(logid + "PRESAMPLES: " + str(SAMPLES))
                 combinations = (
@@ -370,16 +374,19 @@ def run_snakemake(
 
                 subwork = proc
 
-                jobs = mw.make_pre(
-                    subwork,
-                    config,
-                    SAMPLES,
-                    conditions,
-                    subdir,
-                    loglevel,
-                    "Pre",
-                    combinations=combinations,
-                )
+                if proc == "DEMUX":
+                    jobs = mw.make_demux(config, subdir, loglevel)
+                else:
+                    jobs = mw.make_pre(
+                        subwork,
+                        config,
+                        SAMPLES,
+                        conditions,
+                        subdir,
+                        loglevel,
+                        "Pre",
+                        combinations=combinations,
+                    )
 
                 jobstorun = list()
                 for job in jobs:
@@ -693,7 +700,7 @@ def run_nextflow(
         SAMPLES = None
         if preprocess:
             for proc in [
-                x for x in preprocess if config.get(x) and x in ["FETCH", "BASECALL"]
+                x for x in preprocess if config.get(x) and x in ["FETCH", "BASECALL", "DEMUX"]
             ]:
                 log.info(logid + "Preprocess " + str(proc))
                 if proc not in config:
@@ -716,6 +723,16 @@ def run_nextflow(
                 elif proc == "BASECALL":
                     SAMPLES = mp.basecall_samples(config)
                     preprocess.remove(proc)
+                elif proc == "DEMUX":
+                    preprocess.remove(proc)
+                    if mdx.demux_done(config):
+                        log.info(
+                            logid
+                            + "All DEMUX outputs already available, skipping DEMUX process"
+                        )
+                        SAMPLES = None
+                        continue
+                    SAMPLES = mdx.demux_samples(config)
                 else:
                     continue
                 if SAMPLES is None:
@@ -733,17 +750,20 @@ def run_nextflow(
 
                 subwork = proc
 
-                jobs = mw.nf_make_pre(
-                    subwork,
-                    config,
-                    SAMPLES,
-                    conditions,
-                    subdir,
-                    loglevel,
-                    "Pre",
-                    combinations=combinations,
-                    writeout=writeout,
-                )
+                if proc == "DEMUX":
+                    jobs = mw.nf_make_demux(config, subdir, loglevel)
+                else:
+                    jobs = mw.nf_make_pre(
+                        subwork,
+                        config,
+                        SAMPLES,
+                        conditions,
+                        subdir,
+                        loglevel,
+                        "Pre",
+                        combinations=combinations,
+                        writeout=writeout,
+                    )
 
                 jobstorun = list()
                 for job in jobs:
