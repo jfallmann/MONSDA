@@ -474,9 +474,14 @@ def demux_manifest(config: dict, tool: str = None) -> dict:
     manifest = {}
     owner = {}
     for name in natsorted(section.get("POOLS") or {}):
-        if not _POOL_NAME.fullmatch(str(name)):
+        if (
+            not _POOL_NAME.fullmatch(str(name))
+            or str(name) in (".", "..")
+            or str(name)[0] in ".-"
+        ):
             raise ValueError(
-                f"Pool name '{name}' may only contain letters, digits, '.', '_' and '-'"
+                f"Pool name '{name}' may only contain letters, digits, '.', '_' and '-' "
+                "and must not start with '.' or '-'"
             )
         pool = section["POOLS"][name]
         ptool = pool.get("TOOL")
@@ -695,7 +700,7 @@ def multx_cmd(pool: dict) -> str:
             f'if [ -n "$(gzip -cd "{p1}/unmatched.R1.fq.gz" 2>/dev/null | head -c 1)" ]; then',
             f'fastp --in1 "{p1}/unmatched.R1.fq.gz" --out1 "{p2}/trimmed.R1.fq.gz" --trim_front1 1 '
             "--disable_adapter_trimming --disable_quality_filtering --disable_trim_poly_g "
-            '--disable_length_filtering --dont_eval_duplication --thread "$threads" '
+            '--disable_length_filtering --dont_eval_duplication --thread 1 '
             '--json "$out/fastp_pass2.json" --html "$out/fastp_pass2.html" >> "$log" 2>&1',
             run(files2, p2),
             f'src="{p2}"',

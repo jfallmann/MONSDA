@@ -632,7 +632,7 @@ def test_bam_to_fastq_layout(raw):
 def test_pool_names_validated(raw):
     import re
 
-    for bad in ("lane 1", "lane/1", "a;b", "$x"):
+    for bad in ("lane 1", "lane/1", "a;b", "$x", ".", "..", ".hidden", "-x"):
         cfg = _demux_config({bad: _fq_pool()}, PAIRED)
         with pytest.raises(ValueError, match=re.escape(f"Pool name '{bad}'")):
             md.demux_manifest(cfg)
@@ -709,7 +709,7 @@ def test_multx_job_fields(raw):
     assert "-o n/a" not in cmd and '-o "$out/pass1/%.R1.fq.gz"' in cmd
     assert '-o "$out/pass2/%.R1.fq.gz"' in cmd and "%.R2" not in cmd
     for flag in (
-        "--trim_front1 1", "--disable_adapter_trimming", "--disable_quality_filtering",
+        "--trim_front1 1", "--thread 1 ", "--disable_adapter_trimming", "--disable_quality_filtering",
         "--disable_trim_poly_g", "--disable_length_filtering", "--dont_eval_duplication",
     ):
         assert flag in cmd, flag
@@ -1229,7 +1229,11 @@ def _bcl_workflow(root, mw, monkeypatch, engine, tool, binary):
     sheet = root / ("SubFlows" if engine == "nf" else "SubSnakes") / "PreDEMUX_lane1_SampleSheet.csv"
     calls = (root / "stub.log").read_text().splitlines()
     assert len(calls) == 1 and calls[0].startswith(binary + " "), calls
-    assert f"--sample-sheet {sheet} " in calls[0], calls
+    if engine == "nf":
+        # the sheet is a staged process input (relative name), not the absolute host path
+        assert f"--sample-sheet {sheet.name} " in calls[0] and str(sheet) not in calls[0], calls
+    else:
+        assert f"--sample-sheet {sheet} " in calls[0], calls
     return calls[0], sheet.read_text()
 
 

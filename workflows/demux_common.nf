@@ -31,6 +31,12 @@ def demux_pools(){
     return POOLS.collect{ name, p -> [name, p.inputs.collect{ i -> i.startsWith('/') ? file(i) : file("${workflow.workDir}/../" + i) }] }
 }
 
+// Like demux_pools, plus the sample sheet MONSDA generated for the pool as third element: BCL tools declare it as a
+// `path` input, so it is staged into the task (no shared filesystem needed) and changed barcodes change the task hash
+def demux_pools_sheet(){
+    return demux_pools().collect{ t -> [t[0], t[1], file(POOLS[t[0]].samplesheet)] }
+}
+
 // Inputs for the demultiplexer in read structure order: the staged FASTQs, or for a BAM pool the FASTQs bam2fastq writes to $fqdir
 def demux_inputs(pool, inputs){
     def p = POOLS[pool]
