@@ -325,6 +325,32 @@ def test_bclconvert_samplesheet_single_index(raw):
     assert "S1,ACGTACGT" in text
 
 
+def test_multi_lane_samplesheets_and_validation(raw):
+    pool = _sheet_pool(raw, LANES="1, 2")
+    assert pool["lanes"] == "1,2"
+    path = raw / "ml.csv"
+    md.write_bclconvert_samplesheet(pool, str(path))
+    lines = [x.rstrip(",") for x in path.read_text().splitlines()]
+    rows = lines[lines.index("Lane,Sample_ID,Index,Index2") + 1 :]
+    assert rows == [
+        "1,S1,ACGTACGT,TTGACCAA",
+        "1,S2,TTGACCAA,ACGTACGT",
+        "2,S1,ACGTACGT,TTGACCAA",
+        "2,S2,TTGACCAA,ACGTACGT",
+    ]
+    md.write_bcl2fastq_samplesheet(pool, str(path))
+    lines = [x.rstrip(",") for x in path.read_text().splitlines()]
+    assert lines[2:] == [
+        "1,S1,S1,ACGTACGT,TTGACCAA",
+        "1,S2,S2,TTGACCAA,ACGTACGT",
+        "2,S1,S1,ACGTACGT,TTGACCAA",
+        "2,S2,S2,TTGACCAA,ACGTACGT",
+    ]
+    pool = _bcl_pool(LANES="1,x")
+    with pytest.raises(ValueError, match="Pool r: LANES entry 'x'"):
+        md.demux_manifest(_demux_config({"r": pool}, PAIRED, {"bclconvert": "bclconvert"}))
+
+
 def test_bcl2fastq_samplesheet(raw):
     pool = _sheet_pool(raw)
     path = raw / "ss2.csv"
