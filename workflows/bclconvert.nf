@@ -3,7 +3,7 @@
 // Undetermined reads, Reports and Logs end up in DEMUX/<pool>/, the index read FASTQs in DEMUX/<pool>/out/.
 // The template contract is described in demux_common.nf.
 
-include { demux_finish; demux_inputs; demux_pools } from "demux_common.nf"
+include { demux_finish; demux_inputs; demux_pools_sheet } from "demux_common.nf"
 
 process demux_bclconvert{
     conda "$DEMUXENV"+".yaml"
@@ -15,7 +15,7 @@ process demux_bclconvert{
     saveAs: {fn -> PUBLISH[fn] ?: (fn.endsWith('.log') ? "LOGS/DEMUX/" + fn : "DEMUX/" + fn)}
 
     input:
-    tuple val(pool), path(inputs, stageAs: 'in?/*')
+    tuple val(pool), path(inputs, stageAs: 'in?/*'), path(sheet)
 
     output:
     path "${pool}/*", emit: files
@@ -28,7 +28,7 @@ process demux_bclconvert{
     mkdir -p \$out
     : > \$log
     rm -rf \$out/out
-    $DEMUXBIN --bcl-input-directory ${demux_inputs(pool, inputs)} --output-directory \$out/out --sample-sheet '${p.samplesheet}' --no-lane-splitting true --fastq-gzip-compression-level 4 ${p.extra} >> \$log 2>&1
+    $DEMUXBIN --bcl-input-directory ${demux_inputs(pool, inputs)} --output-directory \$out/out --sample-sheet '${sheet}' --no-lane-splitting true --fastq-gzip-compression-level 4 ${p.extra} >> \$log 2>&1
     for f in \$out/out/Undetermined_* \$out/out/Reports \$out/out/Logs; do if [ -e "\$f" ]; then rm -rf "\$out/\$(basename "\$f")"; mv "\$f" \$out/; fi; done
     ${demux_finish(pool, 'out/{id}_S*_R{read}_001.fastq.gz')}
     """
@@ -38,7 +38,7 @@ workflow DEMUX{
     take: collection
 
     main:
-    demux_bclconvert(Channel.fromList(demux_pools()))
+    demux_bclconvert(Channel.fromList(demux_pools_sheet()))
 
     emit:
     files = demux_bclconvert.out.files
