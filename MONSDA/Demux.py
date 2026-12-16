@@ -6,7 +6,9 @@
 
 import logging
 import os
+import csv
 import re
+import xml.etree.ElementTree as ET
 
 from natsort import natsorted
 
@@ -173,6 +175,153 @@ def _outputs(sample: str, paired: bool) -> list:
     return [f"FASTQ/{sample}.fastq.gz"]
 
 
+def read_runinfo(runfolder: str) -> list:
+    """Reads of a run folder from RunInfo.xml: number, cycles, index flag."""
+    path = os.path.join(runfolder, "RunInfo.xml")
+    if not os.path.isfile(path):
+        raise ValueError(f"No RunInfo.xml found in run folder {runfolder}")
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError as err:
+        raise ValueError(f"Cannot parse {path}: {err}")
+    reads = []
+    for r in root.iter("Read"):
+        reads.append(
+            {
+                "number": int(r.get("Number")),
+                "cycles": int(r.get("NumCycles")),
+                "index": r.get("IsIndexedRead", "N").upper() == "Y",
+            }
+        )
+    if not reads:
+        raise ValueError(f"No <Read> entries in {path}")
+    return sorted(reads, key=lambda x: x["number"])
+
+
+def default_bcl_structures(reads: list, lengths: list) -> list:
+    """One read structure per read: non-index `+T`, index reads take the barcode segments in order."""
+    n_index = sum(1 for r in reads if r["index"])
+    if len(lengths) > n_index:
+        raise ValueError(
+            f"{len(lengths)} barcode segments but the run has only {n_index} index reads"
+        )
+    ret = []
+    k = 0
+    for r in reads:
+        if not r["index"]:
+            ret.append("+T")
+            continue
+        if k >= len(lengths):
+            ret.append(f"{r['cycles']}S")
+            continue
+        ln = lengths[k]
+        k += 1
+        if ln > r["cycles"]:
+            raise ValueError(
+                f"Barcode segment of {ln} nt is longer than index read {r['number']} "
+                f"({r['cycles']} cycles)"
+            )
+        ret.append(f"{ln}B" + (f"{r['cycles'] - ln}S" if ln < r["cycles"] else ""))
+    return ret
+
+
+def _mask(structures: list, reads: list, mapping: dict, sep: str) -> str:
+    if len(structures) != len(reads):
+        raise ValueError(
+            f"Need one read structure per read, got {len(structures)} for {len(reads)} reads"
+        )
+    out = []
+    for rs, read in zip(structures, reads):
+        segs = parse_read_structure(rs)
+        fixed = sum(n for n, _ in segs if n is not None)
+        text = ""
+        last = None
+        for n, op in segs:
+            if op not in mapping:
+                raise ValueError(f"Read structure operator '{op}' of '{rs}' is not supported for BCL input")
+            if n is None:
+                n = read["cycles"] - fixed
+                if n < 1:
+                    raise ValueError(
+                        f"Read structure '{rs}' needs more than the {read['cycles']} cycles of read {read['number']}"
+                    )
+                fixed = read["cycles"]
+            c = mapping[op]
+            if c == last:
+                m = re.search(r"(\d+)$", text)
+                text = text[: m.start()] + str(int(m.group(1)) + n)
+            else:
+                text += f"{c}{n}"
+            last = c
+        if fixed != read["cycles"]:
+            raise ValueError(
+                f"Read structure '{rs}' covers {fixed} cycles but read {read['number']} has "
+                f"{read['cycles']} cycles"
+            )
+        out.append(text)
+    return sep.join(out)
+
+
+def override_cycles(structures: list, reads: list) -> str:
+    """bcl-convert OverrideCycles, e.g. `Y151;I8;I8;Y151`."""
+    return _mask(structures, reads, {"T": "Y", "B": "I", "M": "U", "S": "N"}, ";")
+
+
+def bases_mask(structures: list, reads: list) -> str:
+    """bcl2fastq --use-bases-mask, e.g. `Y151,I8,I8,Y151`."""
+    return _mask(structures, reads, {"T": "Y", "B": "I", "M": "Y", "S": "N"}, ",")
+
+
+def _sheet_indexes(pool: dict) -> tuple:
+    """Per sample list of index segments, and the number of segments."""
+    n = len(barcode_lengths(pool["read_structures"]))
+    if n > 2:
+        raise ValueError("BCL sample sheets support at most two barcode segments")
+    return n, {
+        info["tool_id"]: info["barcode"].split("-")
+        for info in pool["samples"].values()
+    }
+
+
+def write_bclconvert_samplesheet(pool: dict, path: str) -> None:
+    """BCL Convert v2 sample sheet; samples are named by tool id."""
+    n, idx = _sheet_indexes(pool)
+    lanes = bool(pool.get("lanes"))
+    mm = pool["mismatches"]
+    with open(path, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["[Header]"])
+        w.writerow(["FileFormatVersion", 2])
+        w.writerow([])
+        w.writerow(["[BCLConvert_Settings]"])
+        w.writerow(["OverrideCycles", override_cycles(pool["read_structures"], pool["reads"])])
+        w.writerow(["BarcodeMismatchesIndex1", mm])
+        if n == 2:
+            w.writerow(["BarcodeMismatchesIndex2", mm])
+        w.writerow(["CreateFastqForIndexReads", 1])
+        w.writerow([])
+        w.writerow(["[BCLConvert_Data]"])
+        w.writerow((["Lane"] if lanes else []) + ["Sample_ID", "Index"] + (["Index2"] if n == 2 else []))
+        for tid, segs in idx.items():
+            w.writerow(([pool["lanes"]] if lanes else []) + [tid] + segs)
+
+
+def write_bcl2fastq_samplesheet(pool: dict, path: str) -> None:
+    """bcl2fastq sample sheet; Sample_ID and Sample_Name are the tool id."""
+    n, idx = _sheet_indexes(pool)
+    lanes = bool(pool.get("lanes"))
+    with open(path, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["[Data]"])
+        w.writerow(
+            (["Lane"] if lanes else [])
+            + ["Sample_ID", "Sample_Name", "index"]
+            + (["index2"] if n == 2 else [])
+        )
+        for tid, segs in idx.items():
+            w.writerow(([pool["lanes"]] if lanes else []) + [tid, tid] + segs)
+
+
 def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
     inputs = _as_list(pool.get("INPUT"))
     if not inputs:
@@ -181,11 +330,35 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
         if not os.path.exists(i):
             raise ValueError(f"Pool {name}: input {i} does not exist")
     input_type = _input_type(name, inputs)
-    if input_type == "runfolder":
-        raise NotImplementedError("runfolder pools need Task 2")
+    barcodes = load_barcodes(pool.get("BARCODES", {}))
+    if not barcodes:
+        raise ValueError(f"Pool {name}: BARCODES is empty")
 
     rs = pool.get("READ_STRUCTURE")
     structures = rs.split() if isinstance(rs, str) else _as_list(rs)
+    reads = None
+    if input_type == "runfolder":
+        reads = read_runinfo(inputs[0])
+        if structures:
+            if len(structures) != len(reads):
+                raise ValueError(
+                    f"Pool {name}: READ_STRUCTURE needs one read structure per read, "
+                    f"RunInfo.xml has {len(reads)} reads but {len(structures)} were given"
+                )
+        else:
+            seglens = {tuple(len(x) for x in bc.split("-")) for bc in barcodes.values()}
+            if len(seglens) != 1:
+                raise ValueError(
+                    f"Pool {name}: all barcodes of a run folder pool need the same segment lengths"
+                )
+            structures = default_bcl_structures(reads, list(seglens.pop()))
+        for rs_, read in zip(structures, reads):
+            if not read["index"] and any(op == "B" for _, op in parse_read_structure(rs_)):
+                raise ValueError(
+                    f"Pool {name}: inline barcodes from BCL are not supported yet "
+                    f"(barcode segment in read {read['number']}, '{rs_}')"
+                )
+        override_cycles(structures, reads)  # validates the cycles
     if not structures:
         raise ValueError(f"Pool {name}: READ_STRUCTURE is missing")
     if input_type == "fastq" and len(structures) != len(inputs):
@@ -206,9 +379,6 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
     mm = opts.get("MISMATCHES", "auto")
     mismatches = auto_mismatches(lengths) if mm in ("auto", "", None) else int(mm)
 
-    barcodes = load_barcodes(pool.get("BARCODES", {}))
-    if not barcodes:
-        raise ValueError(f"Pool {name}: BARCODES is empty")
     resolved = {}
     for key, bc in barcodes.items():
         sample = resolve_sample(key, config)
@@ -246,7 +416,7 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
             "barcode": resolved[sample],
             "outputs": _outputs(sample, paired),
         }
-    return {
+    ret = {
         "tool": tool,
         "input_type": input_type,
         "inputs": inputs,
@@ -257,6 +427,10 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
         "extra": str(opts.get("EXTRA", "") or ""),
         "samples": samples,
     }
+    if reads is not None:
+        ret["reads"] = reads
+        ret["samplesheet"] = ""
+    return ret
 
 
 def demux_manifest(config: dict, tool: str = None) -> dict:
