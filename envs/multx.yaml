@@ -7,3 +7,4 @@ dependencies:
   - fastp=1.4.0
   - fastq-multx=1.4.2  
   - pigz=2.8
+  - samtools=1.25

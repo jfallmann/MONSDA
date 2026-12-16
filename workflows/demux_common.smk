@@ -15,8 +15,12 @@
 ##   output touch("DEMUX/{pool}/.done"), log "LOGS/DEMUX/{pool}/<tool>.log" and
 ##   conda ""+DEMUXENV+".yaml". When it finishes, DEMUX/{pool}/<tool_id>_R<n>.fastq.gz
 ##   must exist for every sample of the pool (single end: _R1 only). Use demux_finish
-##   for that: a sample without reads gets an empty gzip and a WARNING line in the log.
+##   for that: a sample without reads gets an empty gzip and a WARNING line in the log,
+##   a pool without reads for any sample fails the job with an ERROR line in the log.
 ##   Side outputs (unmatched reads, metrics, sample sheets) stay in DEMUX/{pool}/.
+## - BCL tools (bcl-convert, bcl2fastq) name their files <Sample_ID>_S<k>_R<n>_001.fastq.gz
+##   with k in sample sheet row order; the templates match the <tool_id>_S*_ prefix
+##   (demux_finish src "out/{id}_S*_R{read}_001.fastq.gz") instead of relying on k.
 ## - rule demux_link (here) hard-links each canonical file to its FASTQ path.
 
 import shlex
@@ -35,21 +39,29 @@ def demux_finish(pool, src):
 
     Moves the tool's per sample FASTQ, `src` with the placeholders {id} (tool id)
     and {read} (1 or 2) relative to DEMUX/<pool>/, to DEMUX/<pool>/<tool_id>_R<read>.fastq.gz.
-    A missing file or one without reads is replaced by an empty gzip and a WARNING
-    line is appended to "$log", which the rule shell sets to its log file.
+    `src` may contain `*`, the first match is used. A missing file or one without
+    reads is replaced by an empty gzip and a WARNING line is appended to "$log", which
+    the rule shell sets to its log file. If no sample has reads, an ERROR line goes to
+    "$log" and stderr and the job fails (wrong i5 orientation, a BAM without BC tag
+    or a wrong READ_STRUCTURE are the usual causes).
     """
     p = POOLS[pool]
     ids = " ".join(shlex.quote(i["tool_id"]) for i in p["samples"].values())
     reads = "1 2" if p["paired"] else "1"
     d = shlex.quote("DEMUX/" + pool)
     s = src.replace("{id}", "${id}").replace("{read}", "${read}")
+    pattern = '"' + s.replace("*", '"*"') + '"'
     return (
+        'nonempty=0; '
         f'for id in {ids}; do for read in {reads}; do '
-        f'src={d}/"{s}"; dst={d}/"${{id}}_R${{read}}.fastq.gz"; '
-        'if [ -f "$src" ] && [ -n "$(gzip -cd "$src" 2>/dev/null | head -c 1)" ]; then mv -f "$src" "$dst"; '
+        f'for src in {d}/{pattern}; do break; done; dst={d}/"${{id}}_R${{read}}.fastq.gz"; '
+        'if [ -f "$src" ] && [ -n "$(gzip -cd "$src" 2>/dev/null | head -c 1)" ]; then mv -f "$src" "$dst"; nonempty=$((nonempty + 1)); '
         'else rm -f "$src"; gzip -c < /dev/null > "$dst"; '
         f'echo "WARNING: no reads for sample $id read $read in pool {pool}, wrote an empty $dst" >> "$log"; fi; '
-        'done; done'
+        'done; done; '
+        'if [ "$nonempty" -eq 0 ]; then '
+        f'echo "ERROR: no reads for any sample of pool {pool}, check the barcodes (i5 orientation), '
+        'the BC tag of a BAM input and READ_STRUCTURE" | tee -a "$log" >&2; exit 1; fi'
     )
 
 def demux_inputs(pool, inputs):

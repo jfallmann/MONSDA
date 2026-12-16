@@ -1,71 +1,38 @@
-include: "fastp.smk"
+## multx.smk: DEMUX with fastq-multx, one job per pool, input FASTQs (one per read
+## structure) or an unaligned BAM that is converted with samtools fastq first.
+## Barcodes are whole index reads or the start of R1; an inline R1 barcode gets a
+## second pass on the unmatched reads with one base trimmed off (MONSDA.Demux.multx_cmd).
+## The template contract is described in demux_common.smk.
 
-MULTXBIN, MULTXENV = env_bin_from_config(config, 'DEMULTIPLEXING')
+include: "demux_common.smk"
 
-if paired == 'paired':
-    rule multx_demux_first:
-        input:
-            r1 = lambda wildcards: "PREFASTQ/{rawfile}_R1.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)),
-            r2 = lambda wildcards: "PREFASTQ/{rawfile}_R2.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)),
-            whitelist = "Multx_whitelist.txt"
-        output:
-            o1 = temp("FASTQ/{combo}/{file}_R1_demux.fastq.gz"),
-            o2 = temp("FASTQ/{combo}/{file}_R2_demux.fastq.gz"),
-            unmatched_r1 = temp("FASTQ/{combo}/{file}_unmatched_R1.fastq.gz"),
-            unmatched_r2 = temp("FASTQ/{combo}/{file}_unmatched_R2.fastq.gz")
-        log:
-            "LOGS/{combo}/{file}/TRIMMING/multx/multx_first.log"
-        conda: ""+MULTXENV+".yaml"
-        container: "oras://jfallmann/monsda:"+MULTXENV+""
-        threads: MAXTHREAD
-        params:
-            odir = lambda wildcards, output: os.path.dirname(output.o1),
-            tpara = lambda wildcards: tool_params(wildcards.file, None, config, "DEMULTIPLEXING", MULTXENV).get('DEMUX', ""),
-            multx = MULTXBIN
-        shell:
-            "{params.multx} -B {input.whitelist} -b <(zcat {input.r1}) <(zcat {input.r2}) -o %_R1_demux.fastq.gz -o %_R2_demux.fastq.gz {params.tpara} 2>&1 > {log} "
-
-    rule fastp_trim_unmatched:
-        input:
-            r1 = rules.multx_demux_first.output.unmatched_r1
-        output:
-            r1_trimmed = "DEMUX_FASTQ/{combo}/{file}_unmatched_R1_trimmed.fastq.gz"
-        conda: ""+MULTXENV+".yaml"
-        container: "oras://jfallmann/monsda:"+MULTXENV+""
-        threads: 1
-        shell:
-            "fastp --in1 {input.r1} --out1 {output.r1_trimmed} --trim_front1 1 --disable_adapter_trimming --disable_quality_filtering --disable_trim_poly_g --disable_length_filtering --dont_eval_duplication --thread {threads}"
-
-    rule multx_demux_second:
-        input:
-            r1 = rules.fastp_trim_unmatched.output.r1_trimmed,
-            r2 = rules.multx_demux_first.output.unmatched_r2,
-            whitelist = "Multx_whitelist.txt"
-        output:
-            o1 = temp("FASTQ/{combo}/{file}_R1_demux_second.fastq.gz"),
-            o2 = temp("FASTQ/{combo}/{file}_R2_demux_second.fastq.gz")
-        log:
-            "LOGS/{combo}/{file}/TRIMMING/multx/multx_second.log"
-        conda: ""+MULTXENV+".yaml"
-        container: "oras://jfallmann/monsda:"+MULTXENV+""
-        threads: MAXTHREAD
-        params:
-            odir = lambda wildcards, output: os.path.dirname(output.o1),
-            tpara = lambda wildcards: tool_params(wildcards.file, None, config, "DEMULTIPLEXING", MULTXENV).get('DEMUX', ""),
-            multx = MULTXBIN
-        shell:
-            "{params.multx}  -B {input.whitelist} -b <(zcat {input.r1}) <(zcat {input.r2}) -o %_R1_demux.fastq.gz -o %_R2_demux.fastq.gz {params.tpara} 2>&1 > {log} > {log} 2>&1"
-
-    rule concat_final:
-        input:
-            o1_first = rules.multx_demux_first.output.o1,
-            o1_second = rules.multx_demux_second.output.o1,
-            o2_first = rules.multx_demux_first.output.o2,
-            o2_second = rules.multx_demux_second.output.o2
-        output:
-            o1 = "FASTQ/{combo}/{file}_R1.fastq.gz",
-            o2 = "FASTQ/{combo}/{file}_R2.fastq.gz"
-        shell:
-            "cat {input.o1_first} {input.o1_second} > {output.o1} && cat {input.o2_first} {input.o2_second} > {output.o2}"
-
-# You can add similar logic for single-end if needed.
+rule demux_multx:
+    input:  lambda wildcards: POOLS[wildcards.pool]["inputs"]
+    output: touch("DEMUX/{pool}/.done")
+    log:    "LOGS/DEMUX/{pool}/multx.log"
+    conda:  ""+DEMUXENV+".yaml"
+    container: "oras://jfallmann/monsda:"+DEMUXENV+""
+    threads: MAXTHREAD
+    params: multx = DEMUXBIN,
+            odir = lambda wildcards: "DEMUX/" + wildcards.pool,
+            barcodes = lambda wildcards: POOLS[wildcards.pool]["multx_barcodes"],
+            bam = lambda wildcards, input: input[0],
+            bam2fastq = lambda wildcards: POOLS[wildcards.pool].get("bam2fastq", ""),
+            inputs = lambda wildcards, input: demux_inputs(wildcards.pool, input),
+            demux = lambda wildcards: POOLS[wildcards.pool]["multx_cmd"],
+            finish = lambda wildcards: demux_finish(wildcards.pool, "{id}.R{read}.fq.gz")
+    shell:
+        """
+        out={params.odir:q}
+        log={log:q}
+        multx={params.multx}
+        mkdir -p "$out"
+        : > "$log"
+        printf '%s' {params.barcodes:q} > "$out/barcodes.txt"
+        bam={params.bam:q}; fqdir="$out/bam2fastq"; threads={threads}
+        {params.bam2fastq}
+        set -- {params.inputs}
+        {params.demux}
+        {params.finish}
+        rm -rf "$fqdir"
+        """
