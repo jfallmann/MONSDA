@@ -47,6 +47,25 @@
                              }
               }
     },
+    "DEMUX": { # demultiplex pooled sequencing data, runs first; samples go into SETTINGS as if already demultiplexed
+        "TOOLS" : # Conda-environment name : binary, one of fqtk, multx, bclconvert, bcl2fastq
+        {
+            "fqtk" : "fqtk"
+        },
+        "POOLS": { # one entry per pool (lane, run folder or BAM), each demultiplexed by exactly one tool
+            "lane1": { # pool name, letters digits . _ - only
+                "TOOL": "fqtk", # optional if TOOLS has one entry
+                "INPUT": ["RAW/lane1_R1.fastq.gz", "RAW/lane1_R2.fastq.gz", "RAW/lane1_I1.fastq.gz"], # FASTQ files, one unaligned BAM or an Illumina run folder (bclconvert, bcl2fastq)
+                "READ_STRUCTURE": "+T +T 8B", # fqtk syntax, one per input (per read of RunInfo.xml for run folders), T template, B barcode, S skip, M UMI
+                "BARCODES": {"rep_1": "ACGTACGT", "rep_2": "TTGACCAA"}, # sample : barcode, i7-i5 for two segments, or a TSV path (sample<TAB>barcode)
+                "LANES": "", # run folder pools only, comma separated lane numbers
+                "OPTIONS": {
+                    "MISMATCHES": "auto", # auto or an integer
+                    "EXTRA": "" # appended to the tool call
+                }
+            }
+        }
+    },
     "BASECALL": {
         "TOOLS" : # which tools to run, format is Conda-environment name : binary to call
         {

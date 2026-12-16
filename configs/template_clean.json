@@ -50,6 +50,10 @@
       }
     }
   },
+  "DEMUX": {
+    "TOOLS": {},
+    "POOLS": {}
+  },
   "BASECALL": {
     "TOOLS": {
       "guppy": "~/.local/bin/guppy-cpu/bin/guppy_basecaller"

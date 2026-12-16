@@ -1,0 +1,66 @@
+{
+    "WORKFLOWS": "DEMUX,QC",
+    "BINS": "",
+    "MAXTHREADS": "4",
+    "VERSION": "1.4.0",
+    "SETTINGS": {
+        "Pool": {
+            "WT": {
+                "SAMPLES": ["WT_1", "WT_2"],
+                "SEQUENCING": "paired"
+            },
+            "KO": {
+                "SAMPLES": ["KO_1"],
+                "SEQUENCING": "paired"
+            }
+        }
+    },
+    "DEMUX": {
+        "TOOLS": {
+            "fqtk": "fqtk"
+        },
+        "POOLS": {
+            "lane1": {
+                "TOOL": "fqtk",
+                "INPUT": [
+                    "RAW/lane1_R1.fastq.gz",
+                    "RAW/lane1_R2.fastq.gz",
+                    "RAW/lane1_I1.fastq.gz"
+                ],
+                "READ_STRUCTURE": "+T +T 8B",
+                "BARCODES": {
+                    "WT_1": "ACGTACGT",
+                    "WT_2": "TTGACCAA",
+                    "KO_1": "GGCATTCA"
+                },
+                "OPTIONS": {
+                    "MISMATCHES": "auto",
+                    "EXTRA": ""
+                }
+            }
+        }
+    },
+    "QC": {
+        "TOOLS": {
+            "fastqc": "fastqc"
+        },
+        "Pool": {
+            "WT": {
+                "fastqc": {
+                    "OPTIONS": {
+                        "QC": "",
+                        "MULTI": ""
+                    }
+                }
+            },
+            "KO": {
+                "fastqc": {
+                    "OPTIONS": {
+                        "QC": "",
+                        "MULTI": ""
+                    }
+                }
+            }
+        }
+    }
+}
