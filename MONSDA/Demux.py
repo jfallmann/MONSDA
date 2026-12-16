@@ -272,6 +272,19 @@ def bases_mask(structures: list, reads: list) -> str:
     return _mask(structures, reads, {"T": "Y", "B": "I", "M": "Y", "S": "N"}, ",")
 
 
+def _lane_list(lanes, pool: str = "") -> list:
+    """Lane numbers from a string (comma/space separated), int or list; each a positive integer."""
+    if isinstance(lanes, (list, tuple)):
+        tokens = [str(x) for x in lanes]
+    else:
+        tokens = re.split(r"[,\s]+", str(lanes or "").strip())
+    tokens = [t for t in tokens if t]
+    for t in tokens:
+        if not re.fullmatch(r"[1-9]\d*", t):
+            raise ValueError(f"Pool {pool}: LANES entry '{t}' is not a positive integer")
+    return tokens
+
+
 def _sheet_indexes(pool: dict) -> tuple:
     """Per sample list of index segments, and the number of segments."""
     n = len(barcode_lengths(pool["read_structures"]))
@@ -286,7 +299,7 @@ def _sheet_indexes(pool: dict) -> tuple:
 def write_bclconvert_samplesheet(pool: dict, path: str) -> None:
     """BCL Convert v2 sample sheet; samples are named by tool id."""
     n, idx = _sheet_indexes(pool)
-    lanes = bool(pool.get("lanes"))
+    lanes = _lane_list(pool.get("lanes"))
     mm = pool["mismatches"]
     with open(path, "w", newline="") as fh:
         w = csv.writer(fh)
@@ -302,14 +315,15 @@ def write_bclconvert_samplesheet(pool: dict, path: str) -> None:
         w.writerow([])
         w.writerow(["[BCLConvert_Data]"])
         w.writerow((["Lane"] if lanes else []) + ["Sample_ID", "Index"] + (["Index2"] if n == 2 else []))
-        for tid, segs in idx.items():
-            w.writerow(([pool["lanes"]] if lanes else []) + [tid] + segs)
+        for lane in lanes or [None]:
+            for tid, segs in idx.items():
+                w.writerow(([lane] if lane else []) + [tid] + segs)
 
 
 def write_bcl2fastq_samplesheet(pool: dict, path: str) -> None:
     """bcl2fastq sample sheet; Sample_ID and Sample_Name are the tool id."""
     n, idx = _sheet_indexes(pool)
-    lanes = bool(pool.get("lanes"))
+    lanes = _lane_list(pool.get("lanes"))
     with open(path, "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["[Data]"])
@@ -318,8 +332,9 @@ def write_bcl2fastq_samplesheet(pool: dict, path: str) -> None:
             + ["Sample_ID", "Sample_Name", "index"]
             + (["index2"] if n == 2 else [])
         )
-        for tid, segs in idx.items():
-            w.writerow(([pool["lanes"]] if lanes else []) + [tid, tid] + segs)
+        for lane in lanes or [None]:
+            for tid, segs in idx.items():
+                w.writerow(([lane] if lane else []) + [tid, tid] + segs)
 
 
 def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
@@ -423,7 +438,7 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
         "read_structures": structures,
         "paired": paired,
         "mismatches": mismatches,
-        "lanes": str(pool.get("LANES", "") or ""),
+        "lanes": ",".join(_lane_list(pool.get("LANES"), name)),
         "extra": str(opts.get("EXTRA", "") or ""),
         "samples": samples,
     }
