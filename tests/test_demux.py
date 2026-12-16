@@ -886,3 +886,87 @@ def test_fqtk_bam_input(demux_dir, mw):
         for read in ("R1", "R2"):
             assert _gz(demux_dir / "FASTQ" / "Test" / "WT" / f"{sample}_{read}.fastq.gz")
     assert not list((demux_dir / "DEMUX" / "lane1").glob("bam2fastq*"))
+
+
+# --- first stage dispatch in RunMONSDA ------------------------------------------
+
+import MONSDA.RunMONSDA as mr  # noqa: E402
+
+
+def _dispatch_config(tmp_path, workflows="DEMUX,QC"):
+    """DEMUX (fqtk, paired) followed by QC on the demultiplexed samples."""
+    cfg = _runnable(
+        _demux_config(
+            {"lane1": _fq_pool(BARCODES={"WT_1": "ACGTACGT", "WT_2": "TTGACCAA"})},
+            {("Test",): (["WT_1", "WT_2"], "paired")},
+        )
+    )
+    cfg["WORKFLOWS"] = workflows
+    cfg["QC"] = {
+        "TOOLS": {"fastqc": "fastqc"},
+        "Test": {"fastqc": {"OPTIONS": {"QC": "", "MULTI": ""}}},
+    }
+    configfile = tmp_path / "config_demux.json"
+    configfile.write_text(json.dumps(cfg))
+    return cfg, str(configfile)
+
+
+def _commands(tmp_path):
+    return (tmp_path / "JOBS" / "MONSDA.commands").read_text().splitlines()
+
+
+def test_run_snakemake_save_writes_demux_job(raw, mw):
+    _require_engine("smk")
+    cfg, configfile = _dispatch_config(raw)
+    mr.run_snakemake(configfile, ".", False, 2, None, "INFO", save=True, optionalargs=[])
+
+    first = _commands(raw)[0]
+    assert "PreDEMUX_fqtk_subsnake.smk" in first, first
+    generated = raw / "SubSnakes" / "PreDEMUX_fqtk_subsnake.smk"
+    result = subprocess.run(
+        [
+            shutil.which("snakemake"), "-s", str(generated), "--configfile",
+            str(raw / "SubSnakes" / "PreDEMUX_fqtk_subconfig.json"),
+            "--directory", str(raw), "--list-rules",
+        ],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "demux_fqtk" in result.stdout and "demux_link" in result.stdout, result.stdout
+    # nothing has run under --save, QC is still generated for the demultiplexed samples
+    assert list((raw / "SubSnakes").glob("*PreQC*subsnake.smk"))
+
+
+def test_run_nextflow_save_writes_demux_job(raw, mw):
+    _require_engine("nf")
+    cfg, configfile = _dispatch_config(raw)
+    mr.run_nextflow(configfile, ".", False, 2, None, "INFO", save=True, optionalargs=[])
+
+    first = _commands(raw)[0]
+    assert "PreDEMUX_fqtk_subflow.nf" in first and "--DEMUX_MANIFEST" in first, first
+    assert "--DEMUX_PUBLISH" in first, first
+
+
+def test_demux_skipped_when_outputs_exist(raw, mw, caplog):
+    _require_engine("nf")
+    cfg, configfile = _dispatch_config(raw)
+    for dest in md.demux_outputs(md.demux_manifest(cfg)).values():
+        p = Path(dest)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    mr.run_nextflow(configfile, ".", False, 2, None, "INFO", save=True, optionalargs=[])
+
+    cmds = _commands(raw)
+    assert not any("PreDEMUX" in c for c in cmds), cmds
+    assert any("QC" in c for c in cmds), cmds
+    # QC gets the samples from disk
+    assert "QC and SAMPLES: ['Test/WT_1_R1'" in caplog.text
+
+
+def test_demux_with_fetch_rejected(raw, mw):
+    cfg, _ = _dispatch_config(raw, workflows="DEMUX,FETCH")
+    with pytest.raises(ValueError, match="DEMUX cannot be combined with FETCH or BASECALL"):
+        mw.get_processes(cfg)
+    cfg["WORKFLOWS"] = "BASECALL,DEMUX"
+    with pytest.raises(ValueError, match="DEMUX cannot be combined"):
+        mw.nf_get_processes(cfg)

@@ -120,6 +120,10 @@ class NestedDefaultDict(collections.defaultdict):
         self = merge_dicts(self, *args)
 
 
+class ConfigError(ValueError):
+    """Invalid configuration, check_run lets it through instead of logging it."""
+
+
 # Wrapper
 def check_run(func: callable) -> callable:
     """check_run.
@@ -140,6 +144,8 @@ def check_run(func: callable) -> callable:
         try:
             return func(*args, **kwargs)
 
+        except ConfigError:
+            raise
         except ValueError as e:
             # Handle sample not found errors gracefully
             error_msg = str(e)
