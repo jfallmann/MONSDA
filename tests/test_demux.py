@@ -405,3 +405,115 @@ def test_duplicate_sample_keys_rejected(raw):
     tsv.write_text("sample\tbarcode\nWT_1\tAAAAAAAA\nWT_1\tCCCCCCCC\n")
     with pytest.raises(ValueError, match=r"Sample WT_1 appears twice in .*dup\.tsv"):
         md.load_barcodes(str(tsv))
+
+
+# --- samplesheet POOL/BARCODE columns -----------------------------------------
+
+
+def _sheet(tmp_path, rows, name="sheet.csv"):
+    path = tmp_path / name
+    path.write_text(
+        "CONDITION,SAMPLE,SEQUENCING,POOL,BARCODE\n" + "\n".join(rows) + "\n"
+    )
+    return str(path)
+
+
+def _write_cfg(tmp_path, cfg):
+    import json
+
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(cfg))
+    return str(path)
+
+
+def test_samplesheet_barcodes(tmp_path):
+    import MONSDA.Params as mp
+
+    sheet = _sheet(
+        tmp_path,
+        [
+            "Test/WT,WT_1,paired,lane1, acgtacgt ",
+            "Test/WT,WT_2,paired,lane1,TTGACCAA",
+            "Test/KO,KO_1,paired,,",
+        ],
+    )
+    assert mp.samplesheet_demux_barcodes(sheet) == {
+        "lane1": {"Test/WT/WT_1": "ACGTACGT", "Test/WT/WT_2": "TTGACCAA"}
+    }
+    bad = _sheet(tmp_path, ["Test/WT,WT_1,paired,lane1,"], name="bad.csv")
+    with pytest.raises(ValueError, match="lane1"):
+        mp.samplesheet_demux_barcodes(bad)
+
+
+def test_inject_barcodes_with_existing_settings(tmp_path, raw):
+    import json
+    import MONSDA.Params as mp
+
+    cfg = _demux_config(
+        {"lane1": _fq_pool(BARCODES={"WT_2": "ttgaccaa"})},
+        {("Test", "WT"): (["WT_1", "WT_2"], "paired")},
+    )
+    path = _write_cfg(tmp_path, cfg)
+    sheet = _sheet(
+        tmp_path,
+        ["Test/WT,WT_1,paired,lane1,ACGTACGT", "Test/WT,WT_2,paired,lane1,TTGACCAA"],
+    )
+    out = mp.inject_samplesheet_settings(path, sheet)
+    assert out != path
+    new = json.load(open(out))
+    assert new["SETTINGS"] == cfg["SETTINGS"]
+    bcs = new["DEMUX"]["POOLS"]["lane1"]["BARCODES"]
+    assert bcs["Test/WT/WT_1"] == "ACGTACGT"
+    assert {md.resolve_sample(k, new): v for k, v in bcs.items()} == {
+        "Test/WT/WT_1": "ACGTACGT",
+        "Test/WT/WT_2": "TTGACCAA",
+    }
+    md.demux_manifest(new)  # still a valid manifest
+
+
+def test_inject_barcodes_from_tsv_and_nothing_to_do(tmp_path):
+    import json
+    import MONSDA.Params as mp
+
+    tsv = tmp_path / "bc.tsv"
+    tsv.write_text("sample\tbarcode\nWT_2\tttgaccaa\n")
+    cfg = _demux_config(
+        {"lane1": _fq_pool(BARCODES=str(tsv))},
+        {("Test", "WT"): (["WT_1", "WT_2"], "paired")},
+    )
+    path = _write_cfg(tmp_path, cfg)
+    sheet = _sheet(tmp_path, ["Test/WT,WT_1,paired,lane1,ACGTACGT"])
+    new = json.load(open(mp.inject_samplesheet_settings(path, sheet)))
+    assert new["DEMUX"]["POOLS"]["lane1"]["BARCODES"] == {
+        "WT_2": "TTGACCAA",
+        "Test/WT/WT_1": "ACGTACGT",
+    }
+    plain = _sheet(tmp_path, ["Test/WT,WT_1,paired,,"], name="plain.csv")
+    assert mp.inject_samplesheet_settings(path, plain) == path
+
+
+def test_inject_barcode_conflict(tmp_path):
+    import MONSDA.Params as mp
+
+    cfg = _demux_config(
+        {"lane1": _fq_pool(BARCODES={"WT_1": "AAAAAAAA"})},
+        {("Test", "WT"): (["WT_1", "WT_2"], "paired")},
+    )
+    path = _write_cfg(tmp_path, cfg)
+    sheet = _sheet(tmp_path, ["Test/WT,WT_1,paired,lane1,CCCCCCCC"])
+    with pytest.raises(ValueError, match="AAAAAAAA.*CCCCCCCC|CCCCCCCC.*AAAAAAAA"):
+        mp.inject_samplesheet_settings(path, sheet)
+
+
+def test_samplesheet_template_still_parses():
+    import MONSDA.Params as mp
+
+    settings = mp.samplesheet_to_settings(
+        str(Path(__file__).resolve().parent.parent / "configs" / "samplesheet_template.csv")
+    )
+    leaf = settings["FGUMI"]["WT"]["dummylevel"]
+    assert leaf["SAMPLES"] == ["Sample1", "Sample2", "Sample3"]
+    assert set(leaf) == {
+        "SAMPLES", "GROUPS", "TYPES", "BATCHES", "SEQUENCING", "REFERENCE",
+        "INDEX", "PREFIX", "IP", "ANNOTATION", "DECOY",
+    }
