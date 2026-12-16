@@ -1,0 +1,9 @@
+name: fqtk
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - fqtk =0.5.0
+  - samtools =1.25
+  - pigz =2.8

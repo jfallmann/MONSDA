@@ -36,6 +36,7 @@ from collections import OrderedDict
 from packaging.version import parse as parse_version
 from snakemake.common.configfile import load_configfile
 
+import MONSDA.Demux as mdx
 import MONSDA.Params as mp
 import MONSDA.Utils as mu
 from MONSDA.Containers import normalize_container_version
@@ -1111,6 +1112,88 @@ def make_pre(
     return jobs
 
 
+# Config blocks of the other workflow steps, a DEMUX subconfig does not carry them
+DEMUX_FOREIGN_KEYS = (
+    "QC", "FETCH", "BASECALL", "TRIMMING", "MAPPING", "DEDUP", "COUNTING", "TRACKS",
+    "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS", "RUNDEDUP", "PREDEDUP",
+) + tuple(mp.TABLE_STEPS)
+
+
+def _demux_job(config, tool, subdir):
+    """Manifest and subconfig of the DEMUX job of one tool, shared by make_demux
+    and nf_make_demux. Writes `PreDEMUX_<tool>.manifest.json` and, for run folder
+    pools, `PreDEMUX_<pool>_SampleSheet.csv` to subdir; returns (manifest, path, subconfig)."""
+    manifest = mdx.demux_job_manifest(config, tool)
+    for name, pool in manifest.items():
+        if pool["input_type"] != "runfolder":
+            continue
+        sheet = os.path.abspath(os.path.join(subdir, f"PreDEMUX_{name}_SampleSheet.csv"))
+        writer = (
+            mdx.write_bcl2fastq_samplesheet
+            if tool == "bcl2fastq"
+            else mdx.write_bclconvert_samplesheet
+        )
+        writer(pool, sheet + ".new")
+        with open(sheet + ".new", newline="") as fh:
+            text = fh.read()
+        os.remove(sheet + ".new")
+        # unchanged sheets keep their mtime, so a finished demux is not redone
+        write_if_different(sheet, text)
+        pool["samplesheet"] = sheet
+    mfile = os.path.abspath(os.path.join(subdir, f"PreDEMUX_{tool}.manifest.json"))
+    dump_if_different(mfile, manifest)
+
+    tools = config["DEMUX"].get("TOOLS") or {}
+    subconf = {k: v for k, v in config.items() if k not in DEMUX_FOREIGN_KEYS}
+    subconf["BINS"] = config.get("BINS") or binpath
+    subconf["DEMUXENV"] = tool
+    subconf["DEMUXBIN"] = (tools.get(tool) if isinstance(tools, dict) else None) or tool
+    subconf["DEMUX_MANIFEST"] = mfile
+    return manifest, mfile, subconf
+
+
+@check_run
+def make_demux(config, subdir, loglevel):
+    """Snakemake DEMUX jobs, one per tool of `pool_tools(config)`: [[smko, confo], ...].
+
+    Unlike make_pre this is not split by condition, a pool can hold samples of
+    several conditions. The template contract is described in workflows/demux_common.smk.
+    """
+    logid = scriptname + ".Workflows_make_demux: "
+    condapath = re.compile(r'conda:\s+"')
+    logfix = re.compile(r'loglevel="INFO"')
+    jobs = list()
+
+    for tool in mdx.pool_tools(config):
+        manifest, mfile, subconf = _demux_job(config, tool, subdir)
+        log.debug(logid + f"{tool}: pools {list(manifest)}")
+
+        add = list()
+        smkf = os.path.abspath(os.path.join(workflowpath, "header.smk"))
+        add.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
+        add.append("\n\n")
+        # same combination block as make_pre without combinations
+        add.append(
+            'combo="'
+            + os.sep
+            + "\"\n\nwildcard_constraints:\n    combo = combo,\n    rawfile = '|'.join(list(SAMPLES)),\n    file = '|'.join(list(samplecond(SAMPLES, config))),\n    read = \"R1|R2\"\n"
+        )
+        add.append("\n\n")
+        for name in (tool + ".smk", "footer.smk"):
+            smkf = os.path.abspath(os.path.join(workflowpath, name))
+            add.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
+            add.append("\n\n")
+
+        smko = os.path.abspath(os.path.join(subdir, f"PreDEMUX_{tool}_subsnake.smk"))
+        _write_workflow(smko, "".join(add))
+        confo = os.path.abspath(os.path.join(subdir, f"PreDEMUX_{tool}_subconfig.json"))
+        dump_if_different(confo, subconf)
+        jobs.append([smko, confo])
+
+    log.debug(logid + "JOBS: " + str(jobs))
+    return jobs
+
+
 @check_run
 def make_sub(
     subworkflows,
@@ -2083,8 +2166,11 @@ def nf_fetch_params(
         BINS = binpath
 
     MAXTHREAD = int(config["MAXTHREADS"])
-    # same precedence as header.smk: BASECALL wins over FETCH over plain FASTQ
-    if config.get("BASECALL", False):
+    # same precedence as header.smk: DEMUX wins over BASECALL over FETCH over plain
+    # FASTQ; demultiplexed samples do not exist on disk yet, so they are not checked
+    if config.get("DEMUX", False):
+        SAMPLES = [os.path.join(x) for x in mdx.demux_samples(config)]
+    elif config.get("BASECALL", False):
         SAMPLES = [os.path.join(x) for x in mp.basecall_samples(config)]
     elif config.get("FETCH", False):
         SAMPLES = [os.path.join(x) for x in mp.download_samples(config)]
@@ -3138,6 +3224,45 @@ def nf_make_pre(
 
                 jobs.append([nfo, confo, tpl, para])
 
+    return jobs
+
+
+@check_run
+def nf_make_demux(config, subdir, loglevel):
+    """Nextflow DEMUX jobs, one per tool of `pool_tools(config)`:
+    [[nfo, confo, "", params], ...]. The template contract is described in
+    workflows/demux_common.nf."""
+    logid = scriptname + ".Workflows_nf_make_demux: "
+    condapath = re.compile(r'conda\s+"')
+    logfix = re.compile(r'loglevel="INFO"')
+    jobs = list()
+
+    for tool in mdx.pool_tools(config):
+        manifest, mfile, subconf = _demux_job(config, tool, subdir)
+        log.debug(logid + f"{tool}: pools {list(manifest)}")
+
+        subjobs = list()
+        for name in ("header.nf", tool + ".nf"):
+            nfi = os.path.abspath(os.path.join(workflowpath, name))
+            subjobs.extend(_fill_template(nfi, loglevel, logfix, condapath, 'conda "' + envpath, nfmode=True))
+            subjobs.append("\n\n")
+        subjobs.append("workflow {\n" + " " * 4 + "DEMUX(dummy)\n}\n")
+
+        nfo = os.path.abspath(os.path.join(subdir, f"PreDEMUX_{tool}_subflow.nf"))
+        _write_workflow(nfo, "".join(subjobs))
+        confo = os.path.abspath(os.path.join(subdir, f"PreDEMUX_{tool}_subconfig.json"))
+        dump_if_different(confo, subconf)
+        publish = os.path.abspath(os.path.join(subdir, f"PreDEMUX_{tool}.publish.json"))
+        dump_if_different(publish, mdx.demux_outputs(manifest))
+
+        params = nf_fetch_params(confo, None, None)
+        params["DEMUXENV"] = tool
+        params["DEMUXBIN"] = shlex.quote(subconf["DEMUXBIN"])
+        params["DEMUX_MANIFEST"] = shlex.quote(mfile)
+        params["DEMUX_PUBLISH"] = shlex.quote(publish)
+        jobs.append([nfo, confo, "", params])
+
+    log.debug(logid + "JOBS: " + str(jobs))
     return jobs
 
 
