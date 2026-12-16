@@ -200,16 +200,143 @@ def test_bam_input(raw):
     assert md.demux_manifest(cfg)["b"]["paired"] is False
 
 
-def test_runfolder_needs_task2(raw):
-    (raw / "RUN").mkdir()
+RUNINFO = """<?xml version="1.0"?>
+<RunInfo Version="6"><Run Id="run42" Number="1"><Reads>
+<Read Number="1" NumCycles="151" IsIndexedRead="N"/>
+<Read Number="2" NumCycles="8" IsIndexedRead="Y"/>
+<Read Number="3" NumCycles="8" IsIndexedRead="Y"/>
+<Read Number="4" NumCycles="151" IsIndexedRead="N"/>
+</Reads></Run></RunInfo>
+"""
+READS = [
+    {"number": 1, "cycles": 151, "index": False},
+    {"number": 2, "cycles": 8, "index": True},
+    {"number": 3, "cycles": 8, "index": True},
+    {"number": 4, "cycles": 151, "index": False},
+]
+
+
+def _runfolder(raw):
+    d = raw / "RAW" / "run42"
+    d.mkdir()
+    (d / "RunInfo.xml").write_text(RUNINFO)
+    return d
+
+
+def _bcl_pool(**kw):
     pool = {
-        "TOOL": "fqtk",
-        "INPUT": "RUN",
-        "READ_STRUCTURE": "+T 8B",
-        "BARCODES": {"WT_1": "ACGTACGT", "WT_2": "TTGACCAA"},
+        "TOOL": "bclconvert",
+        "INPUT": "RAW/run42",
+        "BARCODES": {"WT_1": "ACGTACGT-TTGACCAA", "WT_2": "TTGACCAA-ACGTACGT"},
     }
-    with pytest.raises(NotImplementedError):
-        md.demux_manifest(_demux_config({"r": pool}, PAIRED))
+    pool.update(kw)
+    return pool
+
+
+def test_read_runinfo(raw):
+    d = _runfolder(raw)
+    assert md.read_runinfo(str(d)) == READS
+    with pytest.raises(ValueError, match="RunInfo.xml"):
+        md.read_runinfo(str(raw / "RAW"))
+
+
+def test_default_bcl_structures_single_index_on_dual_run():
+    assert md.default_bcl_structures(READS, [8]) == ["+T", "8B", "8S", "+T"]
+    assert md.default_bcl_structures(READS, [8, 8]) == ["+T", "8B", "8B", "+T"]
+    assert md.default_bcl_structures(READS, [6, 8]) == ["+T", "6B2S", "8B", "+T"]
+
+
+def test_override_cycles_and_bases_mask():
+    rs = ["+T", "8B", "8B", "+T"]
+    assert md.override_cycles(rs, READS) == "Y151;I8;I8;Y151"
+    assert md.bases_mask(rs, READS) == "Y151,I8,I8,Y151"
+    rs = ["+T", "6B2S", "8B", "+T"]
+    assert md.override_cycles(rs, READS) == "Y151;I6N2;I8;Y151"
+    assert md.bases_mask(rs, READS) == "Y151,I6N2,I8,Y151"
+    with pytest.raises(ValueError, match="cycles"):
+        md.override_cycles(["+T", "6B", "8B", "+T"], READS)
+
+
+def test_bcl_inline_rejected(raw):
+    _runfolder(raw)
+    pool = _bcl_pool(READ_STRUCTURE="8B+T 8B 8B +T")
+    with pytest.raises(ValueError, match="inline barcodes from BCL are not supported yet"):
+        md.demux_manifest(_demux_config({"r": pool}, PAIRED, {"bclconvert": "bclconvert"}))
+
+
+def test_manifest_runfolder(raw):
+    _runfolder(raw)
+    cfg = _demux_config({"r": _bcl_pool()}, PAIRED, {"bclconvert": "bclconvert"})
+    man = md.demux_manifest(cfg)["r"]
+    assert man["input_type"] == "runfolder"
+    assert man["paired"] is True
+    assert man["reads"] == READS
+    assert man["read_structures"] == ["+T", "8B", "8B", "+T"]
+    assert man["samplesheet"] == ""
+    assert man["samples"]["Test/WT/WT_1"]["tool_id"] == "S1"
+    # single index barcode on a dual-index run
+    pool = _bcl_pool(BARCODES={"WT_1": "ACGTACGT", "WT_2": "TTGACCAA"})
+    man = md.demux_manifest(_demux_config({"r": pool}, PAIRED, {"bclconvert": "bclconvert"}))["r"]
+    assert man["read_structures"] == ["+T", "8B", "8S", "+T"]
+    # user structure must have one entry per read
+    pool = _bcl_pool(READ_STRUCTURE="+T 8B 8B")
+    with pytest.raises(ValueError, match="one read structure per read"):
+        md.demux_manifest(_demux_config({"r": pool}, PAIRED, {"bclconvert": "bclconvert"}))
+
+
+def _sheet_pool(raw, **kw):
+    _runfolder(raw)
+    cfg = _demux_config({"r": _bcl_pool(**kw)}, PAIRED, {"bclconvert": "bclconvert"})
+    return md.demux_manifest(cfg)["r"]
+
+
+def test_bclconvert_samplesheet(raw):
+    pool = _sheet_pool(raw, BARCODES={"WT_1": "ACGTACGT-TTGACCAA", "WT_2": "TTGACCAA-ACGTACGT"})
+    pool["mismatches"] = 1
+    path = raw / "ss.csv"
+    md.write_bclconvert_samplesheet(pool, str(path))
+    text = path.read_text()
+    lines = [x.rstrip(",") for x in text.splitlines()]
+    for h in ("[Header]", "[BCLConvert_Settings]", "[BCLConvert_Data]"):
+        assert h in lines
+    assert "FileFormatVersion,2" in lines
+    assert "OverrideCycles,Y151;I8;I8;Y151" in lines
+    assert "BarcodeMismatchesIndex1,1" in lines
+    assert "BarcodeMismatchesIndex2,1" in lines
+    assert "CreateFastqForIndexReads,1" in lines
+    assert "Sample_ID,Index,Index2" in lines
+    assert "S1,ACGTACGT,TTGACCAA" in lines
+    assert "S2,TTGACCAA,ACGTACGT" in lines
+    assert "WT_1" not in text and "Lane" not in text
+    pool["lanes"] = "1"
+    md.write_bclconvert_samplesheet(pool, str(path))
+    assert "Lane,Sample_ID,Index,Index2" in path.read_text()
+    assert "1,S1,ACGTACGT,TTGACCAA" in path.read_text()
+
+
+def test_bclconvert_samplesheet_single_index(raw):
+    pool = _sheet_pool(raw, BARCODES={"WT_1": "ACGTACGT", "WT_2": "TTGACCAA"})
+    path = raw / "ss.csv"
+    md.write_bclconvert_samplesheet(pool, str(path))
+    text = path.read_text()
+    assert "BarcodeMismatchesIndex2" not in text
+    assert "OverrideCycles,Y151;I8;N8;Y151" in text
+    assert "Sample_ID,Index" in text and "Index2" not in text
+    assert "S1,ACGTACGT" in text
+
+
+def test_bcl2fastq_samplesheet(raw):
+    pool = _sheet_pool(raw)
+    path = raw / "ss2.csv"
+    md.write_bcl2fastq_samplesheet(pool, str(path))
+    lines = [x.rstrip(",") for x in path.read_text().splitlines()]
+    assert "[Data]" in lines
+    assert "Sample_ID,Sample_Name,index,index2" in lines
+    assert "S1,S1,ACGTACGT,TTGACCAA" in lines
+    assert "WT_1" not in path.read_text()
+    pool["lanes"] = "2"
+    md.write_bcl2fastq_samplesheet(pool, str(path))
+    assert "Lane,Sample_ID,Sample_Name,index,index2" in path.read_text()
 
 
 def test_demux_outputs_and_done(raw):
