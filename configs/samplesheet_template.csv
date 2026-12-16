@@ -1,7 +1,7 @@
-CONDITION,SAMPLE,GROUP,SEQUENCING,REFERENCE,GTF,GFF,INDEX,PREFIX,DECOY,TYPE,BATCH,IP
-FGUMI/WT/dummylevel,Sample1,ctrl,paired,GENOMES/Ecoli/ecoli.fa.gz,GENOMES/Ecoli/ecoli.gtf.gz,GENOMES/Ecoli/ecoli.gff.gz,,,,,,
-FGUMI/WT/dummylevel,Sample2,ctrl,,,,,,,,,
-FGUMI/WT/dummylevel,Sample3,ctrl,,,,,,,,,
-FGUMI/KO,Sample4,ko,paired,GENOMES/Ecoli/ecoli.fa.gz,GENOMES/Ecoli/ecoli.gtf.gz,GENOMES/Ecoli/ecoli.gff.gz,,,,,,
-FGUMI/KO,Sample5,ko,,,,,,,,,
-FGUMI/KO,Sample6,ko,,,,,,,,,
+CONDITION,SAMPLE,GROUP,SEQUENCING,REFERENCE,GTF,GFF,INDEX,PREFIX,DECOY,TYPE,BATCH,IP,POOL,BARCODE
+FGUMI/WT/dummylevel,Sample1,ctrl,paired,GENOMES/Ecoli/ecoli.fa.gz,GENOMES/Ecoli/ecoli.gtf.gz,GENOMES/Ecoli/ecoli.gff.gz,,,,,,,,
+FGUMI/WT/dummylevel,Sample2,ctrl,,,,,,,,,,,
+FGUMI/WT/dummylevel,Sample3,ctrl,,,,,,,,,,,
+FGUMI/KO,Sample4,ko,paired,GENOMES/Ecoli/ecoli.fa.gz,GENOMES/Ecoli/ecoli.gtf.gz,GENOMES/Ecoli/ecoli.gff.gz,,,,,,,,
+FGUMI/KO,Sample5,ko,,,,,,,,,,,
+FGUMI/KO,Sample6,ko,,,,,,,,,,,

@@ -342,47 +342,8 @@ def _discover_condition(
     return samples, {}
 
 
-def samplesheet_to_settings(samplesheet_path: str) -> dict:
-    """Read a CSV/TSV samplesheet and return a SETTINGS dict compatible with MONSDA config.
-
-    Expected columns (case-insensitive header row):
-      CONDITION  - slash-separated condition path, e.g. ``Ecoli/WT`` or ``Ecoli/WT/dummylevel``
-      SAMPLE     - sample name / accession
-      GROUP      - group label for differential analysis
-      SEQUENCING - e.g. ``paired`` or ``single``
-      REFERENCE  - path to genome FASTA (.fa, .fa.gz or .fa.bgz)
-      GTF        - path to GTF annotation (.gtf, .gtf.gz or .gtf.bgz)  [optional]
-      GFF        - path to GFF annotation (.gff, .gff.gz or .gff.bgz)  [optional]
-      INDEX      - path to pre-built index            [optional]
-      PREFIX     - mapper index prefix                [optional]
-      DECOY      - path to decoy file                 [optional]
-      TYPE       - sample type label                  [optional]
-      BATCH      - batch label                        [optional]
-      IP         - IP protocol info (for PEAKS)       [optional]
-      MASSSPEC   - quantification chemistry of a proteomics (DAP) condition,
-                   e.g. ``TMT``, instead of SEQUENCING [optional]
-
-    Per-condition metadata (SEQUENCING, REFERENCE, …) only needs to be present
-    on the first row for that condition; subsequent rows may leave those cells
-    empty (fill-down behaviour).
-
-    A condition with MASSSPEC is a table leaf: its SAMPLES are channel ids
-    (e.g. TMT ``126``, ``127N``), it gets only SAMPLES, GROUPS, BATCHES and
-    MASSSPEC and no sequencing or genome keys.
-
-    Parameters
-    ----------
-    samplesheet_path : str
-        Absolute or relative path to the samplesheet file.
-
-    Returns
-    -------
-    dict
-        Nested dict suitable for assigning to ``config["SETTINGS"]``.
-    """
-    logid = scriptname + ".samplesheet_to_settings: "
-
-    # --- detect delimiter ---
+def _samplesheet_delimiter(samplesheet_path: str) -> str:
+    """Detect the delimiter of a samplesheet (extension, sniffer, first line)."""
     with open(samplesheet_path, newline="") as fh:
         sample = fh.read(4096)
 
@@ -404,6 +365,120 @@ def samplesheet_to_settings(samplesheet_path: str) -> dict:
         if delimiter is None:
             first_line = sample.splitlines()[0] if sample else ""
             delimiter = "\t" if first_line.count("\t") >= first_line.count(",") else ","
+    return delimiter
+
+
+def samplesheet_demux_barcodes(samplesheet_path: str) -> dict:
+    """Return ``{pool: {"cond/sample": barcode}}`` from the POOL/BARCODE columns.
+
+    Rows without a POOL are skipped; a row with a POOL but no BARCODE raises
+    ``ValueError``. Barcodes are stripped and upper-cased.
+    """
+    delimiter = _samplesheet_delimiter(samplesheet_path)
+    pools: dict = {}
+    with open(samplesheet_path, newline="") as fh:
+        reader = csv.DictReader(fh, delimiter=delimiter)
+        if reader.fieldnames is None:
+            return pools
+        reader.fieldnames = [f.strip().upper() for f in reader.fieldnames]
+        for row in reader:
+            row = {
+                k.strip().upper(): (v.strip() if v is not None else "")
+                for k, v in row.items()
+                if k
+            }
+            pool = row.get("POOL", "")
+            if not pool:
+                continue
+            cond = "/".join(
+                p.strip() for p in row.get("CONDITION", "").split("/") if p.strip()
+            )
+            sample = row.get("SAMPLE", "")
+            barcode = row.get("BARCODE", "").upper()
+            if not cond or not sample:
+                continue
+            if not barcode:
+                raise ValueError(
+                    f"Samplesheet row {cond}/{sample} has POOL {pool} but no BARCODE"
+                )
+            key = f"{cond}/{sample}"
+            if key in pools.setdefault(pool, {}):
+                raise ValueError(
+                    f"Samplesheet lists {key} twice for POOL {pool}"
+                )
+            pools[pool][key] = barcode
+    return pools
+
+
+def _merge_samplesheet_barcodes(config: dict, sheet_barcodes: dict) -> bool:
+    """Merge samplesheet barcodes into ``config["DEMUX"]["POOLS"]``; True if changed."""
+    from MONSDA.Demux import load_barcodes, resolve_sample  # lazy: Demux imports Params
+
+    demux = config.setdefault("DEMUX", {})
+    pools = demux.setdefault("POOLS", {})
+    for pool, bcs in sheet_barcodes.items():
+        entry = pools.setdefault(pool, {})
+        current = load_barcodes(entry.get("BARCODES", {}))
+        resolved = {resolve_sample(k, config): v for k, v in current.items()}
+        merged = dict(current)
+        for key, bc in bcs.items():
+            full = resolve_sample(key, config)
+            if full in resolved:
+                if resolved[full] != bc:
+                    raise ValueError(
+                        f"Pool {pool}: sample {full} has barcode {resolved[full]} "
+                        f"in the config but {bc} in the samplesheet"
+                    )
+                continue
+            merged[key] = bc
+        entry["BARCODES"] = merged
+    return bool(sheet_barcodes)
+
+
+def samplesheet_to_settings(samplesheet_path: str) -> dict:
+    """Read a CSV/TSV samplesheet and return a SETTINGS dict compatible with MONSDA config.
+
+    Expected columns (case-insensitive header row):
+      CONDITION  - slash-separated condition path, e.g. ``Ecoli/WT`` or ``Ecoli/WT/dummylevel``
+      SAMPLE     - sample name / accession
+      GROUP      - group label for differential analysis
+      SEQUENCING - e.g. ``paired`` or ``single``
+      REFERENCE  - path to genome FASTA (.fa, .fa.gz or .fa.bgz)
+      GTF        - path to GTF annotation (.gtf, .gtf.gz or .gtf.bgz)  [optional]
+      GFF        - path to GFF annotation (.gff, .gff.gz or .gff.bgz)  [optional]
+      INDEX      - path to pre-built index            [optional]
+      PREFIX     - mapper index prefix                [optional]
+      DECOY      - path to decoy file                 [optional]
+      TYPE       - sample type label                  [optional]
+      BATCH      - batch label                        [optional]
+      IP         - IP protocol info (for PEAKS)       [optional]
+      MASSSPEC   - quantification chemistry of a proteomics (DAP) condition,
+                   e.g. ``TMT``, instead of SEQUENCING [optional]
+      POOL       - DEMUX pool the sample is demultiplexed from [optional]
+      BARCODE    - barcode of the sample within POOL, required with POOL;
+                   read by ``samplesheet_demux_barcodes``, not part of SETTINGS
+
+    Per-condition metadata (SEQUENCING, REFERENCE, …) only needs to be present
+    on the first row for that condition; subsequent rows may leave those cells
+    empty (fill-down behaviour).
+
+    A condition with MASSSPEC is a table leaf: its SAMPLES are channel ids
+    (e.g. TMT ``126``, ``127N``), it gets only SAMPLES, GROUPS, BATCHES and
+    MASSSPEC and no sequencing or genome keys.
+
+    Parameters
+    ----------
+    samplesheet_path : str
+        Absolute or relative path to the samplesheet file.
+
+    Returns
+    -------
+    dict
+        Nested dict suitable for assigning to ``config["SETTINGS"]``.
+    """
+    logid = scriptname + ".samplesheet_to_settings: "
+
+    delimiter = _samplesheet_delimiter(samplesheet_path)
 
     settings: dict = {}
 
@@ -511,7 +586,8 @@ def samplesheet_to_settings(samplesheet_path: str) -> dict:
 
 def inject_samplesheet_settings(configfile: str, samplesheet_path: str) -> str:
     """Load *configfile*, populate ``SETTINGS`` from *samplesheet_path* if absent,
-    write the augmented config to ``<base>_with_settings.json`` and return that path.
+    merge the samplesheet's POOL/BARCODE columns into ``DEMUX.POOLS``,
+    write the augmented config (only if something changed) to ``<base>_with_settings.json`` and return that path.
 
     Parameters
     ----------
@@ -542,15 +618,23 @@ def inject_samplesheet_settings(configfile: str, samplesheet_path: str) -> str:
         else False
     )
 
+    changed = False
     if has_samples:
         log.info(
             logid
-            + "Config already contains SETTINGS with sample data; samplesheet will be ignored."
+            + "Config already contains SETTINGS with sample data; samplesheet SETTINGS will be ignored."
         )
-        return configfile
+    else:
+        log.info(logid + "Populating SETTINGS from samplesheet: " + samplesheet_path)
+        config["SETTINGS"] = samplesheet_to_settings(samplesheet_path)
+        changed = True
 
-    log.info(logid + "Populating SETTINGS from samplesheet: " + samplesheet_path)
-    config["SETTINGS"] = samplesheet_to_settings(samplesheet_path)
+    sheet_barcodes = samplesheet_demux_barcodes(samplesheet_path)
+    if sheet_barcodes:
+        changed = _merge_samplesheet_barcodes(config, sheet_barcodes) or changed
+
+    if not changed:
+        return configfile
 
     base, ext = os.path.splitext(configfile)
     out_path = base + "_with_settings" + (ext if ext else ".json")

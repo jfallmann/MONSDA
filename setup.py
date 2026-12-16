@@ -51,7 +51,7 @@ def generate_datafiles():
 
     confs = list()
     for c in glob("configs/*"):
-        if any(x in c for x in [".json"]):
+        if any(x in c for x in [".json", ".csv"]):
             confs.append(os.path.relpath(c))  # os.path.join(d, os.path.split(d)[1]))
     for c in confs:
         dirlist[os.path.join("share", "MONSDA", os.path.dirname(c))].append(c)
