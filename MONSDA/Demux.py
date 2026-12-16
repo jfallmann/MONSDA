@@ -92,6 +92,10 @@ def load_barcodes(spec) -> dict:
                     raise ValueError(
                         f"Line {n + 1} of {spec} needs sample and barcode separated by a tab"
                     )
+                if cols[0].strip() in [k.strip() for k, _ in items]:
+                    raise ValueError(
+                        f"Sample {cols[0].strip()} appears twice in {spec}"
+                    )
                 items.append((cols[0], cols[1]))
     else:
         raise ValueError("BARCODES must be a dict or a path to a TSV file")
@@ -220,6 +224,11 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
                 f"Pool {name}: READ_STRUCTURE {structures} gives "
                 f"{'paired' if paired else 'single'}-end reads but condition {cond} "
                 f"is configured as {'single' if paired else 'paired'}"
+            )
+        if sample in resolved:
+            raise ValueError(
+                f"Pool {name}: sample {sample} has more than one barcode entry "
+                f"(key '{key}' resolves to a sample that is already listed)"
             )
         resolved[sample] = bc
     seen = {}

@@ -242,3 +242,13 @@ def test_demux_outputs_single_end(raw):
         "lane1/S1_R1.fastq.gz": "FASTQ/Test/WT_1.fastq.gz",
         "lane1/S2_R1.fastq.gz": "FASTQ/Test/WT_2.fastq.gz",
     }
+
+
+def test_duplicate_sample_keys_rejected(raw):
+    pool = _fq_pool(BARCODES={"WT_1": "AAAAAAAA", "Test/WT/WT_1": "CCCCCCCC", "WT_2": "TTGACCAA"})
+    with pytest.raises(ValueError, match="Pool lane1: sample Test/WT/WT_1 has more than one"):
+        md.demux_manifest(_demux_config({"lane1": pool}, PAIRED))
+    tsv = raw / "dup.tsv"
+    tsv.write_text("sample\tbarcode\nWT_1\tAAAAAAAA\nWT_1\tCCCCCCCC\n")
+    with pytest.raises(ValueError, match=r"Sample WT_1 appears twice in .*dup\.tsv"):
+        md.load_barcodes(str(tsv))
