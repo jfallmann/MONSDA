@@ -25,6 +25,7 @@ design <- design_df(leaf)
 cdir <- file.path(cli$outdir, "Clusters", arm)
 dir.create(cdir, recursive = TRUE, showWarnings = FALSE)
 out_tsv <- file.path(cdir, paste0("DAP_", arm, "_clusters.tsv"))
+genes_tsv <- file.path(cdir, paste0("DAP_", arm, "_cluster_genes.tsv"))
 
 tbl <- readr::read_tsv(file.path(cli$outdir, "Tables", paste0("DAP_", arm, "_results.tsv.gz")),
                        show_col_types = FALSE, progress = FALSE)
@@ -34,6 +35,8 @@ say("cluster ", arm, ": ", length(sig), " significant features, k = ", k, ", see
 empty <- function(msg) {
     say(msg)
     readr::write_tsv(data.frame(name = character(0), cluster = integer(0), membership = numeric(0)), out_tsv)
+    readr::write_tsv(data.frame(gene = character(0), gene_id = character(0), cluster = integer(0),
+                                feature = character(0), membership = numeric(0)), genes_tsv)
     writeLines(msg, file.path(cdir, "status.txt"))
     quit(save = "no", status = 0)
 }
@@ -58,14 +61,10 @@ if (identical(leaf$tool, "dep2")) {
     cond_obj <- unique(as.character(SummarizedExperiment::colData(obj$imp)$condition))
     grp_order <- cond_obj[match(make.names(levels), cond_obj)]
     grp_order <- grp_order[!is.na(grp_order)]
-    tc <- tryCatch(DEP2::get_tc_cluster(sigse, row_font_size = 3, col_font_size = 12,
-                                        heatmap_width = 10, heatmap_height = 30,
-                                        group_order = grp_order, k = k, seed = seed),
+    tc <- tryCatch(DEP2::get_tc_cluster(sigse, group_order = grp_order, k = k, seed = seed),
                    error = function(e) { say("DEP2::get_tc_cluster failed: ", conditionMessage(e)); NULL })
     if (is.null(tc)) empty("clustering failed in DEP2::get_tc_cluster, differential results are unaffected")
-    grDevices::pdf(file.path(cdir, paste0("DAP_", arm, "_cluster_heatmap.pdf")), width = 21, height = 63)
-    print(tc$ht)
-    grDevices::dev.off()
+    hmat <- tc$mat  # per sample, row centred, as DEP2 draws it
     clu <- tc$timeclust_res@cluster
     memb <- TCseq::clustMembership(tc$timeclust_res)
     prof <- tc$timeclust_res@data
@@ -79,6 +78,7 @@ if (identical(leaf$tool, "dep2")) {
     ## centres by row index, so the order decides the clusters for a seed
     m <- m[rownames(m) %in% sig, , drop = FALSE]
     m <- m - rowMeans(m)
+    hmat <- m
     means <- sapply(levels, function(g) rowMeans(m[, design$condition == g, drop = FALSE]))
     rownames(means) <- rownames(m)
     set.seed(seed)
@@ -97,6 +97,17 @@ res <- data.frame(name = names(clu), cluster = as.integer(clu), membership = mem
                   prof[names(clu), , drop = FALSE], check.names = FALSE, stringsAsFactors = FALSE)
 res <- res[order(res$cluster, -res$membership), ]
 readr::write_tsv(res, out_tsv)
+readr::write_tsv(cluster_gene_table(res, tbl), genes_tsv)
+
+## heatmap: samples ordered by LEVELS, rows labelled by cluster only
+## limma: design labels; DEP2: make.names(condition)_replicate (its SE colnames)
+j <- match(colnames(hmat), design$label)
+if (anyNA(j)) j <- match(colnames(hmat), paste0(make.names(design$condition), "_", design$replicate))
+if (!anyNA(j)) {
+    colnames(hmat) <- design$label[j]
+    hmat <- hmat[, order(match(design$condition[j], levels), j), drop = FALSE]
+}
+cluster_heatmap_pdf(hmat, res, file.path(cdir, paste0("DAP_", arm, "_cluster_heatmap.pdf")))
 
 ## cluster profiles: one panel per cluster, standardized group means
 grDevices::pdf(file.path(cdir, paste0("DAP_", arm, "_cluster_profiles.pdf")), width = 12, height = 8)

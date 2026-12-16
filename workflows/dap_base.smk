@@ -100,7 +100,8 @@ rule dap_cluster:
             res = rules.dap_arm.output.res,
             norm = rules.dap_arm.output.norm,
             rds = rules.dap_arm.output.rds
-    output: tsv = DAPOUT+"/Clusters/{arm}/DAP_{arm}_clusters.tsv"
+    output: tsv = DAPOUT+"/Clusters/{arm}/DAP_{arm}_clusters.tsv",
+            genes = DAPOUT+"/Clusters/{arm}/DAP_{arm}_cluster_genes.tsv"
     log:    DAPLOG+"/{arm}_cluster.log"
     conda:  ""+DAPENV+".yaml"
     container: "oras://jfallmann/monsda:"+DAPENV+""
