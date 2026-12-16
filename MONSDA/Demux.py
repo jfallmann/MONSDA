@@ -20,6 +20,10 @@ scriptname = os.path.basename(__file__).replace(".py", "")
 
 SEGMENT_OPS = "TBMSC"
 _SEGMENT = re.compile(r"^(\d+|\+)([TBMSC])$")
+# pool names end up in paths, rule wildcards and unquoted shell words of the templates
+_POOL_NAME = re.compile(r"[A-Za-z0-9._-]+")
+# tools that read an Illumina run folder, the others read FASTQ or an unaligned BAM
+BCL_TOOLS = ("bclconvert", "bcl2fastq")
 
 
 def parse_read_structure(rs: str) -> list:
@@ -345,6 +349,13 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
         if not os.path.exists(i):
             raise ValueError(f"Pool {name}: input {i} does not exist")
     input_type = _input_type(name, inputs)
+    if tool in BCL_TOOLS and input_type != "runfolder":
+        raise ValueError(f"Pool {name}: TOOL {tool} needs a run folder as INPUT, got {inputs}")
+    if tool not in BCL_TOOLS and input_type == "runfolder":
+        raise ValueError(
+            f"Pool {name}: TOOL {tool} reads FASTQ or BAM input, use "
+            f"{' or '.join(BCL_TOOLS)} for the run folder {inputs[0]}"
+        )
     barcodes = load_barcodes(pool.get("BARCODES", {}))
     if not barcodes:
         raise ValueError(f"Pool {name}: BARCODES is empty")
@@ -389,6 +400,11 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
             f"Pool {name}: READ_STRUCTURE {structures} must have one or two template (T) reads"
         )
     paired = nt == 2
+    if tool == "multx":
+        try:
+            multx_layout(structures)
+        except ValueError as err:
+            raise ValueError(f"Pool {name}: {err}")
 
     opts = pool.get("OPTIONS") or {}
     mm = opts.get("MISMATCHES", "auto")
@@ -458,6 +474,10 @@ def demux_manifest(config: dict, tool: str = None) -> dict:
     manifest = {}
     owner = {}
     for name in natsorted(section.get("POOLS") or {}):
+        if not _POOL_NAME.fullmatch(str(name)):
+            raise ValueError(
+                f"Pool name '{name}' may only contain letters, digits, '.', '_' and '-'"
+            )
         pool = section["POOLS"][name]
         ptool = pool.get("TOOL")
         if not ptool:
@@ -588,16 +608,119 @@ def bam_to_fastq_cmd(pool: dict) -> str:
             )
             args.append('--index-format "$fmt"')
         else:
-            args.append(f"--index-format {fmt}")
+            # quoted like "$fmt" above, a bare i* would be globbed by the shell
+            args.append(f'--index-format "{fmt}"')
     return pre + " ".join(args) + ' "$bam" 2>> "$log"'
+
+
+def multx_layout(structures: list) -> tuple:
+    """(index read positions, template read positions, inline) of `structures` for fastq-multx.
+
+    fastq-multx takes the barcode either from whole index reads (`<n>B`) or from
+    the start of R1 (`<n>B+T`, trimmed off the read); other layouts need fqtk.
+    """
+    index, reads, inline = [], [], False
+    for i, rs in enumerate(structures):
+        ops = [op for _, op in parse_read_structure(rs)]
+        if ops == ["B"]:
+            index.append(i)
+        elif ops == ["B", "T"] and not reads:
+            inline = True
+            reads.append(i)
+        elif set(ops) == {"T"}:
+            reads.append(i)
+        else:
+            break
+    else:
+        if reads and (index or inline) and not (index and inline):
+            return index, reads, inline
+    raise ValueError(
+        f"READ_STRUCTURE {structures} is not supported by multx, barcodes must be whole "
+        "index reads (<n>B) or the leading segment of R1 (<n>B+T); use fqtk for other layouts"
+    )
+
+
+def multx_barcodes(pool: dict) -> str:
+    """fastq-multx `-B` file: tool id and barcode (dual index as `i7-i5`) per line."""
+    return "".join(f"{i['tool_id']}\t{i['barcode']}\n" for i in pool["samples"].values())
+
+
+def multx_cmd(pool: dict) -> str:
+    """Shell snippet demultiplexing a pool with fastq-multx.
+
+    Uses the shell variables `multx` (binary), `out` (pool directory holding
+    barcodes.txt), `log` (appended to) and `threads`, and the positional parameters
+    `$1`, `$2`, ... = the input FASTQs in read structure order, which the template
+    sets. Writes `$out/<tool_id>.R<n>.fq.gz` per sample with reads and
+    `$out/unmatched_R<n>.fastq.gz`. Index reads go first with output `n/a`.
+
+    An inline barcode at the start of R1 gets a second pass: the unmatched reads of
+    pass 1 lose their first base (`fastp --trim_front1 1` on R1 only, all filters
+    off, so no read is dropped and R2 stays in sync) and go through fastq-multx
+    again; both passes are concatenated per sample.
+    """
+    index, reads, inline = multx_layout(pool["read_structures"])
+    nreads = range(1, len(reads) + 1)
+    rlist = " ".join(str(n) for n in nreads)
+    call = f'$multx -B "$out/barcodes.txt" -m {pool["mismatches"]} -d 2 -b'
+    if pool["extra"]:
+        call += " " + pool["extra"]
+
+    def run(files, outdir, na=0):
+        return (
+            f"{call} {' '.join(files)} "
+            + "-o n/a " * na
+            + " ".join(f'-o "{outdir}/%.R{n}.fq.gz"' for n in nreads)
+            + ' >> "$log" 2>&1'
+        )
+
+    def keep_unmatched(src):
+        return (
+            f'for r in {rlist}; do if [ -f "{src}/unmatched.R$r.fq.gz" ]; then '
+            f'mv -f "{src}/unmatched.R$r.fq.gz" "$out/unmatched_R$r.fastq.gz"; fi; done'
+        )
+
+    files = [f'"${i + 1}"' for i in index + reads]
+    if not inline:
+        return "\n".join([run(files, "$out", len(index)), keep_unmatched("$out")])
+
+    ids = " ".join(i["tool_id"] for i in pool["samples"].values())
+    p1, p2 = "$out/pass1", "$out/pass2"
+    files2 = [f'"{p2}/trimmed.R1.fq.gz"'] + [f'"{p1}/unmatched.R{n}.fq.gz"' for n in nreads if n > 1]
+    return "\n".join(
+        [
+            f'rm -rf "{p1}" "{p2}"; mkdir -p "{p1}" "{p2}"',
+            run(files, p1),
+            f'src="{p1}"',
+            f'if [ -n "$(gzip -cd "{p1}/unmatched.R1.fq.gz" 2>/dev/null | head -c 1)" ]; then',
+            f'fastp --in1 "{p1}/unmatched.R1.fq.gz" --out1 "{p2}/trimmed.R1.fq.gz" --trim_front1 1 '
+            "--disable_adapter_trimming --disable_quality_filtering --disable_trim_poly_g "
+            '--disable_length_filtering --dont_eval_duplication --thread "$threads" '
+            '--json "$out/fastp_pass2.json" --html "$out/fastp_pass2.html" >> "$log" 2>&1',
+            run(files2, p2),
+            f'src="{p2}"',
+            "fi",
+            keep_unmatched("$src"),
+            f'for id in {ids}; do for r in {rlist}; do rm -f "$out/$id.R$r.fq.gz"; '
+            f'for p in "{p1}" "{p2}"; do if [ -f "$p/$id.R$r.fq.gz" ]; then '
+            'cat "$p/$id.R$r.fq.gz" >> "$out/$id.R$r.fq.gz"; fi; done; done; done',
+            f'rm -rf "{p1}" "{p2}"',
+        ]
+    )
 
 
 def demux_job_manifest(config: dict, tool: str) -> dict:
     """Manifest of one tool's DEMUX job: `demux_manifest` plus the template fields
-    `bam_fastqs` and `bam2fastq` for BAM pools."""
+    `bam_fastqs` and `bam2fastq` for BAM pools, `multx_barcodes` and `multx_cmd`
+    for multx pools and `bases_mask` for bcl2fastq pools."""
     manifest = demux_manifest(config, tool)
     for pool in manifest.values():
         if pool["input_type"] == "bam":
             pool["bam_fastqs"] = bam_fastq_files(pool)
             pool["bam2fastq"] = bam_to_fastq_cmd(pool)
+        if pool["tool"] == "multx":
+            pool["multx_barcodes"] = multx_barcodes(pool)
+            pool["multx_cmd"] = multx_cmd(pool)
+        if pool["tool"] == "bcl2fastq":
+            pool["bases_mask"] = bases_mask(pool["read_structures"], pool["reads"])
     return manifest

@@ -9,8 +9,10 @@
 // - The tool template defines `process demux_<tool>` with the input
 //   `tuple val(pool), path(inputs)`. It writes ${pool}/<tool_id>_R<n>.fastq.gz for every
 //   sample (single end: _R1 only), using demux_finish for the renaming and the empty gzip
-//   plus WARNING for samples without reads, side files under ${pool}/ and its log as
-//   ${pool}/<tool>.log. BAM inputs are converted inside the same process (bam2fastq).
+//   plus WARNING for samples without reads (no reads in the whole pool fails the task),
+//   side files under ${pool}/ and its log as ${pool}/<tool>.log. BAM inputs are converted
+//   inside the same process (bam2fastq). BCL tools match the <tool_id>_S*_ prefix of
+//   their output files, see demux_common.smk.
 // - It publishes everything under ${pool}/ with
 //   publishDir "${workflow.workDir}/../", mode: 'link',
 //   saveAs: {fn -> PUBLISH[fn] ?: (fn.endsWith('.log') ? "LOGS/DEMUX/" + fn : "DEMUX/" + fn)}
@@ -19,8 +21,10 @@
 
 DEMUXENV = get_always('DEMUXENV')
 DEMUXBIN = get_always('DEMUXBIN')
-POOLS = new groovy.json.JsonSlurper().parse(new File(get_always('DEMUX_MANIFEST')))
-PUBLISH = new groovy.json.JsonSlurper().parse(new File(get_always('DEMUX_PUBLISH')))
+// JsonSlurperClassic gives plain maps: the LazyMap of JsonSlurper is not thread safe, and
+// the tasks of several pools read POOLS and PUBLISH (saveAs) concurrently
+POOLS = new groovy.json.JsonSlurperClassic().parse(new File(get_always('DEMUX_MANIFEST')))
+PUBLISH = new groovy.json.JsonSlurperClassic().parse(new File(get_always('DEMUX_PUBLISH')))
 
 // [pool, [input files]] for every pool of this tool, relative inputs resolve against the project directory
 def demux_pools(){
@@ -35,17 +39,22 @@ def demux_inputs(pool, inputs){
     return files.collect{ f -> "'" + f.toString() + "'" }.join(' ')
 }
 
-// Shell snippet ending every demux process: moves the tool output src ({id} = tool id, {read} = 1/2, relative to ${pool}/)
-// to ${pool}/<tool_id>_R<read>.fastq.gz, a missing or read-less file becomes an empty gzip plus a WARNING line in $log
+// Shell snippet ending every demux process: moves the tool output src ({id} = tool id, {read} = 1/2, relative to ${pool}/,
+// may contain *, the first match is used) to ${pool}/<tool_id>_R<read>.fastq.gz, a missing or read-less file becomes an
+// empty gzip plus a WARNING line in $log; if no sample has reads, an ERROR line goes to $log and stderr and the task fails
 def demux_finish(pool, src){
     def p = POOLS[pool]
     def ids = p.samples.values().collect{ s -> s.tool_id }.join(' ')
     def reads = p.paired ? '1 2' : '1'
     def s = src.replace('{id}', '${id}').replace('{read}', '${read}')
-    return 'for id in ' + ids + '; do for read in ' + reads + '; do ' +
-        'src="' + pool + '/' + s + '"; dst="' + pool + '/${id}_R${read}.fastq.gz"; ' +
-        'if [ -f "$src" ] && [ -n "$(gzip -cd "$src" 2>/dev/null | head -c 1)" ]; then mv -f "$src" "$dst"; ' +
+    def pattern = '"' + s.replace('*', '"*"') + '"'
+    return 'nonempty=0; for id in ' + ids + '; do for read in ' + reads + '; do ' +
+        'for src in "' + pool + '"/' + pattern + '; do break; done; dst="' + pool + '/${id}_R${read}.fastq.gz"; ' +
+        'if [ -f "$src" ] && [ -n "$(gzip -cd "$src" 2>/dev/null | head -c 1)" ]; then mv -f "$src" "$dst"; nonempty=$((nonempty + 1)); ' +
         'else rm -f "$src"; gzip -c < /dev/null > "$dst"; ' +
         'echo "WARNING: no reads for sample $id read $read in pool ' + pool + ', wrote an empty $dst" >> "$log"; fi; ' +
-        'done; done'
+        'done; done; ' +
+        'if [ "$nonempty" -eq 0 ]; then ' +
+        'echo "ERROR: no reads for any sample of pool ' + pool + ', check the barcodes (i5 orientation), ' +
+        'the BC tag of a BAM input and READ_STRUCTURE" | tee -a "$log" >&2; exit 1; fi'
 }

@@ -1,0 +1,7 @@
+name: bcl2fastq
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - pigz =2.8

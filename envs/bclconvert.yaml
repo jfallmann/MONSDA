@@ -1,0 +1,7 @@
+name: bclconvert
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - pigz =2.8
