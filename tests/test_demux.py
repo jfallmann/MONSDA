@@ -1342,10 +1342,32 @@ def test_demux_with_fetch_rejected(raw, mw):
 TUTORIAL = REPO / "configs" / "tutorial_demux.json"
 
 
-def _tutorial(tmp_path):
-    """The tutorial config with the installed VERSION and its RAW inputs created."""
+def _tutorial(tmp_path, processing=False):
+    """The tutorial config with the installed VERSION and its RAW inputs created.
+
+    processing=True adds TRIMMING (cutadapt) and MAPPING (bowtie2) for both conditions.
+    """
     cfg = json.loads(TUTORIAL.read_text())
     cfg["VERSION"] = MONSDA.__version__
+    if processing:
+        cfg["WORKFLOWS"] = "DEMUX,QC,TRIMMING,MAPPING"
+        conds = list(cfg["SETTINGS"]["Pool"])
+        for c in conds:
+            cfg["SETTINGS"]["Pool"][c].update(
+                {"REFERENCE": "GENOMES/ref.fa.gz", "INDEX": "", "PREFIX": "",
+                 "ANNOTATION": {"GTF": "", "GFF": ""}, "DECOY": "", "IP": ""}
+            )
+        cfg["TRIMMING"] = {
+            "TOOLS": {"cutadapt": "cutadapt"},
+            "Pool": {c: {"cutadapt": {"OPTIONS": {"TRIM": ""}}} for c in conds},
+        }
+        cfg["MAPPING"] = {
+            "TOOLS": {"bowtie2": "bowtie2"},
+            "Pool": {
+                c: {"bowtie2": {"OPTIONS": {"INDEX": "", "MAP": "", "EXTENSION": ""}}}
+                for c in conds
+            },
+        }
     for pool in cfg["DEMUX"]["POOLS"].values():
         for f in pool["INPUT"]:
             p = tmp_path / f
@@ -1356,14 +1378,69 @@ def _tutorial(tmp_path):
     return cfg, str(path)
 
 
-def test_tutorial_demux_config_generates(raw, mw):
-    _require_engine("smk")
+def _save(engine, configfile):
+    _require_engine(engine)
+    run = mr.run_nextflow if engine == "nf" else mr.run_snakemake
+    run(configfile, ".", False, 2, None, "INFO", save=True, optionalargs=[])
+    return "SubFlows" if engine == "nf" else "SubSnakes"
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_tutorial_demux_config_generates(raw, mw, engine):
+    # two conditions: QC is generated per condition for the samples DEMUX will write
     cfg, configfile = _tutorial(raw)
     assert cfg["WORKFLOWS"].startswith("DEMUX")
-    mr.run_snakemake(configfile, ".", False, 2, None, "INFO", save=True, optionalargs=[])
-    first = _commands(raw)[0]
-    assert "PreDEMUX_fqtk_subsnake.smk" in first, first
-    assert (raw / "SubSnakes" / "PreDEMUX_fqtk_subsnake.smk").is_file()
+    sub = _save(engine, configfile)
+    cmds = _commands(raw)
+    ext = "subflow.nf" if engine == "nf" else "subsnake.smk"
+    assert f"PreDEMUX_fqtk_{ext}" in cmds[0], cmds
+    assert (raw / sub / f"PreDEMUX_fqtk_{ext}").is_file()
+    qc = "pre_QC" if engine == "nf" else "PreQC"
+    for cond in ("WT", "KO"):
+        name = f"Pool_{cond}_{qc}_fastqc_{ext}"
+        assert (raw / sub / name).is_file(), sorted(p.name for p in (raw / sub).iterdir())
+        assert any(name in c for c in cmds[1:]), cmds
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_save_demux_with_processing_steps(raw, mw, engine):
+    # DEMUX followed by processing steps generates every sub-workflow before the demux ran
+    _, configfile = _tutorial(raw, processing=True)
+    sub = _save(engine, configfile)
+    cmds = _commands(raw)
+    ext = "subflow.nf" if engine == "nf" else "subsnake.smk"
+    assert f"PreDEMUX_fqtk_{ext}" in cmds[0], cmds
+    files = sorted(p.name for p in (raw / sub).iterdir())
+    for cond in ("WT", "KO"):
+        name = f"Pool_{cond}_fastqc-cutadapt-bowtie2_{ext}"
+        assert name in files, files
+        assert any(name in c for c in cmds[1:]), cmds
+    if engine == "nf":
+        # the processing job lists only the samples of its condition
+        wt = next(c for c in cmds if "Pool_WT_fastqc-cutadapt-bowtie2" in c)
+        assert "Pool/WT/WT_1" in wt and "Pool/KO/KO_1" not in wt, wt
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_save_demux_mixed_with_samples_on_disk(raw, mw, engine):
+    # WT_3 is already on disk, WT_1/WT_2 (pending demux) are not: all three get processed
+    cfg, configfile = _tutorial(raw, processing=True)
+    cfg["SETTINGS"]["Pool"]["WT"]["SAMPLES"].append("WT_3")
+    Path(configfile).write_text(json.dumps(cfg))
+    for r in (1, 2):
+        p = raw / "FASTQ" / "Pool" / "WT" / f"WT_3_R{r}.fastq.gz"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    sub = _save(engine, configfile)
+    cmds = _commands(raw)
+    ext = "subflow.nf" if engine == "nf" else "subsnake.smk"
+    assert f"PreDEMUX_fqtk_{ext}" in cmds[0], cmds
+    for cond in ("WT", "KO"):
+        assert (raw / sub / f"Pool_{cond}_fastqc-cutadapt-bowtie2_{ext}").is_file()
+    if engine == "nf":
+        wt = next(c for c in cmds if "Pool_WT_fastqc-cutadapt-bowtie2" in c)
+        samples = wt.split("--SAMPLES ")[1].split()[0].split(",")
+        assert sorted(samples) == ["Pool/WT/WT_1", "Pool/WT/WT_2", "Pool/WT/WT_3"], wt
 
 
 def test_wheel_ships_demux_files():
