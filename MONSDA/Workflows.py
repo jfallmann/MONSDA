@@ -3203,7 +3203,8 @@ def nf_make_pre(
                 )
                 if subwork == "QC":
                     flowlist.append("MULTIQC")
-                    nfi = os.path.abspath(os.path.join(workflowpath, "multiqc.nf"))
+                    # no combo here, premultiqc.nf builds its paths without one
+                    nfi = os.path.abspath(os.path.join(workflowpath, "premultiqc.nf"))
                     subjobs.extend(_fill_template(nfi, loglevel, logfix, condapath, 'conda "' + envpath, nfmode=True))
                     subjobs.append("\n\n")
 

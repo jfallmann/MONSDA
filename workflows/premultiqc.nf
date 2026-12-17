@@ -1,23 +1,10 @@
-
-MQCENV=get_always('MQCENV')
-MQCBIN=get_always('MQCBIN')
+// MultiQC of a preprocessing run without a processing combo (e.g. QC only):
+// multiqc.nf without the combo path segment.
+MQCENV=get_always('PREQCENV')
+MQCBIN=get_always('PREQCBIN')
 MQCPARAMS = get_always('fastqc_params_MULTI') ?: ''
 
-process collect_multi{
-    input:
-    path check
-    
-    output:
-    path "collect.txt", emit: done
-
-    script:
-    """
-    echo "$check Collection successful!" > collect.txt
-    """
-}
-
-
-process premultiqc{
+process mqc{
     conda "$MQCENV"+".yaml"
     container "oras://jfallmann/monsda:"+"$MQCENV"
     cpus THREADS
@@ -26,29 +13,34 @@ process premultiqc{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("zip") > 0)          "QC/Multi/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.zip"
-        else if (filename.indexOf("html") > 0)    "QC/Multi/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.html"
-        else null
+        if (filename.indexOf("zip") > 0)          "QC/Multi/${CONDITION}/${file(filename).getSimpleName()}.zip"
+        else if (filename.indexOf("html") > 0)    "QC/Multi/${CONDITION}/${file(filename).getSimpleName()}.html"
+        else "QC/Multi/${CONDITION}/${file(filename).getName()}"
     }
 
     input:
-    path samples
+    path others, stageAs: 'mqc_input??/*'
 
     output:
-    path "*.{zip,html}", emit: multiqc_results
+    path "*.zip", emit: mqc
+    path "*.html", emit: html
+    path "versions.txt", emit: versions, optional: true
 
     script:
     """
+    touch $others
     OUT=\${PWD}
     LOGDIR="${workflow.workDir}/../LOGS"
-    SCAN="\${LOGDIR}/${CONDITION}"
     VERSIONS="\${LOGDIR}/versions.txt"
 
-    # All QC results of this condition are reported, no need to collect them first.
-    QC_DIR="${workflow.workDir}/../QC/${CONDITION}"
-    if [[ -d "\$QC_DIR" ]]; then
-        SCAN="\$SCAN \$QC_DIR"
+    # Logs of this condition exist only if a first stage step (e.g. FETCH) wrote
+    # some, MultiQC rejects a path that does not exist.
+    SCAN=""
+    if [[ -d "\${LOGDIR}/${CONDITION}" ]]; then
+        SCAN="\${LOGDIR}/${CONDITION}"
     fi
+    # All QC results of this condition are reported, no need to collect them first.
+    SCAN="\$SCAN ${workflow.workDir}/../QC/${CONDITION}"
 
     MODS=""
     if [[ -f "\$VERSIONS" ]]; then
@@ -60,15 +52,14 @@ process premultiqc{
     """
 }
 
-workflow PREMULTIQC{
+workflow MULTIQC{
     take:
     otherqcs
 
     main:
 
-    //SAMPLE CHANNELS
-    premultiqc(otherqcs.collect())
+    mqc(otherqcs.collect())
 
     emit:
-    mqcres = premultiqc.out.multiqc_results
+    mqcres = mqc.out.mqc
 }

@@ -1395,3 +1395,74 @@ def test_save_fetch_already_on_disk(tmp_path, monkeypatch, repo_paths, engine):
     ext = "subflow.nf" if engine == "nf" else "subsnake.smk"
     for cond in FIRST_STAGE_CONDITIONS:
         assert any(f"Test_{cond}_fastqc-bowtie2_{ext}" in c for c in cmds), cmds
+
+
+STUB_FASTQC = """#!/usr/bin/env bash
+for f in "$@"; do
+  case "$f" in
+    *.fastq.gz) b=$(basename "$f" .fastq.gz); echo zip > "${b}_fastqc.zip"; echo html > "${b}_fastqc.html";;
+  esac
+done
+"""
+
+# like MultiQC, which rejects a scan path that does not exist (exit 2)
+STUB_MULTIQC = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$MQC_ARGV_LOG"
+out=.; prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$a"
+  elif [ "${a#/}" != "$a" ] && [ ! -e "$a" ]; then echo "Path '$a' does not exist." >&2; exit 2
+  fi
+  prev="$a"
+done
+echo html > "$out/multiqc_report.html"; echo zip > "$out/multiqc_data.zip"
+"""
+
+
+@pytest.mark.parametrize("fetched", [False, True])
+def test_nextflow_qc_only_multiqc_scans_existing_dirs(
+    tmp_path, monkeypatch, repo_paths, fetched
+):
+    # no processing combo: MultiQC scans QC/<condition>, plus LOGS/<condition> only if
+    # a first stage step (FETCH) wrote logs there, never a path with an empty combo
+    if not shutil.which("nextflow"):
+        pytest.skip("nextflow not on PATH")
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    for name, body in (("fastqc", STUB_FASTQC), ("multiqc", STUB_MULTIQC)):
+        (stubs / name).write_text(body)
+        (stubs / name).chmod(0o755)
+    argv = tmp_path / "multiqc_argv.log"
+    for sample in ("S1", "S10"):
+        for read in ("R1", "R2"):
+            _write_fastq(tmp_path / "FASTQ" / "Test", f"{sample}_{read}.fastq.gz", "@r\nACGT\n+\nIIII\n")
+    if fetched:
+        _touch(tmp_path / "LOGS" / "Test" / "FETCH" / "sra", "SRA.log")
+    configfile = tmp_path / "config_qc.json"
+    configfile.write_text(json.dumps(_qc_config()))
+    monkeypatch.chdir(tmp_path)
+    mr.run_nextflow(str(configfile), ".", False, 2, False, "INFO", save=True, optionalargs=[])
+    [command] = [c for c in (tmp_path / "JOBS" / "MONSDA.commands").read_text().splitlines() if c.strip()]
+
+    result = subprocess.run(
+        command,
+        shell=True,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        env={
+            **os.environ,
+            "PATH": str(stubs) + os.pathsep + os.environ["PATH"],
+            "MQC_ARGV_LOG": str(argv),
+            "NXF_OFFLINE": "true",
+            "JAVA_TOOL_OPTIONS": "-XX:-UseContainerSupport",
+        },
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    args = argv.read_text().split()
+    scanned = [a for a in args if a.startswith("/") and a != args[args.index("-o") + 1]]
+    assert [os.path.relpath(a, tmp_path) for a in scanned] == (
+        ["LOGS/Test", "QC/Test"] if fetched else ["QC/Test"]
+    ), args
+    assert not any("//" in a for a in scanned), args
+    assert (tmp_path / "QC" / "Multi" / "Test" / "multiqc_report.html").is_file()
