@@ -1301,3 +1301,97 @@ def test_fetch_snakemake_generation_does_not_require_reference(
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+FIRST_STAGE_CONDITIONS = {"WT": "S1", "KO": "S10"}
+FIRST_STAGE_TOOLS = {"FETCH": ("sra", "fasterq-dump"), "BASECALL": ("dorado", "dorado")}
+
+
+def _first_stage_config(step):
+    """FETCH or BASECALL followed by QC and MAPPING, two conditions with one sample each."""
+    tool, binary = FIRST_STAGE_TOOLS[step]
+    options = {
+        "FETCH": {"PREFETCH": "", "DOWNLOAD": ""},
+        "BASECALL": {"BASECALL": "", "MODEL": "model"},
+    }[step]
+    settings = {}
+    for cond, sample in FIRST_STAGE_CONDITIONS.items():
+        node = _settings([sample], condition=("Test", cond))["SETTINGS"]["Test"]
+        node[cond].update(
+            {"REFERENCE": "GENOMES/ref.fa.gz", "DECOY": "",
+             "ANNOTATION": {"GTF": "", "GFF": ""}, "IP": ""}
+        )
+        settings.update(node)
+
+    def per_condition(env, opts):
+        return {c: {env: {"OPTIONS": dict(opts)}} for c in FIRST_STAGE_CONDITIONS}
+
+    return {
+        "SETTINGS": {"Test": settings},
+        "WORKFLOWS": f"{step},QC,MAPPING",
+        "BINS": "",
+        "MAXTHREADS": "2",
+        "VERSION": MONSDA.__version__,
+        step: {"TOOLS": {tool: binary}, "Test": per_condition(tool, options)},
+        "QC": {
+            "TOOLS": {"fastqc": "fastqc"},
+            "Test": per_condition("fastqc", {"QC": "", "MULTI": ""}),
+        },
+        "MAPPING": {
+            "TOOLS": {"bowtie2": "bowtie2"},
+            "Test": per_condition("bowtie2", {"INDEX": "", "MAP": "", "EXTENSION": ""}),
+        },
+    }
+
+
+def _save_first_stage(tmp_path, monkeypatch, engine, step, on_disk=False):
+    if not shutil.which("nextflow" if engine == "nf" else "snakemake"):
+        pytest.skip(f"{engine} not on PATH")
+    monkeypatch.chdir(tmp_path)
+    for cond, sample in FIRST_STAGE_CONDITIONS.items():
+        if step == "BASECALL":
+            _touch(tmp_path / "RAW" / "Test" / cond)
+            (tmp_path / "RAW" / "Test" / cond / f"{sample}.pod5").write_text("ACGT\n")
+        if on_disk:
+            for read in ("R1", "R2"):
+                _write_fastq(tmp_path / "FASTQ" / "Test" / cond, f"{sample}_{read}.fastq.gz", "x\n")
+    configfile = tmp_path / "config.json"
+    configfile.write_text(json.dumps(_first_stage_config(step)))
+    run = mr.run_nextflow if engine == "nf" else mr.run_snakemake
+    run(str(configfile), ".", False, 2, None, "INFO", save=True, optionalargs=[])
+    return (tmp_path / "JOBS" / "MONSDA.commands").read_text().splitlines()
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("step", sorted(FIRST_STAGE_TOOLS))
+def test_save_first_stage_with_processing_steps(tmp_path, monkeypatch, repo_paths, engine, step):
+    # FETCH and BASECALL write the FASTQs: --save generates every sub-workflow before they ran
+    cmds = _save_first_stage(tmp_path, monkeypatch, engine, step)
+    tool = FIRST_STAGE_TOOLS[step][0]
+    ext = "subflow.nf" if engine == "nf" else "subsnake.smk"
+    pre = "pre_" if engine == "nf" else "Pre"
+    sub = tmp_path / ("SubFlows" if engine == "nf" else "SubSnakes")
+    files = sorted(p.name for p in sub.iterdir())
+    for cond, sample in FIRST_STAGE_CONDITIONS.items():
+        first = f"Test_{cond}_{pre}{step}_{tool}_{ext}"
+        proc = f"Test_{cond}_fastqc-bowtie2_{ext}"
+        assert first in files and proc in files, files
+        ifirst = next(i for i, c in enumerate(cmds) if first in c)
+        iproc = next(i for i, c in enumerate(cmds) if proc in c)
+        assert ifirst < iproc, cmds
+        if engine == "nf":
+            # the processing job lists only the samples of its condition
+            samples = cmds[iproc].split("--SAMPLES ")[1].split()[0].split(",")
+            assert samples == [f"Test/{cond}/{sample}"], cmds[iproc]
+    assert not list(tmp_path.glob("FASTQ/**/*.fastq.gz")), "nothing may run under --save"
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_save_fetch_already_on_disk(tmp_path, monkeypatch, repo_paths, engine):
+    # all FASTQs present: processing is generated from the files on disk; nextflow
+    # drops the FETCH job, snakemake keeps it and lets the rules skip existing outputs
+    cmds = _save_first_stage(tmp_path, monkeypatch, engine, "FETCH", on_disk=True)
+    assert any("FETCH" in c for c in cmds) == (engine == "smk"), cmds
+    ext = "subflow.nf" if engine == "nf" else "subsnake.smk"
+    for cond in FIRST_STAGE_CONDITIONS:
+        assert any(f"Test_{cond}_fastqc-bowtie2_{ext}" in c for c in cmds), cmds

@@ -2177,10 +2177,11 @@ def nf_fetch_params(
     elif config.get("FETCH", False):
         SAMPLES = [os.path.join(x) for x in mp.download_samples(config)]
     else:
-        # a pending DEMUX (--save) has not written the FASTQ yet, take the names from the config
+        # a pending DEMUX/BASECALL/FETCH (--save) has not written the FASTQ yet,
+        # take the names from the config
         SAMPLES = [
             os.path.join(x)
-            for x in mp.sampleslong(config, nocheck=config.get("DEMUX_PENDING") or None)
+            for x in mp.sampleslong(config, nocheck=config.get("SAMPLES_PENDING") or None)
         ]
     if len(SAMPLES) < 1:
         log.error(logid + "No samples found, please check config file")
@@ -2881,24 +2882,38 @@ def nf_get_processes(config):
     return get_processes(config)
 
 
+def _pending_first_stage_samples(config):
+    """Samples a first stage step that has not run yet will write, [] if none is pending.
+
+    DEMUX is pending until all its outputs exist, BASECALL and FETCH until every
+    configured sample has its FASTQ (the test the nextflow FETCH stage uses to skip
+    the download).
+    """
+    steps = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    if config.get("DEMUX") and "DEMUX" in steps:
+        return [] if mdx.demux_done(config) else mdx.demux_samples(config)
+    for step, samples in (
+        ("BASECALL", mp.basecall_samples),
+        ("FETCH", mp.download_samples),
+    ):
+        if config.get(step) and step in steps:
+            return [] if mp.check_samples(config) else samples(config)
+    return []
+
+
 def _nf_condition_samples(config, sconf, subconf, condition):
     """Samples of one condition for nf_tool_params, collected from disk.
 
-    While a DEMUX is pending (--save before the demux ran) its FASTQ do not exist
-    yet: the samples it will write for this condition are returned instead and the
-    subconfig gets DEMUX_PENDING, so nf_fetch_params takes the names from the config.
-    Conditions without pooled samples are collected from disk as usual.
+    While a DEMUX, BASECALL or FETCH is pending (--save before it ran) its FASTQ do
+    not exist yet: the samples it will write for this condition are returned instead
+    and the subconfig gets SAMPLES_PENDING, so nf_fetch_params takes the names from
+    the config. Conditions without pending samples are collected from disk as usual.
     """
-    if (
-        config.get("DEMUX")
-        and "DEMUX" in str(config.get("WORKFLOWS"))
-        and not mdx.demux_done(config)
-    ):
-        prefix = os.sep.join(condition) + os.sep
-        pending = [s for s in mdx.demux_samples(config) if s.startswith(prefix)]
-        if pending:
-            subconf["DEMUX_PENDING"] = True
-            return pending
+    prefix = os.sep.join(condition) + os.sep
+    pending = [s for s in _pending_first_stage_samples(config) if s.startswith(prefix)]
+    if pending:
+        subconf["SAMPLES_PENDING"] = True
+        return pending
     return mp.get_samples(sconf)
 
 
