@@ -94,6 +94,16 @@ def test_barcode_normalisation_and_length(raw):
     assert "lane1" in msg and "WT_1" in msg and "[8, 8]" in msg
 
 
+def test_unpooled_missing_samples(raw):
+    # WT_3 is in SETTINGS, in no pool and not on disk; WT_4 is on disk
+    settings = {("Test", "WT"): (["WT_1", "WT_2", "WT_3", "WT_4"], "paired")}
+    cfg = _demux_config({"lane1": _fq_pool()}, settings)
+    d = raw / "FASTQ" / "Test" / "WT"
+    d.mkdir(parents=True)
+    (d / "WT_4_R1.fastq.gz").write_bytes(b"x")
+    assert md.unpooled_missing_samples(cfg) == ["Test/WT/WT_3"]
+
+
 def test_sample_key_resolution():
     cfg = _demux_config(
         {},
@@ -382,6 +392,31 @@ def test_demux_outputs_and_done(raw):
         p.write_bytes(b"x")
     assert md.demux_done(cfg) is True
     Path(outs["lane1/S1_R1.fastq.gz"]).write_bytes(b"")
+    assert md.demux_done(cfg) is False
+
+
+@pytest.mark.parametrize("seq", ["paired", "single"])
+def test_demux_done_without_raw_pool(raw, seq):
+    # the raw pool is often archived after demultiplexing: a finished demux must
+    # still be recognised, only running it again needs the inputs
+    pool = _fq_pool() if seq == "paired" else _fq_pool(
+        INPUT=["RAW/single.fastq.gz", "RAW/single_I1.fastq.gz"], READ_STRUCTURE="+T 8B"
+    )
+    cfg = _demux_config({"lane1": pool}, {("Test",): (["WT_1", "WT_2"], seq)})
+    outs = list(md.demux_outputs(md.demux_manifest(cfg)).values())
+    for f in (raw / "RAW").iterdir():
+        f.unlink()
+    with pytest.raises(ValueError, match="does not exist"):
+        md.demux_manifest(cfg)
+    assert md.demux_done(cfg) is False
+    assert md.demux_samples(cfg) == ["Test/WT_1", "Test/WT_2"]
+    for dest in outs:
+        p = Path(dest)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    assert md.demux_done(cfg) is True
+    assert md.demux_samples(cfg) == ["Test/WT_1", "Test/WT_2"]
+    Path(outs[-1]).unlink()
     assert md.demux_done(cfg) is False
 
 
@@ -1441,6 +1476,29 @@ def test_save_demux_mixed_with_samples_on_disk(raw, mw, engine):
         wt = next(c for c in cmds if "Pool_WT_fastqc-cutadapt-bowtie2" in c)
         samples = wt.split("--SAMPLES ")[1].split()[0].split(",")
         assert sorted(samples) == ["Pool/WT/WT_1", "Pool/WT/WT_2", "Pool/WT/WT_3"], wt
+
+
+def _demux_finished_raw_gone(cfg, root):
+    """Demultiplexed FASTQs on disk, raw pool archived (RAW/ removed)."""
+    for dest in md.demux_outputs(md.demux_manifest(cfg)).values():
+        p = root / dest
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x")
+    shutil.rmtree(root / "RAW")
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_finished_demux_skipped_without_raw_pool(raw, mw, engine):
+    # no DEMUX job (both engines), downstream generated from the FASTQs on disk
+    cfg, configfile = _tutorial(raw, processing=True)
+    _demux_finished_raw_gone(cfg, raw)
+    sub = _save(engine, configfile)
+    cmds = _commands(raw)
+    assert not any("PreDEMUX" in c for c in cmds), cmds
+    assert not list((raw / sub).glob("PreDEMUX*")), sorted(p.name for p in (raw / sub).iterdir())
+    ext = "subflow.nf" if engine == "nf" else "subsnake.smk"
+    for cond in ("WT", "KO"):
+        assert any(f"Pool_{cond}_fastqc-cutadapt-bowtie2_{ext}" in c for c in cmds), cmds
 
 
 def test_wheel_ships_demux_files():
