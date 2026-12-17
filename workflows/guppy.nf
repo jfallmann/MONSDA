@@ -4,7 +4,8 @@ CALLERBIN = get_always('BASECALLBIN')
 CALLERPARAMS = get_always('guppy_params_BASECALL') ?: ''
 MODELPARAMS = get_always('guppy_params_MODEL') ?: ''
 
-BASECALLMAP = new groovy.json.JsonSlurper().parse(new File(get_always('BASECALL_MANIFEST')))
+// JsonSlurperClassic gives plain maps, the LazyMap of JsonSlurper is not thread safe
+BASECALLMAP = new groovy.json.JsonSlurperClassic().parse(new File(get_always('BASECALL_MANIFEST')))
 
 //CALLERS PROCESSES
 

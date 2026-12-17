@@ -987,8 +987,8 @@ def _require_engine(engine, tool):
                 pytest.skip(f"{binary} not on PATH")
 
 
-def _run_basecall(engine, tool, root):
-    cfg = _basecall_config(tool)
+def _run_basecall(engine, tool, root, cfg=None):
+    cfg = cfg or _basecall_config(tool)
     conditions = mp.get_conditions(cfg)
     samples = mp.basecall_samples(cfg)
     subdir = f"Pre{engine}{tool}"
@@ -1466,3 +1466,22 @@ def test_nextflow_qc_only_multiqc_scans_existing_dirs(
     ), args
     assert not any("//" in a for a in scanned), args
     assert (tmp_path / "QC" / "Multi" / "Test" / "multiqc_report.html").is_file()
+
+
+@pytest.mark.parametrize("tool", sorted(BASECALL_RAW))
+def test_nf_basecall_several_samples_one_job(rawdir, repo_paths, basecall_stubs, tool):
+    """The tasks of several samples run (and publish) concurrently in one nextflow run."""
+    _require_engine("nf", tool)
+    raw = rawdir / "RAW" / "Test"
+    seqs = {f"S{i}": "ACGT" * i for i in range(1, 9)}
+    for sample, seq in seqs.items():
+        (raw / f"{sample}{BASECALL_RAW[tool]}").write_text(seq + "\n")
+    cfg = _basecall_config(tool)
+    cfg["SETTINGS"]["Test"]["SAMPLES"] = list(seqs)
+    cfg["MAXTHREADS"] = "1"  # one cpu per task, the local executor runs samples side by side
+
+    _run_basecall("nf", tool, rawdir, cfg)
+
+    for sample, seq in seqs.items():
+        assert _fastq_sequences(rawdir, sample) == [seq], sample
+        assert (rawdir / "LOGS" / "Test" / "BASECALL" / tool / f"{sample}.log").is_file()
