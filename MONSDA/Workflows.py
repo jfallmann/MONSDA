@@ -2881,6 +2881,27 @@ def nf_get_processes(config):
     return get_processes(config)
 
 
+def _nf_condition_samples(config, sconf, subconf, condition):
+    """Samples of one condition for nf_tool_params, collected from disk.
+
+    While a DEMUX is pending (--save before the demux ran) its FASTQ do not exist
+    yet: the samples it will write for this condition are returned instead and the
+    subconfig gets DEMUX_PENDING, so nf_fetch_params takes the names from the config.
+    Conditions without pooled samples are collected from disk as usual.
+    """
+    if (
+        config.get("DEMUX")
+        and "DEMUX" in str(config.get("WORKFLOWS"))
+        and not mdx.demux_done(config)
+    ):
+        prefix = os.sep.join(condition) + os.sep
+        pending = [s for s in mdx.demux_samples(config) if s.startswith(prefix)]
+        if pending:
+            subconf["DEMUX_PENDING"] = True
+            return pending
+    return mp.get_samples(sconf)
+
+
 @check_run
 def nf_make_pre(
     subwork,
@@ -2951,7 +2972,7 @@ def nf_make_pre(
                         if toolenv != envs[j] or toolbin is None:
                             continue
 
-                        subsamples = mp.get_samples(sconf)
+                        subsamples = _nf_condition_samples(config, sconf, subconf, condition)
                         if works[j] == "QC":
                             _qc_prefix = "POSTQC" if toolenv == "rustqc" else "PREQC"
                             sconf[_qc_prefix + "ENV"] = toolenv
@@ -3093,17 +3114,7 @@ def nf_make_pre(
 
             sconf = listofconfigs[0]
             if subwork == "QC":
-                if (
-                    samples
-                    and "DEMUX" in str(config.get("WORKFLOWS"))
-                    and not mdx.demux_done(config)
-                ):
-                    # DEMUX has not produced its FASTQ yet (--save), nothing to
-                    # collect from disk, take the samples it will create
-                    subsamples = list(samples)
-                    subconf["DEMUX_PENDING"] = True
-                else:
-                    subsamples = mp.get_samples(sconf)
+                subsamples = _nf_condition_samples(config, sconf, subconf, condition)
             elif subwork == "FETCH":
                 subsamples = mp.download_samples(sconf)
             elif subwork == "BASECALL":
@@ -3352,7 +3363,7 @@ def nf_make_sub(
                             "segemehl" in toolenv and "bisulfite" in toolenv
                         ):  # Here we can add tool specific extra cases, like e.g segehmehl bisulfite mode
                             subname = toolenv.replace("bisulfite", "_bisulfite") + ".nf"
-                        subsamples = mp.get_samples(sconf)
+                        subsamples = _nf_condition_samples(config, sconf, subconf, condition)
                         if works[j] == "QC":
                             _qc_prefix = "POSTQC" if toolenv == "rustqc" else "PREQC"
                             sconf[_qc_prefix + "ENV"] = toolenv
@@ -3704,7 +3715,7 @@ def nf_make_sub(
                     return None
 
                 sconf = listofconfigs[0]
-                subsamples = mp.get_samples(sconf)
+                subsamples = _nf_condition_samples(config, sconf, subconf, condition)
                 for i in range(0, len(listoftools)):
                     toolenv, toolbin = map(str, listoftools[i])
                     if toolenv is None or toolbin is None:
