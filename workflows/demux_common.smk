@@ -47,17 +47,21 @@ def demux_finish(pool, src):
     """
     p = POOLS[pool]
     ids = " ".join(shlex.quote(i["tool_id"]) for i in p["samples"].values())
+    # tool id -> cond/sample for the warning
+    names = " ".join(
+        f'{shlex.quote(i["tool_id"])}) name={shlex.quote(s)};;' for s, i in p["samples"].items()
+    )
     reads = "1 2" if p["paired"] else "1"
     d = shlex.quote("DEMUX/" + pool)
     s = src.replace("{id}", "${id}").replace("{read}", "${read}")
     pattern = '"' + s.replace("*", '"*"') + '"'
     return (
         'nonempty=0; '
-        f'for id in {ids}; do for read in {reads}; do '
+        f'for id in {ids}; do case "$id" in {names} esac; for read in {reads}; do '
         f'for src in {d}/{pattern}; do break; done; dst={d}/"${{id}}_R${{read}}.fastq.gz"; '
         'if [ -f "$src" ] && [ -n "$(gzip -cd "$src" 2>/dev/null | head -c 1)" ]; then mv -f "$src" "$dst"; nonempty=$((nonempty + 1)); '
         'else rm -f "$src"; gzip -c < /dev/null > "$dst"; '
-        f'echo "WARNING: no reads for sample $id read $read in pool {pool}, wrote an empty $dst" >> "$log"; fi; '
+        f'echo "WARNING: no reads for sample $id ($name) read $read in pool {pool}, wrote an empty $dst" >> "$log"; fi; '
         'done; done; '
         'if [ "$nonempty" -eq 0 ]; then '
         f'echo "ERROR: no reads for any sample of pool {pool}, check the barcodes (i5 orientation), '

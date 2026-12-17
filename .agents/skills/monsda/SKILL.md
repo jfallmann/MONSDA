@@ -91,7 +91,7 @@ prepended to the mate before MONSDA sees the data; `DEMUX` does not do this,
   `sample_R2.fastq.gz`) and the untouched other mate under its original
   matched basename. Do not stage the UMI FASTQ as a mate.
 
-Run `addUMI.py` before MONSDA; do not add it to `WORKFLOWS` (`DEMUX` is the only preprocessing step with its own `WORKFLOWS` entry besides `FETCH`/`BASECALL`). For the MONSDA
+Run `addUMI.py` before MONSDA; it is a helper script, not a step, so do not add it to `WORKFLOWS`. (Demultiplexing pooled data, by contrast, is the MONSDA step `DEMUX`: it runs in the first stage like `FETCH`/`BASECALL`, before samples are collected, and cannot be combined with them; see `reference/workflows.md`.) For the MONSDA
 `DEDUP` step, select `umitools` (`umi_tools`) and set `OPTIONS.EXTRACT` to the
 `umi_tools extract` barcode pattern for the mate and UMI length you prepended
 (`--bc-pattern` with one `N` per UMI base for R1, `--bc-pattern2` for R2), then

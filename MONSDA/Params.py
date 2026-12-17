@@ -396,6 +396,10 @@ def samplesheet_demux_barcodes(samplesheet_path: str) -> dict:
             sample = row.get("SAMPLE", "")
             barcode = row.get("BARCODE", "").upper()
             if not cond or not sample:
+                log.warning(
+                    f"Samplesheet {samplesheet_path}, line {reader.line_num}: row has POOL "
+                    f"{'and BARCODE ' if barcode else ''}but no CONDITION or SAMPLE, skipped"
+                )
                 continue
             if not barcode:
                 raise ValueError(

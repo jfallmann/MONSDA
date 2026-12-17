@@ -40,21 +40,38 @@ tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
   `RunInfo.xml` (may be omitted, derived from barcode lengths). One or two `T`
   reads decide single- or paired-end output.
 - Barcode: segments in read order joined by `-`, uppercase (`ACGTACGT-TTGACCAA`
-  for i7-i5). Wrong segment lengths fail with the pool, sample and expected
-  lengths.
+  for i7-i5). Letters other than `ACGTN` or wrong segment lengths fail with the
+  pool, sample (and expected lengths).
+- i5 orientation: enter i5 as the sequencer reads it (as in the index read 2
+  FASTQ); fqtk, fastq-multx and bcl2fastq compare it as is. On reverse
+  complement i5 instruments that is the reverse complement of the kit sheet
+  sequence; bcl-convert may handle the orientation itself depending on version
+  and run. If every sample of a pool comes out empty, try the reverse
+  complement of i5.
 - `MISMATCHES: "auto"` follows the facility rule: 0 if every segment is shorter
-  than 7 nt, 2 if every segment is longer than 10 nt, else 1. Note that
+  than 7 nt, 2 if every segment is longer than 10 nt, else 1. An integer must
+  be >= 0, and at most 2 for bcl-convert/bcl2fastq. Note that
   fastq-multx `-m` counts mismatches over the union of both index reads, so a
   dual index is stricter with multx than with bcl-convert, bcl2fastq and fqtk
   (per-index semantics).
 - multx takes only whole index reads (`<n>B`) or a leading inline R1 barcode
   (`<n>B+T`, two-pass rescue); BCL tools reject inline barcodes in non-index
-  reads (not supported yet). Anything else needs fqtk.
+  reads (not supported yet). Anything else needs fqtk. A hand-written BCL
+  `READ_STRUCTURE` puts at most one `B` and no `T` in each index read, the first
+  barcode segment in the first index read (i7); barcode only in index read 2 is
+  rejected.
 - Outputs: `FASTQ/<cond>/<sample>_R1.fastq.gz` and `_R2` (paired) or
-  `<sample>.fastq.gz`; side outputs in `DEMUX/<pool>/`, logs in
+  `<sample>.fastq.gz`; side outputs (unmatched reads, metrics, fqtk/multx
+  barcode files) in `DEMUX/<pool>/`, BCL sample sheets next to the generated
+  workflows (`SubSnakes/`/`SubFlows/PreDEMUX_<pool>_SampleSheet.csv`), logs in
   `LOGS/DEMUX/<pool>/<tool>.log`. A sample without reads gets an empty FASTQ
-  plus a WARNING; a pool where every sample is empty fails. A finished demux is
-  not repeated.
+  plus a WARNING; a pool where every sample is empty fails.
+- A finished demux (all expected FASTQs present) is skipped by both engines,
+  also when the raw pool has been archived. A changed barcode or pool only takes
+  effect after deleting the demultiplexed FASTQs of the affected samples.
+- Conda only in v1: no fqtk/multx container images are built yet (recipes in
+  `containers/apptainer/`), and local bcl-convert/bcl2fastq binaries are not
+  visible inside containers.
 - Facility BAMs: the index read is taken from the `BC` tag via
   `samtools fastq`; still to be confirmed on a real facility BAM.
 - Not yet supported: tool chaining within a pool, AVITI/10x, UMI header

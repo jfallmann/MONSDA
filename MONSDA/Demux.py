@@ -342,6 +342,54 @@ def write_bcl2fastq_samplesheet(pool: dict, path: str) -> None:
                 w.writerow(([lane] if lane else []) + [tid, tid] + segs)
 
 
+def _check_bcl_structures(name: str, structures: list, reads: list) -> None:
+    """Read structures of a run folder pool must fit the BCL sample sheets.
+
+    The sheets take the barcode segments in order as Index (i7) and Index2 (i5), so
+    each segment has to sit in its own index read, starting with the first index read;
+    template (T) segments belong in the non-index reads.
+    """
+    with_barcode = []
+    for rs, read in zip(structures, reads):
+        ops = [op for _, op in parse_read_structure(rs)]
+        nb = ops.count("B")
+        if not read["index"]:
+            if nb:
+                raise ValueError(
+                    f"Pool {name}: inline barcodes from BCL are not supported yet "
+                    f"(barcode segment in read {read['number']}, '{rs}')"
+                )
+            continue
+        if "T" in ops:
+            raise ValueError(
+                f"Pool {name}: template (T) segment in index read {read['number']} ('{rs}') "
+                "is not supported for BCL input, use B and S in index reads"
+            )
+        if nb > 1:
+            raise ValueError(
+                f"Pool {name}: {nb} barcode segments in index read {read['number']} ('{rs}'), "
+                "the BCL sample sheets take at most one per index read"
+            )
+        without = [n for n, has in with_barcode if not has]
+        if nb and without:
+            raise ValueError(
+                f"Pool {name}: barcode segment in index read {read['number']} ('{rs}') but none "
+                f"in index read {without[0]}; the first barcode segment must be in the "
+                "first index read (i7), a barcode in the second index read only is not supported"
+            )
+        with_barcode.append((read["number"], bool(nb)))
+
+
+_warned = set()
+
+
+def _warn_once(msg: str) -> None:
+    """Log a warning once per process, the manifest is built several times per run."""
+    if msg not in _warned:
+        _warned.add(msg)
+        log.warning(msg)
+
+
 def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
     inputs = _as_list(pool.get("INPUT"))
     if not inputs:
@@ -379,13 +427,12 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
                     f"Pool {name}: all barcodes of a run folder pool need the same segment lengths"
                 )
             structures = default_bcl_structures(reads, list(seglens.pop()))
-        for rs_, read in zip(structures, reads):
-            if not read["index"] and any(op == "B" for _, op in parse_read_structure(rs_)):
-                raise ValueError(
-                    f"Pool {name}: inline barcodes from BCL are not supported yet "
-                    f"(barcode segment in read {read['number']}, '{rs_}')"
-                )
+        _check_bcl_structures(name, structures, reads)
         override_cycles(structures, reads)  # validates the cycles
+    elif pool.get("LANES"):
+        _warn_once(
+            f"Pool {name}: LANES is only used for run folder input, ignored for {input_type} input"
+        )
     if not structures:
         raise ValueError(f"Pool {name}: READ_STRUCTURE is missing")
     if input_type == "fastq" and len(structures) != len(inputs):
@@ -409,13 +456,32 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
 
     opts = pool.get("OPTIONS") or {}
     mm = opts.get("MISMATCHES", "auto")
-    mismatches = auto_mismatches(lengths) if mm in ("auto", "", None) else int(mm)
+    if mm in ("auto", "", None):
+        mismatches = auto_mismatches(lengths)
+    else:
+        try:
+            mismatches = int(str(mm).strip())
+        except ValueError:
+            mismatches = -1
+        if mismatches < 0:
+            raise ValueError(
+                f"Pool {name}: OPTIONS MISMATCHES must be 'auto' or a non-negative integer, got '{mm}'"
+            )
+        if tool in BCL_TOOLS and mismatches > 2:
+            raise ValueError(
+                f"Pool {name}: {tool} allows 0, 1 or 2 barcode mismatches, got {mismatches}"
+            )
 
     resolved = {}
     for key, bc in barcodes.items():
         sample = resolve_sample(key, config)
+        if not re.fullmatch(r"[ACGTN-]+", bc):
+            raise ValueError(
+                f"Pool {name}: barcode '{bc}' of sample {key} contains characters other than "
+                "A, C, G, T, N (segments are separated by '-')"
+            )
         seg = [len(x) for x in bc.split("-")]
-        if seg != lengths or not re.fullmatch(r"[ACGTN]+(-[ACGTN]+)*", bc):
+        if seg != lengths:
             raise ValueError(
                 f"Pool {name}: barcode '{bc}' of sample {key} does not match "
                 f"the barcode lengths {lengths} of READ_STRUCTURE {structures}"
