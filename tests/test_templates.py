@@ -248,3 +248,14 @@ def test_kingfisher_templates_emit_mate_suffixes_like_sra():
     assert "workflow FETCH{" in nf
     assert "emit:\n    fetched" in nf
     assert "-f fastq.gz" in smk and "-f fastq.gz" in nf
+
+
+def test_nf_json_manifests_use_classic_slurper():
+    """The LazyMap of JsonSlurper is not thread safe, DEMUX crashed once several pools
+    read their manifest concurrently. Nextflow templates parse JSON with JsonSlurperClassic.
+    """
+    lazy = re.compile(r"\bJsonSlurper\s*\(")
+    offenders = sorted(p.name for p in WORKFLOWS.glob("*.nf") if lazy.search(p.read_text()))
+    assert offenders == [], offenders
+    for name in ("guppy.nf", "dorado.nf", "demux_common.nf"):
+        assert "groovy.json.JsonSlurperClassic().parse(" in (WORKFLOWS / name).read_text(), name
