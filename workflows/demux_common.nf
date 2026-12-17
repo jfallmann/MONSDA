@@ -51,14 +51,16 @@ def demux_inputs(pool, inputs){
 def demux_finish(pool, src){
     def p = POOLS[pool]
     def ids = p.samples.values().collect{ s -> s.tool_id }.join(' ')
+    // tool id -> cond/sample (single quoted for the shell) for the warning
+    def names = p.samples.collect{ k, v -> v.tool_id + ") name='" + k.toString().replace("'", "'\\''") + "';;" }.join(' ')
     def reads = p.paired ? '1 2' : '1'
     def s = src.replace('{id}', '${id}').replace('{read}', '${read}')
     def pattern = '"' + s.replace('*', '"*"') + '"'
-    return 'nonempty=0; for id in ' + ids + '; do for read in ' + reads + '; do ' +
+    return 'nonempty=0; for id in ' + ids + '; do case "$id" in ' + names + ' esac; for read in ' + reads + '; do ' +
         'for src in "' + pool + '"/' + pattern + '; do break; done; dst="' + pool + '/${id}_R${read}.fastq.gz"; ' +
         'if [ -f "$src" ] && [ -n "$(gzip -cd "$src" 2>/dev/null | head -c 1)" ]; then mv -f "$src" "$dst"; nonempty=$((nonempty + 1)); ' +
         'else rm -f "$src"; gzip -c < /dev/null > "$dst"; ' +
-        'echo "WARNING: no reads for sample $id read $read in pool ' + pool + ', wrote an empty $dst" >> "$log"; fi; ' +
+        'echo "WARNING: no reads for sample $id ($name) read $read in pool ' + pool + ', wrote an empty $dst" >> "$log"; fi; ' +
         'done; done; ' +
         'if [ "$nonempty" -eq 0 ]; then ' +
         'echo "ERROR: no reads for any sample of pool ' + pool + ', check the barcodes (i5 orientation), ' +

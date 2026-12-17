@@ -126,7 +126,11 @@ claimed by two samples. Matching is exact: ``S1`` never picks up ``S10.fast5`` o
 DEMUX
 #####
 
-Demultiplexes pooled sequencing data into one FASTQ pair (or file) per sample. DEMUX runs as first stage, before any other step, and can not be combined with FETCH or BASECALL in the same config. Samples are listed in ``SETTINGS`` exactly as if they were already demultiplexed (condition tree, ``SAMPLES``, ``SEQUENCING``); the ``DEMUX`` section only says which pool of reads holds which sample and with which barcode. Downstream steps then find ``FASTQ/<condition>/<sample>_R1.fastq.gz`` and ``_R2`` (paired) or ``<sample>.fastq.gz`` (single) like for any other FASTQ source. A finished demultiplexing is not repeated: when all expected FASTQ files exist, MONSDA skips the step.
+Demultiplexes pooled sequencing data into one FASTQ pair (or file) per sample. DEMUX runs as first stage, before any other step, and can not be combined with FETCH or BASECALL in the same config. Samples are listed in ``SETTINGS`` exactly as if they were already demultiplexed (condition tree, ``SAMPLES``, ``SEQUENCING``); the ``DEMUX`` section only says which pool of reads holds which sample and with which barcode. Downstream steps then find ``FASTQ/<condition>/<sample>_R1.fastq.gz`` and ``_R2`` (paired) or ``<sample>.fastq.gz`` (single) like for any other FASTQ source. A finished demultiplexing is not repeated: when all expected FASTQ files exist, MONSDA skips the step for both Snakemake and Nextflow, also when the raw pool (``INPUT``) has been archived or deleted in the meantime. The flip side: once a demux is finished, a changed barcode or pool only takes effect after the demultiplexed FASTQ files of the affected samples have been deleted.
+
+.. note::
+
+    DEMUX runs with conda only in this version (``--use-conda`` for Snakemake, ``-with-conda`` for Nextflow). Apptainer recipes for fqtk and fastq-multx are in ``containers/apptainer/``, but no images are built or published yet, and the user supplied bcl-convert and bcl2fastq binaries are not visible inside containers.
 
 .. table:: 
   :widths: 10, 40, 10, 10, 10, 10, 10
@@ -170,10 +174,10 @@ Pool keys
 * ``INPUT``: a list of FASTQ files (reads and index reads), a single unaligned ``.bam``, or an Illumina run folder directory (bcl-convert, bcl2fastq). The tools check the input type: BCL tools need a run folder, fqtk and multx need FASTQ or BAM.
 * ``READ_STRUCTURE``: space separated, one entry per input FASTQ. For a run folder, one entry per read of ``RunInfo.xml`` in that order; it may then be left out and is derived from the barcode lengths.
 * ``BARCODES``: ``{"sample": "barcode"}`` or the path of a TSV file with ``sample<TAB>barcode`` per line (a header starting with ``sample`` is skipped). Barcodes may also come from the samplesheet, see below.
-* ``LANES``: run folder pools only, lane numbers separated by commas, empty for all lanes.
-* ``OPTIONS``: ``MISMATCHES`` (``"auto"`` or an integer) and ``EXTRA`` (string appended to the tool call).
+* ``LANES``: run folder pools only, lane numbers separated by commas, empty for all lanes. On a FASTQ or BAM pool it is ignored with a warning.
+* ``OPTIONS``: ``MISMATCHES`` (``"auto"`` or a non-negative integer, at most 2 for bcl-convert and bcl2fastq) and ``EXTRA`` (string appended to the tool call).
 
-Pool names may only contain letters, digits, ``.``, ``_`` and ``-`` and must not start with ``.`` or ``-``. A sample belongs to exactly one pool.
+Pool names may only contain letters, digits, ``.``, ``_`` and ``-`` and must not start with ``.`` or ``-``. A sample belongs to exactly one pool. Samples of ``SETTINGS`` that are in no pool and have no FASTQ file yet are listed in a warning before the demux starts, usually they lack a barcode.
 
 Sample names are resolved against ``SETTINGS``: a plain name works when it is unique across the condition tree, otherwise use the full ``condition/path/sample`` key. A name that is not found or ambiguous stops MONSDA with an error before any job runs, as does a pool whose pairedness does not match the ``SEQUENCING`` of the condition of its samples.
 
@@ -185,7 +189,9 @@ The syntax is that of fqtk: a read structure is a series of ``<length><operation
 Barcodes
 --------
 
-The barcode of a sample is the list of its barcode segments in read order joined by ``-``, uppercase, e.g. ``ACGTACGT`` for a single index or ``ACGTACGT-TTGACCAA`` for i7-i5. fqtk gets the segments concatenated without separator. Lowercase letters and surrounding whitespace are normalised; a barcode whose segment lengths do not match the ``B`` segments of ``READ_STRUCTURE`` stops MONSDA with an error naming the pool, the sample and the expected lengths. Two samples of a pool may not share a barcode.
+The barcode of a sample is the list of its barcode segments in read order joined by ``-``, uppercase, e.g. ``ACGTACGT`` for a single index or ``ACGTACGT-TTGACCAA`` for i7-i5. fqtk gets the segments concatenated without separator. Lowercase letters and surrounding whitespace are normalised; a barcode with other letters than ``A``, ``C``, ``G``, ``T``, ``N`` or whose segment lengths do not match the ``B`` segments of ``READ_STRUCTURE`` stops MONSDA with an error naming the pool and the sample (and the expected lengths). Two samples of a pool may not share a barcode.
+
+Enter i5 as the sequencer reads it, i.e. as it appears in the index read 2 FASTQ: fqtk and fastq-multx compare the barcode with the bases of the index read as they are, and bcl2fastq does the same with ``index2``. On instruments that read i5 in the reverse complement workflow this is the reverse complement of the forward strand sequence on the kit sheet. Depending on its version and the run, bcl-convert may handle the i5 orientation itself, check its documentation. If every sample of a pool comes out empty, try the reverse complement of i5.
 
 Barcodes can also be given in the samplesheet (``--samplesheet``), see :ref:`config-samplesheet-demux`, and may be mixed with the config. A sample listed in both with different barcodes is an error.
 
@@ -203,13 +209,13 @@ Inputs
 
 * **FASTQ**: all tools; list the read files and index files in the order of the read structures.
 * **Unaligned BAM** (facility BAM): fqtk and multx convert it with ``samtools fastq`` inside the same job, the index read is taken from the ``BC`` tag. Reading the index from the BC tag is still to be confirmed on a real facility BAM.
-* **Run folder**: bcl-convert and bcl2fastq read the BCL files directly. MONSDA writes the sample sheet for the pool (``SubSnakes/`` or ``SubFlows/``, ``PreDEMUX_<pool>_SampleSheet.csv``) and names the samples ``S1`` to ``Sn`` for the tool, so sample names never reach the tool. Barcodes inline in a non-index read are not supported yet for BCL tools.
+* **Run folder**: bcl-convert and bcl2fastq read the BCL files directly. MONSDA writes the sample sheet for the pool (``SubSnakes/`` or ``SubFlows/``, ``PreDEMUX_<pool>_SampleSheet.csv``) and names the samples ``S1`` to ``Sn`` for the tool, so sample names never reach the tool. Barcodes inline in a non-index read are not supported yet for BCL tools. In a hand-written ``READ_STRUCTURE`` each index read holds at most one ``B`` segment and no ``T`` segment, and the first barcode segment has to be in the first index read (i7): the sheet takes the segments in order as ``Index`` and ``Index2``, a barcode in index read 2 only is rejected.
 * multx accepts only whole index reads (``<n>B`` reads) or a leading inline barcode of R1 (``<n>B+T``); inline barcodes are demultiplexed in two passes, the second one retries the unmatched reads after trimming their first base, which rescues barcodes shifted by one base. Everything else needs fqtk.
 
 Outputs
 -------
 
-Besides the sample FASTQ files, side outputs go to ``DEMUX/<pool>/`` (unmatched or undetermined reads, metrics, the generated sample sheets) and logs to ``LOGS/DEMUX/<pool>/<tool>.log``. A single sample without reads gets an empty gzip FASTQ and a WARNING in the log, so later steps find their input. A pool in which no sample gets reads fails, usually a sign for wrong barcodes (i5 orientation), a wrong BC tag or a wrong ``READ_STRUCTURE``.
+Besides the sample FASTQ files, side outputs go to ``DEMUX/<pool>/`` (unmatched or undetermined reads, metrics, the barcode files fqtk and fastq-multx read) and logs to ``LOGS/DEMUX/<pool>/<tool>.log``. The BCL sample sheets are written next to the generated workflows, see Inputs. A single sample without reads gets an empty gzip FASTQ and a WARNING in the log naming the sample, so later steps find their input. A pool in which no sample gets reads fails, usually a sign for wrong barcodes (i5 orientation), a wrong BC tag or a wrong ``READ_STRUCTURE``.
 
 Not yet supported
 -----------------

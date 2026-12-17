@@ -94,6 +94,39 @@ def test_barcode_normalisation_and_length(raw):
     assert "lane1" in msg and "WT_1" in msg and "[8, 8]" in msg
 
 
+def test_barcode_invalid_characters(raw):
+    # right length, wrong letters: report the letters, not the length
+    for bc in ("ACGTACGX", "ACGT ACG", "ACGTAC.T"):
+        cfg = _demux_config({"lane1": _fq_pool(BARCODES={"WT_1": bc, "WT_2": "TTGACCAA"})}, PAIRED)
+        with pytest.raises(ValueError, match="^Pool lane1: barcode .* of sample WT_1 contains characters other than A, C, G, T, N") as e:
+            md.demux_manifest(cfg)
+        assert "lengths" not in str(e.value)
+
+
+def test_mismatches_validated(raw):
+    def manifest(mm, pool=None, tools=None):
+        pool = pool or _fq_pool()
+        pool["OPTIONS"] = {"MISMATCHES": mm}
+        return md.demux_manifest(_demux_config({"lane1": pool}, PAIRED, tools))["lane1"]
+
+    assert manifest("auto")["mismatches"] == 1
+    assert manifest(0)["mismatches"] == 0
+    assert manifest("3")["mismatches"] == 3  # fqtk has no upper limit
+    for bad in (-1, "-2", "x", "1.5"):
+        with pytest.raises(ValueError, match="^Pool lane1: OPTIONS MISMATCHES must be"):
+            manifest(bad)
+    _runfolder(raw)
+    for tool in ("bclconvert", "bcl2fastq"):
+        assert manifest(2, _bcl_pool(TOOL=tool), {tool: tool})["mismatches"] == 2
+        with pytest.raises(ValueError, match=f"^Pool lane1: {tool} allows 0, 1 or 2 barcode mismatches, got 3"):
+            manifest(3, _bcl_pool(TOOL=tool), {tool: tool})
+
+
+def test_lanes_on_fastq_pool_warns(raw, caplog):
+    md.demux_manifest(_demux_config({"lane1": _fq_pool(LANES="1,2")}, PAIRED))
+    assert "Pool lane1: LANES is only used for run folder input" in caplog.text
+
+
 def test_unpooled_missing_samples(raw):
     # WT_3 is in SETTINGS, in no pool and not on disk; WT_4 is on disk
     settings = {("Test", "WT"): (["WT_1", "WT_2", "WT_3", "WT_4"], "paired")}
@@ -271,6 +304,37 @@ def test_bcl_inline_rejected(raw):
     _runfolder(raw)
     pool = _bcl_pool(READ_STRUCTURE="8B+T 8B 8B +T")
     with pytest.raises(ValueError, match="inline barcodes from BCL are not supported yet"):
+        md.demux_manifest(_demux_config({"r": pool}, PAIRED, {"bclconvert": "bclconvert"}))
+
+
+@pytest.mark.parametrize("tool", ["bclconvert", "bcl2fastq"])
+@pytest.mark.parametrize(
+    "structure, barcodes, match",
+    [
+        # barcode only in index read 2 would be written to the sheet as Index (i7)
+        ("+T 8S 8B +T", {"WT_1": "ACGTACGT", "WT_2": "TTGACCAA"}, "index read 3 .*index read 2"),
+        # a template segment inside an index read
+        ("+T 8B 8T +T", {"WT_1": "ACGTACGT", "WT_2": "TTGACCAA"}, "template \\(T\\) segment.*read 3"),
+        ("+T 4B4T 8S +T", {"WT_1": "ACGT", "WT_2": "TTGA"}, "template \\(T\\) segment.*read 2"),
+        # two barcode segments in one index read would become Index and Index2
+        ("+T 4B4B 8S +T", {"WT_1": "ACGT-ACGT", "WT_2": "TTGA-TTGA"}, "2 barcode segments.*read 2"),
+    ],
+)
+def test_bcl_structure_guards(raw, tool, structure, barcodes, match):
+    _runfolder(raw)
+    pool = _bcl_pool(TOOL=tool, READ_STRUCTURE=structure, BARCODES=barcodes)
+    with pytest.raises(ValueError, match="^Pool r: .*" + match):
+        md.demux_manifest(_demux_config({"r": pool}, PAIRED, {tool: tool}))
+
+
+def test_bcl_structure_guards_accept_valid(raw):
+    _runfolder(raw)
+    for structure, barcodes in (
+        ("+T 8B 8S +T", {"WT_1": "ACGTACGT", "WT_2": "TTGACCAA"}),
+        ("+T 6B2S 8B +T", {"WT_1": "ACGTAC-TTGACCAA", "WT_2": "TTGACC-ACGTACGT"}),
+        ("+T 8B 8B +T", {"WT_1": "ACGTACGT-TTGACCAA", "WT_2": "TTGACCAA-ACGTACGT"}),
+    ):
+        pool = _bcl_pool(READ_STRUCTURE=structure, BARCODES=barcodes)
         md.demux_manifest(_demux_config({"r": pool}, PAIRED, {"bclconvert": "bclconvert"}))
 
 
@@ -478,6 +542,17 @@ def test_samplesheet_barcodes(tmp_path):
     bad = _sheet(tmp_path, ["Test/WT,WT_1,paired,lane1,"], name="bad.csv")
     with pytest.raises(ValueError, match="lane1"):
         mp.samplesheet_demux_barcodes(bad)
+
+
+def test_samplesheet_barcode_row_without_sample_warns(tmp_path, caplog):
+    import MONSDA.Params as mp
+
+    sheet = _sheet(
+        tmp_path,
+        ["Test/WT,WT_1,paired,lane1,ACGTACGT", ",WT_2,paired,lane1,TTGACCAA", "Test/WT,,paired,lane1,GGCATTCA"],
+    )
+    assert mp.samplesheet_demux_barcodes(sheet) == {"lane1": {"Test/WT/WT_1": "ACGTACGT"}}
+    assert caplog.text.count("has POOL and BARCODE but no CONDITION or SAMPLE, skipped") == 2, caplog.text
 
 
 def test_inject_barcodes_with_existing_settings(tmp_path, raw):
@@ -1135,7 +1210,8 @@ def test_fqtk_zero_read_sample_gets_empty_fastq(demux_dir, mw, monkeypatch, engi
         assert _gz(demux_dir / "FASTQ" / "Test" / "WT" / f"WT.2_{read}.fastq.gz") == ""
         assert _gz(demux_dir / "FASTQ" / "Test" / "WT" / f"WT_1_{read}.fastq.gz")
     logtext = (demux_dir / "LOGS" / "DEMUX" / "lane1" / "fqtk.log").read_text()
-    assert "WARNING" in logtext and skipped in logtext, logtext
+    # the warning names the sample, not only the tool id
+    assert f"WARNING: no reads for sample {skipped} (Test/WT/WT.2) read 1 in pool lane1" in logtext, logtext
 
 
 def test_fqtk_bam_input(demux_dir, mw):
