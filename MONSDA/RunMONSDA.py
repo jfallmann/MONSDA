@@ -215,6 +215,28 @@ def _fastq_available() -> bool:
     return False
 
 
+def _demux_first_stage(config, logid) -> list | None:
+    """Samples the DEMUX stage will write, or None if the demux is already finished.
+
+    A finished demux is recognised from its outputs alone, the raw pool may have been
+    archived. Otherwise every pool is validated in full (INPUT included) before any
+    job is written, and SETTINGS samples without a pool and without FASTQ are logged.
+    """
+    if mdx.demux_done(config):
+        log.info(logid + "All DEMUX outputs already available, skipping DEMUX process")
+        return None
+    mdx.demux_manifest(config)
+    missing = mdx.unpooled_missing_samples(config)
+    if missing:
+        log.warning(
+            logid
+            + "Samples in SETTINGS that are in no DEMUX pool and have no FASTQ file: "
+            + ", ".join(missing)
+            + " (missing barcode?)"
+        )
+    return mdx.demux_samples(config)
+
+
 def run_snakemake(
     configfile,
     workdir,
@@ -360,8 +382,10 @@ def run_snakemake(
                     SAMPLES = mp.basecall_samples(config)
                     preprocess.remove(proc)
                 elif proc == "DEMUX":
-                    SAMPLES = mdx.demux_samples(config)
                     preprocess.remove(proc)
+                    SAMPLES = _demux_first_stage(config, logid)
+                    if SAMPLES is None:
+                        continue
                 else:
                     continue  # We only want download/basecall/demux here
 
@@ -725,14 +749,9 @@ def run_nextflow(
                     preprocess.remove(proc)
                 elif proc == "DEMUX":
                     preprocess.remove(proc)
-                    if mdx.demux_done(config):
-                        log.info(
-                            logid
-                            + "All DEMUX outputs already available, skipping DEMUX process"
-                        )
-                        SAMPLES = None
+                    SAMPLES = _demux_first_stage(config, logid)
+                    if SAMPLES is None:
                         continue
-                    SAMPLES = mdx.demux_samples(config)
                 else:
                     continue
                 if SAMPLES is None:

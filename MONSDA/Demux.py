@@ -4,6 +4,7 @@
 # the config (pools, read structures, barcodes) against SETTINGS and derives the
 # per pool sample sheet data and the expected FASTQ outputs.
 
+import glob
 import logging
 import os
 import csv
@@ -506,11 +507,44 @@ def demux_manifest(config: dict, tool: str = None) -> dict:
     return manifest
 
 
+def expected_outputs(config: dict) -> dict:
+    """`cond/sample` -> final FASTQ paths for every sample of every pool.
+
+    Built from BARCODES and the condition's SEQUENCING only, INPUT is not looked at:
+    the raw pool is often archived once it has been demultiplexed, and a finished
+    demux must still be recognised. demux_manifest checks INPUT and READ_STRUCTURE
+    (also against SEQUENCING) whenever the demux has to run.
+    """
+    section = config.get("DEMUX") or {}
+    ret = {}
+    for name in natsorted(section.get("POOLS") or {}):
+        pool = section["POOLS"][name] or {}
+        for key in load_barcodes(pool.get("BARCODES", {})):
+            sample = resolve_sample(key, config)
+            ret[sample] = _outputs(sample, _sequencing_paired(config, sample.rsplit("/", 1)[0]))
+    return ret
+
+
 def demux_samples(config: dict) -> list:
-    """All `cond/sample` demultiplexed by any pool."""
-    return natsorted(
-        s for pool in demux_manifest(config).values() for s in pool["samples"]
-    )
+    """All `cond/sample` demultiplexed by any pool (without looking at INPUT)."""
+    return natsorted(expected_outputs(config))
+
+
+def unpooled_missing_samples(config: dict) -> list:
+    """`cond/sample` of SETTINGS that are in no DEMUX pool and have no FASTQ on disk.
+
+    Usually a forgotten barcode; MONSDA logs them before the demux starts.
+    """
+    pooled = set(expected_outputs(config))
+    ret = []
+    for cond, _, samples in _conditions(config):
+        for s in samples:
+            full = f"{cond}/{s}"
+            if full in pooled:
+                continue
+            if not glob.glob(os.path.join("FASTQ", glob.escape(full)) + "*.fastq.gz"):
+                ret.append(full)
+    return natsorted(ret)
 
 
 def demux_outputs(manifest: dict) -> dict:
@@ -532,8 +566,13 @@ def pool_tools(config: dict) -> dict:
 
 
 def demux_done(config: dict) -> bool:
-    """True if every expected output exists and is non-empty."""
-    outs = demux_outputs(demux_manifest(config)).values()
+    """True if every expected output exists and is non-empty.
+
+    Works without the raw pool (see expected_outputs). A finished demux is therefore
+    not redone when barcodes or pools change, the demultiplexed FASTQs have to be
+    deleted for that.
+    """
+    outs = [o for paths in expected_outputs(config).values() for o in paths]
     return all(os.path.isfile(o) and os.path.getsize(o) > 0 for o in outs)
 
 
