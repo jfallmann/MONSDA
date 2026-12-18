@@ -1,0 +1,17 @@
+{
+  "name": "monsda",
+  "owner": {
+    "name": "Joerg Fallmann"
+  },
+  "metadata": {
+    "description": "Agent skill for MONSDA, the Modular Organizer of Nextflow and Snakemake driven hts Data Analysis."
+  },
+  "plugins": [
+    {
+      "name": "monsda",
+      "description": "Plan, build, validate and run MONSDA configs for HTS/NGS pipelines (QC, mapping, counting, peaks, DE/DEU/DAS/DTU, circRNA, fusions) as Snakemake or Nextflow workflows.",
+      "category": "Science",
+      "source": "./"
+    }
+  ]
+}
