@@ -296,8 +296,18 @@ case "$tool" in
     multiqc)
         echo "cwd $PWD" >> "$FAKE_CALLS"
         find . -type f | sort | sed 's/^/found /' >> "$FAKE_CALLS"
-        while [[ $# -gt 0 ]]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
-        echo "fake multiqc" >&2; echo report > "$out/multiqc_report.html" ;;
+        # as MultiQC 1.35 names its files: a title is put in front of the name of the report
+        # unless a name is given, the last name wins; the data is multiqc_data without title
+        # and name, otherwise it is named after the report unless data_dir_name is set
+        title=""; name=""; data=""
+        while [[ $# -gt 0 ]]; do
+            case "$1" in -o) out=$2; shift 2 ;; -i|--title) title=$2; shift 2 ;; -n|--filename) name=$2; shift 2 ;;
+                --cl-config) case "$2" in data_dir_name:*) data=${2#data_dir_name: } ;; esac; shift 2 ;; *) shift ;; esac
+        done
+        if [[ -z "$data" ]]; then if [[ -z "$name$title" ]]; then data=multiqc_data; else data=x; fi; fi
+        if [[ -z "$name" ]]; then name=${title:+${title}_}multiqc_report.html; fi
+        if [[ "$data" == x ]]; then data=${name%.html}_data; fi
+        echo "fake multiqc" >&2; echo report > "$out/$name"; echo data > "$out/$data.zip" ;;
 esac
 """
 
@@ -771,8 +781,8 @@ def test_rule_multiqc_runs_in_the_directory_of_the_qc_files(tmp_path):
     assert calls[0] == (
         "multiqc -f --title ChIP -d --cl-config prepend_dirs_sep: '_' --cl-config "
         f"extra_fn_clean_exts: ['_peak_{QCTYPE}', '_{QCTYPE}', '.lc_extrap'] -m samtools -m preseq "
-        "-m phantompeakqualtools -m deeptools -m macs2 -m custom_content -k json -z "
-        f"-o {tmp_path}/QC/Multi/PEAKS/{COMBO} .")
+        "-m phantompeakqualtools -m deeptools -m macs2 -m custom_content -n multiqc_report.html "
+        f"--cl-config data_dir_name: multiqc_data -k json -z -o {tmp_path}/QC/Multi/PEAKS/{COMBO} .")
     assert calls[1] == f"cwd {scan}"
     # what MultiQC finds: the QC files, the report of MACS and the table of the IDR step
     assert sorted(x[len("found ./"):] for x in calls[2:]) == sorted([
@@ -780,6 +790,16 @@ def test_rule_multiqc_runs_in_the_directory_of_the_qc_files(tmp_path):
     assert (scan / "A" / f"ip1_peak_{QCTYPE}_peaks.xls").read_text() == f"# name = ip1_peak_{QCTYPE}\n"
     assert (tmp_path / out.html).read_text() == "report\n"
     assert log == f"no report of MACS for PEAKS/{COMBO}/A/ip2_peak_{QCTYPE}.bed.gz\nfake multiqc\n"
+
+
+@pytest.mark.parametrize("mpara", ["", "--title ChIP_QC", "-i ChIP -n my_report.html", "--filename other"])
+def test_rule_multiqc_report_keeps_its_name(tmp_path, mpara):
+    """MultiQC puts a title in front of the file name of the report (ChIP_QC_multiqc_report.html)
+    and names the data after it. The report is an output of the rule and a target of the run,
+    so the rule sets both names after the tool option MULTI."""
+    proc, calls, scan, out, log = _multiqc(tmp_path, mpara=mpara)
+    assert proc.returncode == 0, proc.stderr + log
+    assert sorted(x.name for x in (tmp_path / out.html).parent.iterdir()) == ["multiqc_data.zip", "multiqc_report.html"]
 
 
 def test_rule_multiqc_drops_the_copies_of_an_earlier_run(tmp_path):

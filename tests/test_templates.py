@@ -983,6 +983,8 @@ def test_peakqc_multiqc_scans_the_qc_of_the_run():
             in shell)
     assert "-m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content " in shell
     assert "-k json -z -o $OUT . " in shell
+    # the file names are set after the tool option: a --title in MULTI must not rename the output
+    assert shell.index("{params.mpara}") < shell.index(' -n multiqc_report.html --cl-config \\"data_dir_name: multiqc_data\\" ')
     assert "qctype = PEAKQCTYPE" in rule
     assert "peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'MULTI')" in rule
     # linked inputs must not be ignored

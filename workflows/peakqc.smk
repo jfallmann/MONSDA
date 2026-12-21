@@ -37,6 +37,8 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 # (_peaks.xls) and the table of the IDR step are copied there first. It runs inside that
 # directory with -d and "_" as separator, so the path of a sample below it becomes the label
 # that the tables and the fingerprint use, and every module names a sample the same way.
+# The names of the report and of its data are set after the tool option MULTI: with a title
+# MultiQC would put it in front of the file name and the report of the rule would be missing.
 if PEAKCHIPQC:
     PEAKQCTYPE = 'sorted_unique_dedup' if rundedup else 'sorted_unique'
     PEAKQCTYPES = ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if rundedup else ['sorted', 'sorted_unique']
@@ -243,7 +245,7 @@ if PEAKCHIPQC:
         shell:  "export LC_ALL=C.UTF-8; TOP=$(pwd); OUT=$TOP/$(dirname {output.html}); SCAN=QC/PEAKS/{wildcards.combo}; mkdir -p $OUT; : > {log}; "
                 "rm -f $SCAN/idr_*_mqc.tsv; for f in {input.idr}; do if awk '!/^#/{{n++}} END{{exit !(n > 1)}}' $f; then cp -f $f $SCAN/; else echo \"no pair in $f, left out\" >> {log}; fi; done; "
                 "for p in {input.peaks}; do x=${{p%.bed.gz}}_peaks.xls; rm -f QC/$x; if [[ -s $x ]]; then mkdir -p $(dirname QC/$x); cp -f $x QC/$x; else echo \"no report of MACS for $p\" >> {log}; fi; done; "
-                "cd $SCAN && multiqc -f {params.mpara} -d --cl-config \"prepend_dirs_sep: '_'\" --cl-config \"extra_fn_clean_exts: ['_peak_{params.qctype}', '_{params.qctype}', '.lc_extrap']\" -m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content -k json -z -o $OUT . >> $TOP/{log} 2>&1"
+                "cd $SCAN && multiqc -f {params.mpara} -d --cl-config \"prepend_dirs_sep: '_'\" --cl-config \"extra_fn_clean_exts: ['_peak_{params.qctype}', '_{params.qctype}', '.lc_extrap']\" -m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o $OUT . >> $TOP/{log} 2>&1"
 
     # what the including template asks for
     PEAKQCTARGETS = PEAKQCFILES + expand("QC/Multi/PEAKS/{combo}/multiqc_report.html", combo=combo)
