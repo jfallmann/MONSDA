@@ -17,6 +17,10 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 #   PeakQC_crosscorr     run_spp.R of phantompeakqualtools (NSC, RSC), tool option CROSSCORR
 #   PeakQC_bigwig        bamCoverage, CPM
 #   PeakQC_fingerprint   one plotFingerprint call for all samples, tool option FINGERPRINT
+#   PeakQC_correlation   read counts in bins for all samples (multiBamSummary bins, tool option
+#                        CORRELATION) and their correlation as heatmap and matrix (plotCorrelation,
+#                        Spearman, tool option CORRPLOT); needs two BAMs with reads. The matrix
+#                        gets the first line MultiQC finds it by, deepTools 4 does not write it
 #   PeakQC_profile       computeMatrix scale-regions over the genes of the annotation and
 #                        plotProfile, tool option PROFILE (arguments of computeMatrix)
 #   PeakQC_annotate      HOMER annotatePeaks.pl for the peaks of every IP sample,
@@ -25,8 +29,9 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 #   PeakQC_multiqc       one report for the run, QC/Multi/PEAKS/{combo}/multiqc_report.html,
 #                        tool option MULTI
 # Profile and annotation need an annotation and are left out without one.
-# CROSSCORR and ANNOTATE are read for the condition of the sample. FINGERPRINT, PROFILE, MULTI
-# and ANNOTATE for the consensus set are used in one call for all conditions and have to agree.
+# CROSSCORR and ANNOTATE are read for the condition of the sample. FINGERPRINT, CORRELATION,
+# CORRPLOT, PROFILE, MULTI and ANNOTATE for the consensus set are used in one call for all
+# conditions and have to agree.
 # A BAM without reads and a sample without peaks give empty files, they stop no rule.
 # MultiQC reads QC/PEAKS/{combo} and nothing else: the reports MACS writes next to the peaks
 # (_peaks.xls) and the table of the IDR step are copied there first. It runs inside that
@@ -104,6 +109,28 @@ if PEAKCHIPQC:
                 "for f in {input.bams}; do if [[ -n \"$(samtools view $f | head -c 1 | tr '\\0\\n' __)\" ]]; then bams+=($f); labels+=(${{all[$i]}}); else echo \"File $f empty, left out\" >> {log}; fi; i=$((i+1)); done; "
                 "if [[ ${{#bams[@]}} -gt 0 ]]; then plotFingerprint -b ${{bams[@]}} --labels ${{labels[@]}} --outRawCounts {output.raw} --outQualityMetrics {output.metrics} --plotFile {output.pdf} {params.pext} -p {threads} {params.fpara} >> {log} 2>&1; "
                 "else echo \"no BAM with reads, nothing to plot\" >> {log}; : > {output.raw}; : > {output.metrics}; : > {output.pdf}; fi"
+
+    rule PeakQC_correlation:
+        input:  bams = expand("PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE),
+                bais = expand("PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam.bai", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE)
+        output: npz = "QC/PEAKS/{combo}/correlation_"+PEAKQCTYPE+".npz",
+                tab = "QC/PEAKS/{combo}/correlation_"+PEAKQCTYPE+".tab",
+                pdf = "QC/PEAKS/{combo}/correlation_"+PEAKQCTYPE+".pdf"
+        log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakqc_correlation.log"
+        conda:  "deeptools.yaml"
+        container: "oras://jfallmann/monsda:deeptools"
+        threads: MAXTHREAD
+        params: labels = ' '.join(PEAKQCLABELS),
+                cpara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'CORRELATION'),
+                ppara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'CORRPLOT')
+        shell:  "set +o pipefail; : > {log}; all=({params.labels}); bams=(); labels=(); i=0; "
+                "for f in {input.bams}; do if [[ -n \"$(samtools view $f | head -c 1 | tr '\\0\\n' __)\" ]]; then bams+=($f); labels+=(${{all[$i]}}); else echo \"File $f empty, left out\" >> {log}; fi; i=$((i+1)); done; "
+                "if [[ ${{#bams[@]}} -gt 1 ]]; then multiBamSummary bins --bamfiles ${{bams[@]}} --labels ${{labels[@]}} --outFileName {output.npz} -p {threads} {params.cpara} >> {log} 2>&1; "
+                "if plotCorrelation --corData {output.npz} --corMethod spearman --whatToPlot heatmap --plotNumbers --skipZeros --plotFile {output.pdf} --outFileCorMatrix {output.tab} {params.ppara} >> {log} 2>&1; "
+                "then awk 'NR == 1 && $0 != \"#plotCorrelation --outFileCorMatrix\" {{print \"#plotCorrelation --outFileCorMatrix\"}} {{print}}' {output.tab} > {output.tab}.tmp && mv {output.tab}.tmp {output.tab}; "
+                "elif grep -q 'must contain only finite values' {log}; then echo \"correlation is not defined for these BAMs (too few reads), no heatmap\" >> {log}; : > {output.tab}; : > {output.pdf}; "
+                "else exit 1; fi; "
+                "else echo \"fewer than two BAMs with reads, no correlation\" >> {log}; : > {output.npz}; : > {output.tab}; : > {output.pdf}; fi"
 
     if PEAKQCANNO:
         rule PeakQC_profile:
@@ -189,6 +216,7 @@ if PEAKCHIPQC:
         expand("QC/PEAKS/{combo}/{file}_{type}.{ext}", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE, ext=['flagstat', 'idxstats', 'stats', 'spp.out', 'bw'])
         + expand("QC/PEAKS/{combo}/{file}.lc_extrap.txt", combo=combo, file=PEAKQCSAMPLES)
         + expand("QC/PEAKS/{combo}/fingerprint_{type}.{ext}", combo=combo, type=PEAKQCTYPE, ext=['raw.txt', 'qcmetrics.txt', 'pdf'])
+        + expand("QC/PEAKS/{combo}/correlation_{type}.{ext}", combo=combo, type=PEAKQCTYPE, ext=['npz', 'tab', 'pdf'])
         + expand("QC/PEAKS/{combo}/{table}_mqc.tsv", combo=combo, table=['frip', 'peakcount'])
     )
     if PEAKQCANNO:
