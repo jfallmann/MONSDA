@@ -744,6 +744,11 @@ def create_subworkflow(config, subwork, conditions, envs=None, stage=None):
                         subwork_sequencing = config[subwork]["SEQUENCING"]
                     else:
                         subwork_sequencing = None
+                    if subwork == "PEAKS" and not subwork_sequencing:
+                        # the PEAKS sub-config has no MAPPING section, carry the
+                        # resolved MAPPING value as the fallback (a tool level
+                        # PEAKS SEQUENCING still wins over it)
+                        subwork_sequencing = mp.mapping_sequencing(config, condition)
                     if ("TOOLS" in config[key] and env == "" and exe == "") and len(
                         mu.get_from_dict(config[key], condition)
                     ) != 0:  # env and exe overrule TOOLS
@@ -2295,7 +2300,10 @@ def nf_fetch_params(
         REF = mapper_dict.get("REFERENCE", MAPCONF.get("REFERENCE"))
         MANNO = mapper_dict.get("ANNOTATION", MAPCONF.get("ANNOTATION"))
         MDECOY = mapper_dict.get("DECOY", MAPCONF.get("DECOY"))
-        MSEQ = mapper_dict.get("SEQUENCING", MAPCONF.get("SEQUENCING"))
+        MSEQ = mapper_dict.get(
+            "SEQUENCING",
+            MAPCONF.get("SEQUENCING", config["MAPPING"].get("SEQUENCING")),
+        )
         MAPPING_PAIRED, MAPPING_STRANDED = mp.resolve_sequencing(
             MSEQ, paired, stranded
         )
@@ -2401,7 +2409,9 @@ def nf_fetch_params(
                 ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
             )  # by default GTF forma
         # downstream steps consume the MAPPING output, so default to its pairedness
-        PSEQ = PEAKCONF.get("SEQUENCING")
+        PSEQ = mp.peaks_sequencing(
+            config, SETUP, mp.env_bin_from_config(config, "PEAKS")[1]
+        )
         PEAKS_PAIRED, PEAKS_STRANDED = mp.resolve_sequencing(
             PSEQ, MAPPING_PAIRED, MAPPING_STRANDED
         )

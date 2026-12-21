@@ -2093,6 +2093,43 @@ def resolve_sequencing(seqval: str, default_paired: str, default_stranded: str):
     return default_paired, default_stranded
 
 
+def mapping_sequencing(config: dict, condition):
+    """SEQUENCING value configured for MAPPING in a condition, None if there is none
+
+    Tool level first, then condition level, then step level, like header.smk.
+    Steps downstream of MAPPING fall back to it, so it is carried into their
+    sub-config, which does not contain the MAPPING section.
+    """
+    if "MAPPING" not in config:
+        return None
+    try:
+        env = env_bin_from_config(config, "MAPPING")[1].split("_")[0]
+    except Exception:
+        env = None
+    mconf = mu.sub_dict(config["MAPPING"], condition)
+    mconf = mconf if mu.dict_inst(mconf) else {}
+    tool = mconf.get(env) if env else None
+    tool = tool if mu.dict_inst(tool) else {}
+    return tool.get(
+        "SEQUENCING", mconf.get("SEQUENCING", config["MAPPING"].get("SEQUENCING"))
+    ) or None
+
+
+def peaks_sequencing(config: dict, setup, peakenv: str):
+    """SEQUENCING value configured for PEAKS, same lookup as header.smk
+
+    The condition level value wins over the one of the tool below it, then comes
+    the step level one. None if PEAKS defines none, so the caller falls back to
+    the resolved MAPPING value (see ``resolve_sequencing``).
+    """
+    pconf = mu.sub_dict(config["PEAKS"], setup)
+    tool = pconf.get(peakenv) if mu.dict_inst(pconf) else None
+    tool = tool if mu.dict_inst(tool) else {}
+    return pconf.get(
+        "SEQUENCING", tool.get("SEQUENCING", config["PEAKS"].get("SEQUENCING"))
+    )
+
+
 def _peak_sample(sample: str, config: dict) -> str:
     """sample in samplecond form (condition path plus name)"""
     try:

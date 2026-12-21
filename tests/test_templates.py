@@ -292,7 +292,7 @@ def test_macs_nf_input_format_matches_snakemake():
         assert 'indexOf("unique")' not in text, name
         assert "PEAKPAIRED == 'paired' && !maptype.contains('unique')" in text, name
     for name in ["macs2.smk", "macs3.smk"]:
-        assert "'BAMPE' if paired == 'paired' and 'unique' not in wildcards.type" in _read_template(name)
+        assert "'BAMPE' if PEAKS_PAIRED == 'paired' and 'unique' not in wildcards.type" in _read_template(name)
 
 
 def test_macs_peaktobedg_outputs_match_shell():
