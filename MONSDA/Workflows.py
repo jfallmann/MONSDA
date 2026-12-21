@@ -2431,6 +2431,21 @@ def nf_fetch_params(
             log.debug(
                 f"{logid} PEAKSAMPLES: {PEAKSAMPLES} \tPAIRING: {pairing} \tpostsamples: {postsamples} \tpairsamples: {pairsamples}"
             )
+            # Nextflow publishes by basename below the first condition, IP samples
+            # with the same name in two conditions would overwrite each other
+            bases = collections.defaultdict(list)
+            for y in mp.samplecond(PEAKSAMPLES, config):
+                bases[os.path.basename(y)].append(y)
+            clashes = {b: s for b, s in bases.items() if len(s) > 1}
+            if clashes:
+                msg = (
+                    "PEAKS samples called as IP share a name across conditions ("
+                    + "; ".join(f"{b}: {', '.join(s)}" for b, s in sorted(clashes.items()))
+                    + "). Nextflow publishes the results by sample name, so they would "
+                    "overwrite each other, this layout currently works with Snakemake only."
+                )
+                log.error(logid + msg)
+                raise mu.ConfigError(msg)
             retconf["PEAKSAMPLES"] = ",".join(pairing)
 
     # TRACKS/COUNTING Variables

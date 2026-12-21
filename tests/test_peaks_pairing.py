@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("snakemake")
 
 import MONSDA.Params as mp  # noqa: E402
+import MONSDA.Utils as mu  # noqa: E402
 import MONSDA.Workflows as mw  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -266,3 +267,104 @@ def test_snakemake_templates_use_one_pool(tool):
     assert "set_pairing(PEAKPOOL, config)" in text
     assert "get_pairing(wildcards.file, wildcards.type, config, PEAKPOOL, scombo)" in text
     assert "set_pairing(SAMPLES" not in text
+
+
+# --------------------------------------------------------------------------- #
+# Configured controls have to exist, COMPARABLE has to be sane
+# --------------------------------------------------------------------------- #
+
+
+def _nf_params(tmp_path, monkeypatch, conds, comparable, exclude=None):
+    monkeypatch.chdir(tmp_path)
+    cfg, _ = make_cfg(conds, comparable)
+    if exclude is not None:
+        cfg["PEAKS"]["EXCLUDE"] = exclude
+    cfg.update({"BINS": "", "MAXTHREADS": "2", "PEAKSENV": "macs2", "PEAKSBIN": "macs2"})
+    for c, n in conds.items():
+        (tmp_path / "FASTQ" / c).mkdir(parents=True, exist_ok=True)
+        for x in n:
+            (tmp_path / "FASTQ" / c / f"{x}.fastq.gz").touch()
+    cfgfile = tmp_path / "config.json"
+    cfgfile.write_text(json.dumps(cfg))
+    first = next(iter(conds))
+    return mw.nf_fetch_params(str(cfgfile), condition=(first,), combi=("combo", ""))
+
+
+def test_missing_bare_control_raises():
+    cfg, pool = make_cfg({"A": ["ip1", "in1"]}, {"ip1": "in1_typo"})
+    with pytest.raises(mu.ConfigError, match="in1_typo") as e:
+        mp.resolve_peak_control(SC("A", "ip1"), cfg, pool)
+    assert "A/ip1" in str(e.value) and "A/in1" in str(e.value)
+    with pytest.raises(mu.ConfigError, match="in1_typo"):
+        mp.set_pairing(pool, cfg)
+    with pytest.raises(mu.ConfigError, match="in1_typo"):
+        mp.get_pairing(SC("A", "ip1"), "sorted", cfg, pool, "combo")
+
+
+def test_missing_qualified_control_raises():
+    cfg, pool = make_cfg({"A": ["ip1"], "B": ["in1"]}, {"ip1": "C/in1"})
+    with pytest.raises(mu.ConfigError, match="C/in1"):
+        mp.resolve_peak_control(SC("A", "ip1"), cfg, pool)
+
+
+def test_comparable_key_matching_no_sample_raises():
+    cfg, pool = make_cfg({"A": ["ip1", "in1"]}, {"ip1_typo": "in1"})
+    with pytest.raises(mu.ConfigError, match="ip1_typo"):
+        mp.set_pairing(pool, cfg)
+    cfg, pool = make_cfg({"A": ["ip1", "in1"]}, {"B/ip1": "in1"})
+    with pytest.raises(mu.ConfigError, match="B/ip1"):
+        mp.set_pairing(pool, cfg)
+
+
+def test_condition_level_key_is_checked_in_its_condition():
+    cfg, pool = make_cfg(
+        {"A": ["ip1", "in1"], "B": ["ip2", "in2"]},
+        cond_comparable={"A": {"ip2": "in1"}, "B": {"ip2": "in2"}},
+    )
+    with pytest.raises(mu.ConfigError, match="ip2"):
+        mp.set_pairing(pool, cfg)
+
+
+def test_empty_comparable_means_all_samples_are_ips():
+    cfg, pool = make_cfg({"A": ["ip1", "in1"]}, {})
+    assert mp.set_pairing(pool, cfg) == pool
+    assert mp.resolve_peak_control(SC("A", "ip1"), cfg, pool) is None
+    assert mp.get_pairing(SC("A", "ip1"), "sorted", cfg, pool, "combo") == ""
+
+
+def test_non_dict_comparable_raises_config_error():
+    cfg, pool = make_cfg({"A": ["ip1", "in1"]}, "ip1:in1")
+    with pytest.raises(mu.ConfigError, match="COMPARABLE"):
+        mp.set_pairing(pool, cfg)
+    with pytest.raises(mu.ConfigError, match="COMPARABLE"):
+        mp.get_pairing(SC("A", "ip1"), "sorted", cfg, pool, "combo")
+
+
+def test_nextflow_excluded_samples_leave_the_pool(tmp_path, monkeypatch):
+    # ip2 is excluded: not called, and the pool for control lookup is the same one
+    ret = _nf_params(
+        tmp_path, monkeypatch, {"A": ["ip1", "ip2", "in1"]}, {"ip1": "in1"}, exclude=["ip2"]
+    )
+    assert ret["PEAKSAMPLES"] == "A/ip1:A/in1"
+
+
+def test_nextflow_control_removed_by_exclude_is_an_error(tmp_path, monkeypatch):
+    with pytest.raises(mu.ConfigError, match="in1"):
+        _nf_params(
+            tmp_path, monkeypatch, {"A": ["ip1", "in1"]}, {"ip1": "in1"}, exclude=["in1"]
+        )
+
+
+def test_nextflow_cross_condition_control_is_found(tmp_path, monkeypatch):
+    ret = _nf_params(tmp_path, monkeypatch, {"A": ["ip1"], "B": ["in1"]}, {"ip1": "in1"})
+    assert ret["PEAKSAMPLES"] == "A/ip1:B/in1"
+
+
+def test_nextflow_same_ip_name_in_two_conditions_is_an_error(tmp_path, monkeypatch):
+    with pytest.raises(mu.ConfigError, match="Snakemake only"):
+        _nf_params(
+            tmp_path,
+            monkeypatch,
+            {"A": ["ip1", "in1"], "B": ["ip1", "in1"]},
+            {SC("A", "ip1"): "in1", SC("B", "ip1"): "in1"},
+        )

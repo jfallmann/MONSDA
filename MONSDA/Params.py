@@ -2115,6 +2115,11 @@ def _peak_comparable(sample: str, config: dict) -> dict:
             break
         if "COMPARABLE" in pconf:
             pairlist = pconf["COMPARABLE"]
+    if pairlist and not isinstance(pairlist, dict):
+        raise mu.ConfigError(
+            f"PEAKS COMPARABLE has to be a mapping of IP sample to control sample, "
+            f"got {type(pairlist).__name__}: {pairlist}"
+        )
     return pairlist
 
 
@@ -2176,7 +2181,11 @@ def resolve_peak_control(sample: str, config: dict, samples: list):
         ):
             candidates.append(c)
     if os.sep in control:
-        return control if control in candidates else _missing(ipname, control, logid)
+        return (
+            control
+            if control in candidates
+            else _missing(ipname, control, logid, samples, config)
+        )
     own = [c for c in candidates if os.path.dirname(c) == os.path.dirname(ipname)]
     if own:
         return own[0]
@@ -2191,15 +2200,18 @@ def resolve_peak_control(sample: str, config: dict, samples: list):
         )
         log.error(logid + msg)
         raise mu.ConfigError(msg)
-    return _missing(ipname, control, logid)
+    return _missing(ipname, control, logid, samples, config)
 
 
-def _missing(ipname: str, control: str, logid: str):
-    log.error(
-        logid
-        + f"COMPARABLE set in config but control {control} of sample {ipname} could not be found. Please check config."
+def _missing(ipname: str, control: str, logid: str, samples: list, config: dict):
+    searched = ", ".join(sorted({_peak_sample(x, config) for x in samples}))
+    msg = (
+        f"PEAKS COMPARABLE sets control {control} for sample {ipname}, but no such "
+        f"sample was found. Searched the samples of the PEAKS step (samples listed "
+        f"in PEAKS EXCLUDE are not part of it): {searched}. Please check the config."
     )
-    return None
+    log.error(logid + msg)
+    raise mu.ConfigError(msg)
 
 
 def get_peak_controls(config: dict, samples: list) -> set:
@@ -2225,6 +2237,31 @@ def get_peak_controls(config: dict, samples: list) -> set:
     return controls
 
 
+def _check_comparable_keys(samples: list, config: dict):
+    """every key of a COMPARABLE has to match a sample it applies to"""
+    groups = dict()
+    for x in samples:
+        pairlist = _peak_comparable(x, config)
+        if pairlist:
+            groups.setdefault(id(pairlist), (pairlist, list()))[1].append(
+                _peak_sample(x, config)
+            )
+    for pairlist, members in groups.values():
+        for k in pairlist:
+            k = str(k)
+            if not any(
+                k == m or (os.sep not in k and k == os.path.basename(m))
+                for m in members
+            ):
+                msg = (
+                    f"PEAKS COMPARABLE key {k} matches no sample. Searched the "
+                    f"samples of the PEAKS step it applies to (samples listed in "
+                    f"PEAKS EXCLUDE are not part of it): {', '.join(sorted(members))}"
+                )
+                log.error(scriptname + ".Params_set_pairing: " + msg)
+                raise mu.ConfigError(msg)
+
+
 @check_run
 def set_pairing(samples: list, config: dict) -> list:
     """get the samples to call peaks for
@@ -2248,6 +2285,7 @@ def set_pairing(samples: list, config: dict) -> list:
     log.debug(logid + "SAMPLES: " + str(samples))
     if not any(_peak_comparable(x, config) for x in samples):
         return samples
+    _check_comparable_keys(samples, config)
     controls = get_peak_controls(config, samples)
     ret = [
         _peak_sample(x, config)
