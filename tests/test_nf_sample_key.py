@@ -60,7 +60,8 @@ def _nextflow(tmp_path, source, args):
     workflow = tmp_path / "samplekey.nf"
     workflow.write_text(nf_paramize(source))
     return subprocess.run(
-        ["nextflow", "run", str(workflow), "-work-dir", str(tmp_path / "work")] + args,
+        # plain log: with the ANSI log the println lines can end up on either stream
+        ["nextflow", "run", str(workflow), "-ansi-log", "false", "-work-dir", str(tmp_path / "work")] + args,
         cwd=tmp_path, capture_output=True, text=True, timeout=300,
         env={**os.environ, "JAVA_TOOL_OPTIONS": "-XX:-UseContainerSupport"},
     )
@@ -89,8 +90,8 @@ def test_same_sample_name_in_two_conditions_is_published_per_condition(mapped):
     assert (out / "B" / "s1_result.txt").read_text() == "b\n"
     published = sorted(str(p.relative_to(mapped)) for p in (mapped / "OUT").rglob("*") if p.is_file())
     assert published == ["OUT/map/tool/A/x/s1_result.txt", "OUT/map/tool/B/s1_result.txt"]
-    assert "KEY A/x/s1 COND A/x NAME s1" in result.stdout
-    assert "KEY B/s1 COND B NAME s1" in result.stdout
+    assert "KEY A/x/s1 COND A/x NAME s1" in result.stdout + result.stderr
+    assert "KEY B/s1 COND B NAME s1" in result.stdout + result.stderr
 
 
 def test_sample_without_input_file_is_an_error(mapped):
@@ -122,16 +123,16 @@ def _options(tmp_path, samples, args):
 def test_options_come_from_the_condition_of_the_sample(tmp_path):
     result = _options(tmp_path, ["A/x/s1", "B/s1", "C/s1"], ["--tool_condparams", json.dumps(CONDPARAMS)])
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "OPT A/x/s1 [-q 0.05 --broad]" in result.stdout
-    assert "OPT B/s1 [-q 0.1]" in result.stdout
+    assert "OPT A/x/s1 [-q 0.05 --broad]" in result.stdout + result.stderr
+    assert "OPT B/s1 [-q 0.1]" in result.stdout + result.stderr
     # a condition without the option gets none, not the one of the first condition
-    assert "OPT C/s1 []" in result.stdout
+    assert "OPT C/s1 []" in result.stdout + result.stderr
 
 
 def test_options_without_condition_map_are_the_global_ones(tmp_path):
     result = _options(tmp_path, ["A/x/s1", "B/s1"], [])
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "OPT A/x/s1 [-q 1]" in result.stdout and "OPT B/s1 [-q 1]" in result.stdout
+    assert "OPT A/x/s1 [-q 1]" in result.stdout + result.stderr and "OPT B/s1 [-q 1]" in result.stdout + result.stderr
 
 
 def test_options_of_an_unknown_condition_are_an_error(tmp_path):
