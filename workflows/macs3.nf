@@ -266,7 +266,9 @@ process GenerateTrack{
         def fw = "TRACKS/PEAKS/${SCOMBO}/${sample}_peak_${type}.fw.bw"
         def fr = "TRACKS/PEAKS/${SCOMBO}/${sample}_peak_${type}.re.bw"
         def ol = "LOGS/${SCOMBO}/${sample}/PEAKS/macs3/peaktrack_${type}.log"
-        return "mkdir -p \$(dirname $fw) \$(dirname $ol) && echo -e \"${fw}\\n${fr}\"|python3 $BINS/Analysis/GenerateTrackDb.py -i $uid -e 1 -f STDIN -u '' -g $HUBGENOME $opt && touch ${fw}.trackdone && touch ${fr}.trackdone 2> $ol"
+        // track names carry the condition, sample names can repeat between conditions
+        def tn = sample.replace(File.separator, '_')+'_peak_'+type
+        return "mkdir -p \$(dirname $fw) \$(dirname $ol) && echo -e \"${fw}\\t${tn}\\n${fr}\\t${tn}\"|python3 $BINS/Analysis/GenerateTrackDb.py -i $uid -e 1 -f STDIN -u '' -g $HUBGENOME $opt && touch ${fw}.trackdone && touch ${fr}.trackdone 2> $ol"
     }.join(' && ')
 
     """

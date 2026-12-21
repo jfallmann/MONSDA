@@ -298,7 +298,10 @@ def main(
             longlabel = bw.split(".bw", 2)[0]
 
             if "\t" in bw:
+                # "bigwig<TAB>name": the name is used for the track and its short label,
+                # for bigwigs with the same file name in several directories
                 bw, sample = content.split("\t", 2)
+                shortlabel = sample
 
             bwurl = url.rstrip("/") + "/" + bw if url else bw
 
