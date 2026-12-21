@@ -150,8 +150,8 @@ $chl={};
 print STDERR "Annotating\n";
 
 foreach my $chroms (@chromlist){
-	my $pat = quotemeta("\^$chroms\_");
-	foreach my $uni ( sort{$a cmp $b} grep {${pat}} keys %{$unique} ){
+	my $pat = qr/^\Q$chroms\E_/; #only the entries of this sequence, each entry is printed once
+	foreach my $uni ( sort{$a cmp $b} grep { $_ =~ $pat } keys %{$unique} ){
 		my @tempuni = split(/\_/,$uni);
 		push @tempuni , split(/\_/,$unique->{$uni});
 
