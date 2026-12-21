@@ -1,0 +1,199 @@
+from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_qc_run_option
+
+# ChIP QC of the PEAKS step, included by the templates of the MACS tools, which set
+# PEAKCHIPQC, PEAKPOOL, PEAKCONTROLPOOL, PEAKENV and include peakfilter.smk and
+# peakconsensus.smk before. Opt-in with "CHIPQC": true at the top level of PEAKS. An include
+# is copied into the generated workflow as it is, so the condition is part of this file and
+# not of the including template.
+# The QC runs on one BAM type, the filtered BAMs of PEAKQCTYPE: sorted_unique_dedup with
+# DEDUP, sorted_unique without. Preseq is the exception, it estimates the complexity of a
+# library from its duplicates and reads the sorted_unique BAM.
+# Samples are the IP samples and their controls. Files of one sample keep its path below
+# QC/PEAKS/{combo}/, files of the run sit directly in that directory. Where one file holds
+# several samples (fingerprint, profile, tables) a sample is named by its label, as in the
+# consensus peak set.
+#   PeakQC_samtools      flagstat, idxstats and stats
+#   PeakQC_preseq        preseq lc_extrap; a library preseq cannot extrapolate gives an empty file
+#   PeakQC_crosscorr     run_spp.R of phantompeakqualtools (NSC, RSC), tool option CROSSCORR
+#   PeakQC_bigwig        bamCoverage, CPM
+#   PeakQC_fingerprint   one plotFingerprint call for all samples, tool option FINGERPRINT
+#   PeakQC_profile       computeMatrix scale-regions over the genes of the annotation and
+#                        plotProfile, tool option PROFILE (arguments of computeMatrix)
+#   PeakQC_annotate      HOMER annotatePeaks.pl for the peaks of every IP sample,
+#   PeakQC_annotate_consensus  and for the consensus peak set of every BAM type, tool option ANNOTATE
+#   PeakQC_tables        tables for MultiQC: FRiP, number of peaks, peaks per annotation category
+# Profile and annotation need an annotation and are left out without one.
+# CROSSCORR and ANNOTATE are read for the condition of the sample. FINGERPRINT, PROFILE and
+# ANNOTATE for the consensus set are used in one call for all conditions and have to agree.
+# A BAM without reads and a sample without peaks give empty files, they stop no rule.
+if PEAKCHIPQC:
+    PEAKQCTYPE = 'sorted_unique_dedup' if rundedup else 'sorted_unique'
+    PEAKQCTYPES = ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if rundedup else ['sorted', 'sorted_unique']
+    PEAKQCSAMPLES = sorted(set(PEAKIPS) | set(get_peak_controls(config, PEAKPOOL, PEAKCONTROLPOOL)))
+    PEAKQCLABELS = peak_labels(PEAKQCSAMPLES)
+    PEAKQCANNO = ANNOTATION if ANNOTATION and isinstance(ANNOTATION, str) else None
+    PEAKQCANNOFMT = '-gff3' if PEAKQCANNO and re.search(r'\.gff3?(\.gz)?$', PEAKQCANNO, flags=re.IGNORECASE) else '-gtf'
+    PEAKQCEXTEND = '--extendReads' if PEAKS_PAIRED == 'paired' else ''
+
+    log.info('PEAKQC: BAM type '+PEAKQCTYPE+', samples: '+str(PEAKQCLABELS)+', annotation: '+str(PEAKQCANNO))
+
+    rule PeakQC_samtools:
+        input:  bam = "PEAKS/{combo}/FILTERED/{file}_mapped_"+PEAKQCTYPE+".bam",
+                bai = "PEAKS/{combo}/FILTERED/{file}_mapped_"+PEAKQCTYPE+".bam.bai"
+        output: flagstat = "QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".flagstat",
+                idxstats = "QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".idxstats",
+                stats = "QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".stats"
+        log:    "LOGS/{combo}/{file}/PEAKS/"+PEAKENV+"/peakqc_samtools.log"
+        conda:  "samtools.yaml"
+        container: "oras://jfallmann/monsda:samtools"
+        threads: 1
+        shell:  "samtools flagstat {input.bam} > {output.flagstat} 2> {log}; samtools idxstats {input.bam} > {output.idxstats} 2>> {log}; samtools stats {input.bam} > {output.stats} 2>> {log}"
+
+    rule PeakQC_preseq:
+        input:  bam = "PEAKS/{combo}/FILTERED/{file}_mapped_sorted_unique.bam"
+        output: lc = "QC/PEAKS/{combo}/{file}.lc_extrap.txt"
+        log:    "LOGS/{combo}/{file}/PEAKS/"+PEAKENV+"/peakqc_preseq.log"
+        conda:  "preseq.yaml"
+        container: "oras://jfallmann/monsda:preseq"
+        threads: 1
+        params: paired = '-P' if PEAKS_PAIRED == 'paired' else ''
+        shell:  "if preseq lc_extrap -B {params.paired} -o {output.lc} {input.bam} 2> {log}; then :; else echo \"preseq lc_extrap failed for {input.bam}, writing an empty file\" >> {log}; : > {output.lc}; fi"
+
+    rule PeakQC_crosscorr:
+        input:  bam = "PEAKS/{combo}/FILTERED/{file}_mapped_"+PEAKQCTYPE+".bam"
+        output: spp = "QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".spp.out",
+                pdf = "QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".spp.pdf"
+        log:    "LOGS/{combo}/{file}/PEAKS/"+PEAKENV+"/peakqc_crosscorr.log"
+        conda:  "phantompeakqualtools.yaml"
+        container: "oras://jfallmann/monsda:phantompeakqualtools"
+        threads: 1
+        params: cpara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'CROSSCORR')
+        shell:  "set +o pipefail; if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then run_spp.R -c={input.bam} -savp={output.pdf} -out={output.spp} -tmpdir=TMP {params.cpara} > {log} 2>&1; else echo \"File {input.bam} empty\" > {log}; : > {output.spp}; : > {output.pdf}; fi"
+
+    rule PeakQC_bigwig:
+        input:  bam = "PEAKS/{combo}/FILTERED/{file}_mapped_"+PEAKQCTYPE+".bam",
+                bai = "PEAKS/{combo}/FILTERED/{file}_mapped_"+PEAKQCTYPE+".bam.bai"
+        output: bw = "QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".bw"
+        log:    "LOGS/{combo}/{file}/PEAKS/"+PEAKENV+"/peakqc_bigwig.log"
+        conda:  "deeptools.yaml"
+        container: "oras://jfallmann/monsda:deeptools"
+        threads: MAXTHREAD
+        params: pext = PEAKQCEXTEND
+        shell:  "set +o pipefail; if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then bamCoverage -b {input.bam} -o {output.bw} --normalizeUsing CPM {params.pext} -p {threads} > {log} 2>&1; else echo \"File {input.bam} empty\" > {log}; : > {output.bw}; fi"
+
+    rule PeakQC_fingerprint:
+        input:  bams = expand("PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE),
+                bais = expand("PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam.bai", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE)
+        output: raw = "QC/PEAKS/{combo}/fingerprint_"+PEAKQCTYPE+".raw.txt",
+                metrics = "QC/PEAKS/{combo}/fingerprint_"+PEAKQCTYPE+".qcmetrics.txt",
+                pdf = "QC/PEAKS/{combo}/fingerprint_"+PEAKQCTYPE+".pdf"
+        log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakqc_fingerprint.log"
+        conda:  "deeptools.yaml"
+        container: "oras://jfallmann/monsda:deeptools"
+        threads: MAXTHREAD
+        params: labels = ' '.join(PEAKQCLABELS),
+                pext = PEAKQCEXTEND,
+                fpara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'FINGERPRINT')
+        shell:  "set +o pipefail; : > {log}; all=({params.labels}); bams=(); labels=(); i=0; "
+                "for f in {input.bams}; do if [[ -n \"$(samtools view $f | head -c 1 | tr '\\0\\n' __)\" ]]; then bams+=($f); labels+=(${{all[$i]}}); else echo \"File $f empty, left out\" >> {log}; fi; i=$((i+1)); done; "
+                "if [[ ${{#bams[@]}} -gt 0 ]]; then plotFingerprint -b ${{bams[@]}} --labels ${{labels[@]}} --outRawCounts {output.raw} --outQualityMetrics {output.metrics} --plotFile {output.pdf} {params.pext} -p {threads} {params.fpara} >> {log} 2>&1; "
+                "else echo \"no BAM with reads, nothing to plot\" >> {log}; : > {output.raw}; : > {output.metrics}; : > {output.pdf}; fi"
+
+    if PEAKQCANNO:
+        rule PeakQC_profile:
+            input:  bw = expand("QC/PEAKS/{combo}/{file}_{type}.bw", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE)
+            output: mat = "QC/PEAKS/{combo}/profile_"+PEAKQCTYPE+".mat.gz",
+                    tab = "QC/PEAKS/{combo}/profile_"+PEAKQCTYPE+".tab",
+                    pdf = "QC/PEAKS/{combo}/profile_"+PEAKQCTYPE+".pdf"
+            log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakqc_profile.log"
+            conda:  "deeptools.yaml"
+            container: "oras://jfallmann/monsda:deeptools"
+            threads: MAXTHREAD
+            params: anno = PEAKQCANNO,
+                    labels = ' '.join(PEAKQCLABELS),
+                    ppara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'PROFILE')
+            shell:  "export LC_ALL=C; : > {log}; tmpd=$(mktemp -d -p TMP peakqc_profile.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
+                    "gzip -cdf {params.anno} | awk -F '\\t' 'BEGIN{{OFS=\"\\t\"}} !/^#/ && $3 == \"gene\" && $5 >= $4 {{print $1, $4-1, $5, \"gene_\" NR, 0, ($7 == \"+\" || $7 == \"-\" ? $7 : \".\")}}' > \"$tmpd/genes.bed\" 2>> {log}; "
+                    "all=({params.labels}); bws=(); labels=(); i=0; "
+                    "for f in {input.bw}; do if [[ -s $f ]]; then bws+=($f); labels+=(${{all[$i]}}); else echo \"File $f empty, left out\" >> {log}; fi; i=$((i+1)); done; "
+                    "if [[ ${{#bws[@]}} -gt 0 && -s \"$tmpd/genes.bed\" ]]; then computeMatrix scale-regions -S ${{bws[@]}} -R \"$tmpd/genes.bed\" --samplesLabel ${{labels[@]}} -o {output.mat} -p {threads} {params.ppara} >> {log} 2>&1; plotProfile -m {output.mat} -o {output.pdf} --outFileNameData {output.tab} --regionsLabel genes >> {log} 2>&1; "
+                    "else echo \"no signal track with reads or no gene in {params.anno}, nothing to plot\" >> {log}; : > {output.mat}; : > {output.tab}; : > {output.pdf}; fi"
+
+        rule PeakQC_annotate:
+            input:  pk = "PEAKS/{combo}/{file}_peak_"+PEAKQCTYPE+".bed.gz",
+                    fa = rules.UnzipGenome.output.fa
+            output: anno = "QC/PEAKS/{combo}/{file}_peak_"+PEAKQCTYPE+".annotatePeaks.txt"
+            log:    "LOGS/{combo}/{file}/PEAKS/"+PEAKENV+"/peakqc_annotate.log"
+            conda:  "homer.yaml"
+            container: "oras://jfallmann/monsda:homer"
+            threads: 1
+            params: anno = PEAKQCANNO,
+                    fmt = PEAKQCANNOFMT,
+                    fa = lambda wildcards, input: os.path.abspath(str(input.fa)),
+                    apara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'ANNOTATE')
+            shell:  "set +o pipefail; export LC_ALL=C; if [[ -n \"$(zcat {input.pk} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+                    "tmpd=$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
+                    "zcat {input.pk} > \"$tmpd/peaks.bed\" 2> {log}; gzip -cdf {params.anno} > \"$tmpd/annotation\" 2>> {log}; "
+                    "(cd \"$tmpd\" && annotatePeaks.pl peaks.bed {params.fa} {params.fmt} annotation {params.apara}) > {output.anno} 2>> {log}; "
+                    "else echo \"File {input.pk} empty\" > {log}; : > {output.anno}; fi"
+
+        rule PeakQC_annotate_consensus:
+            input:  pk = "PEAKS/{combo}/CONSENSUS/consensus_{type}.bed.gz",
+                    fa = rules.UnzipGenome.output.fa
+            output: anno = "PEAKS/{combo}/CONSENSUS/consensus_{type}.annotatePeaks.txt"
+            log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakqc_annotate_consensus_{type}.log"
+            conda:  "homer.yaml"
+            container: "oras://jfallmann/monsda:homer"
+            threads: 1
+            params: anno = PEAKQCANNO,
+                    fmt = PEAKQCANNOFMT,
+                    fa = lambda wildcards, input: os.path.abspath(str(input.fa)),
+                    apara = peak_qc_run_option(PEAKIPS, config, PEAKENV, 'ANNOTATE')
+            shell:  "set +o pipefail; export LC_ALL=C; if [[ -n \"$(zcat {input.pk} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+                    "tmpd=$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
+                    "zcat {input.pk} > \"$tmpd/peaks.bed\" 2> {log}; gzip -cdf {params.anno} > \"$tmpd/annotation\" 2>> {log}; "
+                    "(cd \"$tmpd\" && annotatePeaks.pl peaks.bed {params.fa} {params.fmt} annotation {params.apara}) > {output.anno} 2>> {log}; "
+                    "else echo \"File {input.pk} empty\" > {log}; : > {output.anno}; fi"
+
+    rule PeakQC_tables:
+        input:  bams = expand("PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam", combo=combo, file=PEAKIPS, type=PEAKQCTYPE),
+                peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, type=PEAKQCTYPE),
+                homer = expand("QC/PEAKS/{combo}/{file}_peak_{type}.annotatePeaks.txt", combo=combo, file=PEAKIPS, type=PEAKQCTYPE) if PEAKQCANNO else []
+        output: frip = "QC/PEAKS/{combo}/frip_mqc.tsv",
+                peakcount = "QC/PEAKS/{combo}/peakcount_mqc.tsv",
+                anno = ["QC/PEAKS/{combo}/annotation_mqc.tsv"] if PEAKQCANNO else []
+        log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakqc_tables.log"
+        conda:  "base.yaml"
+        container: "oras://jfallmann/monsda:base"
+        threads: 1
+        params: bins = BINS,
+                labels = ' '.join(PEAKLABELS)
+        shell:  "export LC_ALL=C; rm -f {output}; : > {log}; tmpd=$(mktemp -d -p TMP peakqc_tables.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
+                "labels=({params.labels}); bams=({input.bams}); peaks=({input.peaks}); homer=({input.homer}); "
+                "for i in \"${{!labels[@]}}\"; do "
+                "gzip -cdf ${{peaks[$i]}} | cut -f1-3 > \"$tmpd/peaks.bed\"; "
+                "if [[ -s \"$tmpd/peaks.bed\" ]]; then inpeaks=$(samtools view -c -L \"$tmpd/peaks.bed\" ${{bams[$i]}} 2>> {log}); else inpeaks=0; fi; "
+                "total=$(samtools view -c ${{bams[$i]}} 2>> {log}); "
+                "python3 {params.bins}/Analysis/PeakQCSummary.py frip --sample ${{labels[$i]}} --reads-in-peaks $inpeaks --reads-total $total --out {output.frip} 2>> {log}; "
+                "python3 {params.bins}/Analysis/PeakQCSummary.py peakcount --sample ${{labels[$i]}} --peaks ${{peaks[$i]}} --out {output.peakcount} 2>> {log}; "
+                "if [[ ${{#homer[@]}} -gt 0 ]]; then python3 {params.bins}/Analysis/PeakQCSummary.py annotation --sample ${{labels[$i]}} --homer ${{homer[$i]}} --out {output.anno} 2>> {log}; fi; "
+                "done"
+
+    PEAKQCFILES = (
+        expand("QC/PEAKS/{combo}/{file}_{type}.{ext}", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE, ext=['flagstat', 'idxstats', 'stats', 'spp.out', 'bw'])
+        + expand("QC/PEAKS/{combo}/{file}.lc_extrap.txt", combo=combo, file=PEAKQCSAMPLES)
+        + expand("QC/PEAKS/{combo}/fingerprint_{type}.{ext}", combo=combo, type=PEAKQCTYPE, ext=['raw.txt', 'qcmetrics.txt', 'pdf'])
+        + expand("QC/PEAKS/{combo}/{table}_mqc.tsv", combo=combo, table=['frip', 'peakcount'])
+    )
+    if PEAKQCANNO:
+        PEAKQCFILES += (
+            expand("QC/PEAKS/{combo}/profile_{type}.{ext}", combo=combo, type=PEAKQCTYPE, ext=['mat.gz', 'tab', 'pdf'])
+            + expand("QC/PEAKS/{combo}/{file}_peak_{type}.annotatePeaks.txt", combo=combo, file=PEAKIPS, type=PEAKQCTYPE)
+            + expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.annotatePeaks.txt", combo=combo, type=PEAKQCTYPES)
+            + expand("QC/PEAKS/{combo}/annotation_mqc.tsv", combo=combo)
+        )
+    else:
+        log.warning('PEAKQC: no annotation, the profile over genes and the annotation of the peaks are left out')
+
+    # what the including template asks for
+    PEAKQCTARGETS = list(PEAKQCFILES)

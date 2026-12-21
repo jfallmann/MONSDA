@@ -2901,7 +2901,18 @@ def peak_idr(config: dict) -> bool:
     ConfigError
         if the value is neither true nor false
     """
-    value = (config.get("PEAKS") or {}).get("IDR")
+    return _peak_switch(
+        config, "IDR", "Arguments for idr are set with the tool option IDR"
+    )
+
+
+def _peak_switch(config: dict, key: str, hint: str) -> bool:
+    """value of a true/false key at the top level of PEAKS, False without it
+
+    The words true, yes, on, 1 and false, no, off, 0 are read as well. Anything
+    else is a ConfigError that ends with hint.
+    """
+    value = (config.get("PEAKS") or {}).get(key)
     if value is None:
         return False
     if isinstance(value, bool):
@@ -2913,11 +2924,41 @@ def peak_idr(config: dict) -> bool:
         if word in ("", "false", "no", "off", "0"):
             return False
     msg = (
-        f"PEAKS IDR has to be true or false, got {type(value).__name__}: {value}. "
-        "Arguments for idr are set with the tool option IDR"
+        f"PEAKS {key} has to be true or false, got {type(value).__name__}: {value}. "
+        + hint
     )
-    log.error(scriptname + ".Params_peak_idr: " + msg)
+    log.error(f"{scriptname}.Params_peak_{key.lower()}: {msg}")
     raise mu.ConfigError(msg)
+
+
+def peak_chipqc(config: dict) -> bool:
+    """ChIP QC of a PEAKS run is switched on
+
+    Opt-in with ``"CHIPQC": true`` at the top level of ``PEAKS``, read like
+    ``IDR`` (peak_idr): true, yes, on, 1 and false, no, off, 0, anything else
+    is an error.
+
+    Parameters
+    ----------
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    bool
+        True if the QC rules are to be run, False without the key
+
+    Raises
+    ------
+    ConfigError
+        if the value is neither true nor false
+    """
+    return _peak_switch(
+        config,
+        "CHIPQC",
+        "Arguments for the QC tools are set with the tool options FINGERPRINT, "
+        "PROFILE, CROSSCORR and ANNOTATE",
+    )
 
 
 def get_idr_pairs(samples: list, config: dict, pool: list = None) -> dict:
@@ -3086,6 +3127,99 @@ def peak_idr_options(pair: tuple, config: dict, tool: str) -> str:
         log.error(logid + msg)
         raise mu.ConfigError(msg)
     return found[0] if found else ""
+
+
+def peak_qc_option(sample: str, config: dict, tool: str, key: str) -> str:
+    """extra arguments of a QC tool of a PEAKS run for one sample
+
+    The tool option ``key`` (``CROSSCORR``, ``ANNOTATE``) of the condition of
+    the sample. A sample of a condition without an entry for the tool (the
+    control of a sample of another condition) has none.
+
+    Parameters
+    ----------
+    sample : str
+        sample in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the options are read for
+    key : str
+        name of the tool option
+
+    Returns
+    -------
+    str
+        arguments for the QC tool, empty without the option
+
+    Raises
+    ------
+    ConfigError
+        if the option is not a string
+    """
+    tool = str(tool).split("_")[0]
+    if not _peak_has_settings(sample, config):
+        return ""
+    value = _peak_option(sample, config, tool, key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        msg = (
+            f"PEAKS {key} of {tool} for sample {sample} has to be a string of "
+            f"arguments, got {type(value).__name__}: {value}"
+        )
+        log.error(scriptname + ".Params_peak_qc_option: " + msg)
+        raise mu.ConfigError(msg)
+    return value.strip()
+
+
+def peak_qc_run_option(samples: list, config: dict, tool: str, key: str) -> str:
+    """extra arguments of a QC tool that is called once for a PEAKS run
+
+    The tool option ``key`` (``FINGERPRINT``, ``PROFILE``, ``ANNOTATE`` for
+    the consensus set) of the conditions of the samples. One call covers the
+    samples of all conditions: a condition without the option follows the
+    others, two conditions with different values are an error.
+
+    Parameters
+    ----------
+    samples : list
+        samples in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the options are read for
+    key : str
+        name of the tool option
+
+    Returns
+    -------
+    str
+        arguments for the QC tool, empty if no condition sets the option
+
+    Raises
+    ------
+    ConfigError
+        if the option is not a string or differs between conditions
+    """
+    tool = str(tool).split("_")[0]
+    found = dict()
+    for sample in samples:
+        condition = os.path.dirname(str(sample))
+        if condition in found:
+            continue
+        found[condition] = peak_qc_option(sample, config, tool, key)
+    found = {k: v for k, v in found.items() if v}
+    if len(set(found.values())) > 1:
+        msg = (
+            f"PEAKS {key} of {tool} differs between conditions "
+            f"({', '.join(f'{k}: {v}' for k, v in sorted(found.items()))}), but it "
+            "is used in one call for all conditions of the run. Please set the "
+            "same option for all of them"
+        )
+        log.error(scriptname + ".Params_peak_qc_run_option: " + msg)
+        raise mu.ConfigError(msg)
+    return next(iter(found.values()), "")
 
 
 @check_run

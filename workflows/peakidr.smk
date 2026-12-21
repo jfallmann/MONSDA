@@ -14,9 +14,9 @@ from MONSDA.Params import get_idr_pairs, peak_idr_names, peak_idr_filetype, peak
 # of fewer than 20 peaks, or one that idr refuses for that reason, is skipped: a line in the
 # log, an empty result and a row of zeros in the table. The same for a pair of one sample with
 # narrow and one with broad peaks, idr takes one file type.
-# One table per BAM type for MultiQC: pair, peaks tested (the peaks of the result) and peaks
-# passing IDR 0.05. Column 5 of the result is the scaled IDR min(int(-125 log2 IDR), 1000),
-# 540 and above is an IDR of at most 0.05.
+# One table per BAM type for MultiQC, written by PeakQCSummary.py idr: pair, peaks tested (the
+# peaks of the result) and peaks passing IDR 0.05. Column 5 of the result is the scaled IDR
+# min(int(-125 log2 IDR), 1000), 540 and above is an IDR of at most 0.05.
 # IDR is meant for narrow peaks called with a relaxed threshold (e.g. -p 1e-3 in FINDPEAKS),
 # on stringent calls and on broad peaks the numbers are of limited use. It does not change the
 # consensus peak set.
@@ -61,7 +61,7 @@ if PEAKIDR:
         conda:  "base.yaml"
         container: "oras://jfallmann/monsda:base"
         threads: 1
-        shell:  "export LC_ALL=C; "
-                "printf '%s\\n' \"# id: 'peak_idr_{wildcards.type}'\" \"# section_name: 'IDR between replicates ({wildcards.type})'\" \"# description: 'Peaks of two replicates of one group that overlap (peaks tested) and those of them with an IDR of at most 0.05, peaks ranked by signal value.'\" \"# plot_type: 'table'\" > {output.tab} 2> {log}; "
-                "printf 'pair\\tpeaks_tested\\tpeaks_passing_idr_0.05\\n' >> {output.tab}; "
-                "for f in {input.idr}; do zcat \"$f\" | awk -v pair=\"$(basename \"$f\" _{wildcards.type}.idr.txt.gz)\" 'BEGIN{{n=0; k=0}} {{n++; if ($5 >= 540) k++}} END{{printf \"%s\\t%d\\t%d\\n\", pair, n, k}}' >> {output.tab} 2>> {log}; done"
+        params: bins = BINS
+        shell:  "export LC_ALL=C; rm -f {output.tab}; "
+                "python3 {params.bins}/Analysis/PeakQCSummary.py idr --type {wildcards.type} --out {output.tab} 2> {log}; "
+                "for f in {input.idr}; do python3 {params.bins}/Analysis/PeakQCSummary.py idr --type {wildcards.type} --pair \"$(basename \"$f\" _{wildcards.type}.idr.txt.gz)\" --idr \"$f\" --out {output.tab} 2>> {log}; done"

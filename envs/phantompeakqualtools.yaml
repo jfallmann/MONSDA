@@ -1,0 +1,10 @@
+name: phantompeakqualtools
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - phantompeakqualtools =1.2.2
+  - r-base =4.5.3
+  - r-spp =1.16.0
+  - samtools =1.25
