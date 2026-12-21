@@ -3721,14 +3721,7 @@ def nf_make_sub(
                     if "TRIMMING" not in works:
                         log.debug(logid + "Simulated read trimming only!")
                         flowlist.append("TRIMMING")
-                        nfi = os.path.abspath(
-                            os.path.join(
-                                installpath,
-                                "MONSDA",
-                                "workflows",
-                                "simulatetrim.nf",
-                            )
-                        )
+                        nfi = os.path.abspath(os.path.join(workflowpath, "simulatetrim.nf"))
                         subjobs.extend(_fill_template(nfi, loglevel, logfix, condapath, 'conda "' + envpath, nfmode=True))
                         subjobs.append("\n\n")
 
