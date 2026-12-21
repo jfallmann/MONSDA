@@ -60,3 +60,29 @@ def test_annotatebed_matches_names_with_underscore(tmp_path, chrom, suffix, temp
     assert {line[0] for line in lines} == {expected}
     assert 'geneA' in '\t'.join(by_start['120'])
     assert 'geneA' not in '\t'.join(by_start['5000'])
+
+
+def test_annotatebed_prints_each_record_once(tmp_path):
+    """Records were printed once per sequence in the BED file."""
+    perl = _perl()
+    chroms = ['chr1', 'chr2', 'chr10', 'NC_000913.3']
+    bed = tmp_path / 'peaks.bed.gz'
+    with gzip.open(bed, 'wt') as fh:
+        for i, chrom in enumerate(chroms):
+            fh.write(f'{chrom}\t120\t180\tpeak_{i}\t10\t+\n')
+    anno = tmp_path / 'anno.gtf.gz'
+    with gzip.open(anno, 'wt') as fh:
+        for chrom in chroms[:2]:
+            fh.write(GTF.format(chrom=chrom))
+
+    run = subprocess.run(
+        [perl, str(SCRIPT), '-b', str(bed), '-a', str(anno)],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert run.returncode == 0, run.stderr
+    lines = [line.split('\t') for line in run.stdout.splitlines()]
+    assert sorted(line[0] for line in lines) == ['1', '10', '2', 'NC_000913.3']
+    annotated = {line[0] for line in lines if 'geneA' in line}
+    assert annotated == {'1', '2'}
