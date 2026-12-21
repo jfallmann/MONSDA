@@ -157,6 +157,8 @@ Every sample that is a value of 'COMPARABLE' is a control and is not called itse
 
 The bigWig tracks of all conditions of a 'MACS' run are collected in one UCSC track hub per tool combination, written to 'TRACKS/PEAKS/<combo>/hub.txt', 'genomes.txt' and 'trackdb.txt'. Name and labels of the hub are the conditions of the run, path separators replaced by '_', sorted and joined with '-' (e.g. 'Ecoli_KO-Ecoli_WT'). Track names and short labels start with the condition of the sample (e.g. 'Ecoli_KO_sample_peak_sorted'), so samples of the same name in several conditions stay distinct.
 
+A condition without an entry for the 'MACS' tool under 'PEAKS' is skipped for this step: no peaks are called for its samples and it is not part of the hub, **MONSDA** logs the skipped condition when the workflows are generated. Its samples can still be named as control of an IP of another condition in 'COMPARABLE'. This applies to 'macs2' and 'macs3' only.
+
 For everything else please refer to the :ref:`tutorials`, the :ref:`condition-tree<condition-tree>` and the :ref:`Workflow Overview<WFoverview>`.
 
 Keep in mind that every workflow step needs a corresponding entry in the config file or **MONSDA.py** will throw an error.

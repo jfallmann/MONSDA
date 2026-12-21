@@ -886,6 +886,46 @@ def get_samples_postprocess(config: dict, subwork: str) -> list:
     return RETSAMPLES
 
 
+def get_condition_samples(config: dict, conditions: list, subwork: str = None) -> list:
+    """Samples of the given conditions, as get_samples_postprocess returns them
+
+    Used for conditions that are skipped for a post-processing step, so no entry
+    in the config of the step is required.
+
+    Parameters
+    ----------
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    conditions : list
+        conditions (key tuples) to collect the samples of
+    subwork : str, optional
+        step whose EXCLUDE list is applied
+
+    Returns
+    -------
+    list
+        list of samples found
+    """
+    wanted = {tuple(c) for c in conditions}
+    exclude = ((config.get(subwork) or {}).get("EXCLUDE") or []) if subwork else []
+    cache = {}
+    ret = list()
+    for search in sequencing_keysets(config):
+        if tuple(search) not in wanted:
+            continue
+        samples, matched = _discover_condition(search, config, None, cache)
+        by_sample = defaultdict(list)
+        for path, sample in matched.items():
+            by_sample[sample].append(path)
+        for sample in samples:
+            if sample in exclude or sample not in by_sample:
+                continue
+            qualified = os.sep.join(list(search) + [sample])
+            f = sorted(_relative_fastq_paths(by_sample[sample]))
+            ret.extend(sorted(_sample_ids_from_files(f, qualified)))
+    return ret
+
+
 @check_run
 def check_samples(config: dict) -> bool:
     """Check if all samples are available in FASTQ folder
@@ -2178,8 +2218,20 @@ def carried_mapping_sequencing(config: dict, condition):
     return node if isinstance(node, str) and node else None
 
 
+def _peak_has_settings(sample: str, config: dict) -> bool:
+    """False for a sample whose condition is not part of SETTINGS
+
+    That is a control from a condition that is skipped for the step, given by
+    its full key, the sub-config carries no SETTINGS for it.
+    """
+    cond = sample.split(os.sep)[:-1]
+    return not cond or len(mu.get_from_dict(config["SETTINGS"], cond)) > 0
+
+
 def _peak_sample(sample: str, config: dict) -> str:
     """sample in samplecond form (condition path plus name)"""
+    if not _peak_has_settings(sample, config):
+        return sample
     try:
         return samplecond([sample], config)[0].replace("MAPPED/", "")
     except (KeyError, IndexError):
@@ -2194,7 +2246,12 @@ def _peak_comparable(sample: str, config: dict) -> dict:
     """
     pconf = config["PEAKS"]
     pairlist = pconf.get("COMPARABLE")
-    for k in conditiononly(sample, config):
+    condition = (
+        conditiononly(sample, config)
+        if _peak_has_settings(sample, config)
+        else sample.split(os.sep)[:-1]
+    )
+    for k in condition:
         pconf = pconf.get(k) if mu.dict_inst(pconf) else None
         if not mu.dict_inst(pconf):
             break
@@ -2299,7 +2356,7 @@ def _missing(ipname: str, control: str, logid: str, samples: list, config: dict)
     raise mu.ConfigError(msg)
 
 
-def get_peak_controls(config: dict, samples: list) -> set:
+def get_peak_controls(config: dict, samples: list, pool: list = None) -> set:
     """samples that are used as control (input) for peak calling
 
     Parameters
@@ -2308,6 +2365,8 @@ def get_peak_controls(config: dict, samples: list) -> set:
         config json file parsed by snakemake.common.configfile
     samples : list
         samples to resolve the controls for
+    pool : list, optional
+        samples to search the controls in, by default samples
 
     Returns
     -------
@@ -2316,7 +2375,7 @@ def get_peak_controls(config: dict, samples: list) -> set:
     """
     controls = set()
     for x in samples:
-        c = resolve_peak_control(x, config, samples)
+        c = resolve_peak_control(x, config, pool or samples)
         if c:
             controls.add(c)
     return controls
@@ -2348,7 +2407,7 @@ def _check_comparable_keys(samples: list, config: dict):
 
 
 @check_run
-def set_pairing(samples: list, config: dict) -> list:
+def set_pairing(samples: list, config: dict, pool: list = None) -> list:
     """get the samples to call peaks for
 
     These are all samples that are not used as control, with or without a
@@ -2360,6 +2419,10 @@ def set_pairing(samples: list, config: dict) -> list:
         samples
     config : dict
         config json file parsed by snakemake.common.configfile
+    pool : list, optional
+        samples to search the controls in, by default samples. Larger than
+        samples if conditions are skipped for the step, their samples are
+        not called but can be the control of an IP of another condition
 
     Returns
     -------
@@ -2370,8 +2433,9 @@ def set_pairing(samples: list, config: dict) -> list:
     log.debug(logid + "SAMPLES: " + str(samples))
     if not any(_peak_comparable(x, config) for x in samples):
         return samples
-    _check_comparable_keys(samples, config)
-    controls = get_peak_controls(config, samples)
+    pool = pool or samples
+    _check_comparable_keys(pool, config)
+    controls = get_peak_controls(config, samples, pool)
     ret = [
         _peak_sample(x, config)
         for x in samples

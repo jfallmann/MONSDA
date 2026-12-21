@@ -1573,6 +1573,59 @@ def make_sub(
     return jobs
 
 
+# Post-processing steps in which a condition without an entry for the tool is
+# skipped instead of failing, with the tools whose templates handle that. To
+# add a step or tool its templates have to take their samples from SAMPLES of
+# the sub-config (see macs3.smk and the PEAKS part of nf_fetch_params).
+SKIP_UNCONFIGURED = {"PEAKS": ("macs2", "macs3")}
+
+
+def step_conditions(config, subwork, conditions):
+    """Split the conditions of a post-processing step into those to run and to skip.
+
+    A condition is skipped if it has no entry for any tool of the step, which
+    can be intended: the step then does not run for its samples. Only for the
+    steps and tools in SKIP_UNCONFIGURED, all conditions are kept otherwise.
+
+    Returns
+    -------
+    tuple
+        (conditions to run, skipped conditions), both in the given order
+    """
+    logid = scriptname + ".Workflows_step_conditions: "
+    conditions = list(conditions)
+    tools = list((config.get(subwork) or {}).get("TOOLS") or [])
+    if not tools or any(x not in SKIP_UNCONFIGURED.get(subwork, ()) for x in tools):
+        return conditions, list()
+    run, skipped = list(), list()
+    for condition in conditions:
+        entry = mu.get_from_dict(config[subwork], list(condition))
+        if entry and mu.dict_inst(entry[0]) and any(entry[0].get(x) for x in tools):
+            run.append(condition)
+        else:
+            skipped.append(condition)
+            log.warning(
+                logid
+                + f"Condition {os.sep.join(condition)} has no entry for {subwork} "
+                + f"with {','.join(tools)}, skipping {subwork} for its samples"
+            )
+    return run, skipped
+
+
+def _skip_conditions(config, sconf, subwork, skipped):
+    """Take the samples of skipped conditions out of the samples of a sub-config.
+
+    They stay available as CONTROLSAMPLES, a sample of a skipped condition can
+    be the control of a sample of another condition.
+    """
+    if not skipped:
+        return
+    prefixes = tuple(os.sep.join(x) + os.sep for x in skipped)
+    if sconf.get("SAMPLES"):
+        sconf["SAMPLES"] = [x for x in sconf["SAMPLES"] if not x.startswith(prefixes)]
+    sconf["CONTROLSAMPLES"] = mp.get_condition_samples(config, skipped, subwork)
+
+
 @check_run
 def make_post(
     postworkflow,
@@ -1604,7 +1657,12 @@ def make_post(
     if combinations:
         combname = mp.get_combo_name(combinations)
         # Postprocessing runs across all conditions - collect all conditions at once
-        all_conditions = list(combname.keys())
+        all_conditions, skipped = step_conditions(
+            config, postworkflow, list(combname.keys())
+        )
+        if not all_conditions:
+            log.warning(logid + f"No condition left for {postworkflow}, nothing to do")
+            return jobs
         # Use the envlist from the first condition; all conditions are expected to share
         # the same upstream tool chain (e.g. same aligner) for cross-condition analysis
         first_condition = all_conditions[0]
@@ -1648,6 +1706,7 @@ def make_post(
             for c in range(1, len(listofconfigs)):
                 if listofconfigs[c] is not None:
                     sconf = mu.merge_dicts(sconf, listofconfigs[c])
+            _skip_conditions(config, sconf, postworkflow, skipped)
 
             for a in range(0, len(listoftools)):
                 subjobs = list()
@@ -1790,6 +1849,10 @@ def make_post(
         add.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
 
         # Postprocessing runs across all conditions - collect configs from all conditions at once
+        conditions, skipped = step_conditions(config, subwork, conditions)
+        if not conditions:
+            log.warning(logid + f"No condition left for {subwork}, nothing to do")
+            return jobs
         listoftools, listofconfigs = create_subworkflow(
             config, subwork, conditions, stage="POST"
         )
@@ -1809,6 +1872,7 @@ def make_post(
         for c in range(1, len(listofconfigs)):
             if listofconfigs[c] is not None:
                 sconf = mu.merge_dicts(sconf, listofconfigs[c])
+        _skip_conditions(config, sconf, subwork, skipped)
 
         subconf.update(sconf)
         toollist = [list(x) for x in set(tuple(x) for x in listoftools)]
@@ -2477,13 +2541,16 @@ def nf_fetch_params(
             # one sample pool decides who is a control and which control an IP gets
             postsamples = mp.get_samples_postprocess(config, "PEAKS")
             pairsamples = config.get("SAMPLES", postsamples)
-            PEAKSAMPLES = mp.set_pairing(pairsamples, config)
+            # samples of conditions skipped for the step are not called, but can
+            # be the control of a sample of another condition
+            controlpool = list(pairsamples) + list(config.get("CONTROLSAMPLES") or [])
+            PEAKSAMPLES = mp.set_pairing(pairsamples, config, controlpool)
 
             # one entry per IP sample, "ip" or "ip:control" for samples with an
             # input control, the templates build (bam, control bam) tuples from it
             pairing = list()
             for y in mp.samplecond(PEAKSAMPLES, config):
-                control = mp.resolve_peak_control(y, config, pairsamples)
+                control = mp.resolve_peak_control(y, config, controlpool)
                 pairing.append(f"{y}:{control}" if control else y)
             log.debug(
                 f"{logid} PEAKSAMPLES: {PEAKSAMPLES} \tPAIRING: {pairing} \tpostsamples: {postsamples} \tpairsamples: {pairsamples}"
@@ -4139,7 +4206,10 @@ def nf_make_post(
         subwork = postworkflow
 
         # Postprocessing runs across all conditions regardless of workflow type
-        all_conditions = list(combname.keys())
+        all_conditions, skipped = step_conditions(config, subwork, list(combname.keys()))
+        if not all_conditions:
+            log.warning(logid + f"No condition left for {subwork}, nothing to do")
+            return jobs
         first_condition = all_conditions[0]
         envlist = combname[first_condition].get("envs")
         log.debug(
@@ -4177,6 +4247,7 @@ def nf_make_post(
             for c in range(1, len(listofconfigs)):
                 if listofconfigs[c] is not None:
                     sconf = mu.merge_dicts(sconf, listofconfigs[c])
+            _skip_conditions(config, sconf, subwork, skipped)
             flowlist.append(subwork)
 
             for a in range(0, len(listoftools)):
@@ -4328,6 +4399,10 @@ def nf_make_post(
         subjobs = list()
         subconf = mu.NestedDefaultDict()
 
+        conditions, skipped = step_conditions(config, subwork, conditions)
+        if not conditions:
+            log.warning(logid + f"No condition left for {subwork}, nothing to do")
+            return jobs
         listoftools, listofconfigs = create_subworkflow(
             config, subwork, conditions, stage="POST"
         )
@@ -4343,6 +4418,7 @@ def nf_make_post(
         for c in range(1, len(listofconfigs)):
             if listofconfigs[c] is not None:
                 sconf = mu.merge_dicts(sconf, listofconfigs[c])
+        _skip_conditions(config, sconf, subwork, skipped)
         flowlist.append(subwork)
 
         for a in range(0, len(listoftools)):

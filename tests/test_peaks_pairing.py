@@ -265,8 +265,10 @@ def test_set_and_get_pairing_agree_on_cross_condition_control():
 def test_snakemake_templates_use_one_pool(tool):
     text = (REPO / "workflows" / f"{tool}.smk").read_text()
     assert "PEAKPOOL = config.get('SAMPLES', get_samples_postprocess(config, 'PEAKS'))" in text
-    assert "set_pairing(PEAKPOOL, config)" in text
-    assert "get_pairing(wildcards.file, wildcards.type, config, PEAKPOOL, scombo)" in text
+    # controls are also searched in the samples of conditions skipped for the step
+    assert "PEAKCONTROLPOOL = PEAKPOOL + config.get('CONTROLSAMPLES', [])" in text
+    assert "set_pairing(PEAKPOOL, config, PEAKCONTROLPOOL)" in text
+    assert "get_pairing(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, scombo)" in text
     assert "set_pairing(SAMPLES" not in text
 
 
@@ -488,3 +490,115 @@ def test_smk_mapmode_uses_the_peaks_resolved_pairedness(tool):
     text = (REPO / "workflows" / f"{tool}.smk").read_text()
     assert "'BAMPE' if PEAKS_PAIRED == 'paired' and 'unique' not in wildcards.type" in text
     assert "paired == 'paired'" not in text.replace("PEAKS_PAIRED == 'paired'", "")
+
+
+# --------------------------------------------------------------------------- #
+# A condition without an entry for the tool is skipped
+# --------------------------------------------------------------------------- #
+
+
+def _skip_cfg(tmp_path, monkeypatch, comparable=None, tool="macs3", drop="B"):
+    """MAPPING and PEAKS for the conditions A and B, B has no PEAKS entry."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path)
+    names = ["ip1", "ip2", "in1"]
+    settings = {
+        "SAMPLES": names, "SEQUENCING": "single", "REFERENCE": "GENOMES/ref.fa.gz",
+        "ANNOTATION": {"GTF": "GENOMES/ref.gtf.gz", "GFF": "GENOMES/ref.gff.gz"},
+        "GROUPS": ["g"] * 3, "TYPES": "", "BATCHES": "", "INDEX": "", "PREFIX": "",
+    }
+    mapopt = {"star": {"OPTIONS": {"INDEX": "", "MAP": "", "EXTENSION": ""}}}
+    peakopt = {tool: {"OPTIONS": {"FINDPEAKS": "-g 1"}}}
+    cfg = {
+        "WORKFLOWS": "MAPPING,PEAKS", "BINS": "", "MAXTHREADS": "2",
+        "SETTINGS": {"A": copy.deepcopy(settings), "B": copy.deepcopy(settings)},
+        "MAPPING": {"TOOLS": {"star": "STAR"}, "A": copy.deepcopy(mapopt), "B": copy.deepcopy(mapopt)},
+        "PEAKS": {"TOOLS": {tool: tool}, "A": copy.deepcopy(peakopt), "B": copy.deepcopy(peakopt)},
+    }
+    if drop:
+        del cfg["PEAKS"][drop]
+    if comparable is not None:
+        cfg["PEAKS"]["COMPARABLE"] = comparable
+    for cond in ("A", "B"):
+        (tmp_path / "FASTQ" / cond).mkdir(parents=True)
+        for name in names:
+            (tmp_path / "FASTQ" / cond / f"{name}.fastq.gz").touch()
+    return cfg
+
+
+def _skip_generate(engine, cfg, tmp_path):
+    conditions = mp.get_conditions(cfg)
+    _pre, sub, _post = mw.get_processes(cfg)
+    combos = mw.get_combo(sub, cfg, conditions)
+    samples = mp.get_samples_postprocess(cfg, "PEAKS")
+    subdir = "SubSnakes" if engine == "smk" else "SubFlows"
+    mp.create_skeleton(subdir, None)
+    make = mw.make_post if engine == "smk" else mw.nf_make_post
+    return make("PEAKS", cfg, samples, conditions, subdir, "INFO", combinations=combos)
+
+
+def test_step_conditions_skips_only_conditions_without_the_tool(tmp_path, monkeypatch, caplog):
+    cfg = _skip_cfg(tmp_path, monkeypatch)
+    conds = [("B",), ("A",)]
+    with caplog.at_level("WARNING"):
+        assert mw.step_conditions(cfg, "PEAKS", conds) == ([("A",)], [("B",)])
+    messages = [r.getMessage() for r in caplog.records if "skipping PEAKS" in r.getMessage()]
+    assert len(messages) == 1
+    assert "Condition B has no entry for PEAKS with macs3, skipping PEAKS for its samples" in messages[0]
+    # an entry for another tool only is no entry for this one
+    cfg["PEAKS"]["B"] = {"macs2": {"OPTIONS": {}}}
+    assert mw.step_conditions(cfg, "PEAKS", conds) == ([("A",)], [("B",)])
+    full = _skip_cfg(tmp_path / "full", monkeypatch, drop=None)
+    assert mw.step_conditions(full, "PEAKS", conds) == (conds, [])
+    # other steps and other peak callers are not filtered
+    assert mw.step_conditions(cfg, "MAPPING", conds) == (conds, [])
+    other = _skip_cfg(tmp_path / "other", monkeypatch, tool="piranha")
+    assert mw.step_conditions(other, "PEAKS", conds) == (conds, [])
+    assert "PEAKS" in mw.SKIP_UNCONFIGURED and set(mw.SKIP_UNCONFIGURED) == {"PEAKS"}
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+def test_condition_without_the_tool_is_left_out(tmp_path, monkeypatch, engine, tool):
+    """Generation failed with 'None.smk'/'None.nf' not found."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, tool=tool)
+    jobs = _skip_generate(engine, cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    assert Path(jobs[0][0]).is_file()
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    assert sorted(sub["SAMPLES"]) == ["A/in1", "A/ip1", "A/ip2"]
+    assert sorted(sub["CONTROLSAMPLES"]) == ["B/in1", "B/ip1", "B/ip2"]
+    assert list(sub["SETTINGS"]) == ["A"] and "B" not in sub["PEAKS"]
+    pool = sub["SAMPLES"] + sub["CONTROLSAMPLES"]
+    assert sorted(mp.set_pairing(sub["SAMPLES"], sub, pool)) == ["A/ip1", "A/ip2"]
+    assert mp.peak_hub_id(sub["SAMPLES"], sub) == "A"
+    if engine == "nf":
+        params = jobs[0][3]
+        assert sorted(params["PEAKSAMPLES"].split(",")) == ["A/ip1:A/in1", "A/ip2"]
+        assert params["PEAKHUB"] == "A"
+        assert sorted(params["LONGSAMPLES"].split(",")) == ["A/in1", "A/ip1", "A/ip2"]
+        assert json.loads(shlex.split(jobs[0][2])[-1]) == {"A": {"FINDPEAKS": "-g 1"}}
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_sample_of_a_skipped_condition_can_be_a_control(tmp_path, monkeypatch, engine):
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"A/ip1": "B/in1", "ip2": "in1"})
+    jobs = _skip_generate(engine, cfg, tmp_path)
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    pool = sub["SAMPLES"] + sub["CONTROLSAMPLES"]
+    assert sorted(mp.set_pairing(sub["SAMPLES"], sub, pool)) == ["A/ip1", "A/ip2"]
+    assert mp.get_pairing("A/ip1", "sorted", sub, pool, "star") == "-c MAPPED/star/B/in1_mapped_sorted.bam"
+    assert mp.get_pairing("A/ip2", "sorted", sub, pool, "star") == "-c MAPPED/star/A/in1_mapped_sorted.bam"
+    if engine == "nf":
+        assert sorted(jobs[0][3]["PEAKSAMPLES"].split(",")) == ["A/ip1:B/in1", "A/ip2:A/in1"]
+        assert jobs[0][3]["PEAKHUB"] == "A"
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_all_conditions_configured_is_unchanged(tmp_path, monkeypatch, engine):
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
+    jobs = _skip_generate(engine, cfg, tmp_path)
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    assert sorted(sub["SAMPLES"]) == sorted(f"{c}/{n}" for c in "AB" for n in ("ip1", "ip2", "in1"))
+    assert "CONTROLSAMPLES" not in sub
+    assert mp.peak_hub_id(sub["SAMPLES"], sub) == "A-B"
