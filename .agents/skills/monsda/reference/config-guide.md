@@ -129,9 +129,11 @@ Each step listed in `WORKFLOWS` needs:
 - `ENV`/`BIN` at the condition level override the step-level default (useful
   to benchmark two installs of the same tool, or point at a local binary for
   tools without a conda package, e.g. `guppy`, `dorado`).
-- `SEQUENCING` can likewise be set at the step level (or nested inside a
-  tool's own block) to override the global `SETTINGS.SEQUENCING` for just
-  that step, same `"single"/"paired"/"singlecell"[,rf|fr]` syntax. Useful for
+- `SEQUENCING` can likewise be set at the step level, per condition or inside
+  a tool's own block to override the global `SETTINGS.SEQUENCING` for just
+  that step, same `"single"/"paired"/"singlecell"[,rf|fr]` syntax. Lookup
+  order (both engines, every step): tool block, then condition, then step
+  level, then `SETTINGS`. Useful for
   e.g. QuantSeq-style 3' protocols: keep the global value `"paired,rf"` so
   TRIMMING/DEDUP see both reads (read2 carries the UMI), but set
   `"SEQUENCING": "single,rf"` under `MAPPING` (and `COUNTING` if needed) so
@@ -156,11 +158,36 @@ Each step listed in `WORKFLOWS` needs:
   merged, so a set `QUANT` simply wins and `COUNT` is dropped. `COUNTTOOL`
   (which counting tool to run, e.g. `featureCounts`/`salmon`) is a separate
   key and is not affected.
-- `COMPARABLE` (DE/DEU/DAS/DTU and MACS peak calling): if omitted/empty,
-  MONSDA generates all-vs-all comparisons from `GROUPS`. Otherwise:
+- `COMPARABLE` (DE/DEU/DAS/DTU): if omitted/empty, MONSDA generates
+  all-vs-all comparisons from `GROUPS`. Otherwise:
   ```json
   "COMPARABLE": { "comparison-name": ["Group1", "Group2"] }
   ```
+- `COMPARABLE` for `PEAKS` with `macs2`/`macs3` has a different meaning, a
+  dict `"IP sample": "control sample"` (string values, one control per IP,
+  lists are rejected):
+  ```json
+  "COMPARABLE": { "IP1": "Input1", "Cond/IP2": "Input2" }
+  ```
+  - Samples that occur as a value are controls and are not called; all other
+    samples are called as IP. An IP without an entry is called without control
+    (runs, but no background correction).
+  - A bare name resolves to the sample of that name in the IP's own condition,
+    else to the only sample of that name in another condition; a name qualified
+    with its condition path (`ID/CONDITION/sample`) is taken as given. Keys can
+    be qualified the same way. Several candidates in other conditions need the
+    qualified name.
+  - A control or key that matches no sample of the step (`EXCLUDE`d samples do
+    not count) stops generation with an error.
+  - `COMPARABLE` inside a condition replaces the step-level one for that
+    condition's samples.
+  - `--broad` in `FINDPEAKS` (set per condition, both engines) switches that
+    condition to broadPeak outputs. The MACS input format (`BAMPE`/`BAM`)
+    follows the `SEQUENCING` resolved for `PEAKS`.
+  - A condition without a `macs2`/`macs3` entry under `PEAKS` is skipped for
+    PEAKS (logged at generation): not called, not in the hub, but its samples
+    can still be named as control of an IP of another condition. To skip
+    PEAKS for a condition, omit the tool entry there.
 
 ## Fastest path: samplesheet instead of hand-written SETTINGS
 

@@ -93,6 +93,42 @@ def check_leaf_paths(leaf, base, label, errors, warnings):
             )
 
 
+def find_comparables(node, path=()):
+    """Yield (path, value) for every COMPARABLE key below a PEAKS block."""
+    if not isinstance(node, dict):
+        return
+    for key, val in node.items():
+        if key == "COMPARABLE":
+            yield path, val
+        elif isinstance(val, dict):
+            yield from find_comparables(val, path + (key,))
+
+
+def check_peaks_comparable(config, leaves, errors, warnings):
+    """PEAKS COMPARABLE (macs2/macs3) is a dict IP -> control, values are strings."""
+    known = set()
+    for path, leaf in leaves:
+        for sample in leaf.get("SAMPLES") or []:
+            known.add(str(sample))
+            known.add("/".join(path + (str(sample),)))
+    for path, comp in find_comparables(config.get("PEAKS")):
+        label = "PEAKS" + "".join("." + p for p in path) + ".COMPARABLE"
+        if not isinstance(comp, dict):
+            fail(f"{label}: must be a dict of IP sample -> control sample", errors)
+            continue
+        for ip, control in comp.items():
+            if not isinstance(control, str):
+                fail(
+                    f"{label}: control of {ip!r} must be one sample name "
+                    "(a string), lists are not supported",
+                    errors,
+                )
+                continue
+            for name in (ip, control):
+                if known and name not in known:
+                    warnings.append(f"{label}: {name!r} matches no sample in SETTINGS")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", help="Path to the MONSDA config JSON")
@@ -155,6 +191,8 @@ def main():
         for path, leaf in leaves:
             label = "SETTINGS." + ".".join(path) if path else "SETTINGS"
             check_leaf_paths(leaf, base, label, errors, warnings)
+        if "PEAKS" in steps:
+            check_peaks_comparable(config, leaves, errors, warnings)
 
     print(f"Checked {args.config} (base dir: {base})")
     if warnings:
