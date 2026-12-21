@@ -3,7 +3,10 @@ from MONSDA.Params import peak_hub_id, peak_track_calls
 PEAKBIN, PEAKENV = env_bin_from_config(config, 'PEAKS')
 # one sample pool decides who is a control and which control an IP gets
 PEAKPOOL = config.get('SAMPLES', get_samples_postprocess(config, 'PEAKS'))
-PEAKSAMPLES = set_pairing(PEAKPOOL, config)
+# samples of conditions without a PEAKS entry for this tool are not called, they are only
+# searched for the control of a sample of another condition
+PEAKCONTROLPOOL = PEAKPOOL + config.get('CONTROLSAMPLES', [])
+PEAKSAMPLES = set_pairing(PEAKPOOL, config, PEAKCONTROLPOOL)
 
 log.info('PEAKSAMPLES: '+str(PEAKSAMPLES))
 
@@ -54,7 +57,7 @@ rule FindPeaks:
     conda:  ""+PEAKENV+".yaml"
     container: "oras://jfallmann/monsda:"+PEAKENV+""
     threads: 1
-    params: pairing = lambda wildcards: get_pairing(wildcards.file, wildcards.type, config, PEAKPOOL, scombo),
+    params: pairing = lambda wildcards: get_pairing(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, scombo),
             ppara = lambda wildcards: tool_params(wildcards.file, None, config, "PEAKS", PEAKENV)['OPTIONS'].get('FINDPEAKS', ""),
             peak = PEAKBIN,
             outdir = lambda wildcards, output: os.path.dirname(output.peak),

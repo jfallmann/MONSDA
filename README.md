@@ -150,6 +150,7 @@ Steps that work on the mapped reads (```PEAKS```, ```TRACKS```, ```COUNTING```, 
   * Adding ```--broad``` to the ```FINDPEAKS``` options switches the workflow to broad peaks (MACS ```broadPeak``` instead of ```narrowPeak``` output).
   * The MACS input format (```BAMPE``` or ```BAM```) follows the ```SEQUENCING``` resolved for ```PEAKS```, see above.
   * The bigWig tracks of all conditions go into one UCSC track hub per tool combination (```TRACKS/PEAKS/<combo>/hub.txt```, ```genomes.txt```, ```trackdb.txt```), named after the conditions of the run (e.g. ```Ecoli_KO-Ecoli_WT```).
+  * A condition without a ```macs2```/```macs3``` entry under ```PEAKS``` is skipped for this step (logged at generation). Its samples can still be used as control of an IP of another condition.
 
 ## Testing
 
