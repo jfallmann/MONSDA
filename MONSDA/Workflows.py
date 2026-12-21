@@ -862,6 +862,16 @@ def create_subworkflow(
         ):
             tempconf["DE"]["POSTDE"] = config["DE"]["POSTDE"]
 
+        if subwork == "DE" and mp.de_counton(config) == "peaks":
+            # DE on the consensus peaks of a PEAKS run: the mode and the MACS
+            # tool of that run, resolved here where the whole config is known.
+            # The PEAKS section itself is not carried, header.smk would take
+            # the sub-workflow for a peak calling one. What depends on it is
+            # resolved here: SAMPLES above comes without the controls of the
+            # peak calling (get_samples_postprocess).
+            tempconf["DE"]["COUNTON"] = "peaks"
+            tempconf["DE"]["PEAKTOOL"] = mp.resolve_peak_env(config)
+
         if subwork in MAPPING_DOWNSTREAM and tempconf.get("SETTINGS", False):
             # the sub-config has no MAPPING section, carry its SEQUENCING under
             # its own key, it is the fallback of every step downstream of MAPPING

@@ -947,3 +947,27 @@ def test_peakqc_multiqc_scans_the_qc_of_the_run():
     # the table of the IDR step is part of the report if IDR is switched on
     assert ('idr = expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=PEAKQCTYPE) if PEAKIDR else []'
             in rule)
+
+
+DE_PEAK_TEMPLATES = ["deseq2_DE.smk", "edger_DE.smk"]
+
+
+def test_de_templates_have_peak_mode():
+    """DE counts on the consensus peaks of a PEAKS run with "COUNTON": "peaks".
+
+    The SAF and the filtered BAMs are files of the PEAKS run, read from its directory
+    below the mapping combo. They are no MAPPED paths, so the scombo check above does not
+    see them: the directory has to be built from scombo, not from combo of the DE step.
+    """
+    for name in DE_PEAK_TEMPLATES:
+        text = _read_template(name)
+        assert "-F SAF" in text, name
+        assert "CONSENSUS/consensus_" in text, name
+        assert "/FILTERED/{file}_mapped_" in text, name
+        assert "DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, resolve_peak_env(config)] if x])" in text, name
+        # the empty consensus set stops the rule before featureCounts is called
+        assert "ERROR: consensus peak set is empty, nothing to count" in text, name
+        # peak mode is a branch of the existing rules, no second set of rules
+        for rule in ("themall", "prepare_count_table", "filter_significant", "create_summary_snippet"):
+            assert text.count(f"rule {rule}:") == 1, (name, rule)
+        assert text.count("rule featurecount_unique:") == 2, name
