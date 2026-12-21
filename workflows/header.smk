@@ -18,7 +18,7 @@ for x in cmd_subfolder:
         sys.path.insert(0, x)
 
 from MONSDA.Logger import makelogdir, setup_logger
-from MONSDA.Params import checkpaired, checkstranded, check_IP, sampleslong, basecall_samples, download_samples, env_bin_from_config, tool_params, samplecond, conditiononly, comparable_as_string, get_cutoff_as_string, get_reps, get_reps_file, get_diego_samples, get_diego_groups, get_pairing, set_pairing, get_samples_postprocess, fixRunParameters, resolve_sequencing, step_sequencing, sample_from_wildcard
+from MONSDA.Params import checkpaired, checkstranded, check_IP, sampleslong, basecall_samples, download_samples, env_bin_from_config, tool_params, samplecond, conditiononly, comparable_as_string, get_cutoff_as_string, get_reps, get_reps_file, get_diego_samples, get_diego_groups, get_pairing, set_pairing, get_samples_postprocess, fixRunParameters, resolve_sequencing, step_sequencing, carried_mapping_sequencing, sample_from_wildcard
 from MONSDA.Utils import get_dict_hash, sub_dict, makeoutdir, keysets_from_dict, dict_inst
 from MONSDA.Demux import demux_samples
 
@@ -201,8 +201,9 @@ for step in ['QC', 'TRIMMING', 'DEDUP']:
     )
 
 # Post sub-configs have no MAPPING section, create_subworkflow carries its SEQUENCING
-if config.get('MAPPING_SEQUENCING'):
-    MAPPING_PAIRED, MAPPING_STRANDED = resolve_sequencing(config['MAPPING_SEQUENCING'], paired, stranded)
+_carried_mseq = carried_mapping_sequencing(config, SETUP)
+if _carried_mseq:
+    MAPPING_PAIRED, MAPPING_STRANDED = resolve_sequencing(_carried_mseq, paired, stranded)
 
 # MAPPING Variables
 if 'MAPPING' in config:

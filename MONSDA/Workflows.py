@@ -638,7 +638,9 @@ def get_processes(config):
 
 
 @check_run
-def create_subworkflow(config, subwork, conditions, envs=None, stage=None):
+def create_subworkflow(
+    config, subwork, conditions, envs=None, stage=None, mapper=None
+):
     logid = scriptname + ".Workflows_create_subworkflow: "
     log.debug(
         logid
@@ -843,9 +845,14 @@ def create_subworkflow(config, subwork, conditions, envs=None, stage=None):
         if subwork in MAPPING_DOWNSTREAM and tempconf.get("SETTINGS", False):
             # the sub-config has no MAPPING section, carry its SEQUENCING under
             # its own key, it is the fallback of every step downstream of MAPPING
-            mapping_seq = mp.mapping_sequencing(config, condition)
+            # of the mapper of this combination, nested by condition so that the
+            # sub-configs of several conditions merge
+            mapping_seq = mp.mapping_sequencing(config, condition, mapper)
             if mapping_seq:
-                tempconf["MAPPING_SEQUENCING"] = mapping_seq
+                carry = tempconf["MAPPING_SEQUENCING"]
+                for key in condition[:-1]:
+                    carry = carry[key]
+                carry[condition[-1]] = mapping_seq
 
         (
             configs.append(tempconf)
@@ -1127,10 +1134,20 @@ def make_pre(
     return jobs
 
 
-# Steps that consume the MAPPING output and fall back to its SEQUENCING
+# Steps that consume the MAPPING output and fall back to its SEQUENCING. DTU is
+# not one of them: its default quantification works from the trimmed reads.
 MAPPING_DOWNSTREAM = (
-    "PEAKS", "TRACKS", "COUNTING", "CIRCS", "FUSIONS", "DE", "DEU", "DAS", "DTU",
+    "PEAKS", "TRACKS", "COUNTING", "CIRCS", "FUSIONS", "DE", "DEU", "DAS",
 )
+
+
+def combo_mapper(combname, condition, i):
+    """Mapper of the i-th combination of a condition, None if it has no MAPPING"""
+    works = combname[condition]["works"][i].split("-")
+    envs = combname[condition]["envs"][i].split("-")
+    if "MAPPING" in works and len(works) == len(envs):
+        return envs[works.index("MAPPING")]
+    return None
 
 
 # Config blocks of the other workflow steps, a DEMUX subconfig does not carry them
@@ -1606,7 +1623,11 @@ def make_post(
             envs = envlist[i].split("-")
             # Collect configs from ALL conditions at once for cross-condition postprocessing
             listoftools, listofconfigs = create_subworkflow(
-                config, postworkflow, all_conditions, stage="POST"
+                config,
+                postworkflow,
+                all_conditions,
+                stage="POST",
+                mapper=combo_mapper(combname, first_condition, i),
             )
 
             if listoftools is None:
@@ -1695,6 +1716,9 @@ def make_post(
                     + '\nwildcard_constraints:\n    combo = combo,\n    scombo = scombo,\n    read = "R1|R2",\n    type = "sorted|sorted_unique" if not rundedup else "sorted|sorted_unique|sorted_dedup|sorted_unique_dedup"'
                 )
                 subjobs.append("\n\n")
+                # subconf is shared by the combinations, do not keep the carried value of
+                # the previous one
+                subconf.pop("MAPPING_SEQUENCING", None)
                 subconf.update(sconf)
 
                 subname = toolenv + ".smk"
@@ -2292,10 +2316,11 @@ def nf_fetch_params(
     # Per-step pairedness/strandedness, default to the global values above and
     # overridden below wherever a workflow step defines its own SEQUENCING key.
     MAPPING_PAIRED, MAPPING_STRANDED = paired, stranded
-    if config.get("MAPPING_SEQUENCING"):
+    carried_mseq = mp.carried_mapping_sequencing(config, SETUP)
+    if carried_mseq:
         # post sub-configs have no MAPPING section, the value is carried in
         MAPPING_PAIRED, MAPPING_STRANDED = mp.resolve_sequencing(
-            config["MAPPING_SEQUENCING"], paired, stranded
+            carried_mseq, paired, stranded
         )
     if rundedup:
         retconf["RUNDEDUP"] = rundedup
@@ -4108,7 +4133,11 @@ def nf_make_post(
             flowlist = list()
             # Collect configs from ALL conditions at once
             listoftools, listofconfigs = create_subworkflow(
-                config, subwork, all_conditions, stage="POST"
+                config,
+                subwork,
+                all_conditions,
+                stage="POST",
+                mapper=combo_mapper(combname, first_condition, i),
             )
 
             if listoftools is None:
@@ -4182,6 +4211,9 @@ def nf_make_post(
                     else toolenv
                 )
 
+                # subconf is shared by the combinations, do not keep the carried value of
+                # the previous one
+                subconf.pop("MAPPING_SEQUENCING", None)
                 subconf.update(sconf)
 
                 subname = toolenv + ".nf"
