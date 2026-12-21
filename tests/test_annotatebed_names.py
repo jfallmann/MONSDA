@@ -59,6 +59,9 @@ def test_annotatebed_matches_names_with_underscore(tmp_path, chrom, suffix, temp
     expected = chrom[3:] if chrom.startswith('chr') else chrom
     assert {line[0] for line in lines} == {expected}
     assert 'geneA' in '\t'.join(by_start['120'])
+    # column 4 names the overlapping feature, also for ids that are not ENSEMBL gene ids
+    assert by_start['120'][3] == 'geneA'
+    assert by_start['5000'][3] == 'peak_2'
     assert 'geneA' not in '\t'.join(by_start['5000'])
 
 

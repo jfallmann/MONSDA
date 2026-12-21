@@ -62,6 +62,12 @@ files, which also catches files missing from `setup.py` `data_files`.
 Env vars: `MONSDA_TEST_HOME` (work dir), `MONSDA_TEST_ENV` (existing env prefix,
 skips creation), `MONSDA_TEST_ENVFILE`, `MONSDA_TEST_FRESH=1` (recreate env).
 
+The Perl scripts need the modules of `envs/perl.yaml`, which cannot be installed
+next to the Perl of the test env. The script therefore creates a second env from
+that file once (`<work dir>/perlenv`) and passes its interpreter to the tests as
+`MONSDA_TEST_PERL`. Set `MONSDA_TEST_PERL` to use an existing one, or
+`MONSDA_TEST_PERLENV=0` to skip it; the Perl script tests then skip.
+
 This is a public repository: do not commit personal infrastructure here — no
 host aliases, user names, or cluster paths. If a large-data run on a personal
 HPC cluster is needed, keep that recipe in the *user's* global agent notes, not

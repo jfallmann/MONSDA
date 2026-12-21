@@ -207,6 +207,7 @@ foreach my $chroms (@chromlist){
 				my $fstr = join(/,/,@$fstrand);
 				$fstr = '.' if ($fstr =~ /u/ || ($fstr =~ /\-/ && $fstr =~ /\+/) || $fstr =~ /undef/ || $fstr =~ /\|/ || $fstr eq '');
 				(my $featurename = join("|",grep(/ENS*G/,@{$fid}))) =~ s/=/_/g;
+				($featurename = join("|",@{$fid})) =~ s/=/_/g if ($featurename eq ''); #annotation without ENSEMBL gene ids
 				$featurename = 'intergenic' if ($featurename eq '');
 				$tempbed.="\t$featurename\t$score\t$fstr";
 				$tempbed .= "\t$rest";
