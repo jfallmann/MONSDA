@@ -325,6 +325,116 @@ def test_macs_smk_hub_files_live_in_the_combo_directory():
         assert "combo+SETS.replace" not in text, name
 
 
+MACS_PAIRS = [("macs2.smk", "macs2.nf"), ("macs3.smk", "macs3.nf")]
+SMK_MACS_PATH = re.compile(r'"((?:PEAKS|TRACKS/PEAKS|LOGS)/\{combo\}/[^"]*)"')
+
+
+def _smk_macs_paths(text):
+    """Output and log paths of the rules of a macs Snakemake template, in Nextflow
+    notation. temp() files and the expand() targets of themall are left out."""
+    paths = set()
+    for line in text.splitlines():
+        if "expand(" in line:
+            continue
+        for match in SMK_MACS_PATH.finditer(line):
+            if line[: match.start()].rstrip().endswith("temp("):
+                continue
+            paths.add(
+                match.group(1)
+                .replace("{combo}", "${SCOMBO}")
+                .replace("{file}", "${sample}")
+                .replace("{type}", "${type}")
+            )
+    return paths
+
+
+def test_macs_nf_publishes_by_sample_key():
+    """A post-processing sub-workflow covers all conditions, CONDITION is only the first
+    one. Publishing below it puts the samples of the other conditions into the wrong
+    directory, so every per sample process has to carry the sample key instead.
+    """
+    for _, name in MACS_PAIRS:
+        text = _read_template(name)
+        assert "CONDITION" not in text, name
+        # logs were tested with filename == ".log" and never published
+        assert 'filename == ".log"' not in text, name
+        # no pairing of separate forward and reverse channels by arrival order
+        assert "collate(" not in text, name
+        for process in re.split(r"^process ", text, flags=re.M)[1:]:
+            pname = process.split("{")[0].strip()
+            body = process.split("\nworkflow ")[0]
+            if pname == "GenerateTrack":
+                continue
+            assert re.search(r"input:\s+tuple val\(sample\), val\(type\), ", body), (name, pname)
+            assert re.search(r"output:\s+tuple val\(sample\), val\(type\), ", body), (name, pname)
+
+
+def test_macs_nf_paths_equal_snakemake():
+    """Snakemake is the reference: every output and log path of the macs rules has to be
+    a literal publish path of the Nextflow template, with {combo} = ${SCOMBO},
+    {file} = ${sample} (the sample key) and {type} = ${type}.
+    """
+    for smk, nf in MACS_PAIRS:
+        paths = _smk_macs_paths(_read_template(smk))
+        tool = smk.split(".")[0]
+        # guard against a regex that silently finds nothing
+        assert "PEAKS/${SCOMBO}/${sample}_peak_${type}.bed.gz" in paths, smk
+        assert "PEAKS/${SCOMBO}/${sample}_peak_seq_${type}.bed.gz" in paths, smk
+        assert "PEAKS/${SCOMBO}/${sample}_peak_anno_${type}.bed.gz" in paths, smk
+        assert "TRACKS/PEAKS/${SCOMBO}/${sample}_peak_${type}.re.bw" in paths, smk
+        assert f"LOGS/${{SCOMBO}}/${{sample}}/PEAKS/{tool}/peak2ucsc_${{type}}.log" in paths, smk
+        assert len([x for x in paths if x.startswith("LOGS/")]) == 7, sorted(paths)
+        text = _read_template(nf)
+        for path in sorted(paths):
+            if path.endswith(".trackdone"):
+                # marker files of GenerateTrack, written next to the bigWig paths
+                path = path[: -len(".trackdone")]
+            assert f'"{path}"' in text, (nf, path)
+        assert "touch ${fw}.trackdone && touch ${fr}.trackdone" in text, nf
+
+
+def test_macs_nf_hub_files_equal_snakemake():
+    """Hub files TRACKS/PEAKS/<combo>/<condition>_{trackdb,genomes,hub}.txt with the
+    published bigWig paths as bigDataUrl, i.e. the same -i, -u and -g as Snakemake."""
+    for smk, nf in MACS_PAIRS:
+        assert "-i {params.uid} -e 1 -f STDIN -u '' -g {params.gen}" in _read_template(smk), smk
+        text = _read_template(nf)
+        assert '"TRACKS/PEAKS/${SCOMBO}/"+SETS.replace(File.separator, "_")+"_"' in text, nf
+        assert "-i $uid -e 1 -f STDIN -u '' -g $HUBGENOME" in text, nf
+        # Snakemake passes the relative REFDIR
+        assert "HUBGENOME = get_always('REFDIR')" in text, nf
+        assert 'path "TRACKS/PEAKS/${SCOMBO}/*.txt", emit: trackdb' in text, nf
+
+
+def test_macs_nf_runs_the_steps_of_snakemake():
+    for smk, nf in MACS_PAIRS:
+        smktext, text = _read_template(smk), _read_template(nf)
+        rules = set(re.findall(r"^\s*rule (\w+):", smktext, flags=re.M)) - {"themall"}
+        processes = set(re.findall(r"^process (\w+)\s*\{", text, flags=re.M))
+        assert rules == processes, (nf, rules ^ processes)
+        # peaks are annotated only if PEAKS has its own ANNOTATION, as in Snakemake
+        assert "if ANNOPEAK is not None:\n    rule AnnotatePeak:" in smktext, smk
+        assert re.search(r"if \(ANNOPEAK\)\{\s+AnnotatePeak\(AddSequenceToPeak\.out\.peak\)\s+\}", text), nf
+        assert "ANNOPEAK = get_always('PEAKANNOTATE') ?: null" in text, nf
+        # perl errors go to the log, not into the gzip pipe
+        assert "AnnotateBed.pl -b $pk -a $PEAKANNO 2> $ol |gzip > $oz" in text, nf
+        # MACS peaks carry no read profile in the name column, '-p peak' gives empty tracks
+        assert "-p score" in smktext and "-p score" in text, nf
+        assert "-p peak" not in text, nf
+        # the BAM types of themall
+        assert ("PEAKTYPES = RUNDEDUP == 'enabled' ? ['sorted', 'sorted_unique', 'sorted_dedup', "
+                "'sorted_unique_dedup'] : ['sorted', 'sorted_unique']") in text, nf
+
+
+def test_header_nf_has_the_sample_key_helpers():
+    text = _read_template("header.nf")
+    for helper in ("cond_of(sample)", "name_of(sample)", "sample_files(root, sample, suffix)",
+                   "sample_inputs(root, suffix, samples = null)"):
+        assert f"def {helper}{{" in text, helper
+    body = text.split("def sample_files(")[1].split("\n}")[0]
+    assert "throw new Exception" in body
+
+
 def test_annotate_bed_shells_send_perl_stderr_to_the_log():
     """`perl ... |gzip > out 2> log` binds the redirect to gzip, so perl's own errors and
     progress never reached the log. The redirect has to sit on the perl command."""

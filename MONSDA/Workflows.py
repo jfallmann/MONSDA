@@ -2438,7 +2438,16 @@ def nf_fetch_params(
         if REF:
             REFERENCE = REF
             REFDIR = str(os.path.dirname(REFERENCE))
-        ANNOPEAK = PEAKCONF.get("ANNOTATION")
+        # same lookup as header.smk: condition, tool, step level. The sub-config
+        # of a post-processing step carries the override on step level
+        PEAKTOOLCONF = PEAKCONF.get(mp.env_bin_from_config(config, "PEAKS")[1]) or {}
+        ANNOPEAK = PEAKCONF.get(
+            "ANNOTATION",
+            PEAKTOOLCONF.get("ANNOTATION", config["PEAKS"].get("ANNOTATION")),
+        )
+        if ANNOPEAK is not None:
+            # peaks get annotated only if PEAKS has its own ANNOTATION
+            retconf["PEAKANNOTATE"] = "enabled"
         if ANNOPEAK:
             ANNOTATION = ANNOPEAK
         else:

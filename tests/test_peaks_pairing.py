@@ -274,11 +274,13 @@ def test_snakemake_templates_use_one_pool(tool):
 # --------------------------------------------------------------------------- #
 
 
-def _nf_params(tmp_path, monkeypatch, conds, comparable, exclude=None):
+def _nf_params(tmp_path, monkeypatch, conds, comparable, exclude=None, tweak=None):
     monkeypatch.chdir(tmp_path)
     cfg, _ = make_cfg(conds, comparable)
     if exclude is not None:
         cfg["PEAKS"]["EXCLUDE"] = exclude
+    if tweak is not None:
+        tweak(cfg)
     cfg.update({"BINS": "", "MAXTHREADS": "2", "PEAKSENV": "macs2", "PEAKSBIN": "macs2"})
     for c, n in conds.items():
         (tmp_path / "FASTQ" / c).mkdir(parents=True, exist_ok=True)
@@ -368,6 +370,29 @@ def test_nextflow_same_ip_name_in_two_conditions_is_an_error(tmp_path, monkeypat
             {"A": ["ip1", "in1"], "B": ["ip1", "in1"]},
             {SC("A", "ip1"): "in1", SC("B", "ip1"): "in1"},
         )
+
+
+def _set_annotation(level):
+    def tweak(cfg):
+        target = {"step": cfg["PEAKS"], "condition": cfg["PEAKS"]["A"],
+                  "tool": cfg["PEAKS"]["A"]["macs2"]}[level]
+        target["ANNOTATION"] = "GENOMES/own.gtf"
+    return tweak
+
+
+@pytest.mark.parametrize("level", ["step", "condition", "tool"])
+def test_nextflow_annotates_peaks_with_an_own_annotation(tmp_path, monkeypatch, level):
+    # same lookup as ANNOPEAK in header.smk, a post sub-config carries it on step level
+    ret = _nf_params(tmp_path, monkeypatch, {"A": ["ip1", "in1"]}, {"ip1": "in1"},
+                     tweak=_set_annotation(level))
+    assert ret["PEAKANNOTATE"] == "enabled"
+    assert os.path.isabs(ret["PEAKANNO"]) and ret["PEAKANNO"].endswith("/GENOMES/own.gtf")
+
+
+def test_nextflow_does_not_annotate_peaks_without_an_own_annotation(tmp_path, monkeypatch):
+    ret = _nf_params(tmp_path, monkeypatch, {"A": ["ip1", "in1"]}, {"ip1": "in1"})
+    assert "PEAKANNOTATE" not in ret
+    assert os.path.isabs(ret["PEAKANNO"]) and ret["PEAKANNO"].endswith("/GENOMES/ref.gtf")
 
 
 # --------------------------------------------------------------------------- #
