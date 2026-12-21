@@ -562,3 +562,59 @@ def test_peakfilter_checks_blacklist_chromosomes():
     assert "samtools view -H {input.bam}" in shell and "exit 1" in shell
     # checked before anything is filtered
     assert shell.index("ERROR: no blacklist chromosome found in BAM header") < shell.index("bedtools intersect")
+
+
+CONSENSUS_SUFFIXES = ["bed.gz", "saf", "gtf.gz", "boolean.tsv.gz"]
+
+
+def test_macs_templates_build_consensus():
+    """The MACS templates include peakconsensus.smk and ask for the consensus set of every
+    BAM type they call peaks on; the include template names the four output files."""
+    for name in ["macs2.smk", "macs3.smk"]:
+        text = _read_template(name)
+        assert text.count('include: "peakconsensus.smk"') == 1, name
+        # the include reads PEAKSAMPLES and PEAKENV
+        assert text.index("PEAKSAMPLES = set_pairing(") < text.index('include: "peakconsensus.smk"'), name
+        # the rule itself is not part of the macs template (rule set == Nextflow process set)
+        assert "rule PeakConsensus" not in text and "PeakConsensus.py" not in text, name
+        targets = re.split(r"^\s*rule themall:", text, flags=re.M)[1:]
+        assert len(targets) == 4, name
+        for target in targets:
+            target = target.split("\ninclude:")[0]
+            lines = [x for x in target.splitlines() if "CONSENSUS" in x]
+            assert len(lines) == 1, (name, lines)
+            types = re.search(r"_peak_\{type\}\.bed\.gz\", combo=combo, file=samplecond\(PEAKSAMPLES, config\), "
+                              r"type=(\[[^\]]*\])", target).group(1)
+            assert (f'expand("PEAKS/{{combo}}/CONSENSUS/consensus_{{type}}.{{ext}}", combo=combo, type={types}, '
+                    "ext=['bed.gz', 'saf', 'gtf.gz', 'boolean.tsv.gz'])") in lines[0], (name, lines[0])
+    text = _read_template("peakconsensus.smk")
+    for suffix in CONSENSUS_SUFFIXES:
+        assert f'"PEAKS/{{combo}}/CONSENSUS/consensus_{{type}}.{suffix}"' in text, suffix
+
+
+def test_peakconsensus_smk_builds_one_set_from_the_ip_samples():
+    text = _read_template("peakconsensus.smk")
+    assert re.findall(r"^\s*rule (\w+):", text, flags=re.M) == ["PeakConsensus"]
+    rule = _smk_rule(text, "PeakConsensus")
+    # the IP samples of all conditions; PEAKSAMPLES holds no control
+    assert "PEAKIPS = sorted(set(samplecond(PEAKSAMPLES, config)))" in text
+    assert "PEAKCONTROLPOOL" not in text and "PEAKPOOL" not in text
+    assert 'peaks = expand("PEAKS/{combo}/{file}_peak_{{type}}.bed.gz", combo=combo, file=PEAKIPS)' in rule
+    outputs = rule.split("output:")[1].split("log:")[0]
+    assert re.findall(r'consensus_\{type\}\.([\w.]+)"', outputs) == CONSENSUS_SUFFIXES
+    # one job per BAM type for all samples
+    assert "{file}" not in rule.replace("{file}_peak_{{type}}", "")
+    assert 'log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakconsensus_{type}.log"' in rule
+    assert 'conda:  "base.yaml"' in rule and 'container: "oras://jfallmann/monsda:base"' in rule
+    # labels, groups and the threshold come from the helpers of MONSDA.Params
+    assert text.split("\n")[0] == "from MONSDA.Params import peak_labels, peak_groups, peak_minreps"
+    assert "PEAKLABELS = peak_labels(PEAKIPS)" in text
+    assert "peak_groups(PEAKIPS, config)" in text
+    assert "PEAKMINREPS = peak_minreps(PEAKIPS, config, PEAKENV)" in text
+    shell = rule.split("shell:")[1]
+    assert "python3 {params.bins}/Analysis/PeakConsensus.py " in shell
+    # '=' and quoted: a list that is empty or starts with '-' is no option for argparse
+    for arg in ("--peaks={params.peaks:q}", "--samples={params.samples:q}", "--groups={params.groups:q}",
+                "--minreps {params.minreps}", "--prefix {params.prefix:q}", "2> {log}"):
+        assert arg in shell, arg
+    assert (REPO / "scripts" / "Analysis" / "PeakConsensus.py").is_file()

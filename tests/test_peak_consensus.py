@@ -1,9 +1,17 @@
-"""PeakConsensus.py: merging of per-sample peaks into a consensus set and its four output files."""
+"""PeakConsensus.py: merging of per-sample peaks into a consensus set and its four output files.
+
+The last tests run the shell of the rule PeakConsensus of ``workflows/peakconsensus.smk``,
+formatted with the formatter of Snakemake, with the script itself.
+"""
+import ast
 import gzip
 import importlib.util
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -336,3 +344,98 @@ def test_cli_rejects_labels_that_break_the_table(tmp_path, label):
     assert res.returncode == 1 and res.stderr.startswith("ERROR: "), res.stderr
     assert "Traceback" not in res.stderr
     assert not list(tmp_path.glob("out*"))
+
+
+# --------------------------------------------------------------------------- #
+# The rule PeakConsensus of workflows/peakconsensus.smk
+# --------------------------------------------------------------------------- #
+
+RULE_PREFIX = "PEAKS/map/macs3/CONSENSUS/consensus_sorted"
+RULE_LOG = "LOGS/map/macs3/PEAKS/macs3/peakconsensus_sorted.log"
+
+
+def _rule_shell():
+    text = (ROOT / "workflows" / "peakconsensus.smk").read_text()
+    rule = re.split(r"\n(?=\S)", text.split("rule PeakConsensus:")[1], maxsplit=1)[0]
+    return ast.literal_eval("(" + rule.split("shell:")[1] + ")")
+
+
+def _run_rule(tmp_path, intervals, groups, minreps=2):
+    """Run the shell of the rule in tmp_path for {sample key: intervals or None for a missing file}."""
+    smk_utils = pytest.importorskip("snakemake.utils")
+    files = []
+    for sample, peaks in intervals.items():
+        path = tmp_path / f"PEAKS/map/macs3/{sample}_peak_sorted.bed.gz"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if peaks is not None:
+            write_peaks(path, peaks)
+        files.append(str(path.relative_to(tmp_path)))
+    (tmp_path / RULE_LOG).parent.mkdir(parents=True, exist_ok=True)
+    cmd = smk_utils.format(
+        _rule_shell(),
+        params=SimpleNamespace(
+            bins=str(ROOT / "scripts"), peaks=",".join(files),
+            samples=",".join(x.replace("/", "_") for x in intervals), groups=",".join(groups),
+            minreps=minreps, prefix=RULE_PREFIX),
+        log=RULE_LOG, threads=1)
+    env = dict(os.environ)
+    env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env["PATH"]
+    # Snakemake runs the shell of a rule in bash strict mode
+    return subprocess.run(["bash", "-c", "set -euo pipefail; " + cmd], cwd=tmp_path, env=env,
+                          capture_output=True, text=True, timeout=60)
+
+
+def test_rule_writes_the_four_files(tmp_path):
+    # B/ip1 has no peak: FindPeaks writes an empty gzip file for a BAM without reads
+    proc = _run_rule(
+        tmp_path,
+        {"A/ip1": [("chr1", 100, 200), ("chr2", 0, 30)], "A/ip2": [("chr1", 150, 300)], "B/ip1": []},
+        ["g", "g", "h"])
+    assert proc.returncode == 0, proc.stderr
+    prefix = tmp_path / RULE_PREFIX
+    assert gz_lines(f"{prefix}.bed.gz") == ["chr1\t100\t300\tconsensus_000001\t2\t."]
+    assert gz_lines(f"{prefix}.boolean.tsv.gz") == ["peak_id\tA_ip1\tA_ip2\tB_ip1", "consensus_000001\t1\t1\t0"]
+    assert Path(f"{prefix}.saf").read_text().splitlines() == [
+        "GeneID\tChr\tStart\tEnd\tStrand", "consensus_000001\tchr1\t101\t300\t+"]
+    assert [x.split("\t")[2] for x in gz_lines(f"{prefix}.gtf.gz")] == ["gene", "exon"]
+    assert sorted(x.name for x in prefix.parent.iterdir()) == [
+        "consensus_sorted.bed.gz", "consensus_sorted.boolean.tsv.gz", "consensus_sorted.gtf.gz",
+        "consensus_sorted.saf"]
+    assert (tmp_path / RULE_LOG).read_text() == (
+        "PeakConsensus: 3 samples, 3 peaks read, 1 consensus peaks (minreps 2)\n")
+
+
+def test_rule_passes_minreps(tmp_path):
+    proc = _run_rule(tmp_path, {"A/ip1": [("chr1", 100, 200)], "A/ip2": [("chr2", 5, 9)]}, ["g", "g"], minreps=1)
+    assert proc.returncode == 0, proc.stderr
+    assert len(gz_lines(tmp_path / f"{RULE_PREFIX}.bed.gz")) == 2
+    assert "(minreps 1)" in (tmp_path / RULE_LOG).read_text()
+
+
+@pytest.mark.parametrize("groups,kept", [
+    (["-dox", "-dox", "+dox"], [(0, 15), (300, 310)]),   # a list that starts with a dash
+    (["", "", ""], [(0, 15)]),                           # no group at all: one group of three
+    (["", "", "-/-"], [(0, 15), (300, 310)]),
+    (["g h", "g h", "$x"], [(0, 15), (300, 310)]),       # quoted for the shell
+])
+def test_rule_passes_groups_that_are_empty_or_start_with_a_dash(tmp_path, groups, kept):
+    proc = _run_rule(
+        tmp_path,
+        {"A/ip1": [("chr1", 0, 10), ("chr1", 100, 110)], "A/ip2": [("chr1", 5, 15)], "B/ip1": [("chr1", 300, 310)]},
+        groups)
+    assert proc.returncode == 0, proc.stderr + (tmp_path / RULE_LOG).read_text()
+    assert [tuple(map(int, x.split("\t")[1:3])) for x in gz_lines(tmp_path / f"{RULE_PREFIX}.bed.gz")] == kept
+
+
+def test_rule_with_one_sample_without_group(tmp_path):
+    proc = _run_rule(tmp_path, {"A/ip1": [("chr1", 0, 10)]}, [""])
+    assert proc.returncode == 0, proc.stderr + (tmp_path / RULE_LOG).read_text()
+    assert len(gz_lines(tmp_path / f"{RULE_PREFIX}.bed.gz")) == 1
+
+
+def test_rule_fails_with_the_error_of_the_script_in_the_log(tmp_path):
+    proc = _run_rule(tmp_path, {"A/ip1": [("chr1", 0, 10)], "A/ip2": None}, ["g", "g"])
+    assert proc.returncode == 1
+    log = (tmp_path / RULE_LOG).read_text()
+    assert log.startswith("ERROR: PEAKS/map/macs3/A/ip2_peak_sorted.bed.gz: "), log
+    assert not (tmp_path / RULE_PREFIX).parent.exists()

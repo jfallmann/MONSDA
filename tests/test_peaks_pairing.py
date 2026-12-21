@@ -876,3 +876,155 @@ def test_peak_blacklist_has_to_be_a_path(tmp_path, monkeypatch):
     sub = _filter_sub(tmp_path, monkeypatch, tweak, drop=None)
     with pytest.raises(mu.ConfigError, match="BLACKLIST"):
         mp.peak_blacklist("A/ip1", sub)
+
+
+# --------------------------------------------------------------------------- #
+# Consensus peak set: sample labels, groups and the number of replicates
+# --------------------------------------------------------------------------- #
+
+GROUP_IPS = ["A/ip1", "A/ip2", "B/x/ip1", "B/x/ip2"]
+
+
+def _group_cfg():
+    """Condition A and the nested condition B/x, same sample names in both."""
+    cfg, _ = make_cfg({"A": ["ip1", "ip2", "in1"], "x": ["ip1", "ip2"]}, {"A/ip1": "in1"})
+    cfg["SETTINGS"] = {"A": cfg["SETTINGS"]["A"], "B": {"x": cfg["SETTINGS"]["x"]}}
+    cfg["PEAKS"] = {"COMPARABLE": cfg["PEAKS"]["COMPARABLE"], "A": cfg["PEAKS"]["A"], "B": {"x": cfg["PEAKS"]["x"]}}
+    cfg["SETTINGS"]["A"]["GROUPS"] = ["wt", "wt", "input"]
+    cfg["SETTINGS"]["B"]["x"]["GROUPS"] = ["ko", "wt"]
+    return cfg
+
+
+def test_peak_labels_are_the_sample_keys_without_separators():
+    assert mp.peak_label("A/x/ip1") == "A_x_ip1"
+    assert mp.peak_label("A-1/x.2/s 1,b") == "A_1_x_2_s_1_b"
+    assert mp.peak_labels(GROUP_IPS) == ["A_ip1", "A_ip2", "B_x_ip1", "B_x_ip2"]
+    assert mp.peak_labels([]) == []
+    # one sanitising for the labels and the track names of the hub
+    calls = mp.peak_track_calls(["A-1/x.2/s.1"], ["sorted"], "map/macs3", "macs3", "/bins", "GENOMES/g", "A")
+    assert "\\t" + mp.peak_label("A-1/x.2/s.1") + "_peak_sorted\\n" in calls
+
+
+def test_peak_labels_have_to_be_unique():
+    """Two samples with one label would be one column of the boolean table."""
+    with pytest.raises(mu.ConfigError) as err:
+        mp.peak_labels(["A/b_c", "B/s", "A_b/c"])
+    assert "A/b_c" in str(err.value) and "A_b/c" in str(err.value) and "A_b_c" in str(err.value)
+    assert "B/s" not in str(err.value)
+    with pytest.raises(mu.ConfigError):
+        mp.peak_labels(["A/s-1", "A/s.1"])
+
+
+def test_peak_groups_follow_settings_groups():
+    cfg = _group_cfg()
+    assert mp.peak_groups(GROUP_IPS, cfg) == ["wt", "wt", "ko", "wt"]
+    assert mp.peak_groups(list(reversed(GROUP_IPS)), cfg) == ["wt", "ko", "wt", "wt"]
+    assert mp.peak_groups(["A/in1"], cfg) == ["input"]
+    assert mp.peak_groups([], cfg) == []
+
+
+def test_peak_groups_are_the_groups_of_the_de_step():
+    """The lookup of get_reps: the label of SETTINGS.GROUPS at the position of the sample,
+    not qualified by the condition, so one label in two conditions is one group."""
+    cfg = _group_cfg()
+    cfg["DE"] = {}
+    counts = [f"DE/map/deseq2/Featurecounts/{x}_mapped_sorted_unique.counts.gz" for x in GROUP_IPS]
+    reps = mp.get_reps(counts, cfg, "DE").split()
+    assert reps[reps.index("-c") + 1].split(",") == mp.peak_groups(GROUP_IPS, cfg)
+
+
+def test_peak_groups_without_a_group_are_empty():
+    cfg = _group_cfg()
+    del cfg["SETTINGS"]["A"]["GROUPS"]
+    # shorter than SAMPLES
+    cfg["SETTINGS"]["B"]["x"]["GROUPS"] = ["ko"]
+    assert mp.peak_groups(GROUP_IPS, cfg) == ["", "", "ko", ""]
+    # no list, as the configurator writes it for TYPES and BATCHES
+    cfg["SETTINGS"]["A"]["GROUPS"] = ""
+    cfg["SETTINGS"]["B"]["x"]["GROUPS"] = [None, " "]
+    assert mp.peak_groups(GROUP_IPS, cfg) == ["", "", "", ""]
+    cfg["SETTINGS"]["A"]["GROUPS"] = [1, " wt ", "input"]
+    assert mp.peak_groups(GROUP_IPS, cfg) == ["1", "wt", "", ""]
+
+
+def test_peak_minreps_default_is_two():
+    cfg = _group_cfg()
+    assert mp.peak_minreps(GROUP_IPS, cfg, "macs2") == 2
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["CONSENSUS"] = ""
+    cfg["PEAKS"]["B"]["x"]["macs2"]["OPTIONS"]["CONSENSUS"] = "  "
+    assert mp.peak_minreps(GROUP_IPS, cfg, "macs2") == 2
+    # an entry without OPTIONS is tolerated for the MACS tools
+    cfg["PEAKS"]["A"]["macs2"] = {}
+    assert mp.peak_minreps(GROUP_IPS, cfg, "macs2") == 2
+
+
+@pytest.mark.parametrize("value,expected", [("minreps=3", 3), ("minreps=1", 1), (" MINREPS = 10 ", 10)])
+def test_peak_minreps_is_read_from_the_tool_option(value, expected):
+    cfg = _group_cfg()
+    # one set for all conditions: a condition without the option follows the one that has it
+    cfg["PEAKS"]["B"]["x"]["macs2"]["OPTIONS"]["CONSENSUS"] = value
+    assert mp.peak_minreps(GROUP_IPS, cfg, "macs2") == expected
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["CONSENSUS"] = value.strip().lower().replace(" ", "")
+    assert mp.peak_minreps(GROUP_IPS, cfg, "macs2") == expected
+    # only the conditions of the samples are read
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["CONSENSUS"] = "minreps=7"
+    assert mp.peak_minreps(GROUP_IPS[2:], cfg, "macs2") == expected
+
+
+def test_peak_minreps_of_two_conditions_has_to_agree():
+    """There is one consensus set for all conditions of the sub-workflow."""
+    cfg = _group_cfg()
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["CONSENSUS"] = "minreps=2"
+    cfg["PEAKS"]["B"]["x"]["macs2"]["OPTIONS"]["CONSENSUS"] = "minreps=3"
+    with pytest.raises(mu.ConfigError) as err:
+        mp.peak_minreps(GROUP_IPS, cfg, "macs2")
+    message = str(err.value)
+    assert "CONSENSUS" in message and "A: 2" in message and "B/x: 3" in message
+
+
+@pytest.mark.parametrize("value", [
+    "3", "minreps=0", "minreps=-1", "minreps=x", "minreps=1.5", "minreps=", "minreps=2 foo=1", "reps=2",
+    "minreps=2,minreps=3", 3, True, {"minreps": 3}, ["minreps=3"],
+])
+def test_peak_minreps_rejects_what_it_cannot_read(value):
+    cfg = _group_cfg()
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["CONSENSUS"] = value
+    with pytest.raises(mu.ConfigError, match="CONSENSUS") as err:
+        mp.peak_minreps(GROUP_IPS, cfg, "macs2")
+    assert "minreps=" in str(err.value) and "macs2" in str(err.value)
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+def test_generated_peaks_workflow_builds_the_consensus(tmp_path, monkeypatch, tool):
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, tool=tool, drop=None)
+    cfg["SETTINGS"]["B"]["GROUPS"] = ["h", "h", "h"]
+    cfg["PEAKS"]["B"][tool]["OPTIONS"]["CONSENSUS"] = "minreps=1"
+    jobs = _skip_generate("smk", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    text = Path(jobs[0][0]).read_text()
+    # the include is resolved at generation
+    assert 'include: "peakconsensus.smk"' not in text
+    assert text.count("rule PeakConsensus:") == 1
+    assert text.index("PEAKSAMPLES = set_pairing(") < text.index("PEAKIPS = ") < text.index("rule PeakConsensus:")
+    assert text.count('expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.{ext}", combo=combo') == 4
+    # the sub-config carries what the helpers read
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    ips = sorted(set(mp.samplecond(mp.set_pairing(sub["SAMPLES"], sub, sub["SAMPLES"]), sub)))
+    assert ips == ["A/ip1", "A/ip2", "B/ip1", "B/ip2"]
+    assert mp.peak_labels(ips) == ["A_ip1", "A_ip2", "B_ip1", "B_ip2"]
+    assert mp.peak_groups(ips, sub) == ["g", "g", "h", "h"]
+    assert mp.peak_minreps(ips, sub, tool) == 1
+
+
+def test_consensus_leaves_out_the_samples_of_a_skipped_condition(tmp_path, monkeypatch):
+    """B has no entry for the tool: its sample is a control, never part of the consensus,
+    and nothing is read from the PEAKS entry B does not have."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"A/ip1": "B/in1", "ip2": "in1"})
+    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["CONSENSUS"] = "minreps=3"
+    jobs = _skip_generate("smk", cfg, tmp_path)
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    pool = sub["SAMPLES"] + sub["CONTROLSAMPLES"]
+    ips = sorted(set(mp.samplecond(mp.set_pairing(sub["SAMPLES"], sub, pool), sub)))
+    assert ips == ["A/ip1", "A/ip2"]
+    assert mp.peak_groups(ips, sub) == ["g", "g"]
+    assert mp.peak_minreps(ips, sub, "macs3") == 3

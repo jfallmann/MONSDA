@@ -2704,7 +2704,7 @@ def peak_track_calls(
         ol = f"LOGS/{combo}/{sample}/PEAKS/{tool}/peaktrack_{stype}.log"
         # track names carry the condition, sample names can repeat between conditions;
         # UCSC allows letters, digits and underscores only
-        name = re.sub(r"[^A-Za-z0-9_]", "_", sample) + f"_peak_{stype}"
+        name = peak_label(sample) + f"_peak_{stype}"
         calls.append(
             f"mkdir -p $(dirname {fw}) $(dirname {ol}) && "
             f'echo -e "{fw}\\t{name}\\n{fr}\\t{name}"|python3 {bins}/Analysis/GenerateTrackDb.py '
@@ -2712,6 +2712,171 @@ def peak_track_calls(
             f"touch {fw}.trackdone && touch {fr}.trackdone 2> {ol}"
         )
     return " && ".join(calls)
+
+
+def peak_label(sample: str) -> str:
+    """label of a sample of a PEAKS run where its path cannot be used
+
+    The sample in samplecond form with everything but letters, digits and
+    underscores replaced by ``_`` (``Ecoli/KO/ip1`` is ``Ecoli_KO_ip1``). It
+    carries the condition, sample names can repeat between conditions. Used
+    for the track names of the hub, the columns of the consensus table and
+    in file names that name more than one sample.
+
+    Parameters
+    ----------
+    sample : str
+        sample in samplecond form
+
+    Returns
+    -------
+    str
+        the label
+    """
+    return re.sub(r"[^A-Za-z0-9_]", "_", str(sample))
+
+
+def peak_labels(samples: list) -> list:
+    """labels of the samples of a PEAKS run, see peak_label
+
+    Parameters
+    ----------
+    samples : list
+        samples in samplecond form
+
+    Returns
+    -------
+    list
+        one label per sample, in the order of samples
+
+    Raises
+    ------
+    ConfigError
+        if two samples get the same label
+    """
+    labels = [peak_label(x) for x in samples]
+    clash = defaultdict(list)
+    for sample, label in zip(samples, labels):
+        clash[label].append(str(sample))
+    clash = {k: v for k, v in clash.items() if len(v) > 1}
+    if clash:
+        msg = (
+            "PEAKS: samples that differ only in characters other than letters, digits "
+            "and underscores get the same label, please rename one of them: "
+            + "; ".join(f"{', '.join(v)} -> {k}" for k, v in sorted(clash.items()))
+        )
+        log.error(scriptname + ".Params_peak_labels: " + msg)
+        raise mu.ConfigError(msg)
+    return labels
+
+
+def peak_groups(samples: list, config: dict) -> list:
+    """group of each sample of a PEAKS run
+
+    The lookup of the DE step (get_reps): the entry of ``SETTINGS.GROUPS`` of
+    the condition of the sample at the position the sample has in ``SAMPLES``.
+    The label is not qualified by the condition, samples of two conditions
+    with the same label are one group.
+
+    Parameters
+    ----------
+    samples : list
+        samples in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    list
+        one group label per sample, in the order of samples. Empty for a
+        sample without a group: no ``GROUPS`` in its condition, a list
+        shorter than ``SAMPLES`` or an empty entry
+    """
+    groups = list()
+    for sample in samples:
+        parts = str(sample).split(os.sep)
+        settings = mu.sub_dict(config["SETTINGS"], parts[:-1])
+        names = settings.get("SAMPLES") if mu.dict_inst(settings) else None
+        labels = settings.get("GROUPS") if mu.dict_inst(settings) else None
+        group = ""
+        if (
+            isinstance(names, (list, tuple))
+            and isinstance(labels, (list, tuple))
+            and parts[-1] in names
+        ):
+            idx = list(names).index(parts[-1])
+            if idx < len(labels) and labels[idx] is not None:
+                group = str(labels[idx]).strip()
+        groups.append(group)
+    return groups
+
+
+def peak_minreps(samples: list, config: dict, tool: str) -> int:
+    """replicates of one group that have to support a consensus peak
+
+    Read from the tool option ``CONSENSUS`` (``"minreps=3"``) of the
+    conditions of the samples. There is one consensus set for all conditions
+    of a PEAKS run: a condition without the option follows the others, two
+    conditions with different values are an error.
+
+    Parameters
+    ----------
+    samples : list
+        IP samples in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the options are read for
+
+    Returns
+    -------
+    int
+        the value of minreps, 2 if no condition sets it
+
+    Raises
+    ------
+    ConfigError
+        if CONSENSUS is not ``minreps=<number above 0>`` or differs between
+        conditions
+    """
+    logid = scriptname + ".Params_peak_minreps: "
+    tool = str(tool).split("_")[0]
+    found = dict()
+    for sample in samples:
+        condition = os.path.dirname(str(sample))
+        if condition in found:
+            continue
+        entry = tool_params(sample, None, config, "PEAKS", tool)
+        options = entry.get("OPTIONS") if mu.dict_inst(entry) else None
+        value = options.get("CONSENSUS") if mu.dict_inst(options) else None
+        if value is None or (isinstance(value, str) and not value.strip()):
+            found[condition] = None
+            continue
+        match = (
+            re.fullmatch(r"\s*minreps\s*=\s*([0-9]+)\s*", value, flags=re.IGNORECASE)
+            if isinstance(value, str)
+            else None
+        )
+        if not match or int(match.group(1)) < 1:
+            msg = (
+                f"PEAKS CONSENSUS of {tool} for condition {condition} has to be a "
+                f"string of the form minreps=<number of replicates, at least 1>, "
+                f"e.g. minreps=2, got {type(value).__name__}: {value}"
+            )
+            log.error(logid + msg)
+            raise mu.ConfigError(msg)
+        found[condition] = int(match.group(1))
+    found = {k: v for k, v in found.items() if v is not None}
+    if len(set(found.values())) > 1:
+        msg = (
+            f"PEAKS CONSENSUS of {tool} differs between conditions "
+            f"({', '.join(f'{k}: {v}' for k, v in sorted(found.items()))}), but one "
+            "consensus peak set is built for all conditions of the run. Please set "
+            "the same minreps for all of them"
+        )
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    return next(iter(found.values()), 2)
 
 
 @check_run
