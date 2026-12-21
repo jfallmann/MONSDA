@@ -1313,10 +1313,14 @@ def test_generated_peaks_workflow_chipqc_is_opt_in(tmp_path, monkeypatch, tool, 
     assert text.count("PEAKCHIPQC = peak_chipqc(config)") == 1 and text.count("\nif PEAKCHIPQC:\n") == 1
     assert (text.index("PEAKCHIPQC = peak_chipqc(config)") < text.index("rule themall:")
             < text.index("rule PeakConsensus:") < text.index("\nif PEAKCHIPQC:\n")
-            < text.index("    rule PeakQC_samtools:") < text.index("    rule PeakQC_tables:"))
+            < text.index("    rule PeakQC_samtools:") < text.index("    rule PeakQC_tables:")
+            < text.index("    rule PeakQC_multiqc:"))
     assert text.count("lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []") == 4
+    # one report for the run
+    assert text.count('report("QC/Multi/PEAKS/{combo}/multiqc_report.html", category="QC")') == 1
+    assert "QC/Multi/{combo}/{condition}" not in text
     # the envs of the rules are found
-    for env in ("deeptools", "phantompeakqualtools", "preseq", "homer"):
+    for env in ("deeptools", "phantompeakqualtools", "preseq", "homer", "qc"):
         assert f'conda:  "{REPO / "envs"}{os.sep}{env}.yaml"' in text, env
     # the sub-config carries what the helpers read
     pool = sub["SAMPLES"]

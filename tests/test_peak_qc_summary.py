@@ -283,6 +283,11 @@ case "$tool" in
         : > 0.123.tmp
         printf 'PeakID (cmd=annotatePeaks.pl)\tChr\tStart\tEnd\tStrand\tPeak Score\tFocus Ratio/Region Size\tAnnotation\n'
         awk -F'\t' 'BEGIN{OFS="\t"} {print $4, $1, $2, $3, "+", $5, "NA", "Intergenic"}' "$1" ;;
+    multiqc)
+        echo "cwd $PWD" >> "$FAKE_CALLS"
+        find . -type f | sort | sed 's/^/found /' >> "$FAKE_CALLS"
+        while [[ $# -gt 0 ]]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
+        echo "fake multiqc" >&2; echo report > "$out/multiqc_report.html" ;;
 esac
 """
 
@@ -313,7 +318,7 @@ def _run(tmp_path, rule, env=None, **fmt):
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     for tool in ("samtools", "preseq", "run_spp.R", "bamCoverage", "plotFingerprint", "computeMatrix", "plotProfile",
-                 "annotatePeaks.pl"):
+                 "annotatePeaks.pl", "multiqc"):
         (bindir / tool).write_text(FAKE_SAMTOOLS if tool == "samtools" else FAKE_TOOL)
         (bindir / tool).chmod(0o755)
     # the header of the workflow creates TMP, Snakemake the directories of outputs and log
@@ -645,6 +650,72 @@ def test_rule_tables_start_from_scratch(tmp_path):
     proc, calls, bams, out, log = _tables(tmp_path)
     assert proc.returncode == 0, proc.stderr + log
     assert [x[0] for x in table(tmp_path / out.frip)[2]] == ["A_ip1", "A_ip2", "B_ip1"]
+
+
+def _multiqc(tmp_path, idr_rows=("a_vs_b\t10\t4",), with_idr=True, xls=("A/ip1",), mpara="", env=None):
+    """Run PeakQC_multiqc for two IP samples, MACS left a report for those of xls."""
+    scan = tmp_path / f"QC/PEAKS/{COMBO}"
+    (scan / "A").mkdir(parents=True, exist_ok=True)
+    (scan / "frip_mqc.tsv").write_text("# id: 'peak_frip'\nsample\tfrip\nA_ip1\t0.5\n")
+    (scan / "A" / f"ip1_{QCTYPE}.flagstat").write_text("3 + 0 in total\n")
+    peaks = [_peaks(tmp_path, s, [("chr1", 0, 10)]) for s in ("A/ip1", "A/ip2")]
+    for sample in xls:
+        (tmp_path / f"PEAKS/{COMBO}/{sample}_peak_{QCTYPE}_peaks.xls").write_text(
+            f"# name = {os.path.basename(sample)}_peak_{QCTYPE}\n")
+    idr = ""
+    if with_idr:
+        table = tmp_path / f"PEAKS/{COMBO}/IDR/idr_{QCTYPE}_mqc.tsv"
+        table.parent.mkdir(parents=True, exist_ok=True)
+        table.write_text(f"# id: 'peak_idr_{QCTYPE}'\npair\tpeaks_tested\tpeaks_passing_idr_0.05\n"
+                         + "".join(x + "\n" for x in idr_rows))
+        idr = str(table.relative_to(tmp_path))
+    out = Files(html=f"QC/Multi/PEAKS/{COMBO}/multiqc_report.html")
+    log = f"LOGS/{COMBO}/PEAKS/macs3/peakqc_multiqc.log"
+    proc, calls = _run(tmp_path, "PeakQC_multiqc", env=env, input=Files(qc="", peaks=" ".join(peaks), idr=idr),
+                       output=out, params=Files(mpara=mpara, qctype=QCTYPE), wildcards=Files(combo=COMBO), log=log)
+    return proc, calls, scan, out, (tmp_path / log).read_text()
+
+
+def test_rule_multiqc_runs_in_the_directory_of_the_qc_files(tmp_path):
+    proc, calls, scan, out, log = _multiqc(tmp_path, mpara="--title ChIP")
+    assert proc.returncode == 0, proc.stderr + log
+    assert calls[0] == (
+        "multiqc -f --title ChIP -d --cl-config prepend_dirs_sep: '_' --cl-config "
+        f"extra_fn_clean_exts: ['_peak_{QCTYPE}', '_{QCTYPE}', '.lc_extrap'] -m samtools -m preseq "
+        "-m phantompeakqualtools -m deeptools -m macs2 -m custom_content -k json -z "
+        f"-o {tmp_path}/QC/Multi/PEAKS/{COMBO} .")
+    assert calls[1] == f"cwd {scan}"
+    # what MultiQC finds: the QC files, the report of MACS and the table of the IDR step
+    assert sorted(x[len("found ./"):] for x in calls[2:]) == sorted([
+        f"A/ip1_{QCTYPE}.flagstat", f"A/ip1_peak_{QCTYPE}_peaks.xls", "frip_mqc.tsv", f"idr_{QCTYPE}_mqc.tsv"])
+    assert (scan / "A" / f"ip1_peak_{QCTYPE}_peaks.xls").read_text() == f"# name = ip1_peak_{QCTYPE}\n"
+    assert (tmp_path / out.html).read_text() == "report\n"
+    assert log == f"no report of MACS for PEAKS/{COMBO}/A/ip2_peak_{QCTYPE}.bed.gz\nfake multiqc\n"
+
+
+def test_rule_multiqc_drops_the_copies_of_an_earlier_run(tmp_path):
+    scan = tmp_path / f"QC/PEAKS/{COMBO}"
+    (scan / "A").mkdir(parents=True)
+    stale = [scan / f"idr_{QCTYPE}_mqc.tsv", scan / "A" / f"ip2_peak_{QCTYPE}_peaks.xls"]
+    for path in stale:
+        path.write_text("old\n")
+    proc, calls, scan, out, log = _multiqc(tmp_path, with_idr=False)
+    assert proc.returncode == 0, proc.stderr + log
+    assert [x for x in stale if x.exists()] == []
+    assert (tmp_path / out.html).exists()
+
+
+def test_rule_multiqc_leaves_out_an_idr_table_without_pairs(tmp_path):
+    proc, calls, scan, out, log = _multiqc(tmp_path, idr_rows=())
+    assert proc.returncode == 0, proc.stderr + log
+    assert not (scan / f"idr_{QCTYPE}_mqc.tsv").exists()
+    assert f"no pair in PEAKS/{COMBO}/IDR/idr_{QCTYPE}_mqc.tsv, left out" in log
+
+
+def test_rule_multiqc_failure_fails_the_rule(tmp_path):
+    proc, calls, scan, out, log = _multiqc(tmp_path, env={"FAKE_FAIL": "multiqc"})
+    assert proc.returncode != 0 and "multiqc: boom" in log
+    assert not (tmp_path / out.html).exists()
 
 
 def test_rules_use_no_name_snakemake_keeps_for_itself():
