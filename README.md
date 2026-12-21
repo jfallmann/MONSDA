@@ -152,6 +152,16 @@ Steps that work on the mapped reads (```PEAKS```, ```TRACKS```, ```COUNTING```, 
   * The bigWig tracks of all conditions go into one UCSC track hub per tool combination (```TRACKS/PEAKS/<combo>/hub.txt```, ```genomes.txt```, ```trackdb.txt```), named after the conditions of the run (e.g. ```Ecoli_KO-Ecoli_WT```).
   * A condition without an entry for ```macs2``` or ```macs3``` under ```PEAKS``` is skipped for that tool (decided per tool, logged at generation), an existing but empty entry runs the tool without options. Its samples can still be used as control of an IP of another condition. Other peak callers need an entry for each condition; a condition without any ```PEAKS``` entry is only skipped if all ```PEAKS``` tools are ```macs2```/```macs3```.
 
+## Agent skill (Claude Code plugin)
+
+The repository is a Claude Code plugin marketplace with one plugin, the ```monsda``` skill, which helps an agent to turn an experiment description into a validated config and to generate, dry-run and run the workflows. Install it in Claude Code with
+
+```
+/plugin install monsda --marketplace jfallmann/MONSDA
+```
+
+The skill itself lives under ```.agents/skills/monsda```.
+
 ## Testing
 
 ### Full test suite against the installed package
