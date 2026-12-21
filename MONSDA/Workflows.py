@@ -2422,27 +2422,12 @@ def nf_fetch_params(
             pairsamples = config.get("SAMPLES", postsamples)
             pairing = list()
 
-            if "DEDUP" in config:
-                stypes = [
-                    "sorted",
-                    "sorted_unique",
-                    "sorted_dedup",
-                    "sorted_unique_dedup",
-                ]
-            else:
-                stypes = ["sorted", "sorted_unique"]
-            pairing = [
-                x
-                for x in [
-                    mp.get_pairing(y, stypes, config, pairsamples, SETUP, mode="nf")
-                    for y in mp.samplecond(PEAKSAMPLES, config)
-                ]
-            ]
-            if len(pairing) < 2 or pairing[1] == "":
-                pairing = PEAKSAMPLES
-                retconf["PEAKSAMPLEBACKGROUND"] = "false"
-            else:
-                retconf["PEAKSAMPLEBACKGROUND"] = "true"
+            # one entry per IP sample, "ip" or "ip:control" for samples with an
+            # input control, the templates build (bam, control bam) tuples from it
+            pairing = list()
+            for y in mp.samplecond(PEAKSAMPLES, config):
+                control = mp.get_peak_control(y, config, pairsamples)
+                pairing.append(f"{y}:{control}" if control else y)
             log.debug(
                 f"{logid} PEAKSAMPLES: {PEAKSAMPLES} \tPAIRING: {pairing} \tpostsamples: {postsamples} \tpairsamples: {pairsamples}"
             )
