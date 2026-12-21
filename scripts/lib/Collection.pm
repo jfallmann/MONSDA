@@ -1565,7 +1565,8 @@ sub parse_mysql{
 		print STDERR "Parsing chromosome $chr from ENSEMBL\n";
 		# now we fetch the slice we need, chromsome of interest from lowest start to highest end of bed to annotate
 		for (0..$#{$chl->{$chr}->{start}}){
-			my $slice  = $slice_adaptor->fetch_by_region("chromosome","$chr",${$chl->{$chr}->{start}}[$_],${$chl->{$chr}->{end}}[$_]);
+			(my $region_name = $chr) =~ s/=/_/g; #$chr is the internal name, ENSEMBL knows the original one
+			my $slice  = $slice_adaptor->fetch_by_region("chromosome","$region_name",${$chl->{$chr}->{start}}[$_],${$chl->{$chr}->{end}}[$_]);
 
 			foreach my $raw_gene ( @{$slice -> get_all_Genes} ) {
 				my $gene = $raw_gene->transfer($slice->seq_region_Slice());
@@ -1581,6 +1582,7 @@ sub parse_mysql{
 				my $end	     = $gene->seq_region_end();
 				my $geneloci = $gene_adaptor -> fetch_by_stable_id("$genstr");
 				my $chrom    = $geneloci -> seq_region_name();
+				$chrom =~ s/_/=/g; #internal name, as in parse_bed
 				my $which    = $geneloci -> seq_region_strand();
 				my $strand   = "+";
 				$strand	     = "-" if ($which < 0);

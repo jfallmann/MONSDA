@@ -15,6 +15,8 @@ if [ "${1:-}" = "--help" ]; then
     echo "and runs the tests against the installed package (not the working tree)"
     echo "env: MONSDA_TEST_HOME work dir, MONSDA_TEST_ENV existing env prefix, MONSDA_TEST_ENVFILE env yaml,"
     echo "     MONSDA_TEST_FRESH=1 recreate the env"
+    echo "     MONSDA_TEST_PERL perl of an env made from envs/perl.yaml for the perl script tests; unset: such"
+    echo "     an env is created once under the work dir, MONSDA_TEST_PERLENV=0 skips that (the tests then skip)"
     exit 0
 fi
 
@@ -27,6 +29,22 @@ if [ ! -x "$ENVDIR/bin/python" ]; then
     "$CONDA" env create -y -p "$ENVDIR" -f "$ENVFILE"
 fi
 PY="$ENVDIR/bin/python"
+
+# The perl scripts need the modules of envs/perl.yaml, which cannot be installed next to the perl of the
+# test env. Their tests run with the perl of a separate env and skip without it.
+if [ -z "${MONSDA_TEST_PERL:-}" ] && [ "${MONSDA_TEST_PERLENV:-1}" != "0" ]; then
+    PERLENV="$WORK/perlenv"
+    if [ "${MONSDA_TEST_FRESH:-0}" = "1" ] && [ -d "$PERLENV" ]; then
+        rm -rf "$PERLENV"
+    fi
+    if [ ! -x "$PERLENV/bin/perl" ]; then
+        "$CONDA" env create -y -p "$PERLENV" -f "$REPO/envs/perl.yaml" \
+            || echo "WARNING: could not create the perl env, the perl script tests will skip" >&2
+    fi
+    if [ -x "$PERLENV/bin/perl" ]; then
+        export MONSDA_TEST_PERL="$PERLENV/bin/perl"
+    fi
+fi
 
 rm -rf "$DIST"
 "$PY" -m pip install -q --upgrade build
