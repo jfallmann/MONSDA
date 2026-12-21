@@ -2128,25 +2128,54 @@ def step_sequencing(config: dict, step: str, condition, toolenv):
     )
 
 
-def mapping_sequencing(config: dict, condition):
-    """SEQUENCING value of MAPPING in a condition of the main config, None if none
+def mapping_sequencing(config: dict, condition, mapper=None):
+    """SEQUENCING value of MAPPING for a condition of the main config, None if none
 
-    Used to carry the value into the sub-config of steps downstream of MAPPING
-    (key ``MAPPING_SEQUENCING``), which do not contain the MAPPING section. The
-    main config has no MAPPINGENV, the tools are the ones of MAPPING.TOOLS; if
-    they disagree, the condition and step level value decides.
+    Carried into the sub-config of steps downstream of MAPPING (key
+    ``MAPPING_SEQUENCING``), which do not contain the MAPPING section. The main
+    config has no MAPPINGENV, so the mapper of the combination the sub-config is
+    generated for is passed in. Without it the tool is taken from MAPPING.TOOLS or
+    the condition level ENV; the tool level values are only used if they all agree,
+    else the condition/step level value is carried and a warning is logged.
     """
     mconf = config.get("MAPPING")
     if not mu.dict_inst(mconf):
         return None
+    if mapper:
+        return step_sequencing(config, "MAPPING", condition, mapper)
     tools = mconf.get("TOOLS")
-    values = {
-        step_sequencing(config, "MAPPING", condition, t)
-        for t in (tools if mu.dict_inst(tools) else {})
-    }
+    candidates = set(tools if mu.dict_inst(tools) else {})
+    cconf = mu.sub_dict(mconf, condition)
+    if mu.dict_inst(cconf) and isinstance(cconf.get("ENV"), str):
+        candidates.add(cconf["ENV"])
+    values = {step_sequencing(config, "MAPPING", condition, t) for t in candidates}
     if len(values) == 1:
         return values.pop()
-    return step_sequencing(config, "MAPPING", condition, None)
+    fallback = step_sequencing(config, "MAPPING", condition, None)
+    if len(values) > 1:
+        log.warning(
+            "MAPPING tools "
+            + str(sorted(candidates))
+            + " define different SEQUENCING for "
+            + str(condition)
+            + " and the mapper of the post-processing run is unknown, using "
+            + str(fallback)
+        )
+    return fallback
+
+
+def carried_mapping_sequencing(config: dict, condition):
+    """MAPPING SEQUENCING carried into a post sub-config for this condition
+
+    ``MAPPING_SEQUENCING`` is nested by condition like the step sections, so the
+    sub-configs of several conditions merge. None if the condition has no entry.
+    """
+    node = config.get("MAPPING_SEQUENCING")
+    for key in condition:
+        if not mu.dict_inst(node):
+            break
+        node = node.get(key)
+    return node if isinstance(node, str) and node else None
 
 
 def _peak_sample(sample: str, config: dict) -> str:
