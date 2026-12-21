@@ -268,7 +268,9 @@ def test_snakemake_templates_use_one_pool(tool):
     # controls are also searched in the samples of conditions skipped for the step
     assert "PEAKCONTROLPOOL = PEAKPOOL + config.get('CONTROLSAMPLES', [])" in text
     assert "set_pairing(PEAKPOOL, config, PEAKCONTROLPOOL)" in text
-    assert "get_pairing(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, scombo)" in text
+    # the control is read from the filtered BAMs, as input and as -c argument, same pool
+    assert "get_pairing(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, bamdir=PEAKFILTERDIR)" in text
+    assert "peak_control_bam(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, bamdir=PEAKFILTERDIR)" in text
     assert "set_pairing(SAMPLES" not in text
 
 
@@ -727,3 +729,150 @@ def test_entry_without_options_is_tolerated_for_macs_only(tmp_path, monkeypatch)
         other = None
     assert other is None
     assert isinstance(mw.nf_tool_params("B/ip1", None, cfg, "PEAKS", "piranha", "Piranha", None, None), str)
+
+
+# --------------------------------------------------------------------------- #
+# Filtered BAMs: directory of the control, FILTER and BLACKLIST per sample
+# --------------------------------------------------------------------------- #
+
+FILTERED = "PEAKS/combo/FILTERED"
+
+
+def test_get_pairing_bamdir():
+    ret = mp.get_pairing(S("ip1"), "sorted", CONFIG, SAMPLES, bamdir=FILTERED)
+    assert ret == f"-c {FILTERED}/Test/in1_mapped_sorted.bam"
+    assert mp.get_pairing(S("ip2"), "sorted", CONFIG, SAMPLES, bamdir=FILTERED) == ""
+    # the default is the mapped BAM below the mapping combo, as before
+    assert mp.get_pairing(S("ip1"), "sorted", CONFIG, SAMPLES, "combo") == "-c MAPPED/combo/Test/in1_mapped_sorted.bam"
+
+
+def test_peak_control_bam_is_the_file_of_get_pairing():
+    """FindPeaks needs the control as input, otherwise its filtered BAM is never built."""
+    bam = mp.peak_control_bam(S("ip1"), "sorted_unique", CONFIG, SAMPLES, bamdir=FILTERED)
+    assert bam == f"{FILTERED}/Test/in1_mapped_sorted_unique.bam"
+    assert mp.get_pairing(S("ip1"), "sorted_unique", CONFIG, SAMPLES, bamdir=FILTERED) == f"-c {bam}"
+    assert mp.peak_control_bam(S("ip2"), "sorted", CONFIG, SAMPLES, bamdir=FILTERED) is None
+    assert mp.peak_control_bam(S("ip1"), "sorted", CONFIG, SAMPLES, "combo") == "MAPPED/combo/Test/in1_mapped_sorted.bam"
+
+
+def _filter_sub(tmp_path, monkeypatch, tweak, comparable=None, drop="B"):
+    """Sub-config of the Snakemake PEAKS sub-workflow of _skip_cfg after tweak(cfg)."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, comparable, drop=drop)
+    tweak(cfg)
+    jobs = _skip_generate("smk", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    return json.loads(Path(jobs[0][1]).read_text())
+
+
+def test_peak_filter_is_read_per_sample(tmp_path, monkeypatch, caplog):
+    def tweak(cfg):
+        cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FILTER"] = "-q 30 -F 1804"
+
+    sub = _filter_sub(tmp_path, monkeypatch, tweak, drop=None)
+    with caplog.at_level("WARNING"):
+        assert mp.peak_filter("A/ip1", sub, "macs3") == "-q 30 -F 1804"
+        assert mp.peak_filter("A/in1", sub, "macs3") == "-q 30 -F 1804"
+        # no FILTER in the entry of B
+        assert mp.peak_filter("B/ip1", sub, "macs3") == ""
+    assert not [r for r in caplog.records if "FILTER" in r.getMessage()]
+
+
+def test_peak_filter_of_a_control_from_a_skipped_condition(tmp_path, monkeypatch, caplog):
+    """B has no entry for the tool: its sample is filtered with the BLACKLIST only."""
+    def tweak(cfg):
+        cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FILTER"] = "-q 30"
+        cfg["PEAKS"]["BLACKLIST"] = "GENOMES/bl.bed.gz"
+
+    sub = _filter_sub(tmp_path, monkeypatch, tweak, {"A/ip1": "B/in1", "ip2": "in1"})
+    assert sorted(sub["CONTROLSAMPLES"]) == ["B/in1", "B/ip1", "B/ip2"]
+    pool = sub["SAMPLES"] + sub["CONTROLSAMPLES"]
+    assert mp.peak_control_bam("A/ip1", "sorted", sub, pool, bamdir=FILTERED) == f"{FILTERED}/B/in1_mapped_sorted.bam"
+    with caplog.at_level("WARNING"):
+        assert mp.peak_filter("B/in1", sub, "macs3") == ""
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "B/in1" in r.getMessage()]
+    assert len(warnings) == 1 and "FILTER" in warnings[0], warnings
+    assert mp.peak_filter("A/ip1", sub, "macs3") == "-q 30"
+    assert mp.peak_blacklist("B/in1", sub) == "GENOMES/bl.bed.gz"
+    assert mp.peak_blacklist("A/ip1", sub) == "GENOMES/bl.bed.gz"
+
+
+def test_peak_filter_has_to_be_a_string(tmp_path, monkeypatch):
+    def tweak(cfg):
+        cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FILTER"] = {"-q": "30"}
+
+    sub = _filter_sub(tmp_path, monkeypatch, tweak, drop=None)
+    with pytest.raises(mu.ConfigError, match="FILTER"):
+        mp.peak_filter("A/ip1", sub, "macs3")
+
+
+def test_peak_blacklist_without_the_key_is_none(tmp_path, monkeypatch):
+    sub = _filter_sub(tmp_path, monkeypatch, lambda cfg: None, drop=None)
+    assert mp.peak_blacklist("A/ip1", sub) is None
+    assert mp.peak_blacklist("B/in1", sub) is None
+    assert mp.peak_filter("A/ip1", sub, "macs3") == ""
+
+
+def test_peak_blacklist_condition_level_wins_over_step_level(tmp_path, monkeypatch):
+    def tweak(cfg):
+        cfg["PEAKS"]["BLACKLIST"] = "GENOMES/step.bed.gz"
+        cfg["PEAKS"]["B"]["BLACKLIST"] = "GENOMES/b.bed"
+        # an empty value is no value
+        cfg["PEAKS"]["A"]["BLACKLIST"] = ""
+
+    sub = _filter_sub(tmp_path, monkeypatch, tweak, drop=None)
+    assert mp.peak_blacklist("A/ip1", sub) == "GENOMES/step.bed.gz"
+    assert mp.peak_blacklist("B/ip1", sub) == "GENOMES/b.bed"
+    assert mp.peak_blacklist("B/in1", sub) == "GENOMES/b.bed"
+
+
+def test_peak_blacklist_condition_level_only(tmp_path, monkeypatch):
+    def tweak(cfg):
+        cfg["PEAKS"]["B"]["BLACKLIST"] = "GENOMES/b.bed"
+
+    sub = _filter_sub(tmp_path, monkeypatch, tweak, drop=None)
+    assert mp.peak_blacklist("A/ip1", sub) is None
+    assert mp.peak_blacklist("B/ip1", sub) == "GENOMES/b.bed"
+
+
+def test_peak_blacklist_of_a_skipped_condition_is_kept(tmp_path, monkeypatch):
+    """B has a BLACKLIST but no entry for the tool: still skipped, its samples can be
+    controls and are filtered with the BLACKLIST of their own condition."""
+    def tweak(cfg):
+        cfg["PEAKS"]["BLACKLIST"] = "GENOMES/step.bed.gz"
+        cfg["PEAKS"]["B"] = {"BLACKLIST": "GENOMES/b.bed"}
+
+    sub = _filter_sub(tmp_path, monkeypatch, tweak, {"A/ip1": "B/in1", "ip2": "in1"}, drop=None)
+    assert sorted(sub["SAMPLES"]) == ["A/in1", "A/ip1", "A/ip2"]
+    assert sorted(sub["CONTROLSAMPLES"]) == ["B/in1", "B/ip1", "B/ip2"]
+    assert list(sub["SETTINGS"]) == ["A"]
+    assert sub["PEAKS"]["B"] == {"BLACKLIST": "GENOMES/b.bed"}
+    assert mp.peak_blacklist("B/in1", sub) == "GENOMES/b.bed"
+    assert mp.peak_blacklist("A/ip1", sub) == "GENOMES/step.bed.gz"
+    pool = sub["SAMPLES"] + sub["CONTROLSAMPLES"]
+    assert sorted(mp.set_pairing(sub["SAMPLES"], sub, pool)) == ["A/ip1", "A/ip2"]
+
+
+def test_peak_blacklist_of_a_condition_skipped_for_one_tool_is_kept(tmp_path, monkeypatch):
+    cfg = _tools_cfg(
+        tmp_path, monkeypatch, {"macs2": "macs2", "macs3": "macs3"},
+        {"A": {"macs2": OPT, "macs3": OPT}, "B": {"macs2": OPT, "BLACKLIST": "GENOMES/b.bed"}},
+        {"A/ip1": "B/in1"},
+    )
+    jobs = _by_tool(_skip_generate("smk", cfg, tmp_path))
+    only = json.loads(Path(jobs["macs3"][1]).read_text())
+    assert sorted(only["CONTROLSAMPLES"]) == ["B/in1", "B/ip1", "B/ip2"]
+    assert list(only["SETTINGS"]) == ["A"]
+    assert only["PEAKS"]["B"] == {"BLACKLIST": "GENOMES/b.bed"}
+    assert mp.peak_blacklist("B/in1", only) == "GENOMES/b.bed"
+    assert mp.peak_blacklist("A/ip1", only) is None
+    both = json.loads(Path(jobs["macs2"][1]).read_text())
+    assert mp.peak_blacklist("B/in1", both) == "GENOMES/b.bed"
+
+
+def test_peak_blacklist_has_to_be_a_path(tmp_path, monkeypatch):
+    def tweak(cfg):
+        cfg["PEAKS"]["BLACKLIST"] = ["GENOMES/a.bed", "GENOMES/b.bed"]
+
+    sub = _filter_sub(tmp_path, monkeypatch, tweak, drop=None)
+    with pytest.raises(mu.ConfigError, match="BLACKLIST"):
+        mp.peak_blacklist("A/ip1", sub)

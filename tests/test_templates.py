@@ -503,3 +503,62 @@ def test_annotate_bed_shells_send_perl_stderr_to_the_log():
             perl_cmd, _, rest = line.partition("|gzip")
             assert "2> {log}" in perl_cmd, (name, line)
             assert "2> {log}" not in rest, (name, line)
+
+
+def _smk_rule(text, name):
+    """Source of one rule of a Snakemake template, up to the next unindented line."""
+    return re.split(r"\n(?=\S)", text.split(f"rule {name}:")[1], maxsplit=1)[0]
+
+
+def test_macs_templates_call_on_filtered_bams():
+    """Peaks are called on the BAMs of peakfilter.smk, PEAKS/{combo}/FILTERED/, for the IP
+    and for its control. The control has to be an input of FindPeaks: a path in params
+    only was enough for MAPPED/, which an earlier sub-workflow writes, but nothing would
+    build the filtered BAM of a control."""
+    for name in ["macs2.smk", "macs3.smk"]:
+        text = _read_template(name)
+        assert text.count('include: "peakfilter.smk"') == 1, name
+        assert text.index('include: "peakfilter.smk"') < text.index("rule FindPeaks:"), name
+        rule = _smk_rule(text, "FindPeaks")
+        inputs = rule.split("output:")[0]
+        assert 'bam = expand("PEAKS/{combo}/FILTERED/{{file}}_mapped_{{type}}.bam", combo=combo)' in inputs, name
+        assert ("control = lambda wildcards: peak_control_bam(wildcards.file, wildcards.type, config, "
+                "PEAKCONTROLPOOL, bamdir=PEAKFILTERDIR) or []") in inputs, name
+        assert "get_pairing(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, bamdir=PEAKFILTERDIR)" in rule, name
+        assert "MAPPED/" not in rule and "scombo" not in rule, name
+        # MACS reads the filtered IP, the control comes with the pairing
+        assert "callpeak -t {input.bam} {params.pairing} " in rule, name
+        assert "peak_control_bam" in text.split("\n")[0], name
+
+
+def test_peakfilter_smk_writes_the_filtered_bams():
+    text = _read_template("peakfilter.smk")
+    assert 'PEAKFILTERDIR = "PEAKS/"+combo+"/FILTERED"' in text
+    assert re.findall(r"^\s*rule (\w+):", text, flags=re.M) == ["FilterPeakBam"]
+    rule = _smk_rule(text, "FilterPeakBam")
+    assert 'bam = expand("MAPPED/{scombo}/{{file}}_mapped_{{type}}.bam", scombo=scombo)' in rule
+    assert 'bam = "PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam"' in rule
+    assert 'bai = "PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam.bai"' in rule
+    # samtools and bedtools in one env
+    assert 'conda:  "bedtools.yaml"' in rule
+    env = (REPO / "envs" / "bedtools.yaml").read_text()
+    assert re.search(r"^  - samtools =\d", env, flags=re.M) and re.search(r"^  - bedtools =\d", env, flags=re.M)
+    # FILTER and BLACKLIST follow the sample, a sub-workflow covers all conditions
+    assert "peak_filter(wildcards.file, config, PEAKENV)" in rule
+    assert "peak_blacklist(wildcards.file, config)" in rule
+    shell = rule.split("shell:")[1]
+    assert "samtools view -b {params.filter} {input.bam}" in shell
+    assert "bedtools intersect -v -abam stdin -b {input.blacklist}" in shell
+    assert "samtools index {output.bam}" in shell
+    assert "ln -s" in shell and "{params.link}" in shell
+
+
+def test_peakfilter_checks_blacklist_chromosomes():
+    """A blacklist with other chromosome names than the BAM (chr1 against 1) removes
+    nothing and nobody notices, so that has to stop the rule."""
+    text = _read_template("peakfilter.smk")
+    assert "ERROR: no blacklist chromosome found in BAM header" in text
+    shell = _smk_rule(text, "FilterPeakBam").split("shell:")[1]
+    assert "samtools view -H {input.bam}" in shell and "exit 1" in shell
+    # checked before anything is filtered
+    assert shell.index("ERROR: no blacklist chromosome found in BAM header") < shell.index("bedtools intersect")

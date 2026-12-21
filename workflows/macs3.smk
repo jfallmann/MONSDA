@@ -1,4 +1,4 @@
-from MONSDA.Params import peak_hub_id, peak_track_calls
+from MONSDA.Params import peak_hub_id, peak_track_calls, peak_control_bam
 
 PEAKBIN, PEAKENV = env_bin_from_config(config, 'PEAKS')
 # one sample pool decides who is a control and which control an IP gets
@@ -49,15 +49,18 @@ else:
                     expand("PEAKS/{combo}/{file}_peak_seq_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'])
 
 include: "manipulate_genome.smk"
+include: "peakfilter.smk"
 
+# peaks are called on the filtered BAMs; the control is an input, so that it is filtered as well
 rule FindPeaks:
-    input:  bam = expand("MAPPED/{scombo}/{{file}}_mapped_{{type}}.bam", scombo=scombo)
+    input:  bam = expand("PEAKS/{combo}/FILTERED/{{file}}_mapped_{{type}}.bam", combo=combo),
+            control = lambda wildcards: peak_control_bam(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, bamdir=PEAKFILTERDIR) or []
     output: peak = "PEAKS/{combo}/{file}_peak_{type}.bed.gz"
     log:    "LOGS/{combo}/{file}/PEAKS/macs3/findpeaks_macs_{type}.log"
     conda:  ""+PEAKENV+".yaml"
     container: "oras://jfallmann/monsda:"+PEAKENV+""
     threads: 1
-    params: pairing = lambda wildcards: get_pairing(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, scombo),
+    params: pairing = lambda wildcards: get_pairing(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, bamdir=PEAKFILTERDIR),
             ppara = lambda wildcards: tool_params(wildcards.file, None, config, "PEAKS", PEAKENV).get('OPTIONS', {}).get('FINDPEAKS', ""),
             peak = PEAKBIN,
             outdir = lambda wildcards, output: os.path.dirname(output.peak),

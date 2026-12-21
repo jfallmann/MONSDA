@@ -2445,6 +2445,45 @@ def set_pairing(samples: list, config: dict, pool: list = None) -> list:
     return ret
 
 
+def peak_control_bam(
+    sample: str,
+    stype: str,
+    config: dict,
+    samples: list,
+    scombo: str = "",
+    bamdir: str = "MAPPED",
+):
+    """BAM file of the control of an IP sample
+
+    Parameters
+    ----------
+    sample : str
+        IP sample name
+    stype : str
+        BAM type, e.g. sorted or sorted_unique
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    samples : list
+        samples to search the control in
+    scombo : str, optional
+        tool combination below bamdir, by default ""
+    bamdir : str, optional
+        directory the BAM is read from, by default "MAPPED". The directory of
+        the filtered BAMs of a PEAKS run already ends with the tool
+        combination, it is given without scombo
+
+    Returns
+    -------
+    str or None
+        path of the BAM, None if the sample has no control
+    """
+    matching = resolve_peak_control(sample, config, samples)
+    if not matching:
+        return None
+    path = os.sep.join(x for x in (bamdir, scombo, matching) if x)
+    return f"{path}_mapped_{stype}.bam"
+
+
 @check_run
 def get_pairing(
     sample: str,
@@ -2452,6 +2491,7 @@ def get_pairing(
     config: dict,
     samples: list,
     scombo: str = "",
+    bamdir: str = "MAPPED",
 ) -> str:
     """get the control argument for peak calling of a sample
 
@@ -2467,6 +2507,9 @@ def get_pairing(
         samples
     scombo : str, optional
         condition and tools to work on, by default ""
+    bamdir : str, optional
+        directory the control BAM is read from, by default "MAPPED", see
+        peak_control_bam
 
     Returns
     -------
@@ -2474,17 +2517,119 @@ def get_pairing(
         control argument, empty if the sample has no control
     """
     logid = scriptname + ".Params_get_pairing: "
-    matching = resolve_peak_control(sample, config, samples)
-    if not matching:
+    control = peak_control_bam(sample, stype, config, samples, scombo, bamdir)
+    if not control:
         log.warning(
             logid
             + f"No control for sample {sample}, calling peaks without input control"
         )
         return ""
-    log.info(logid + "PAIRINGS: " + sample + ": " + str(matching))
-    retstr = f"-c {os.sep.join(['MAPPED', scombo, matching])}_mapped_{stype}.bam"
+    log.info(logid + "PAIRINGS: " + sample + ": " + control)
+    retstr = f"-c {control}"
     log.debug(logid + retstr)
     return retstr
+
+
+# samples already named in the warning of peak_filter, the rules ask several times
+_PEAK_FILTER_WARNED = set()
+
+
+def peak_filter(sample: str, config: dict, tool: str) -> str:
+    """read filter of a sample for the filtered BAMs of a PEAKS run
+
+    The tool option ``FILTER`` of the condition of the sample, arguments for
+    ``samtools view``. A sample of a condition without an entry for the tool
+    (the control of a sample of another condition) has none: it is filtered
+    with the ``BLACKLIST`` only, a warning names it once.
+
+    Parameters
+    ----------
+    sample : str
+        sample in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the options are read for
+
+    Returns
+    -------
+    str
+        arguments for samtools view, empty without FILTER
+
+    Raises
+    ------
+    ConfigError
+        if FILTER is not a string
+    """
+    logid = scriptname + ".Params_peak_filter: "
+    tool = str(tool).split("_")[0]
+    if not _peak_has_settings(sample, config):
+        if (sample, tool) not in _PEAK_FILTER_WARNED:
+            _PEAK_FILTER_WARNED.add((sample, tool))
+            log.warning(
+                logid
+                + f"Sample {sample} is of a condition without an entry for PEAKS "
+                + f"with {tool}, no FILTER is applied to it, only the BLACKLIST "
+                + "if one is set"
+            )
+        return ""
+    entry = tool_params(sample, None, config, "PEAKS", tool)
+    options = entry.get("OPTIONS") if mu.dict_inst(entry) else None
+    value = options.get("FILTER") if mu.dict_inst(options) else None
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str):
+        raise mu.ConfigError(
+            f"PEAKS FILTER of {tool} for sample {sample} has to be a string of "
+            f"samtools view arguments, got {type(value).__name__}: {value}"
+        )
+    return value.strip()
+
+
+def peak_blacklist(sample: str, config: dict):
+    """blacklist that applies to a sample, the deepest condition level wins
+
+    ``PEAKS.BLACKLIST`` at the level of the condition of the sample, falling
+    back to the step level. An empty value is no value.
+
+    Parameters
+    ----------
+    sample : str
+        sample in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    str or None
+        path of the BED file, None without a blacklist
+
+    Raises
+    ------
+    ConfigError
+        if BLACKLIST is not a string
+    """
+    pconf = config["PEAKS"]
+    blacklist = pconf.get("BLACKLIST")
+    condition = (
+        conditiononly(sample, config)
+        if _peak_has_settings(sample, config)
+        else sample.split(os.sep)[:-1]
+    )
+    for k in condition:
+        pconf = pconf.get(k) if mu.dict_inst(pconf) else None
+        if not mu.dict_inst(pconf):
+            break
+        if pconf.get("BLACKLIST"):
+            blacklist = pconf["BLACKLIST"]
+    if not blacklist:
+        return None
+    if not isinstance(blacklist, str):
+        raise mu.ConfigError(
+            f"PEAKS BLACKLIST has to be the path of one BED file, "
+            f"got {type(blacklist).__name__}: {blacklist}"
+        )
+    return blacklist
 
 
 def peak_hub_id(samples: list, config: dict) -> str:
