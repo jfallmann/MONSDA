@@ -184,10 +184,15 @@ Each step listed in `WORKFLOWS` needs:
   - `--broad` in `FINDPEAKS` (set per condition, both engines) switches that
     condition to broadPeak outputs. The MACS input format (`BAMPE`/`BAM`)
     follows the `SEQUENCING` resolved for `PEAKS`.
-  - A condition without a `macs2`/`macs3` entry under `PEAKS` is skipped for
-    PEAKS (logged at generation): not called, not in the hub, but its samples
-    can still be named as control of an IP of another condition. To skip
-    PEAKS for a condition, omit the tool entry there.
+  - A condition without an entry for `macs2` or `macs3` under `PEAKS` is
+    skipped for that tool (decided per tool, logged at generation): not called
+    by that tool, not in that tool's hub, but its samples can still be named
+    as control of an IP of another condition. To skip a MACS tool for a
+    condition, omit that tool's entry there. An existing but empty entry
+    (`{}`) is not a skip, the tool runs without options. This holds for
+    `macs2`/`macs3` only: other peak callers need an entry for each
+    condition, and a condition without any `PEAKS` entry is only skipped if
+    all `PEAKS` tools are `macs2`/`macs3`.
 
 ## Fastest path: samplesheet instead of hand-written SETTINGS
 

@@ -2557,8 +2557,9 @@ def peak_track_calls(
         fw = f"{hubdir}{sample}_peak_{stype}.fw.bw"
         fr = f"{hubdir}{sample}_peak_{stype}.re.bw"
         ol = f"LOGS/{combo}/{sample}/PEAKS/{tool}/peaktrack_{stype}.log"
-        # track names carry the condition, sample names can repeat between conditions
-        name = f"{sample.replace(os.sep, '_')}_peak_{stype}"
+        # track names carry the condition, sample names can repeat between conditions;
+        # UCSC allows letters, digits and underscores only
+        name = re.sub(r"[^A-Za-z0-9_]", "_", sample) + f"_peak_{stype}"
         calls.append(
             f"mkdir -p $(dirname {fw}) $(dirname {ol}) && "
             f'echo -e "{fw}\\t{name}\\n{fr}\\t{name}"|python3 {bins}/Analysis/GenerateTrackDb.py '

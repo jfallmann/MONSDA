@@ -483,6 +483,9 @@ def test_track_calls_name_the_tracks_with_the_condition():
             f'{hub}/A/x/s1_peak_sorted.re.bw\\tA_x_s1_peak_sorted"|python3') in calls
     assert (f'echo -e "{hub}/B/s1_peak_sorted.fw.bw\\tB_s1_peak_sorted\\n'
             f'{hub}/B/s1_peak_sorted.re.bw\\tB_s1_peak_sorted"|python3') in calls
+    # only letters, digits and underscores are valid in a UCSC track name
+    odd = mp.peak_track_calls(["A-1/x.2/s.1"], ["sorted"], "map/macs3", "macs3", "/bins", "GENOMES/g", "A")
+    assert f'{hub}/A-1/x.2/s.1_peak_sorted.fw.bw\\tA_1_x_2_s_1_peak_sorted\\n' in odd
 
 
 @pytest.mark.parametrize("tool", ["macs2", "macs3"])
@@ -602,3 +605,105 @@ def test_all_conditions_configured_is_unchanged(tmp_path, monkeypatch, engine):
     assert sorted(sub["SAMPLES"]) == sorted(f"{c}/{n}" for c in "AB" for n in ("ip1", "ip2", "in1"))
     assert "CONTROLSAMPLES" not in sub
     assert mp.peak_hub_id(sub["SAMPLES"], sub) == "A-B"
+
+
+# --------------------------------------------------------------------------- #
+# The skip is decided per tool
+# --------------------------------------------------------------------------- #
+
+OPT = {"OPTIONS": {"FINDPEAKS": "-g 1"}}
+
+
+def _tools_cfg(tmp_path, monkeypatch, tools, entries, comparable=None):
+    """PEAKS with the given TOOLS and per condition the given tool entries."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, comparable, drop=None)
+    cfg["PEAKS"] = {"TOOLS": dict(tools), **copy.deepcopy(entries)}
+    if comparable is not None:
+        cfg["PEAKS"]["COMPARABLE"] = comparable
+    return cfg
+
+
+def _by_tool(jobs):
+    return {json.loads(Path(job[1]).read_text())["PEAKSENV"]: job for job in jobs}
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_condition_lacking_one_of_two_macs_tools_is_skipped_for_that_tool(tmp_path, monkeypatch, engine, caplog):
+    """B has macs2 only: it stayed in the macs3 sub-workflow with an empty entry, Snakemake
+    failed at run time (KeyError 'OPTIONS') and Nextflow called peaks without options."""
+    cfg = _tools_cfg(
+        tmp_path, monkeypatch, {"macs2": "macs2", "macs3": "macs3"},
+        {"A": {"macs2": OPT, "macs3": OPT}, "B": {"macs2": OPT}}, {"ip1": "in1"},
+    )
+    with caplog.at_level("WARNING"):
+        jobs = _by_tool(_skip_generate(engine, cfg, tmp_path))
+    assert set(jobs) == {"macs2", "macs3"}
+    messages = {r.getMessage().split(": ", 1)[-1] for r in caplog.records if "skipping PEAKS" in r.getMessage()}
+    assert messages == {"Condition B has no entry for PEAKS with macs3, skipping PEAKS for its samples"}
+
+    both = json.loads(Path(jobs["macs2"][1]).read_text())
+    assert sorted(both["SAMPLES"]) == ["A/in1", "A/ip1", "A/ip2", "B/in1", "B/ip1", "B/ip2"]
+    assert "CONTROLSAMPLES" not in both
+    assert sorted(both["SETTINGS"]) == ["A", "B"]
+    assert mp.peak_hub_id(both["SAMPLES"], both) == "A-B"
+
+    only = json.loads(Path(jobs["macs3"][1]).read_text())
+    assert sorted(only["SAMPLES"]) == ["A/in1", "A/ip1", "A/ip2"]
+    assert sorted(only["CONTROLSAMPLES"]) == ["B/in1", "B/ip1", "B/ip2"]
+    assert list(only["SETTINGS"]) == ["A"] and "B" not in only["PEAKS"]
+    assert mp.peak_hub_id(only["SAMPLES"], only) == "A"
+    pool = only["SAMPLES"] + only["CONTROLSAMPLES"]
+    assert sorted(mp.set_pairing(only["SAMPLES"], only, pool)) == ["A/ip1", "A/ip2"]
+    if engine == "nf":
+        assert jobs["macs2"][3]["PEAKHUB"] == "A-B"
+        assert sorted(jobs["macs2"][3]["PEAKSAMPLES"].split(",")) == ["A/ip1:A/in1", "A/ip2", "B/ip1:B/in1", "B/ip2"]
+        assert json.loads(shlex.split(jobs["macs2"][2])[-1]) == {"A": {"FINDPEAKS": "-g 1"}, "B": {"FINDPEAKS": "-g 1"}}
+        assert jobs["macs3"][3]["PEAKHUB"] == "A"
+        assert sorted(jobs["macs3"][3]["PEAKSAMPLES"].split(",")) == ["A/ip1:A/in1", "A/ip2"]
+        assert sorted(jobs["macs3"][3]["LONGSAMPLES"].split(",")) == ["A/in1", "A/ip1", "A/ip2"]
+        assert json.loads(shlex.split(jobs["macs3"][2])[-1]) == {"A": {"FINDPEAKS": "-g 1"}}
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("entry", [{}, {"OPTIONS": {}}, {"ANNOTATION": "GENOMES/x.gtf.gz"}])
+@pytest.mark.parametrize("empty", ["A", "B"])
+def test_empty_entry_is_not_a_skip(tmp_path, monkeypatch, engine, entry, empty):
+    """An entry without options is a decision to run with the defaults of the tool."""
+    entries = {"A": {"macs3": OPT}, "B": {"macs3": OPT}}
+    entries[empty] = {"macs3": entry}
+    cfg = _tools_cfg(tmp_path, monkeypatch, {"macs3": "macs3"}, entries)
+    jobs = _skip_generate(engine, cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    assert sorted(sub["SAMPLES"]) == ["A/in1", "A/ip1", "A/ip2", "B/in1", "B/ip1", "B/ip2"]
+    assert "CONTROLSAMPLES" not in sub
+    assert mp.peak_hub_id(sub["SAMPLES"], sub) == "A-B"
+    other = "B" if empty == "A" else "A"
+    # the lookup of the Snakemake rules
+    text = (REPO / "workflows" / "macs3.smk").read_text()
+    lookup = "tool_params(wildcards.file, None, config, \"PEAKS\", PEAKENV).get('OPTIONS', {}).get('FINDPEAKS', \"\")"
+    assert text.count(lookup) == 2 and "PEAKENV)['OPTIONS']" not in text
+    assert mp.tool_params(f"{empty}/ip1", None, sub, "PEAKS", "macs3").get("OPTIONS", {}).get("FINDPEAKS", "") == ""
+    assert mp.tool_params(f"{other}/ip1", None, sub, "PEAKS", "macs3").get("OPTIONS", {}).get("FINDPEAKS", "") == "-g 1"
+    if engine == "nf":
+        assert json.loads(shlex.split(jobs[0][2])[-1]) == {empty: {}, other: {"FINDPEAKS": "-g 1"}}
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_macs_next_to_another_peak_caller(tmp_path, monkeypatch, engine):
+    """B is configured for piranha only: left out of macs3, piranha as before."""
+    cfg = _tools_cfg(
+        tmp_path, monkeypatch, {"macs3": "macs3", "piranha": "Piranha"},
+        {"A": {"macs3": OPT, "piranha": OPT}, "B": {"piranha": OPT}},
+    )
+    jobs = _by_tool(_skip_generate(engine, cfg, tmp_path))
+    assert set(jobs) == {"macs3", "piranha"}
+    macs = json.loads(Path(jobs["macs3"][1]).read_text())
+    assert sorted(macs["SAMPLES"]) == ["A/in1", "A/ip1", "A/ip2"]
+    assert list(macs["SETTINGS"]) == ["A"] and "B" not in macs["PEAKS"]
+    other = json.loads(Path(jobs["piranha"][1]).read_text())
+    assert sorted(other["SAMPLES"]) == ["A/in1", "A/ip1", "A/ip2", "B/in1", "B/ip1", "B/ip2"]
+    assert "CONTROLSAMPLES" not in other and sorted(other["SETTINGS"]) == ["A", "B"]
+    # tools other than macs2/macs3 are never filtered
+    assert mw.tool_conditions(cfg, "PEAKS", "piranha", [("A",), ("B",)]) == ([("A",), ("B",)], [])
+    assert mw.tool_conditions(cfg, "PEAKS", "macs3", [("B",), ("A",)]) == ([("A",)], [("B",)])

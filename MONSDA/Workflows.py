@@ -20,6 +20,7 @@
 # # sys.argv[0] also fails, because it doesn't not always contain the path.
 
 import collections
+import copy
 import glob
 import inspect
 import itertools
@@ -1573,19 +1574,41 @@ def make_sub(
     return jobs
 
 
-# Post-processing steps in which a condition without an entry for the tool is
-# skipped instead of failing, with the tools whose templates handle that. To
-# add a step or tool its templates have to take their samples from SAMPLES of
-# the sub-config (see macs3.smk and the PEAKS part of nf_fetch_params).
+# Post-processing steps with the tools for which a condition without an entry
+# for the tool is skipped instead of failing. To add a step or tool its templates
+# have to take their samples from SAMPLES of the sub-config (see macs3.smk and
+# the PEAKS part of nf_fetch_params).
 SKIP_UNCONFIGURED = {"PEAKS": ("macs2", "macs3")}
 
 
-def step_conditions(config, subwork, conditions):
-    """Split the conditions of a post-processing step into those to run and to skip.
+def _has_tool_entry(config, subwork, condition, tool):
+    """True if the condition has a key for the tool in the config of the step.
 
-    A condition is skipped if it has no entry for any tool of the step, which
-    can be intended: the step then does not run for its samples. Only for the
-    steps and tools in SKIP_UNCONFIGURED, all conditions are kept otherwise.
+    An empty entry counts, it runs the tool without options.
+    """
+    node = config.get(subwork)
+    for key in list(condition) + [tool]:
+        if not mu.dict_inst(node) or key not in node:
+            return False
+        node = node[key]
+    return True
+
+
+def _warn_skipped(logid, subwork, condition, tools):
+    log.warning(
+        logid
+        + f"Condition {os.sep.join(condition)} has no entry for {subwork} "
+        + f"with {','.join(tools)}, skipping {subwork} for its samples"
+    )
+
+
+def step_conditions(config, subwork, conditions):
+    """Conditions of a post-processing step without those that have no entry at all.
+
+    A condition without an entry for any tool of the step would stop the
+    generation of the sub-workflows. It is left out here if all tools of the
+    step are in SKIP_UNCONFIGURED, all conditions are kept otherwise. Conditions
+    that lack only some of the tools are handled per tool by tool_conditions.
 
     Returns
     -------
@@ -1599,31 +1622,74 @@ def step_conditions(config, subwork, conditions):
         return conditions, list()
     run, skipped = list(), list()
     for condition in conditions:
-        entry = mu.get_from_dict(config[subwork], list(condition))
-        if entry and mu.dict_inst(entry[0]) and any(entry[0].get(x) for x in tools):
+        if any(_has_tool_entry(config, subwork, condition, x) for x in tools):
             run.append(condition)
         else:
             skipped.append(condition)
-            log.warning(
-                logid
-                + f"Condition {os.sep.join(condition)} has no entry for {subwork} "
-                + f"with {','.join(tools)}, skipping {subwork} for its samples"
-            )
+            _warn_skipped(logid, subwork, condition, tools)
     return run, skipped
 
 
-def _skip_conditions(config, sconf, subwork, skipped):
-    """Take the samples of skipped conditions out of the samples of a sub-config.
+def tool_conditions(config, subwork, toolenv, conditions):
+    """Split the conditions of the sub-workflow of one tool into those to run and to skip.
 
-    They stay available as CONTROLSAMPLES, a sample of a skipped condition can
-    be the control of a sample of another condition.
+    A condition without an entry for the tool is skipped, which can be intended:
+    the tool then does not run for its samples. Only for the steps and tools in
+    SKIP_UNCONFIGURED, all conditions are kept otherwise.
+
+    Returns
+    -------
+    tuple
+        (conditions to run, skipped conditions), both in the given order
+    """
+    logid = scriptname + ".Workflows_tool_conditions: "
+    conditions = list(conditions)
+    tool = str(toolenv).split("_")[0]
+    if tool not in SKIP_UNCONFIGURED.get(subwork, ()):
+        return conditions, list()
+    run, skipped = list(), list()
+    for condition in conditions:
+        if _has_tool_entry(config, subwork, condition, tool):
+            run.append(condition)
+        else:
+            skipped.append(condition)
+            _warn_skipped(logid, subwork, condition, [tool])
+    return run, skipped
+
+
+def _drop_condition(node, condition):
+    """Remove the sub-tree of a condition from a nested dict, with emptied parents."""
+    if not mu.dict_inst(node) or not condition or condition[0] not in node:
+        return
+    if len(condition) > 1:
+        _drop_condition(node[condition[0]], condition[1:])
+        if mu.dict_inst(node[condition[0]]) and len(node[condition[0]]) > 0:
+            return
+    del node[condition[0]]
+
+
+def _skip_conditions(config, sconf, subwork, skipped, dropped=None):
+    """Sub-config without the samples of skipped conditions.
+
+    The samples are taken out of SAMPLES and listed as CONTROLSAMPLES, a sample
+    of a skipped condition can be the control of a sample of another condition.
+    For the conditions in dropped (skipped for one tool only, so still part of
+    the merged sub-config) a copy without their SETTINGS and their entry of the
+    step is returned, sconf itself otherwise.
     """
     if not skipped:
-        return
+        return sconf
+    if dropped:
+        sconf = copy.deepcopy(sconf)
+        for condition in dropped:
+            for key in ("SETTINGS", subwork, "MAPPING_SEQUENCING"):
+                if key in sconf:
+                    _drop_condition(sconf[key], list(condition))
     prefixes = tuple(os.sep.join(x) + os.sep for x in skipped)
     if sconf.get("SAMPLES"):
         sconf["SAMPLES"] = [x for x in sconf["SAMPLES"] if not x.startswith(prefixes)]
     sconf["CONTROLSAMPLES"] = mp.get_condition_samples(config, skipped, subwork)
+    return sconf
 
 
 @check_run
@@ -1706,11 +1772,13 @@ def make_post(
             for c in range(1, len(listofconfigs)):
                 if listofconfigs[c] is not None:
                     sconf = mu.merge_dicts(sconf, listofconfigs[c])
-            _skip_conditions(config, sconf, postworkflow, skipped)
+            sconf = _skip_conditions(config, sconf, postworkflow, skipped)
+            allconf = sconf
 
             for a in range(0, len(listoftools)):
                 subjobs = list()
                 toolenv, toolbin = map(str, listoftools[a])
+                sconf = allconf
 
                 log.debug(logid + "toolenv: " + str(toolenv))
                 if postworkflow == "CIRCS":
@@ -1726,8 +1794,18 @@ def make_post(
                         )
                         continue
 
+                # conditions without an entry for this tool are left out of its sub-workflow
+                toolconds, toolskip = tool_conditions(
+                    config, postworkflow, toolenv, all_conditions
+                )
+                if not toolconds:
+                    continue
+                sconf = _skip_conditions(
+                    config, sconf, postworkflow, skipped + toolskip, toolskip
+                )
+
                 # Deep-merge postworkflow config from all conditions (preserves all condition paths)
-                for cond in all_conditions:
+                for cond in toolconds:
                     tc = list(cond)
                     tc.append(toolenv)
                     sconf[postworkflow] = mu.merge_dicts(
@@ -1779,6 +1857,7 @@ def make_post(
                 # subconf is shared by the combinations, do not keep the carried value of
                 # the previous one
                 subconf.pop("MAPPING_SEQUENCING", None)
+                subconf.pop("CONTROLSAMPLES", None)
                 subconf.update(sconf)
 
                 subname = toolenv + ".smk"
@@ -1872,15 +1951,26 @@ def make_post(
         for c in range(1, len(listofconfigs)):
             if listofconfigs[c] is not None:
                 sconf = mu.merge_dicts(sconf, listofconfigs[c])
-        _skip_conditions(config, sconf, subwork, skipped)
+        sconf = _skip_conditions(config, sconf, subwork, skipped)
 
         subconf.update(sconf)
+        allconf = subconf
         toollist = [list(x) for x in set(tuple(x) for x in listoftools)]
 
         for a in range(0, len(toollist)):
             subjobs = list()
 
             toolenv, toolbin = map(str, toollist[a])
+            # conditions without an entry for this tool are left out of its sub-workflow
+            toolconds, toolskip = tool_conditions(config, subwork, toolenv, conditions)
+            if not toolconds:
+                continue
+            subconf = allconf
+            if toolskip:
+                subconf = mu.NestedDefaultDict()
+                subconf.update(
+                    _skip_conditions(config, allconf, subwork, skipped + toolskip, toolskip)
+                )
             if subwork in ["DE", "DEU", "DAS", "DTU"] and toolbin not in [
                 "deseq",
                 "diego",
@@ -2896,8 +2986,10 @@ def nf_tool_params(
     tp = list()
 
     if not workflows:
+        # a tool entry without OPTIONS runs the tool without options
         np = (
-            mu.sub_dict(config[subwork], x)[toolenv.split("_")[0]]["OPTIONS"]
+            mu.sub_dict(config[subwork], x)[toolenv.split("_")[0]].get("OPTIONS")
+            or OrderedDict()
             if toolenv
             else mu.sub_dict(config[subwork], x)["OPTIONS"]
         )
@@ -4247,13 +4339,15 @@ def nf_make_post(
             for c in range(1, len(listofconfigs)):
                 if listofconfigs[c] is not None:
                     sconf = mu.merge_dicts(sconf, listofconfigs[c])
-            _skip_conditions(config, sconf, subwork, skipped)
+            sconf = _skip_conditions(config, sconf, subwork, skipped)
+            allconf = sconf
             flowlist.append(subwork)
 
             for a in range(0, len(listoftools)):
                 tp = list()
                 subjobs = list()
                 toolenv, toolbin = map(str, listoftools[a])
+                sconf = allconf
 
                 if subwork == "CIRCS":
                     if toolenv == "ciri2" and "bwa" not in envs:
@@ -4268,8 +4362,15 @@ def nf_make_post(
                         )
                         continue
 
+                # conditions without an entry for this tool are left out of its sub-workflow
+                toolconds, toolskip = tool_conditions(config, subwork, toolenv, all_conditions)
+                if not toolconds:
+                    continue
+                sconf = _skip_conditions(config, sconf, subwork, skipped + toolskip, toolskip)
+                toolfirst = first_condition if first_condition in toolconds else toolconds[0]
+
                 # Merge subwork config from all conditions
-                for cond in all_conditions:
+                for cond in toolconds:
                     tc = list(cond)
                     tc.append(toolenv)
                     sconf[subwork] = mu.merge_dicts(
@@ -4309,6 +4410,7 @@ def nf_make_post(
                 # subconf is shared by the combinations, do not keep the carried value of
                 # the previous one
                 subconf.pop("MAPPING_SEQUENCING", None)
+                subconf.pop("CONTROLSAMPLES", None)
                 subconf.update(sconf)
 
                 subname = toolenv + ".nf"
@@ -4325,7 +4427,7 @@ def nf_make_post(
                         toolenv,
                         toolbin,
                         None,
-                        first_condition,
+                        toolfirst,
                     )
                 )
                 tp.append(nf_cond_tool_params(subsamples, sconf, subwork, toolenv))
@@ -4372,7 +4474,7 @@ def nf_make_post(
 
                 tpl = " ".join(tp)
                 combi = list((str(envlist[i]), toolenv))
-                para = nf_fetch_params(confo, first_condition, combi)
+                para = nf_fetch_params(confo, toolfirst, combi)
                 """
                 NOTE: Workaround for multi-feature featurecount, we can not run for loops for feature lists in nextflow so we need to rerun the jobs for single features and featuremaps (feature->id). This could break reproducibility for manual runs, could be better to loop at generation of nfo and confo and add feature name to output files, but this is inconsistent with snakemake runs so we choose this as workaround
                 """
@@ -4418,7 +4520,8 @@ def nf_make_post(
         for c in range(1, len(listofconfigs)):
             if listofconfigs[c] is not None:
                 sconf = mu.merge_dicts(sconf, listofconfigs[c])
-        _skip_conditions(config, sconf, subwork, skipped)
+        sconf = _skip_conditions(config, sconf, subwork, skipped)
+        allconf = sconf
         flowlist.append(subwork)
 
         for a in range(0, len(listoftools)):
@@ -4426,6 +4529,11 @@ def nf_make_post(
             subjobs = list()
 
             toolenv, toolbin = map(str, listoftools[a])
+            # conditions without an entry for this tool are left out of its sub-workflow
+            toolconds, toolskip = tool_conditions(config, subwork, toolenv, conditions)
+            if not toolconds:
+                continue
+            sconf = _skip_conditions(config, allconf, subwork, skipped + toolskip, toolskip)
             # Append subwork suffix for all applicable postprocess workflows
             if subwork in ["DE", "DEU", "DAS", "DTU"] and toolbin not in ["deseq", "diego"]:
                 toolenv = toolenv + "_" + subwork
@@ -4437,6 +4545,7 @@ def nf_make_post(
 
             scombo = ""
             combo = toolenv
+            subconf.pop("CONTROLSAMPLES", None)
             subconf.update(sconf)
             subname = toolenv + ".nf"
             nfi = os.path.abspath(os.path.join(workflowpath, subname))
@@ -4452,7 +4561,7 @@ def nf_make_post(
                     toolenv,
                     toolbin,
                     None,
-                    conditions[0],
+                    toolconds[0],
                 )
             )
             tp.append(nf_cond_tool_params(subsamples, sconf, subwork, toolenv))
@@ -4496,7 +4605,7 @@ def nf_make_post(
                 dump_if_different(confo, subconf)
 
             tpl = " ".join(tp)
-            para = nf_fetch_params(confo, conditions[0], None)
+            para = nf_fetch_params(confo, toolconds[0], None)
 
             """
             NOTE: Workaround for multi-feature featurecount, we can not run for loops for feature lists in nextflow so we need to rerun the jobs for single features and featuremaps (feature->id). This could break reproducibility for manual runs, could be better to loop at generation of nfo and confo and add feature name to output files, but this is inconsistent with snakemake runs so we choose this as workaround
