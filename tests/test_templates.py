@@ -340,6 +340,18 @@ def test_macs_nf_options_follow_the_condition_of_the_sample():
     assert "get_always(tool+'_condparams')" in header
 
 
+def test_macs_nf_generatetrack_fails_with_any_failing_call():
+    """The GenerateTrackDb.py calls of all samples run in one task. As separate lines only
+    the exit status of the last one counted under bash -ue, a failed call for another
+    sample went unnoticed. They have to be chained.
+    """
+    for _, nf in MACS_PAIRS:
+        body = _read_template(nf).split("process GenerateTrack{")[1].split("\nworkflow ")[0]
+        assert "}.join(' && ')" in body, nf
+        assert ".join('\\n" not in body, nf
+        assert re.search(r'"""\s+mkdir -p LOGS; touch LOGS/MONSDA\.log\s+\$calls\s+"""', body), nf
+
+
 def test_macs_smk_hub_files_live_in_the_combo_directory():
     """GenerateTrackDb.py appends trackdb.txt/genomes.txt/hub.txt directly to -i, so the uid
     needs a path separator after the combo and a trailing underscore, giving

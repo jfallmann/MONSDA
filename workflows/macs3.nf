@@ -265,7 +265,7 @@ process GenerateTrack{
         def fr = "TRACKS/PEAKS/${SCOMBO}/${sample}_peak_${type}.re.bw"
         def ol = "LOGS/${SCOMBO}/${sample}/PEAKS/macs3/peaktrack_${type}.log"
         return "mkdir -p \$(dirname $fw) \$(dirname $ol) && echo -e \"${fw}\\n${fr}\"|python3 $BINS/Analysis/GenerateTrackDb.py -i $uid -e 1 -f STDIN -u '' -g $HUBGENOME $opt && touch ${fw}.trackdone && touch ${fr}.trackdone 2> $ol"
-    }.join('\n    ')
+    }.join(' && ')
 
     """
     mkdir -p LOGS; touch LOGS/MONSDA.log

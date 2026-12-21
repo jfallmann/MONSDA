@@ -2,8 +2,8 @@
 
 A post-processing sub-workflow covers all conditions, so its processes carry the
 sample key '<condition path>/<sample>' and publish with it. This runs the helpers
-of header.nf in a small workflow with the same sample name in two conditions and
-the option lookup per condition.
+of header.nf in a small workflow with the same sample name in two conditions, the
+option lookup per condition and the GenerateTrack process of the macs templates.
 """
 
 import json
@@ -139,3 +139,83 @@ def test_options_of_an_unknown_condition_are_an_error(tmp_path):
     assert result.returncode != 0, result.stdout + result.stderr
     assert "sample_params: no tool options for condition 'D'" in result.stdout + result.stderr
 
+
+# --------------------------------------------------------------------------- #
+# GenerateTrack of the macs templates: one task, one GenerateTrackDb.py call per sample
+# --------------------------------------------------------------------------- #
+
+TRACK_PREFIX = """def get_always(parameter){
+    return params.containsKey(parameter) ? params[parameter] : null
+}
+BINS = get_always('BINS')
+SCOMBO = 'map/tool'
+SETS = 'A/x'
+PEAKSENV = 'macs3'
+HUBGENOME = 'GENOMES/g'
+"""
+
+TRACK_WORKFLOW = """
+workflow {
+    GenerateTrack(Channel.value([['A/x/s1', 'sorted'], ['B/s1', 'sorted']]))
+}
+"""
+
+FAKE_TRACKDB = """import os, sys
+lines = sys.stdin.read().split()
+uid = sys.argv[sys.argv.index('-i') + 1]
+fail = os.environ.get('FAKE_TRACKDB_FAIL')
+if fail and any(fail in x for x in lines):
+    sys.exit(3)
+with open(uid + 'trackdb.txt', 'a') as out:
+    out.write(''.join('bigDataUrl ' + x + '\\n' for x in lines))
+"""
+
+
+def _generatetrack(tmp_path, tool, fail=None):
+    if not shutil.which("nextflow"):
+        pytest.skip("nextflow not on PATH")
+    text = (REPO / "workflows" / f"{tool}.nf").read_text()
+    process = "process GenerateTrack{" + text.split("process GenerateTrack{")[1].split("\nworkflow ")[0]
+    script = tmp_path / "bins" / "Analysis" / "GenerateTrackDb.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(FAKE_TRACKDB)
+    workflow = tmp_path / "samplekey.nf"
+    workflow.write_text(nf_paramize(TRACK_PREFIX + process + TRACK_WORKFLOW))
+    env = {**os.environ, "JAVA_TOOL_OPTIONS": "-XX:-UseContainerSupport"}
+    env.pop("FAKE_TRACKDB_FAIL", None)
+    if fail:
+        env["FAKE_TRACKDB_FAIL"] = fail
+    return subprocess.run(
+        ["nextflow", "run", str(workflow), "-work-dir", str(tmp_path / "work"),
+         "--BINS", str(tmp_path / "bins")],
+        cwd=tmp_path, capture_output=True, text=True, timeout=300, env=env,
+    )
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+def test_generatetrack_publishes_hub_markers_and_logs(tmp_path, tool):
+    result = _generatetrack(tmp_path, tool)
+    assert result.returncode == 0, result.stdout + result.stderr
+    published = sorted(
+        str(p.relative_to(tmp_path)) for d in ("TRACKS", "LOGS") for p in (tmp_path / d).rglob("*") if p.is_file()
+    )
+    assert published == sorted([
+        f"LOGS/map/tool/A/x/s1/PEAKS/{tool}/peaktrack_sorted.log",
+        f"LOGS/map/tool/B/s1/PEAKS/{tool}/peaktrack_sorted.log",
+        "TRACKS/PEAKS/map/tool/A/x/s1_peak_sorted.fw.bw.trackdone",
+        "TRACKS/PEAKS/map/tool/A/x/s1_peak_sorted.re.bw.trackdone",
+        "TRACKS/PEAKS/map/tool/A_x_trackdb.txt",
+        "TRACKS/PEAKS/map/tool/B/s1_peak_sorted.fw.bw.trackdone",
+        "TRACKS/PEAKS/map/tool/B/s1_peak_sorted.re.bw.trackdone",
+    ])
+    urls = (tmp_path / "TRACKS/PEAKS/map/tool/A_x_trackdb.txt").read_text().split()
+    assert "TRACKS/PEAKS/map/tool/A/x/s1_peak_sorted.fw.bw" in urls
+    assert "TRACKS/PEAKS/map/tool/B/s1_peak_sorted.re.bw" in urls
+
+
+@pytest.mark.parametrize("failing", ["A/x/s1", "B/s1"])
+def test_generatetrack_fails_when_the_call_of_any_sample_fails(tmp_path, failing):
+    # the call for A/x/s1 is not the last one, its failure was ignored before
+    result = _generatetrack(tmp_path, "macs3", fail=failing)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert not (tmp_path / "TRACKS").exists()
