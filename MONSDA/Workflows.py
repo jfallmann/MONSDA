@@ -835,6 +835,12 @@ def create_subworkflow(
                             tempconf[subwork]["BLACKLIST"] = config[subwork][
                                 "BLACKLIST"
                             ]
+                        if (
+                            subwork == "PEAKS"
+                            and config[subwork].get("IDR") is not None
+                        ):
+                            # step level switch of the IDR between replicates
+                            tempconf[subwork]["IDR"] = config[subwork]["IDR"]
 
         except KeyError:
             exc_type, exc_value, exc_tb = sys.exc_info()

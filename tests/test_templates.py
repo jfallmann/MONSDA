@@ -618,3 +618,96 @@ def test_peakconsensus_smk_builds_one_set_from_the_ip_samples():
                 "--minreps {params.minreps}", "--prefix {params.prefix:q}", "2> {log}"):
         assert arg in shell, arg
     assert (REPO / "scripts" / "Analysis" / "PeakConsensus.py").is_file()
+
+
+IDR_TABLE = "PEAKS/{combo}/IDR/idr_{type}_mqc.tsv"
+
+
+def test_macs_templates_idr_is_opt_in():
+    """IDR between replicates is switched on with "IDR": true at the top level of PEAKS.
+    The MACS templates ask for its table only then. An include is copied into the generated
+    file as it is, so it cannot sit below an if: the condition is the first statement of
+    peakidr.smk and every rule of it is part of that block."""
+    for name in ["macs2.smk", "macs3.smk"]:
+        text = _read_template(name)
+        assert "peak_idr" in text.split("\n")[0], name
+        assert text.count("PEAKIDR = peak_idr(config)") == 1, name
+        assert text.index("PEAKSAMPLES = set_pairing(") < text.index("PEAKIDR = peak_idr(config)"), name
+        assert text.index("PEAKIDR = peak_idr(config)") < text.index("rule themall:"), name
+        assert text.count('include: "peakidr.smk"') == 1, name
+        # the include reads PEAKPOOL, PEAKCONTROLPOOL, PEAKENV and follows the consensus set
+        assert text.index('include: "peakconsensus.smk"') < text.index('include: "peakidr.smk"'), name
+        assert text.index('include: "peakidr.smk"') < text.index("rule FindPeaks:"), name
+        # the rules are not part of the macs template (rule set == Nextflow process set)
+        assert "rule PeakIDR" not in text and "idr --samples" not in text, name
+        targets = re.split(r"^\s*rule themall:", text, flags=re.M)[1:]
+        assert len(targets) == 4, name
+        for target in targets:
+            target = target.split("\ninclude:")[0]
+            lines = [x for x in target.splitlines() if "IDR" in x]
+            assert len(lines) == 1, (name, lines)
+            types = re.search(r"_peak_\{type\}\.bed\.gz\", combo=combo, file=samplecond\(PEAKSAMPLES, config\), "
+                              r"type=(\[[^\]]*\])", target).group(1)
+            assert f'expand("{IDR_TABLE}", combo=combo, type={types} if PEAKIDR else [])' in lines[0], (name, lines[0])
+        # nothing else of the template names IDR
+        rest = text.split('include: "peakidr.smk"')[1]
+        assert "IDR" not in rest, name
+    text = _read_template("peakidr.smk")
+    code = [x for x in text.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+    assert code[0].startswith("from MONSDA.Params import "), code[0]
+    assert code[1] == "if PEAKIDR:", code[1]
+    assert all(x.startswith("    ") for x in code[2:]), [x for x in code[2:] if not x.startswith("    ")]
+    assert re.findall(r"^\s*rule (\w+):", text, flags=re.M) == ["PeakIDR", "PeakIDRSummary"]
+    # the generator drops what follows two slashes outside of a string
+    assert not [x for x in text.splitlines() if "//" in re.sub(r'"[^"]*"|\'[^\']*\'', "", x)]
+
+
+def test_peakidr_smk_runs_idr_for_every_pair():
+    text = _read_template("peakidr.smk")
+    assert text.split("\n")[0] == (
+        "from MONSDA.Params import get_idr_pairs, peak_idr_names, peak_idr_filetype, peak_idr_options")
+    # the pool of set_pairing: controls are resolved in it and left out
+    assert "PEAKIDRPAIRS = peak_idr_names(get_idr_pairs(PEAKPOOL, config, PEAKCONTROLPOOL))" in text
+    rule = text.split("rule PeakIDR:")[1].split("rule PeakIDRSummary:")[0]
+    # the published peak files of the two samples; idr reads a gzip file by its name
+    for key in ("a", "b"):
+        idx = 0 if key == "a" else 1
+        assert (f'{key} = lambda wildcards: expand("PEAKS/{{combo}}/{{file}}_peak_{{type}}.bed.gz", combo=combo, '
+                f"file=PEAKIDRPAIRS[wildcards.pair][{idx}], type=wildcards.type)") in rule, key
+    assert 'idr = "PEAKS/{combo}/IDR/{pair}_{type}.idr.txt.gz"' in rule
+    assert 'ilog = "PEAKS/{combo}/IDR/{pair}_{type}.idr.log"' in rule
+    assert 'txt = temp("PEAKS/{combo}/IDR/{pair}_{type}.idr.txt")' in rule
+    assert 'log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/IDR/{pair}_{type}.log"' in rule
+    assert 'conda:  "idr.yaml"' in rule and 'container: "oras://jfallmann/monsda:idr"' in rule
+    # {pair} is <group>/<a>_vs_<b>: only the known pairs and BAM types match
+    assert "wildcard_constraints:" in rule and "pair = " in rule and "type = " in rule
+    assert "peak_idr_filetype(PEAKIDRPAIRS[wildcards.pair], config, PEAKENV)" in rule
+    assert "peak_idr_options(PEAKIDRPAIRS[wildcards.pair], config, PEAKENV)" in rule
+    shell = rule.split("shell:")[1]
+    assert ("idr --samples {input.a} {input.b} --input-file-type {params.ptype} --rank signal.value "
+            "--output-file {output.txt} --log-output-file {output.ilog} {params.opts} ") in shell
+    # idr stops below 20 peaks, such a pair is skipped
+    assert "-lt 20" in shell and "at least 20 peaks" in shell and "IDR skipped" in shell
+    assert "gzip -c {output.txt} > {output.idr}" in shell
+    env = (REPO / "envs" / "idr.yaml").read_text()
+    assert "  - conda-forge\n  - bioconda\n  - nodefaults\n" in env
+    assert re.search(r"^  - idr =\d[\d.]*$", env, flags=re.M), env
+    # idr 2.0.4.2 uses numpy.int, which numpy 1.24 removed
+    numpy = re.search(r"^  - numpy =(\d+)\.(\d+)[\d.]*$", env, flags=re.M)
+    assert numpy and (int(numpy.group(1)), int(numpy.group(2))) < (1, 24), env
+
+
+def test_peakidr_smk_writes_one_table_per_bam_type():
+    text = _read_template("peakidr.smk")
+    rule = text.split("rule PeakIDRSummary:")[1]
+    assert ('idr = expand("PEAKS/{combo}/IDR/{pair}_{{type}}.idr.txt.gz", combo=combo, '
+            "pair=sorted(PEAKIDRPAIRS))") in rule
+    assert f'tab = "{IDR_TABLE}"' in rule
+    assert 'log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakidr_{type}.log"' in rule
+    assert 'conda:  "base.yaml"' in rule and 'container: "oras://jfallmann/monsda:base"' in rule
+    shell = rule.split("shell:")[1]
+    # MultiQC custom content: header lines, then pair, peaks tested, peaks passing IDR 0.05
+    for word in ("# id: ", "# section_name: ", "# plot_type: ", "pair", "peaks_tested", "peaks_passing_idr_0.05"):
+        assert word in shell, word
+    # the scaled IDR of column 5 is min(int(-125 log2 IDR), 1000), 540 is IDR 0.05
+    assert "$5 >= 540" in shell
