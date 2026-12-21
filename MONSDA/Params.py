@@ -2093,41 +2093,60 @@ def resolve_sequencing(seqval: str, default_paired: str, default_stranded: str):
     return default_paired, default_stranded
 
 
-def mapping_sequencing(config: dict, condition):
-    """SEQUENCING value configured for MAPPING in a condition, None if there is none
+def step_sequencing(config: dict, step: str, condition, toolenv):
+    """SEQUENCING value configured for a workflow step, None if there is none
 
-    Tool level first, then condition level, then step level, like header.smk.
-    Steps downstream of MAPPING fall back to it, so it is carried into their
-    sub-config, which does not contain the MAPPING section.
+    One lookup for every step and both engines: the tool level value (inside the
+    tool's own dict) wins over the condition level one, which wins over the step
+    level one. The caller falls back to ``resolve_sequencing`` defaults (the
+    resolved MAPPING value for steps downstream of MAPPING, the global SETTINGS
+    value otherwise) when None is returned.
+
+    Parameters
+    ----------
+    config : dict
+        config with a section for ``step``
+    step : str
+        workflow step, e.g. 'PEAKS'
+    condition : list or tuple
+        keys of the condition, e.g. the SETUP of the sample set
+    toolenv : str or None
+        tool of the step, None if unknown
     """
-    if "MAPPING" not in config:
+    sconf = config.get(step)
+    if not mu.dict_inst(sconf):
         return None
-    try:
-        env = env_bin_from_config(config, "MAPPING")[1].split("_")[0]
-    except Exception:
-        env = None
-    mconf = mu.sub_dict(config["MAPPING"], condition)
-    mconf = mconf if mu.dict_inst(mconf) else {}
-    tool = mconf.get(env) if env else None
+    cconf = mu.sub_dict(sconf, condition)
+    cconf = cconf if mu.dict_inst(cconf) else {}
+    tool = cconf.get(toolenv) if toolenv else None
     tool = tool if mu.dict_inst(tool) else {}
-    return tool.get(
-        "SEQUENCING", mconf.get("SEQUENCING", config["MAPPING"].get("SEQUENCING"))
-    ) or None
-
-
-def peaks_sequencing(config: dict, setup, peakenv: str):
-    """SEQUENCING value configured for PEAKS, same lookup as header.smk
-
-    The condition level value wins over the one of the tool below it, then comes
-    the step level one. None if PEAKS defines none, so the caller falls back to
-    the resolved MAPPING value (see ``resolve_sequencing``).
-    """
-    pconf = mu.sub_dict(config["PEAKS"], setup)
-    tool = pconf.get(peakenv) if mu.dict_inst(pconf) else None
-    tool = tool if mu.dict_inst(tool) else {}
-    return pconf.get(
-        "SEQUENCING", tool.get("SEQUENCING", config["PEAKS"].get("SEQUENCING"))
+    return (
+        tool.get("SEQUENCING")
+        or cconf.get("SEQUENCING")
+        or sconf.get("SEQUENCING")
+        or None
     )
+
+
+def mapping_sequencing(config: dict, condition):
+    """SEQUENCING value of MAPPING in a condition of the main config, None if none
+
+    Used to carry the value into the sub-config of steps downstream of MAPPING
+    (key ``MAPPING_SEQUENCING``), which do not contain the MAPPING section. The
+    main config has no MAPPINGENV, the tools are the ones of MAPPING.TOOLS; if
+    they disagree, the condition and step level value decides.
+    """
+    mconf = config.get("MAPPING")
+    if not mu.dict_inst(mconf):
+        return None
+    tools = mconf.get("TOOLS")
+    values = {
+        step_sequencing(config, "MAPPING", condition, t)
+        for t in (tools if mu.dict_inst(tools) else {})
+    }
+    if len(values) == 1:
+        return values.pop()
+    return step_sequencing(config, "MAPPING", condition, None)
 
 
 def _peak_sample(sample: str, config: dict) -> str:

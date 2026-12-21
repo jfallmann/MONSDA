@@ -18,7 +18,7 @@ for x in cmd_subfolder:
         sys.path.insert(0, x)
 
 from MONSDA.Logger import makelogdir, setup_logger
-from MONSDA.Params import checkpaired, checkstranded, check_IP, sampleslong, basecall_samples, download_samples, env_bin_from_config, tool_params, samplecond, conditiononly, comparable_as_string, get_cutoff_as_string, get_reps, get_reps_file, get_diego_samples, get_diego_groups, get_pairing, set_pairing, get_samples_postprocess, fixRunParameters, resolve_sequencing, sample_from_wildcard
+from MONSDA.Params import checkpaired, checkstranded, check_IP, sampleslong, basecall_samples, download_samples, env_bin_from_config, tool_params, samplecond, conditiononly, comparable_as_string, get_cutoff_as_string, get_reps, get_reps_file, get_diego_samples, get_diego_groups, get_pairing, set_pairing, get_samples_postprocess, fixRunParameters, resolve_sequencing, step_sequencing, sample_from_wildcard
 from MONSDA.Utils import get_dict_hash, sub_dict, makeoutdir, keysets_from_dict, dict_inst
 from MONSDA.Demux import demux_samples
 
@@ -195,14 +195,14 @@ for step in ['QC', 'TRIMMING', 'DEDUP']:
     if not stepenv:
         continue
     stepenv = stepenv.split('_')[0]
-    stepconf = sub_dict(config[step], SETUP)
-    step_toolconf = stepconf.get(stepenv, {})
-    step_seq = step_toolconf.get('SEQUENCING')
-    if not step_seq:
-        step_seq = stepconf.get('SEQUENCING') or config[step].get('SEQUENCING')
+    step_seq = step_sequencing(config, step, SETUP, stepenv)
     globals()[step+'_PAIRED'], globals()[step+'_STRANDED'] = resolve_sequencing(
         step_seq, paired, stranded
     )
+
+# Post sub-configs have no MAPPING section, create_subworkflow carries its SEQUENCING
+if config.get('MAPPING_SEQUENCING'):
+    MAPPING_PAIRED, MAPPING_STRANDED = resolve_sequencing(config['MAPPING_SEQUENCING'], paired, stranded)
 
 # MAPPING Variables
 if 'MAPPING' in config:
@@ -213,8 +213,8 @@ if 'MAPPING' in config:
     REF = MAPCONF[MAPPERENV].get("REFERENCE", MAPCONF.get("REFERENCE", config['MAPPING'].get("REFERENCE")))
     MANNO = MAPCONF[MAPPERENV].get("ANNOTATION", MAPCONF.get("ANNOTATION", config['MAPPING'].get("ANNOTATION")))
     MDECOY = MAPCONF[MAPPERENV].get("DECOY", MAPCONF.get("DECOY", config['MAPPING'].get("DECOY")))
-    MSEQ = MAPCONF[MAPPERENV].get("SEQUENCING", MAPCONF.get("SEQUENCING", config['MAPPING'].get("SEQUENCING")))
-    MAPPING_PAIRED, MAPPING_STRANDED = resolve_sequencing(MSEQ, paired, stranded)
+    MSEQ = step_sequencing(config, 'MAPPING', SETUP, MAPPERENV)
+    MAPPING_PAIRED, MAPPING_STRANDED = resolve_sequencing(MSEQ, MAPPING_PAIRED, MAPPING_STRANDED)
     if REF:
         REFERENCE = REF
         REFDIR = str(os.path.dirname(REFERENCE))
@@ -267,7 +267,7 @@ if 'PEAKS' in config:
     PEAKBIN, PEAKENV = env_bin_from_config(config, 'PEAKS')
     REF = PEAKCONF.get('REFERENCE', PEAKCONF[PEAKENV].get('REFERENCE', config['PEAKS'].get('REFERENCE')))
     ANNOPEAK = PEAKCONF.get('ANNOTATION', PEAKCONF[PEAKENV].get('ANNOTATION', config['PEAKS'].get('ANNOTATION')))
-    PSEQ = PEAKCONF.get('SEQUENCING', PEAKCONF[PEAKENV].get('SEQUENCING', config['PEAKS'].get('SEQUENCING')))
+    PSEQ = step_sequencing(config, 'PEAKS', SETUP, PEAKENV)
     # downstream steps consume the MAPPING output, so default to its pairedness
     PEAKS_PAIRED, PEAKS_STRANDED = resolve_sequencing(PSEQ, MAPPING_PAIRED, MAPPING_STRANDED)
     if REF:
@@ -292,7 +292,7 @@ for x in ['TRACKS', 'COUNTING']:
         REF = XCONF[XENV].get('REFERENCE', XCONF.get('REFERENCE', config[x].get('REFERENCE')))
         XANNO = XCONF[XENV].get('ANNOTATION', XCONF.get('ANNOTATION', config[x].get('ANNOTATION')))
         XDECOY = XCONF[XENV].get("DECOY", XCONF.get("DECOY", config[x].get("DECOY")))
-        XSEQ = XCONF[XENV].get("SEQUENCING", XCONF.get("SEQUENCING", config[x].get("SEQUENCING")))
+        XSEQ = step_sequencing(config, x, SETUP, XENV)
         # TRACKS/COUNTING consume the MAPPING output, so default to its pairedness
         globals()[x+'_PAIRED'], globals()[x+'_STRANDED'] = resolve_sequencing(XSEQ, MAPPING_PAIRED, MAPPING_STRANDED)
         if XANNO and XANNO != '':
@@ -334,7 +334,7 @@ for x in ['DE', 'DEU', 'DAS', 'DTU']:
         REF = XCONF[XENV].get("REFERENCE", XCONF.get("REFERENCE", config[x].get("REFERENCE")))
         XANNO = XCONF[XENV].get("ANNOTATION", XCONF.get("ANNOTATION", config[x].get("ANNOTATION")))
         XDECOY = XCONF[XENV].get("DECOY", XCONF.get("DECOY", config[x].get("DECOY")))
-        XSEQ = XCONF[XENV].get("SEQUENCING", XCONF.get("SEQUENCING", config[x].get("SEQUENCING")))
+        XSEQ = step_sequencing(config, x, SETUP, XENV)
         if x == 'DTU':
             # DTU's default salmon path quantifies directly from TRIMMED_FASTQ,
             # independent of the MAPPING step, so fall back to the global layout
@@ -383,7 +383,7 @@ if 'CIRCS' in config:
     log.debug(logid+'CIRCCONFIG: '+str(SETUP)+'\t'+str(CIRCCONF))
     REF = CIRCCONF.get('REFERENCE', CIRCCONF[XENV].get('REFERENCE', config['CIRCS'].get('REFERENCE')))
     XANNO = CIRCCONF.get('ANNOTATION', CIRCCONF[XENV].get('ANNOTATION', config['CIRCS'].get('ANNOTATION')))
-    CSEQ = CIRCCONF.get('SEQUENCING', CIRCCONF[XENV].get('SEQUENCING', config['CIRCS'].get('SEQUENCING')))
+    CSEQ = step_sequencing(config, 'CIRCS', SETUP, XENV)
     CIRCS_PAIRED, CIRCS_STRANDED = resolve_sequencing(CSEQ, MAPPING_PAIRED, MAPPING_STRANDED)
     if REF:
         REFERENCE = REF
@@ -401,7 +401,7 @@ if 'FUSIONS' in config:
     log.debug(logid+'FUSCONFIG: '+str(SETUP)+'\t'+str(FUSCONF))
     REF = FUSCONF.get('REFERENCE', FUSCONF[XENV].get('REFERENCE', config['FUSIONS'].get('REFERENCE')))
     XANNO = FUSCONF.get('ANNOTATION', FUSCONF[XENV].get('ANNOTATION', config['FUSIONS'].get('ANNOTATION')))
-    FSEQ = FUSCONF.get('SEQUENCING', FUSCONF[XENV].get('SEQUENCING', config['FUSIONS'].get('SEQUENCING')))
+    FSEQ = step_sequencing(config, 'FUSIONS', SETUP, XENV)
     FUSIONS_PAIRED, FUSIONS_STRANDED = resolve_sequencing(FSEQ, MAPPING_PAIRED, MAPPING_STRANDED)
     if REF:
         REFERENCE = REF
