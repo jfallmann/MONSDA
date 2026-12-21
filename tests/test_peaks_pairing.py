@@ -362,14 +362,16 @@ def test_nextflow_cross_condition_control_is_found(tmp_path, monkeypatch):
     assert ret["PEAKSAMPLES"] == "A/ip1:B/in1"
 
 
-def test_nextflow_same_ip_name_in_two_conditions_is_an_error(tmp_path, monkeypatch):
-    with pytest.raises(mu.ConfigError, match="Snakemake only"):
-        _nf_params(
-            tmp_path,
-            monkeypatch,
-            {"A": ["ip1", "in1"], "B": ["ip1", "in1"]},
-            {SC("A", "ip1"): "in1", SC("B", "ip1"): "in1"},
-        )
+def test_nextflow_same_ip_name_in_two_conditions(tmp_path, monkeypatch):
+    # the templates publish by sample key, the same name in two conditions is fine
+    ret = _nf_params(
+        tmp_path,
+        monkeypatch,
+        {"A": ["ip1", "in1"], "B": ["ip1", "in1"]},
+        {SC("A", "ip1"): "in1", SC("B", "ip1"): "in1"},
+    )
+    assert ret["PEAKSAMPLES"] == "A/ip1:A/in1,B/ip1:B/in1"
+    assert sorted(ret["LONGSAMPLES"].split(",")) == ["A/in1", "A/ip1", "B/in1", "B/ip1"]
 
 
 def _set_annotation(level):
