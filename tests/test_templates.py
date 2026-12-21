@@ -324,7 +324,7 @@ def test_macs_nf_options_follow_the_condition_of_the_sample():
         smktext, text = _read_template(smk), _read_template(nf)
         # every option set the Snakemake rules look up per sample
         keys = set(re.findall(
-            r"tool_params\(wildcards\.file, None, config, \"PEAKS\", PEAKENV\)\['OPTIONS'\]\.get\('(\w+)'",
+            r"tool_params\(wildcards\.file, None, config, \"PEAKS\", PEAKENV\)\.get\('OPTIONS', \{\}\)\.get\('(\w+)'",
             smktext))
         assert keys == {"FINDPEAKS"}, (smk, keys)
         assert smktext.count("tool_params(wildcards.file") == 2, smk
@@ -457,7 +457,7 @@ def test_macs_nf_hub_files_equal_snakemake():
         assert "PEAKHUB = get_always('PEAKHUB')" in text, nf
         assert "-i $uid -e 1 -f STDIN -u '' -g $HUBGENOME $opt" in text, nf
         # track name with the condition, as peak_track_calls
-        assert "def tn = sample.replace(File.separator, '_')+'_peak_'+type" in body, nf
+        assert "def tn = sample.replaceAll(/[^A-Za-z0-9_]/, '_')+'_peak_'+type" in body, nf
         assert 'echo -e \\"${fw}\\\\t${tn}\\\\n${fr}\\\\t${tn}\\"|python3' in body, nf
         # Snakemake passes the relative REFDIR
         assert "HUBGENOME = get_always('REFDIR')" in text, nf
