@@ -75,6 +75,38 @@ def rep_args(repsargs, staged){
     return repsargs.replaceFirst(/(^|\s)-r\s+\S+/, '$1-r '+ordered.join(','))
 }
 
+//Post-processing sub-workflows run once over all conditions, so a sample is identified by
+//its key '<condition path>/<sample name>', which is an entry of LONGSAMPLES and what
+//Snakemake calls {file}. The key travels through the channels as first tuple element
+//(input: tuple val(sample), path(x)) and the publishDir saveAs closure builds the
+//Snakemake path from it, e.g. "PEAKS/${SCOMBO}/${sample}_peak_${type}.bed.gz".
+//CONDITION is only the first condition there and must not be used in such a template.
+def cond_of(sample){
+    def parts = sample.toString().tokenize('/')
+    return parts.size() > 1 ? parts[0..-2].join('/') : ''
+}
+
+def name_of(sample){
+    return sample.toString().tokenize('/')[-1]
+}
+
+//Files <root>/<sample key><suffix> below the working directory, sorted by name. The suffix
+//can be a glob. No existing file is an error, not a silently empty channel.
+def sample_files(root, sample, suffix){
+    def pattern = "${workflow.workDir}/../${root}/${sample}${suffix}"
+    def found = files(pattern).findAll{ f -> f.exists() }
+    if (!found){
+        throw new Exception("sample_files: no file found for sample '"+sample+"' with '"+pattern+"'")
+    }
+    return found.toSorted{ a, b -> a.toString() <=> b.toString() }
+}
+
+//Channel of tuple(sample key, list of files) for all samples of the step
+def sample_inputs(root, suffix, samples = null){
+    def keys = (samples == null ? LONGSAMPLES : samples) as List
+    return Channel.fromList(keys).map{ sample -> tuple(sample, sample_files(root, sample, suffix)) }
+}
+
 //Params from CL
 REFERENCE = "${workflow.workDir}/../"+get_always('REFERENCE')
 REFDIR = "${workflow.workDir}/../"+get_always('REFDIR')
