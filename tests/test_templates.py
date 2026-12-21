@@ -456,6 +456,9 @@ def test_macs_nf_hub_files_equal_snakemake():
                 "--hublonglabel 'PEAKS ${SCOMBO} ${PEAKHUB}'\"") in body, nf
         assert "PEAKHUB = get_always('PEAKHUB')" in text, nf
         assert "-i $uid -e 1 -f STDIN -u '' -g $HUBGENOME $opt" in text, nf
+        # track name with the condition, as peak_track_calls
+        assert "def tn = sample.replace(File.separator, '_')+'_peak_'+type" in body, nf
+        assert 'echo -e \\"${fw}\\\\t${tn}\\\\n${fr}\\\\t${tn}\\"|python3' in body, nf
         # Snakemake passes the relative REFDIR
         assert "HUBGENOME = get_always('REFDIR')" in text, nf
         assert 'path "TRACKS/PEAKS/${SCOMBO}/*.txt", emit: trackdb' in text, nf

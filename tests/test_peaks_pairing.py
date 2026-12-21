@@ -472,6 +472,17 @@ def test_track_calls_do_not_depend_on_the_sample_order():
     assert mp.peak_track_calls([], *args) == ""
 
 
+def test_track_calls_name_the_tracks_with_the_condition():
+    """The track name was the file name of the bigWig, the same for same-named samples
+    of two conditions. GenerateTrackDb.py takes 'bigwig<TAB>name' lines."""
+    calls = mp.peak_track_calls(["B/s1", "A/x/s1"], ["sorted"], "map/macs3", "macs3", "/bins", "GENOMES/g", "A_x-B")
+    hub = "TRACKS/PEAKS/map/macs3"
+    assert (f'echo -e "{hub}/A/x/s1_peak_sorted.fw.bw\\tA_x_s1_peak_sorted\\n'
+            f'{hub}/A/x/s1_peak_sorted.re.bw\\tA_x_s1_peak_sorted"|python3') in calls
+    assert (f'echo -e "{hub}/B/s1_peak_sorted.fw.bw\\tB_s1_peak_sorted\\n'
+            f'{hub}/B/s1_peak_sorted.re.bw\\tB_s1_peak_sorted"|python3') in calls
+
+
 @pytest.mark.parametrize("tool", ["macs2", "macs3"])
 def test_smk_mapmode_uses_the_peaks_resolved_pairedness(tool):
     text = (REPO / "workflows" / f"{tool}.smk").read_text()

@@ -164,7 +164,7 @@ workflow {
 """
 
 FAKE_TRACKDB = """import os, sys
-lines = sys.stdin.read().split()
+lines = [x.split('\\t')[0] for x in sys.stdin.read().splitlines()]
 uid = sys.argv[sys.argv.index('-i') + 1]
 fail = os.environ.get('FAKE_TRACKDB_FAIL')
 if fail and any(fail in x for x in lines):
@@ -246,6 +246,21 @@ def test_generatetrack_writes_the_hub_of_snakemake(tmp_path, tool):
     assert (nfdir / hub / "genomes.txt").read_text() == f"genome GENOMES/g\ntrackDb {hub}/trackdb.txt\n"
     urls = [x.split()[1] for x in (nfdir / hub / "trackdb.txt").read_text().splitlines() if x.startswith("bigDataUrl")]
     assert urls == [f"{hub}/{s}_peak_sorted.{d}.bw" for s in ("A/x/s1", "B/s1") for d in ("fw", "re")]
+    # same sample name in two conditions: the track names carry the condition
+    stanzas = (nfdir / hub / "trackdb.txt").read_text().splitlines()
+    tracks = [x.split()[1] for x in stanzas if x.startswith("track ")]
+    assert tracks == [
+        "A_x_s1_peak_sorted", "A_x_s1_peak_sorted_fw", "A_x_s1_peak_sorted_re",
+        "B_s1_peak_sorted", "B_s1_peak_sorted_fw", "B_s1_peak_sorted_re",
+    ]
+    assert len(set(tracks)) == len(tracks)
+    assert [x.split()[1] for x in stanzas if x.startswith("parent ")] == [
+        "A_x_s1_peak_sorted", "A_x_s1_peak_sorted", "B_s1_peak_sorted", "B_s1_peak_sorted",
+    ]
+    # labels name the condition as well
+    assert [x.split()[1] for x in stanzas if x.startswith("shortLabel ")] == [
+        "A_x_s1_peak_sorted"] * 3 + ["B_s1_peak_sorted"] * 3
+    assert all("/A/x/s1_peak_sorted." in x or "/B/s1_peak_sorted." in x for x in stanzas if x.startswith("longLabel "))
 
 
 @pytest.mark.parametrize("failing", ["A/x/s1", "B/s1"])
