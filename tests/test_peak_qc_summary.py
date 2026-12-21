@@ -1,0 +1,657 @@
+"""PeakQCSummary.py: the MultiQC tables of the ChIP QC of a PEAKS run.
+
+The second half runs the shells of the rules of ``workflows/peakqc.smk``, read from the
+template and formatted with the formatter of Snakemake. The QC tools are replaced by small
+scripts that record their arguments, ``PeakQCSummary.py`` is run for real. So this checks
+the logic of the shells: what a tool is called with, what happens to a BAM without reads
+and to a sample without peaks, and the files that are written. It does not check the real
+tools.
+"""
+import ast
+import gzip
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/Analysis/PeakQCSummary.py"
+
+spec = importlib.util.spec_from_file_location("PeakQCSummary", SCRIPT)
+pqs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pqs)
+frip = pqs.frip
+
+HOMER_HEADER = ("PeakID (cmd=annotatePeaks.pl peaks.bed genome.fa -gtf anno.gtf)\tChr\tStart\tEnd\tStrand\t"
+                "Peak Score\tFocus Ratio/Region Size\tAnnotation\tDetailed Annotation\tDistance to TSS\t"
+                "Nearest PromoterID")
+
+
+def run_cli(*args):
+    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True, timeout=60)
+
+
+def table(path):
+    """(header lines, column names, rows) of a table."""
+    lines = Path(path).read_text().splitlines()
+    header = [x for x in lines if x.startswith("#")]
+    body = [x.split("\t") for x in lines[len(header):]]
+    return header, body[0], body[1:]
+
+
+def write_gz(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt") as fh:
+        fh.write(text)
+    return path
+
+
+def write_homer(path, annotations):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [f"peak{i}\tchr1\t{i * 100}\t{i * 100 + 50}\t+\t10\tNA\t{a}\t{a}\t5\tNM_{i}" for i, a in enumerate(annotations)]
+    path.write_text("\n".join([HOMER_HEADER] + rows) + "\n")
+    return path
+
+
+def test_frip_value():
+    assert frip(250, 1000) == 0.25
+
+
+def test_frip_zero_reads():
+    assert frip(0, 0) == 0.0
+
+
+def test_frip_rejects_impossible_counts():
+    with pytest.raises(ValueError):
+        frip(11, 10)
+    with pytest.raises(ValueError):
+        frip(-1, 10)
+
+
+def test_peakcount_empty_file(tmp_path):
+    out = tmp_path / "peakcount_mqc.tsv"
+    proc = run_cli("peakcount", "--sample", "S", "--peaks", write_gz(tmp_path / "empty.bed.gz", ""), "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    assert out.read_text().splitlines()[-1] == "S\t0"
+    # a file of zero bytes is a sample without peaks as well
+    (tmp_path / "zero.bed.gz").touch()
+    proc = run_cli("peakcount", "--sample", "T", "--peaks", tmp_path / "zero.bed.gz", "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    assert table(out)[2] == [["S", "0"], ["T", "0"]]
+
+
+def test_peakcount_counts_narrow_and_broad_peaks(tmp_path):
+    out = tmp_path / "peakcount_mqc.tsv"
+    narrow = write_gz(tmp_path / "n.bed.gz", "".join(
+        f"chr1\t{i}\t{i + 9}\tp{i}\t250\t.\t8.1\t30.2\t27.5\t4\n" for i in range(7)))
+    broad = tmp_path / "b.bed"
+    broad.write_text("".join(f"track1\t{i}\t{i + 9}\tp{i}\t250\t.\t8.1\t30.2\t27.5\n" for i in range(3)))
+    assert run_cli("peakcount", "--sample", "N", "--peaks", narrow, "--out", out).returncode == 0
+    assert run_cli("peakcount", "--sample", "B", "--peaks", broad, "--out", out).returncode == 0
+    assert table(out)[1:] == (["sample", "peaks"], [["N", "7"], ["B", "3"]])
+
+
+def test_tables_have_mqc_header(tmp_path):
+    peaks = write_gz(tmp_path / "p.bed.gz", "chr1\t1\t9\n")
+    homer = write_homer(tmp_path / "h.txt", ["Intergenic"])
+    idr = write_gz(tmp_path / "i.idr.txt.gz", "chr1\t1\t9\t.\t1000\t.\n")
+    calls = {
+        "frip": ["--sample", "S", "--reads-in-peaks", 1, "--reads-total", 2],
+        "peakcount": ["--sample", "S", "--peaks", peaks],
+        "annotation": ["--sample", "S", "--homer", homer],
+        "idr": ["--type", "sorted", "--pair", "a_vs_b", "--idr", idr],
+    }
+    ids = set()
+    for command, args in calls.items():
+        out = tmp_path / f"{command}_mqc.tsv"
+        proc = run_cli(command, *args, "--out", out)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stderr == ""
+        lines = out.read_text().splitlines()
+        assert lines[0].startswith("# id: "), command
+        header, columns, rows = table(out)
+        assert [x.split(":")[0] for x in header] == ["# id", "# section_name", "# description", "# plot_type"]
+        assert len(rows) == 1 and len(rows[0]) == len(columns) and columns[0] in ("sample", "pair")
+        ids.add(header[0])
+    # MultiQC keeps one section per id
+    assert len(ids) == 4
+
+
+def test_annotation_summary_counts_categories(tmp_path):
+    out = tmp_path / "annotation_mqc.tsv"
+    homer = write_homer(tmp_path / "h.txt", ["promoter-TSS (NM_1)", "intron (NM_2, intron 1 of 3)", "Intergenic"])
+    proc = run_cli("annotation", "--sample", "S", "--homer", homer, "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    header, columns, rows = table(out)
+    assert header[3] == "# plot_type: 'bargraph'"
+    row = dict(zip(columns, rows[0]))
+    assert row["sample"] == "S"
+    assert (row["promoter-TSS"], row["intron"], row["Intergenic"]) == ("1", "1", "1")
+    assert sum(int(v) for k, v in row.items() if k != "sample") == 3
+
+
+def test_annotation_rows_add_up_to_the_peaks_and_share_the_columns(tmp_path):
+    """Samples are added one by one: a category that a later sample brings becomes a column of
+    all rows, a peak without annotation is counted as unassigned."""
+    out = tmp_path / "annotation_mqc.tsv"
+    first = write_homer(tmp_path / "a.txt", ["exon (NM_1, exon 2 of 5)", "exon (NM_2, exon 1 of 2)", "NA", ""])
+    second = write_homer(tmp_path / "b.txt", ["5' UTR (NM_3, exon 1 of 4)", "TTS (NM_4)", "non-coding (NR_1, exon 1 of 1)"])
+    (tmp_path / "c.txt").touch()
+    for sample, path in (("A", first), ("B", second), ("C", tmp_path / "c.txt")):
+        proc = run_cli("annotation", "--sample", sample, "--homer", path, "--out", out)
+        assert proc.returncode == 0, proc.stderr
+    _, columns, rows = table(out)
+    assert columns == ["sample", "promoter-TSS", "exon", "intron", "TTS", "Intergenic", "5' UTR", "non-coding",
+                       "unassigned"]
+    assert rows == [["A", "0", "2", "0", "0", "0", "0", "0", "2"], ["B", "0", "0", "0", "1", "0", "1", "1", "0"],
+                    ["C", "0", "0", "0", "0", "0", "0", "0", "0"]]
+
+
+def test_annotation_needs_a_table_of_homer(tmp_path):
+    out = tmp_path / "annotation_mqc.tsv"
+    (tmp_path / "x.txt").write_text("chr1\t1\t9\n")
+    proc = run_cli("annotation", "--sample", "S", "--homer", tmp_path / "x.txt", "--out", out)
+    assert proc.returncode == 1 and proc.stderr.startswith("ERROR: ") and "Annotation" in proc.stderr
+    assert not out.exists()
+    proc = run_cli("annotation", "--sample", "S", "--homer", tmp_path / "missing.txt", "--out", out)
+    assert proc.returncode == 1 and proc.stderr.startswith("ERROR: ") and "missing.txt" in proc.stderr
+
+
+def test_frip_rows_are_appended_and_replaced(tmp_path):
+    out = tmp_path / "frip_mqc.tsv"
+    for sample, inpeaks, total in (("A", 250, 1000), ("B", 0, 0), ("A", 1, 3)):
+        proc = run_cli("frip", "--sample", sample, "--reads-in-peaks", inpeaks, "--reads-total", total, "--out", out)
+        assert proc.returncode == 0, proc.stderr
+    header, columns, rows = table(out)
+    assert header[0] == "# id: 'peak_frip'" and header[3] == "# plot_type: 'table'"
+    assert columns == ["sample", "reads_in_peaks", "reads_total", "frip"]
+    # a second call for a sample replaces its row, the order of the samples stays
+    assert rows == [["A", "1", "3", "0.333333"], ["B", "0", "0", "0.000000"]]
+    proc = run_cli("frip", "--sample", "C", "--reads-in-peaks", 5, "--reads-total", 4, "--out", out)
+    assert proc.returncode == 1 and proc.stderr.startswith("ERROR: ")
+    assert table(out)[2] == rows
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["frip_mqc.tsv"]
+
+
+@pytest.mark.parametrize("sample", ["", " S", "a\tb", "#S"])
+def test_sample_label_is_one_cell(tmp_path, sample):
+    out = tmp_path / "frip_mqc.tsv"
+    proc = run_cli("frip", "--sample=" + sample, "--reads-in-peaks", 1, "--reads-total", 2, "--out", out)
+    assert proc.returncode == 1 and proc.stderr.startswith("ERROR: ")
+    assert not out.exists()
+
+
+def test_table_of_another_kind_is_not_overwritten(tmp_path):
+    out = tmp_path / "x_mqc.tsv"
+    assert run_cli("frip", "--sample", "S", "--reads-in-peaks", 1, "--reads-total", 2, "--out", out).returncode == 0
+    before = out.read_text()
+    proc = run_cli("peakcount", "--sample", "S", "--peaks", write_gz(tmp_path / "p.bed.gz", ""), "--out", out)
+    assert proc.returncode == 1 and "another table" in proc.stderr
+    assert out.read_text() == before
+
+
+def test_idr_table(tmp_path):
+    out = tmp_path / "idr_sorted_mqc.tsv"
+    # without a pair the header only: a run without replicate pairs
+    proc = run_cli("idr", "--type", "sorted", "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    header, columns, rows = table(out)
+    assert header == [
+        "# id: 'peak_idr_sorted'", "# section_name: 'IDR between replicates (sorted)'",
+        "# description: 'Peaks of two replicates of one group that overlap (peaks tested) and those of them with "
+        "an IDR of at most 0.05, peaks ranked by signal value.'", "# plot_type: 'table'"]
+    assert columns == ["pair", "peaks_tested", "peaks_passing_idr_0.05"] and rows == []
+    result = write_gz(tmp_path / "r.idr.txt.gz", "".join(
+        f"chr1\t{i}\t{i + 1}\t.\t{score}\t.\t1.0\t-1\t-1\t0\t0.5\t0.5\n" for i, score in enumerate([1000, 540, 539, 0])))
+    skipped = write_gz(tmp_path / "s.idr.txt.gz", "")
+    assert run_cli("idr", "--type", "sorted", "--pair", "a_vs_b", "--idr", result, "--out", out).returncode == 0
+    assert run_cli("idr", "--type", "sorted", "--pair", "a_vs_c", "--idr", skipped, "--out", out).returncode == 0
+    assert table(out)[2] == [["a_vs_b", "4", "2"], ["a_vs_c", "0", "0"]]
+    # the table of another BAM type is another table
+    proc = run_cli("idr", "--type", "sorted_unique", "--pair", "a_vs_b", "--idr", result, "--out", out)
+    assert proc.returncode == 1 and "another table" in proc.stderr
+    broken = write_gz(tmp_path / "b.idr.txt.gz", "chr1\t1\t2\t.\tx\t.\n")
+    proc = run_cli("idr", "--type", "sorted", "--pair", "a_vs_d", "--idr", broken, "--out", out)
+    assert proc.returncode == 1 and "b.idr.txt.gz:1: no scaled IDR in column 5" in proc.stderr
+    proc = run_cli("idr", "--type", "sorted", "--pair", "a_vs_d", "--out", out)
+    assert proc.returncode == 1 and "--pair and --idr" in proc.stderr
+    assert table(out)[2] == [["a_vs_b", "4", "2"], ["a_vs_c", "0", "0"]]
+
+
+# --------------------------------------------------------------------------- #
+# the shells of the rules of peakqc.smk
+# --------------------------------------------------------------------------- #
+
+smk_utils = pytest.importorskip("snakemake.utils")
+
+# a BAM of the fake samtools is a text file with one read per line: chromosome and position
+FAKE_SAMTOOLS = r"""#!/usr/bin/env bash
+echo "samtools $*" >> "$FAKE_CALLS"
+cmd=$1; shift
+case "$cmd" in
+    view)
+        count=""; bed=""
+        while [[ $# -gt 1 ]]; do
+            case "$1" in -c) count=1; shift ;; -L) bed=$2; shift 2 ;; *) shift ;; esac
+        done
+        if [[ -n "$bed" ]]; then
+            awk -F'\t' 'NR==FNR{c[NR]=$1; s[NR]=$2; e[NR]=$3; n=NR; next}
+                {for (i=1; i<=n; i++) if ($1==c[i] && $2>=s[i] && $2<e[i]) {k++; break}} END{print k+0}' "$bed" "$1"
+        elif [[ -n "$count" ]]; then wc -l < "$1"
+        else cat "$1"; fi ;;
+    flagstat) echo "$(wc -l < "$1") + 0 in total (QC-passed reads + QC-failed reads)" ;;
+    idxstats) printf 'chr1\t1000\t%s\t0\n' "$(wc -l < "$1")" ;;
+    stats) echo "# This file was produced by samtools stats" ;;
+    *) exit 2 ;;
+esac
+"""
+
+# records its arguments; FAKE_FAIL=<tool> lets that tool fail
+FAKE_TOOL = r"""#!/usr/bin/env bash
+tool=$(basename "$0")
+echo "$tool $*" >> "$FAKE_CALLS"
+if [[ "${FAKE_FAIL:-}" == "$tool" ]]; then echo "$tool: boom" >&2; exit 1; fi
+case "$tool" in
+    preseq)
+        while [[ $# -gt 0 ]]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
+        printf 'TOTAL_READS\tEXPECTED_DISTINCT\tLOWER_0.95CI\tUPPER_0.95CI\n0\t0\t0\t0\n' > "$out" ;;
+    run_spp.R)
+        for a in "$@"; do case "$a" in -savp=*) : > "${a#-savp=}" ;; -out=*) out=${a#-out=} ;; -c=*) bam=${a#-c=} ;; esac; done
+        printf '%s\t10\t150\t0.5\t35\t0.4\t1500\t0.1\t1.2\t1.1\t1\n' "$(basename "$bam")" >> "$out" ;;
+    bamCoverage)
+        while [[ $# -gt 0 ]]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
+        echo bigwig > "$out" ;;
+    plotFingerprint)
+        while [[ $# -gt 0 ]]; do
+            case "$1" in --outRawCounts) raw=$2; shift 2 ;; --outQualityMetrics) met=$2; shift 2 ;;
+                --plotFile) pdf=$2; shift 2 ;; *) shift ;; esac
+        done
+        echo "#plotFingerprint --outRawCounts" > "$raw"; echo "Sample" > "$met"; echo pdf > "$pdf" ;;
+    computeMatrix)
+        while [[ $# -gt 0 ]]; do case "$1" in -R) cp "$2" "$FAKE_GENES"; shift 2 ;; -o) out=$2; shift 2 ;; *) shift ;; esac; done
+        echo matrix > "$out" ;;
+    plotProfile)
+        while [[ $# -gt 0 ]]; do case "$1" in -o) pdf=$2; shift 2 ;; --outFileNameData) tab=$2; shift 2 ;; *) shift ;; esac; done
+        echo "bin labels" > "$tab"; echo pdf > "$pdf" ;;
+    annotatePeaks.pl)
+        echo "cwd $(basename "$PWD") $(ls | sort | tr '\n' ' ')" >> "$FAKE_CALLS"
+        : > 0.123.tmp
+        printf 'PeakID (cmd=annotatePeaks.pl)\tChr\tStart\tEnd\tStrand\tPeak Score\tFocus Ratio/Region Size\tAnnotation\n'
+        awk -F'\t' 'BEGIN{OFS="\t"} {print $4, $1, $2, $3, "+", $5, "NA", "Intergenic"}' "$1" ;;
+esac
+"""
+
+QCTYPE = "sorted_unique_dedup"
+COMBO = "map/macs3"
+
+
+class Files(SimpleNamespace):
+    """The named files of a rule; formatted as a whole they are the list of all of them."""
+
+    def __str__(self):
+        return " ".join(str(v) for v in vars(self).values() if v)
+
+
+def _shell(rule):
+    """The shell of a rule: the string literals that follow its 'shell:'."""
+    text = (ROOT / "workflows" / "peakqc.smk").read_text()
+    lines = []
+    for line in text.split(f"rule {rule}:")[1].split("shell:")[1].splitlines():
+        if not line.strip().startswith('"'):
+            break
+        lines.append(line.strip())
+    return ast.literal_eval("(" + " ".join(lines) + ")")
+
+
+def _run(tmp_path, rule, env=None, **fmt):
+    """Run the shell of a rule in tmp_path, returns (process, list of the tool calls)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    for tool in ("samtools", "preseq", "run_spp.R", "bamCoverage", "plotFingerprint", "computeMatrix", "plotProfile",
+                 "annotatePeaks.pl"):
+        (bindir / tool).write_text(FAKE_SAMTOOLS if tool == "samtools" else FAKE_TOOL)
+        (bindir / tool).chmod(0o755)
+    # the header of the workflow creates TMP, Snakemake the directories of outputs and log
+    (tmp_path / "TMP").mkdir(exist_ok=True)
+    for files in (fmt.get("output"), fmt.get("log")):
+        for path in (vars(files).values() if isinstance(files, SimpleNamespace) else [files]):
+            if path:
+                (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    fmt.setdefault("threads", 2)
+    cmd = smk_utils.format(_shell(rule), **fmt)
+    calls = tmp_path / "calls.txt"
+    runenv = dict(os.environ, FAKE_CALLS=str(calls), FAKE_GENES=str(tmp_path / "genes_seen.bed"), **(env or {}))
+    runenv["PATH"] = str(bindir) + os.pathsep + os.path.dirname(sys.executable) + os.pathsep + runenv["PATH"]
+    # Snakemake runs the shell of a rule in bash strict mode
+    proc = subprocess.run(["bash", "-c", "set -euo pipefail; " + cmd], cwd=tmp_path, env=runenv,
+                          capture_output=True, text=True, timeout=120)
+    return proc, (calls.read_text().splitlines() if calls.exists() else [])
+
+
+def _bam(tmp_path, sample, reads, stype=QCTYPE):
+    """A BAM of the fake samtools with the given (chromosome, position) reads."""
+    path = tmp_path / f"PEAKS/{COMBO}/FILTERED/{sample}_mapped_{stype}.bam"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{c}\t{p}\n" for c, p in reads))
+    return str(path.relative_to(tmp_path))
+
+
+def _peaks(tmp_path, sample, intervals):
+    path = tmp_path / f"PEAKS/{COMBO}/{sample}_peak_{QCTYPE}.bed.gz"
+    write_gz(path, "".join(f"{c}\t{s}\t{e}\tp{i}\t250\t.\t8.1\t30.2\t27.5\t4\n" for i, (c, s, e) in enumerate(intervals)))
+    return str(path.relative_to(tmp_path))
+
+
+def _leftovers(tmp_path):
+    return sorted(x.name for x in (tmp_path / "TMP").iterdir())
+
+
+def test_rule_samtools_writes_the_three_files(tmp_path):
+    bam = _bam(tmp_path, "A/ip1", [("chr1", 5)] * 3)
+    out = Files(flagstat=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.flagstat", idxstats=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.idxstats",
+                stats=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.stats")
+    proc, calls = _run(tmp_path, "PeakQC_samtools", input=Files(bam=bam, bai=bam + ".bai"), output=out,
+                       log=f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_samtools.log")
+    assert proc.returncode == 0, proc.stderr
+    assert calls == [f"samtools flagstat {bam}", f"samtools idxstats {bam}", f"samtools stats {bam}"]
+    assert (tmp_path / out.flagstat).read_text().startswith("3 + 0 in total")
+    assert (tmp_path / out.idxstats).read_text() == "chr1\t1000\t3\t0\n"
+    assert "samtools stats" in (tmp_path / out.stats).read_text()
+
+
+@pytest.mark.parametrize("paired", ["", "-P"])
+def test_rule_preseq(tmp_path, paired):
+    bam = _bam(tmp_path, "A/ip1", [("chr1", 5)] * 3, stype="sorted_unique")
+    out = Files(lc=f"QC/PEAKS/{COMBO}/A/ip1.lc_extrap.txt")
+    log = f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_preseq.log"
+    proc, calls = _run(tmp_path, "PeakQC_preseq", input=Files(bam=bam), output=out, params=Files(paired=paired), log=log)
+    assert proc.returncode == 0, proc.stderr
+    assert calls == [" ".join(f"preseq lc_extrap -B {paired} -o {out.lc} {bam}".split())]
+    assert (tmp_path / out.lc).read_text().startswith("TOTAL_READS\tEXPECTED_DISTINCT")
+
+
+def test_rule_preseq_failure_gives_an_empty_file(tmp_path):
+    """preseq stops on a library that is not deep enough or has no duplicates left."""
+    bam = _bam(tmp_path, "A/ip1", [], stype="sorted_unique")
+    out = Files(lc=f"QC/PEAKS/{COMBO}/A/ip1.lc_extrap.txt")
+    log = f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_preseq.log"
+    proc, calls = _run(tmp_path, "PeakQC_preseq", env={"FAKE_FAIL": "preseq"}, input=Files(bam=bam), output=out,
+                       params=Files(paired=""), log=log)
+    assert proc.returncode == 0, proc.stderr
+    assert len(calls) == 1
+    assert (tmp_path / out.lc).read_text() == ""
+    text = (tmp_path / log).read_text()
+    assert "preseq: boom" in text and f"preseq lc_extrap failed for {bam}, writing an empty file" in text
+
+
+def test_rule_crosscorr(tmp_path):
+    bam = _bam(tmp_path, "A/ip1", [("chr1", 5)] * 3)
+    out = Files(spp=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.spp.out", pdf=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.spp.pdf")
+    log = f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_crosscorr.log"
+    proc, calls = _run(tmp_path, "PeakQC_crosscorr", input=Files(bam=bam), output=out,
+                       params=Files(cpara="-s=-100:5:600"), log=log)
+    assert proc.returncode == 0, proc.stderr
+    assert calls[-1] == f"run_spp.R -c={bam} -savp={out.pdf} -out={out.spp} -tmpdir=TMP -s=-100:5:600"
+    # one line of 11 fields per sample
+    lines = (tmp_path / out.spp).read_text().splitlines()
+    assert len(lines) == 1 and len(lines[0].split("\t")) == 11
+    # a failing tool fails the rule
+    proc, _ = _run(tmp_path, "PeakQC_crosscorr", env={"FAKE_FAIL": "run_spp.R"}, input=Files(bam=bam), output=out,
+                   params=Files(cpara=""), log=log)
+    assert proc.returncode != 0 and "boom" in (tmp_path / log).read_text()
+
+
+@pytest.mark.parametrize("rule,outputs,tool", [
+    ("PeakQC_crosscorr", {"spp": "spp.out", "pdf": "spp.pdf"}, "run_spp.R"),
+    ("PeakQC_bigwig", {"bw": "bw"}, "bamCoverage"),
+])
+def test_rules_per_sample_skip_a_bam_without_reads(tmp_path, rule, outputs, tool):
+    bam = _bam(tmp_path, "A/ip1", [])
+    out = Files(**{k: f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.{v}" for k, v in outputs.items()})
+    log = f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc.log"
+    proc, calls = _run(tmp_path, rule, input=Files(bam=bam, bai=bam + ".bai"), output=out,
+                       params=Files(cpara="", pext=""), log=log)
+    assert proc.returncode == 0, proc.stderr
+    assert not [x for x in calls if x.startswith(tool)]
+    for path in vars(out).values():
+        assert (tmp_path / path).read_text() == ""
+    assert (tmp_path / log).read_text() == f"File {bam} empty\n"
+
+
+@pytest.mark.parametrize("extend", ["", "--extendReads"])
+def test_rule_bigwig(tmp_path, extend):
+    bam = _bam(tmp_path, "A/ip1", [("chr1", 5)])
+    out = Files(bw=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.bw")
+    proc, calls = _run(tmp_path, "PeakQC_bigwig", input=Files(bam=bam, bai=bam + ".bai"), output=out,
+                       params=Files(pext=extend), log=f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_bigwig.log", threads=3)
+    assert proc.returncode == 0, proc.stderr
+    assert calls[-1] == " ".join(f"bamCoverage -b {bam} -o {out.bw} --normalizeUsing CPM {extend} -p 3".split())
+    assert (tmp_path / out.bw).read_text() == "bigwig\n"
+
+
+def _fingerprint(tmp_path, reads, **kwargs):
+    samples = ["A/ip1", "A/in1", "B/ip1"]
+    bams = [_bam(tmp_path, s, r) for s, r in zip(samples, reads)]
+    out = Files(raw=f"QC/PEAKS/{COMBO}/fingerprint_{QCTYPE}.raw.txt", metrics=f"QC/PEAKS/{COMBO}/fingerprint_{QCTYPE}.qcmetrics.txt",
+                pdf=f"QC/PEAKS/{COMBO}/fingerprint_{QCTYPE}.pdf")
+    log = f"LOGS/{COMBO}/PEAKS/macs3/peakqc_fingerprint.log"
+    params = Files(labels="A_ip1 A_in1 B_ip1", pext=kwargs.get("extend", ""), fpara=kwargs.get("fpara", ""))
+    proc, calls = _run(tmp_path, "PeakQC_fingerprint", input=Files(bams=" ".join(bams), bais=""), output=out,
+                       params=params, log=log)
+    return proc, [x for x in calls if not x.startswith("samtools")], bams, out, (tmp_path / log).read_text()
+
+
+def test_rule_fingerprint_is_one_call_for_all_samples(tmp_path):
+    proc, calls, bams, out, log = _fingerprint(tmp_path, [[("chr1", 1)]] * 3, extend="--extendReads", fpara="--skipZeros")
+    assert proc.returncode == 0, proc.stderr
+    assert calls == [
+        f"plotFingerprint -b {' '.join(bams)} --labels A_ip1 A_in1 B_ip1 --outRawCounts {out.raw} "
+        f"--outQualityMetrics {out.metrics} --plotFile {out.pdf} --extendReads -p 2 --skipZeros"]
+    assert log == ""
+
+
+def test_rule_fingerprint_leaves_out_a_bam_without_reads(tmp_path):
+    """The label of a sample stays with its BAM when another one is left out."""
+    proc, calls, bams, out, log = _fingerprint(tmp_path, [[("chr1", 1)], [], [("chr1", 1)]])
+    assert proc.returncode == 0, proc.stderr
+    assert calls == [
+        f"plotFingerprint -b {bams[0]} {bams[2]} --labels A_ip1 B_ip1 --outRawCounts {out.raw} "
+        f"--outQualityMetrics {out.metrics} --plotFile {out.pdf} -p 2"]
+    assert log == f"File {bams[1]} empty, left out\n"
+
+
+def test_rule_fingerprint_without_any_read(tmp_path):
+    proc, calls, bams, out, log = _fingerprint(tmp_path, [[], [], []])
+    assert proc.returncode == 0, proc.stderr
+    assert calls == []
+    assert [(tmp_path / x).read_text() for x in vars(out).values()] == ["", "", ""]
+    assert log.endswith("no BAM with reads, nothing to plot\n")
+
+
+GTF = (
+    "#!genome-build test\n"
+    'chr1\tsrc\tgene\t101\t200\t.\t+\t.\tgene_id "g1";\n'
+    'chr1\tsrc\texon\t101\t200\t.\t+\t.\tgene_id "g1"; transcript_id "t1";\n'
+    'chr2\tsrc\tgene\t11\t50\t.\t-\t.\tgene_id "g2";\n'
+    'chr2\tsrc\tgene\t500\t900\t.\t.\t.\tgene_id "g3";\n'
+)
+
+
+def _profile(tmp_path, bigwigs, annotation, ppara=""):
+    samples = ["A/ip1", "A/in1", "B/ip1"]
+    files = []
+    for sample, content in zip(samples, bigwigs):
+        path = tmp_path / f"QC/PEAKS/{COMBO}/{sample}_{QCTYPE}.bw"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        files.append(str(path.relative_to(tmp_path)))
+    out = Files(mat=f"QC/PEAKS/{COMBO}/profile_{QCTYPE}.mat.gz", tab=f"QC/PEAKS/{COMBO}/profile_{QCTYPE}.tab",
+                pdf=f"QC/PEAKS/{COMBO}/profile_{QCTYPE}.pdf")
+    log = f"LOGS/{COMBO}/PEAKS/macs3/peakqc_profile.log"
+    proc, calls = _run(tmp_path, "PeakQC_profile", input=Files(bw=" ".join(files)), output=out,
+                       params=Files(anno=str(annotation), labels="A_ip1 A_in1 B_ip1", ppara=ppara), log=log)
+    return proc, calls, files, out, (tmp_path / log).read_text()
+
+
+@pytest.mark.parametrize("gz", [True, False])
+def test_rule_profile_runs_over_the_genes_of_the_annotation(tmp_path, gz):
+    """The regions are the gene lines of the annotation, GTF or GFF, gzipped or not; a signal
+    track of a BAM without reads is an empty file and is left out."""
+    annotation = write_gz(tmp_path / "anno.gtf.gz", GTF) if gz else tmp_path / "anno.gff"
+    if not gz:
+        annotation.write_text(GTF.replace('gene_id "g', "ID=g").replace('";', ";"))
+    proc, calls, files, out, log = _profile(tmp_path, ["bw", "", "bw"], annotation, ppara="-b 500 -a 500")
+    assert proc.returncode == 0, proc.stderr + log
+    assert len(calls) == 2
+    matrix = calls[0].split(" ")
+    regions = matrix[matrix.index("-R") + 1]
+    assert calls[0] == (f"computeMatrix scale-regions -S {files[0]} {files[2]} -R {regions} --samplesLabel A_ip1 B_ip1 "
+                        f"-o {out.mat} -p 2 -b 500 -a 500")
+    assert calls[1] == f"plotProfile -m {out.mat} -o {out.pdf} --outFileNameData {out.tab} --regionsLabel genes"
+    # BED of the genes: 0-based start, the strand of the gene
+    genes = (tmp_path / "genes_seen.bed").read_text().splitlines()
+    assert [x.split("\t") for x in genes] == [
+        ["chr1", "100", "200", "gene_2", "0", "+"], ["chr2", "10", "50", "gene_4", "0", "-"],
+        ["chr2", "499", "900", "gene_5", "0", "."]]
+    assert (tmp_path / out.tab).read_text() == "bin labels\n"
+    assert log == f"File {files[1]} empty, left out\n"
+    # the regions were a temporary file
+    assert regions.startswith("TMP/peakqc_profile.") and _leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize("bigwigs,annotation", [(["", "", ""], GTF), (["bw", "bw", "bw"], GTF.replace("\tgene\t", "\tCDS\t"))])
+def test_rule_profile_without_signal_or_genes_writes_empty_files(tmp_path, bigwigs, annotation):
+    proc, calls, files, out, log = _profile(tmp_path, bigwigs, write_gz(tmp_path / "anno.gtf.gz", annotation))
+    assert proc.returncode == 0, proc.stderr + log
+    assert calls == []
+    assert [(tmp_path / x).read_text() for x in vars(out).values()] == ["", "", ""]
+    assert "nothing to plot" in log and _leftovers(tmp_path) == []
+
+
+def _annotate(tmp_path, rule, pk, fmt="-gtf", apara="", env=None):
+    annotation = write_gz(tmp_path / "GENOMES/anno.gtf.gz", GTF)
+    (tmp_path / "GENOMES/genome.fa").write_text(">chr1\nACGT\n")
+    name = "annotate" if rule == "PeakQC_annotate" else "annotate_consensus"
+    out = Files(anno=f"QC/PEAKS/{COMBO}/{name}.annotatePeaks.txt")
+    log = f"LOGS/{COMBO}/PEAKS/macs3/peakqc_{name}.log"
+    fa = str(tmp_path / "GENOMES/genome.fa")
+    proc, calls = _run(tmp_path, rule, env=env, input=Files(pk=pk, fa="GENOMES/genome.fa"), output=out,
+                       params=Files(anno=str(annotation), fmt=fmt, fa=fa, apara=apara), log=log)
+    return proc, calls, out, fa, (tmp_path / log).read_text()
+
+
+@pytest.mark.parametrize("rule", ["PeakQC_annotate", "PeakQC_annotate_consensus"])
+def test_rules_annotate_run_homer_on_unpacked_files(tmp_path, rule):
+    """HOMER reads plain files and writes its temporary files into the working directory, so
+    it runs in a directory of its own below TMP that is removed afterwards."""
+    pk = _peaks(tmp_path, "A/ip1", [("chr1", 100, 200), ("chr2", 5, 9)])
+    proc, calls, out, fa, log = _annotate(tmp_path, rule, pk, fmt="-gff3", apara="-gid")
+    assert proc.returncode == 0, proc.stderr + log
+    assert calls[0] == f"annotatePeaks.pl peaks.bed {fa} -gff3 annotation -gid"
+    cwd = calls[1].split()
+    assert cwd[1].startswith("peakqc_annotate.") and cwd[2:] == ["annotation", "peaks.bed"]
+    lines = (tmp_path / out.anno).read_text().splitlines()
+    assert lines[0].startswith("PeakID (cmd=") and [x.split("\t")[0] for x in lines[1:]] == ["p0", "p1"]
+    assert _leftovers(tmp_path) == []
+    # the table is what the tables of MultiQC read
+    assert pqs.annotation_counts(tmp_path / out.anno) == {"Intergenic": 2}
+
+
+@pytest.mark.parametrize("rule", ["PeakQC_annotate", "PeakQC_annotate_consensus"])
+def test_rules_annotate_skip_a_sample_without_peaks(tmp_path, rule):
+    pk = _peaks(tmp_path, "A/ip1", [])
+    proc, calls, out, _, log = _annotate(tmp_path, rule, pk)
+    assert proc.returncode == 0, proc.stderr + log
+    assert calls == [] and (tmp_path / out.anno).read_text() == ""
+    assert log == f"File {pk} empty\n"
+
+
+@pytest.mark.parametrize("rule", ["PeakQC_annotate", "PeakQC_annotate_consensus"])
+def test_rules_annotate_fail_with_homer(tmp_path, rule):
+    pk = _peaks(tmp_path, "A/ip1", [("chr1", 100, 200)])
+    proc, calls, out, _, log = _annotate(tmp_path, rule, pk, env={"FAKE_FAIL": "annotatePeaks.pl"})
+    assert proc.returncode != 0
+    assert "annotatePeaks.pl: boom" in log and _leftovers(tmp_path) == []
+
+
+def _tables(tmp_path, with_annotation=True):
+    """ip1 with reads and peaks, ip2 with reads and without peaks, B/ip1 of a BAM without reads."""
+    samples = ["A/ip1", "A/ip2", "B/ip1"]
+    bams = [
+        _bam(tmp_path, "A/ip1", [("chr1", 100), ("chr1", 150), ("chr1", 200), ("chr2", 150)]),
+        _bam(tmp_path, "A/ip2", [("chr1", 100)] * 3),
+        _bam(tmp_path, "B/ip1", []),
+    ]
+    peaks = [_peaks(tmp_path, "A/ip1", [("chr1", 90, 200), ("chr3", 1, 5)]), _peaks(tmp_path, "A/ip2", []),
+             _peaks(tmp_path, "B/ip1", [])]
+    homer = []
+    for sample, annotations in zip(samples, (["promoter-TSS (NM_1)", "Intergenic"], None, None)):
+        path = tmp_path / f"QC/PEAKS/{COMBO}/{sample}_peak_{QCTYPE}.annotatePeaks.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if annotations:
+            write_homer(path, annotations)
+        else:
+            path.touch()
+        homer.append(str(path.relative_to(tmp_path)))
+    out = Files(frip=f"QC/PEAKS/{COMBO}/frip_mqc.tsv", peakcount=f"QC/PEAKS/{COMBO}/peakcount_mqc.tsv",
+                anno=f"QC/PEAKS/{COMBO}/annotation_mqc.tsv" if with_annotation else "")
+    log = f"LOGS/{COMBO}/PEAKS/macs3/peakqc_tables.log"
+    proc, calls = _run(
+        tmp_path, "PeakQC_tables",
+        input=Files(bams=" ".join(bams), peaks=" ".join(peaks), homer=" ".join(homer) if with_annotation else ""),
+        output=out, params=Files(bins=str(ROOT / "scripts"), labels="A_ip1 A_ip2 B_ip1"), log=log)
+    return proc, calls, bams, out, (tmp_path / log).read_text()
+
+
+def test_rule_tables(tmp_path):
+    proc, calls, bams, out, log = _tables(tmp_path)
+    assert proc.returncode == 0, proc.stderr + log
+    assert log == ""
+    # reads in peaks are counted with the peaks as regions, only for a sample with peaks
+    counted = [x.split(" ") for x in calls if " -L " in x]
+    assert len(counted) == 1 and counted[0][:4] == ["samtools", "view", "-c", "-L"] and counted[0][-1] == bams[0]
+    assert [x for x in calls if " -L " not in x] == [f"samtools view -c {x}" for x in bams]
+    header, columns, rows = table(tmp_path / out.frip)
+    assert header[0] == "# id: 'peak_frip'"
+    assert rows == [["A_ip1", "2", "4", "0.500000"], ["A_ip2", "0", "3", "0.000000"], ["B_ip1", "0", "0", "0.000000"]]
+    assert table(tmp_path / out.peakcount)[2] == [["A_ip1", "2"], ["A_ip2", "0"], ["B_ip1", "0"]]
+    _, columns, rows = table(tmp_path / out.anno)
+    counts = [dict(zip(columns, x)) for x in rows]
+    assert [x["sample"] for x in counts] == ["A_ip1", "A_ip2", "B_ip1"]
+    # the rows of the annotation add up to the number of peaks
+    assert [sum(int(v) for k, v in x.items() if k != "sample") for x in counts] == [2, 0, 0]
+    assert counts[0]["promoter-TSS"] == "1" and counts[0]["Intergenic"] == "1"
+    assert _leftovers(tmp_path) == []
+
+
+def test_rule_tables_without_annotation(tmp_path):
+    proc, calls, bams, out, log = _tables(tmp_path, with_annotation=False)
+    assert proc.returncode == 0, proc.stderr + log
+    assert len(table(tmp_path / out.frip)[2]) == 3 and len(table(tmp_path / out.peakcount)[2]) == 3
+    assert sorted(x.name for x in (tmp_path / f"QC/PEAKS/{COMBO}").iterdir() if x.is_file()) == [
+        "frip_mqc.tsv", "peakcount_mqc.tsv"]
+
+
+def test_rule_tables_start_from_scratch(tmp_path):
+    """The rows of a run are added to the table, an older table must not survive."""
+    stale = tmp_path / f"QC/PEAKS/{COMBO}/frip_mqc.tsv"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("# id: 'peak_frip'\nsample\treads_in_peaks\treads_total\tfrip\nold\t1\t2\t0.500000\n")
+    proc, calls, bams, out, log = _tables(tmp_path)
+    assert proc.returncode == 0, proc.stderr + log
+    assert [x[0] for x in table(tmp_path / out.frip)[2]] == ["A_ip1", "A_ip2", "B_ip1"]
+
+
+def test_rules_use_no_name_snakemake_keeps_for_itself():
+    """Snakemake refuses a workflow with an input, output, params or log named e.g. extend or index."""
+    containers = pytest.importorskip("snakemake.iocontainers")
+    text = (ROOT / "workflows" / "peakqc.smk").read_text()
+    names = set(re.findall(r"\{(?:input|output|params|log)\.(\w+)", text))
+    names |= set(re.findall(r"^\s+(?:(?:input|output|params|log):\s+)?(\w+) = ", text, flags=re.M))
+    assert {"bam", "pext", "labels", "bins"} <= names
+    assert [x for x in sorted(names) if hasattr(containers.Namedlist, x)] == []

@@ -1221,3 +1221,131 @@ def test_nextflow_generation_ignores_the_idr_key(tmp_path, monkeypatch):
     cfg["PEAKS"]["IDR"] = True
     jobs = _skip_generate("nf", cfg, tmp_path)
     assert jobs and len(jobs) == 1, jobs
+
+
+# --------------------------------------------------------------------------- #
+# ChIP QC (opt-in)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("value,expected", [
+    (True, True), (False, False), (None, False), ("", False), ("true", True), ("yes", True), ("1", True),
+    (1, True), ("false", False), ("OFF", False), (0, False),
+])
+def test_peak_chipqc_is_opt_in(value, expected):
+    cfg, _ = _idr_cfg()
+    assert mp.peak_chipqc(cfg) is False
+    cfg["PEAKS"]["CHIPQC"] = value
+    assert mp.peak_chipqc(cfg) is expected
+    # the two switches do not read each other
+    assert mp.peak_idr(cfg) is False
+
+
+@pytest.mark.parametrize("value", ["maybe", "--skipZeros", 2, {"macs3": True}, ["true"]])
+def test_peak_chipqc_rejects_what_it_cannot_read(value):
+    cfg, _ = _idr_cfg()
+    cfg["PEAKS"]["CHIPQC"] = value
+    with pytest.raises(mu.ConfigError, match="CHIPQC") as err:
+        mp.peak_chipqc(cfg)
+    assert "true" in str(err.value) and "FINGERPRINT" in str(err.value)
+
+
+def test_peak_qc_option_follows_the_condition_of_the_sample():
+    cfg = _group_cfg()
+    assert mp.peak_qc_option("A/ip1", cfg, "macs2", "CROSSCORR") == ""
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["CROSSCORR"] = " -s=-100:5:600 "
+    assert mp.peak_qc_option("A/ip1", cfg, "macs2", "CROSSCORR") == "-s=-100:5:600"
+    assert mp.peak_qc_option("B/x/ip1", cfg, "macs2", "CROSSCORR") == ""
+    assert mp.peak_qc_option("A/ip1", cfg, "macs2", "ANNOTATE") == ""
+    # the env name of a tool can carry a suffix
+    assert mp.peak_qc_option("A/ip1", cfg, "macs2_x", "CROSSCORR") == "-s=-100:5:600"
+    # the control of a condition that is skipped for the tool has no options
+    assert mp.peak_qc_option("C/in1", cfg, "macs2", "CROSSCORR") == ""
+
+
+@pytest.mark.parametrize("value", [True, 5, ["-gid"], {"-size": 200}])
+def test_peak_qc_option_has_to_be_a_string(value):
+    cfg = _group_cfg()
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["ANNOTATE"] = value
+    with pytest.raises(mu.ConfigError, match="ANNOTATE") as err:
+        mp.peak_qc_option("A/ip1", cfg, "macs2", "ANNOTATE")
+    assert "macs2" in str(err.value) and "A/ip1" in str(err.value)
+    with pytest.raises(mu.ConfigError, match="ANNOTATE"):
+        mp.peak_qc_run_option(GROUP_IPS, cfg, "macs2", "ANNOTATE")
+
+
+def test_peak_qc_run_option_is_one_value_for_all_conditions():
+    """plotFingerprint and computeMatrix are called once for the samples of all conditions."""
+    cfg = _group_cfg()
+    samples = GROUP_IPS + ["A/in1", "C/in1"]
+    assert mp.peak_qc_run_option(samples, cfg, "macs2", "FINGERPRINT") == ""
+    assert mp.peak_qc_run_option([], cfg, "macs2", "FINGERPRINT") == ""
+    # a condition without the option follows the other one
+    cfg["PEAKS"]["B"]["x"]["macs2"]["OPTIONS"]["FINGERPRINT"] = "--skipZeros"
+    assert mp.peak_qc_run_option(samples, cfg, "macs2", "FINGERPRINT") == "--skipZeros"
+    assert mp.peak_qc_run_option(samples, cfg, "macs2", "PROFILE") == ""
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["FINGERPRINT"] = " --skipZeros "
+    assert mp.peak_qc_run_option(samples, cfg, "macs2", "FINGERPRINT") == "--skipZeros"
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["FINGERPRINT"] = "--binSize 100"
+    with pytest.raises(mu.ConfigError, match="FINGERPRINT") as err:
+        mp.peak_qc_run_option(samples, cfg, "macs2", "FINGERPRINT")
+    assert "A: --binSize 100" in str(err.value) and "B/x: --skipZeros" in str(err.value)
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("value,expected", [(True, True), (False, False), (None, False)])
+def test_generated_peaks_workflow_chipqc_is_opt_in(tmp_path, monkeypatch, tool, value, expected):
+    """The switch is the step level key CHIPQC of PEAKS, it has to reach the sub-config. The
+    rules of peakqc.smk are part of the generated file, but below 'if PEAKCHIPQC:'."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, tool=tool, drop=None)
+    cfg["PEAKS"]["A"][tool]["OPTIONS"]["CROSSCORR"] = "-s=-100:5:600"
+    cfg["PEAKS"]["A"][tool]["OPTIONS"]["FINGERPRINT"] = "--skipZeros"
+    if value is not None:
+        cfg["PEAKS"]["CHIPQC"] = value
+    jobs = _skip_generate("smk", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    assert sub["PEAKS"].get("CHIPQC") is value
+    assert mp.peak_chipqc(sub) is expected
+    text = Path(jobs[0][0]).read_text()
+    # the include is resolved at generation
+    assert 'include: "peakqc.smk"' not in text
+    assert text.count("PEAKCHIPQC = peak_chipqc(config)") == 1 and text.count("\nif PEAKCHIPQC:\n") == 1
+    assert (text.index("PEAKCHIPQC = peak_chipqc(config)") < text.index("rule themall:")
+            < text.index("rule PeakConsensus:") < text.index("\nif PEAKCHIPQC:\n")
+            < text.index("    rule PeakQC_samtools:") < text.index("    rule PeakQC_tables:"))
+    assert text.count("lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []") == 4
+    # the envs of the rules are found
+    for env in ("deeptools", "phantompeakqualtools", "preseq", "homer"):
+        assert f'conda:  "{REPO / "envs"}{os.sep}{env}.yaml"' in text, env
+    # the sub-config carries what the helpers read
+    pool = sub["SAMPLES"]
+    ips = sorted(mp.samplecond(mp.set_pairing(pool, sub, pool), sub))
+    assert ips == ["A/ip1", "A/ip2", "B/ip1", "B/ip2"]
+    assert mp.get_peak_controls(sub, pool, pool) == {"A/in1", "B/in1"}
+    assert mp.peak_qc_option("A/ip1", sub, tool, "CROSSCORR") == "-s=-100:5:600"
+    assert mp.peak_qc_option("B/in1", sub, tool, "CROSSCORR") == ""
+    assert mp.peak_qc_run_option(ips + ["A/in1", "B/in1"], sub, tool, "FINGERPRINT") == "--skipZeros"
+
+
+def test_chipqc_samples_include_the_control_of_a_skipped_condition(tmp_path, monkeypatch):
+    """B has no entry for the tool: its input is the control of an IP of A, it gets the QC of
+    a control and no tool option."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"A/ip1": "B/in1", "ip2": "in1"})
+    cfg["PEAKS"]["CHIPQC"] = True
+    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["CROSSCORR"] = "-s=-100:5:600"
+    jobs = _skip_generate("smk", cfg, tmp_path)
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    assert mp.peak_chipqc(sub) is True
+    pool = sub["SAMPLES"] + sub["CONTROLSAMPLES"]
+    assert mp.get_peak_controls(sub, sub["SAMPLES"], pool) == {"A/in1", "B/in1"}
+    assert mp.peak_qc_option("B/in1", sub, "macs3", "CROSSCORR") == ""
+    assert mp.peak_qc_run_option(["A/ip1", "A/ip2", "A/in1", "B/in1"], sub, "macs3", "CROSSCORR") == "-s=-100:5:600"
+
+
+def test_nextflow_generation_ignores_the_chipqc_key(tmp_path, monkeypatch):
+    """Nextflow has no ChIP QC yet, the step level key must not break its generation."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
+    cfg["PEAKS"]["CHIPQC"] = True
+    jobs = _skip_generate("nf", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs

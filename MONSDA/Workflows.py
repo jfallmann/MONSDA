@@ -841,6 +841,12 @@ def create_subworkflow(
                         ):
                             # step level switch of the IDR between replicates
                             tempconf[subwork]["IDR"] = config[subwork]["IDR"]
+                        if (
+                            subwork == "PEAKS"
+                            and config[subwork].get("CHIPQC") is not None
+                        ):
+                            # step level switch of the ChIP QC
+                            tempconf[subwork]["CHIPQC"] = config[subwork]["CHIPQC"]
 
         except KeyError:
             exc_type, exc_value, exc_tb = sys.exc_info()

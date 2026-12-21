@@ -1,0 +1,7 @@
+name: homer
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - homer =5.1

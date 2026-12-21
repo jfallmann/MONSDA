@@ -5,12 +5,14 @@ The commands are read from the template and formatted with the formatter of Snak
 line per peak of the first sample, with column 5 of that peak as scaled IDR. So this
 checks the logic of the shells: when idr is called and with what, when a pair is skipped,
 the files that are written and the numbers of the table. It does not check the real tool.
+The table is written by ``scripts/Analysis/PeakQCSummary.py idr``, which is run for real.
 """
 
 import ast
 import gzip
 import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -58,6 +60,8 @@ LOG = f"LOGS/map/macs3/PEAKS/macs3/IDR/{PAIR}_sorted.log"
 TABLE = "PEAKS/map/macs3/IDR/idr_sorted_mqc.tsv"
 TABLE_LOG = "LOGS/map/macs3/PEAKS/macs3/peakidr_sorted.log"
 COLUMNS = "pair\tpeaks_tested\tpeaks_passing_idr_0.05"
+# BINS of the workflow, the script that writes the table is below it
+TABLE_PARAMS = SimpleNamespace(bins=str(REPO / "scripts"))
 
 
 def _shell(rule):
@@ -91,7 +95,8 @@ def _bash(tmp_path, cmd, env=None):
     (bindir / "idr").chmod(0o755)
     calls = tmp_path / "calls.txt"
     runenv = dict(os.environ, FAKE_CALLS=str(calls), **(env or {}))
-    runenv["PATH"] = str(bindir) + os.pathsep + runenv["PATH"]
+    # python3 of the rule is the interpreter of the tests
+    runenv["PATH"] = str(bindir) + os.pathsep + os.path.dirname(sys.executable) + os.pathsep + runenv["PATH"]
     # Snakemake runs the shell of a rule in bash strict mode
     proc = subprocess.run(
         ["bash", "-c", "set -euo pipefail; " + cmd], cwd=tmp_path, env=runenv, capture_output=True, text=True,
@@ -133,6 +138,7 @@ def _run_table(tmp_path, results):
         _shell("PeakIDRSummary"),
         input=SimpleNamespace(idr=" ".join(files)),
         output=SimpleNamespace(tab=TABLE),
+        params=TABLE_PARAMS,
         wildcards=SimpleNamespace(type="sorted"),
         log=TABLE_LOG,
         threads=1,
@@ -249,7 +255,7 @@ def test_table_of_a_pair_the_rule_wrote(tmp_path):
     assert proc.returncode == 0, proc.stderr
     cmd = smk_utils.format(
         _shell("PeakIDRSummary"), input=SimpleNamespace(idr=OUT), output=SimpleNamespace(tab=TABLE),
-        wildcards=SimpleNamespace(type="sorted"), log=TABLE_LOG, threads=1)
+        params=TABLE_PARAMS, wildcards=SimpleNamespace(type="sorted"), log=TABLE_LOG, threads=1)
     (tmp_path / TABLE_LOG).parent.mkdir(parents=True, exist_ok=True)
     proc, _ = _bash(tmp_path, cmd)
     assert proc.returncode == 0, proc.stderr

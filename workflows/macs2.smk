@@ -1,4 +1,4 @@
-from MONSDA.Params import peak_hub_id, peak_track_calls, peak_control_bam, peak_idr
+from MONSDA.Params import peak_hub_id, peak_track_calls, peak_control_bam, peak_idr, peak_chipqc
 
 PEAKBIN, PEAKENV = env_bin_from_config(config, 'PEAKS')
 # one sample pool decides who is a control and which control an IP gets
@@ -9,6 +9,8 @@ PEAKCONTROLPOOL = PEAKPOOL + config.get('CONTROLSAMPLES', [])
 PEAKSAMPLES = set_pairing(PEAKPOOL, config, PEAKCONTROLPOOL)
 # IDR between the replicates of a group, opt-in with "IDR": true at the top level of PEAKS
 PEAKIDR = peak_idr(config)
+# ChIP QC, opt-in with "CHIPQC": true at the top level of PEAKS, its targets are set in peakqc.smk
+PEAKCHIPQC = peak_chipqc(config)
 
 log.info('PEAKSAMPLES: '+str(PEAKSAMPLES))
 
@@ -23,7 +25,8 @@ if ANNOPEAK is not None:
                     expand("PEAKS/{combo}/{file}_peak_seq_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique']),
                     expand("PEAKS/{combo}/{file}_peak_anno_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique']),
                     expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.{ext}", combo=combo, type=['sorted', 'sorted_unique'], ext=['bed.gz', 'saf', 'gtf.gz', 'boolean.tsv.gz']),
-                    expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique'] if PEAKIDR else [])
+                    expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique'] if PEAKIDR else []),
+                    lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []
     else:
         rule themall:
             input:  expand("TRACKS/PEAKS/{combo}/{file}_peak_{type}.fw.bw.trackdone", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup']),
@@ -34,7 +37,8 @@ if ANNOPEAK is not None:
                     expand("PEAKS/{combo}/{file}_peak_seq_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup']),
                     expand("PEAKS/{combo}/{file}_peak_anno_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup']),
                     expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.{ext}", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'], ext=['bed.gz', 'saf', 'gtf.gz', 'boolean.tsv.gz']),
-                    expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if PEAKIDR else [])
+                    expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if PEAKIDR else []),
+                    lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []
 
 else:
     if not rundedup:
@@ -46,7 +50,8 @@ else:
                     expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique']),
                     expand("PEAKS/{combo}/{file}_peak_seq_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique']),
                     expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.{ext}", combo=combo, type=['sorted', 'sorted_unique'], ext=['bed.gz', 'saf', 'gtf.gz', 'boolean.tsv.gz']),
-                    expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique'] if PEAKIDR else [])
+                    expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique'] if PEAKIDR else []),
+                    lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []
     else:
         rule themall:
             input:  expand("TRACKS/PEAKS/{combo}/{file}_peak_{type}.fw.bw.trackdone", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup']),
@@ -56,12 +61,14 @@ else:
                     expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup']),
                     expand("PEAKS/{combo}/{file}_peak_seq_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup']),
                     expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.{ext}", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'], ext=['bed.gz', 'saf', 'gtf.gz', 'boolean.tsv.gz']),
-                    expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if PEAKIDR else [])
+                    expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if PEAKIDR else []),
+                    lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []
 
 include: "manipulate_genome.smk"
 include: "peakfilter.smk"
 include: "peakconsensus.smk"
 include: "peakidr.smk"
+include: "peakqc.smk"
 
 # peaks are called on the filtered BAMs; the control is an input, so that it is filtered as well
 rule FindPeaks:

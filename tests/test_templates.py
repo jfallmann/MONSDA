@@ -706,8 +706,203 @@ def test_peakidr_smk_writes_one_table_per_bam_type():
     assert 'log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakidr_{type}.log"' in rule
     assert 'conda:  "base.yaml"' in rule and 'container: "oras://jfallmann/monsda:base"' in rule
     shell = rule.split("shell:")[1]
+    # the table is written by the script of the QC tables, one call per pair after the header
+    assert "python3 {params.bins}/Analysis/PeakQCSummary.py idr --type {wildcards.type} --out {output.tab} 2> {log}" in shell
+    assert ('python3 {params.bins}/Analysis/PeakQCSummary.py idr --type {wildcards.type} --pair '
+            '\\"$(basename \\"$f\\" _{wildcards.type}.idr.txt.gz)\\" --idr \\"$f\\" --out {output.tab} 2>> {log}') in shell
+    assert "awk" not in shell
+    script = (REPO / "scripts" / "Analysis" / "PeakQCSummary.py").read_text()
     # MultiQC custom content: header lines, then pair, peaks tested, peaks passing IDR 0.05
-    for word in ("# id: ", "# section_name: ", "# plot_type: ", "pair", "peaks_tested", "peaks_passing_idr_0.05"):
-        assert word in shell, word
+    for word in ("# id: 'peak_idr_{type}'", "# section_name: ", "# plot_type: 'table'", '"pair", "peaks_tested", '
+                 '"peaks_passing_idr_0.05"'):
+        assert word in script, word
     # the scaled IDR of column 5 is min(int(-125 log2 IDR), 1000), 540 is IDR 0.05
-    assert "$5 >= 540" in shell
+    assert "IDR_SCORE = 540" in script and "score >= IDR_SCORE" in script
+
+
+PEAKQC_RULES = ["PeakQC_samtools", "PeakQC_preseq", "PeakQC_crosscorr", "PeakQC_bigwig", "PeakQC_fingerprint",
+                "PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus", "PeakQC_tables"]
+PEAKQC_ENVS = {
+    "PeakQC_samtools": "samtools", "PeakQC_preseq": "preseq", "PeakQC_crosscorr": "phantompeakqualtools",
+    "PeakQC_bigwig": "deeptools", "PeakQC_fingerprint": "deeptools", "PeakQC_profile": "deeptools",
+    "PeakQC_annotate": "homer", "PeakQC_annotate_consensus": "homer", "PeakQC_tables": "base",
+}
+
+
+def _peakqc_rule(text, name):
+    """Source of one rule of peakqc.smk, every rule of it is indented."""
+    rest = text.split(f"rule {name}:")[1]
+    return re.split(r"\n\s*rule \w+:|\n    PEAKQCFILES = ", rest, maxsplit=1)[0]
+
+
+def test_peakqc_is_opt_in():
+    """The ChIP QC is switched on with "CHIPQC": true at the top level of PEAKS. The MACS
+    templates name peakqc only below that condition: the targets of themall are empty without
+    it, and the condition is the first statement of the include, which is copied as it is."""
+    for name in ["macs2.smk", "macs3.smk"]:
+        text = _read_template(name)
+        assert "peak_chipqc" in text.split("\n")[0], name
+        assert text.count("PEAKCHIPQC = peak_chipqc(config)") == 1, name
+        assert text.index("PEAKSAMPLES = set_pairing(") < text.index("PEAKCHIPQC = peak_chipqc(config)"), name
+        assert text.index("PEAKCHIPQC = peak_chipqc(config)") < text.index("rule themall:"), name
+        assert text.count('include: "peakqc.smk"') == 1, name
+        # the include reads the filtered BAMs, the IP samples of the consensus set and PEAKIDR
+        assert text.index('include: "peakidr.smk"') < text.index('include: "peakqc.smk"'), name
+        assert text.index('include: "peakqc.smk"') < text.index("rule FindPeaks:"), name
+        # the rules are not part of the macs template (rule set == Nextflow process set)
+        assert "rule PeakQC" not in text and "QC/PEAKS" not in text and "QC/Multi" not in text, name
+        targets = re.split(r"^\s*rule themall:", text, flags=re.M)[1:]
+        assert len(targets) == 4, name
+        for target in targets:
+            target = target.split("\ninclude:")[0]
+            lines = [x.strip() for x in target.splitlines() if "PEAKQC" in x or "CHIPQC" in x]
+            assert lines == ["lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []"], (name, lines)
+        # nothing else of the template names the QC
+        rest = text.split('include: "peakqc.smk"')[1]
+        assert "PEAKQC" not in rest and "CHIPQC" not in rest, name
+    text = _read_template("peakqc.smk")
+    code = [x for x in text.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+    assert code[0].startswith("from MONSDA.Params import "), code[0]
+    assert code[1] == "if PEAKCHIPQC:", code[1]
+    assert all(x.startswith("    ") for x in code[2:]), [x for x in code[2:] if not x.startswith("    ")]
+    assert re.findall(r"^\s*rule (\w+):", text, flags=re.M) == PEAKQC_RULES
+    assert "    PEAKQCTARGETS = " in text
+    # the generator drops what follows two slashes outside of a string
+    assert not [x for x in text.splitlines() if "//" in re.sub(r'"(?:\\.|[^\\"])*"|\'(?:\\.|[^\\\'])*\'', "", x)]
+
+
+def test_peakqc_preseq_reads_non_dedup_bam():
+    """Preseq estimates the complexity of a library from its duplicates, so it reads the
+    sorted_unique BAM also when the rest of the QC runs on the deduplicated one."""
+    text = _read_template("peakqc.smk")
+    assert "PEAKQCTYPE = 'sorted_unique_dedup' if rundedup else 'sorted_unique'" in text
+    rule = _peakqc_rule(text, "PeakQC_preseq")
+    assert 'input:  bam = "PEAKS/{combo}/FILTERED/{file}_mapped_sorted_unique.bam"' in rule
+    assert "PEAKQCTYPE" not in rule and "dedup" not in rule
+    assert 'lc = "QC/PEAKS/{combo}/{file}.lc_extrap.txt"' in rule
+    assert "paired = '-P' if PEAKS_PAIRED == 'paired' else ''" in rule
+    shell = rule.split("shell:")[1]
+    assert "if preseq lc_extrap -B {params.paired} -o {output.lc} {input.bam} 2> {log}; then" in shell
+    # a library preseq cannot extrapolate does not stop the run
+    assert ": > {output.lc}" in shell and "exit" not in shell
+
+
+def test_peakqc_smk_runs_on_the_filtered_bams_of_one_type():
+    text = _read_template("peakqc.smk")
+    assert text.split("\n")[0] == (
+        "from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_qc_run_option")
+    # IP samples and their controls, also a control of a condition that is skipped for the tool
+    assert ("PEAKQCSAMPLES = sorted(set(PEAKIPS) | set(get_peak_controls(config, PEAKPOOL, PEAKCONTROLPOOL)))"
+            in text)
+    assert "PEAKQCLABELS = peak_labels(PEAKQCSAMPLES)" in text
+    assert "MAPPED/" not in text and "scombo" not in text
+    bam = '"PEAKS/{combo}/FILTERED/{file}_mapped_"+PEAKQCTYPE+".bam"'
+    for name in ("PeakQC_samtools", "PeakQC_crosscorr", "PeakQC_bigwig"):
+        assert f"input:  bam = {bam}" in _peakqc_rule(text, name), name
+    run = 'expand("PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam", combo=combo, file=%s, type=PEAKQCTYPE)'
+    assert "bams = " + run % "PEAKQCSAMPLES" in _peakqc_rule(text, "PeakQC_fingerprint")
+    # FRiP is a number of the IP samples
+    assert "bams = " + run % "PEAKIPS" in _peakqc_rule(text, "PeakQC_tables")
+    # files of a sample keep its path, files of the run sit in the directory of the combo
+    for name, outputs in {
+        "PeakQC_samtools": ['"QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".flagstat"',
+                            '"QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".idxstats"',
+                            '"QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".stats"'],
+        "PeakQC_crosscorr": ['"QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".spp.out"'],
+        "PeakQC_bigwig": ['"QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".bw"'],
+        "PeakQC_fingerprint": ['"QC/PEAKS/{combo}/fingerprint_"+PEAKQCTYPE+".raw.txt"',
+                               '"QC/PEAKS/{combo}/fingerprint_"+PEAKQCTYPE+".qcmetrics.txt"',
+                               '"QC/PEAKS/{combo}/fingerprint_"+PEAKQCTYPE+".pdf"'],
+        "PeakQC_profile": ['"QC/PEAKS/{combo}/profile_"+PEAKQCTYPE+".mat.gz"',
+                           '"QC/PEAKS/{combo}/profile_"+PEAKQCTYPE+".tab"',
+                           '"QC/PEAKS/{combo}/profile_"+PEAKQCTYPE+".pdf"'],
+        "PeakQC_annotate": ['"QC/PEAKS/{combo}/{file}_peak_"+PEAKQCTYPE+".annotatePeaks.txt"'],
+        "PeakQC_annotate_consensus": ['"PEAKS/{combo}/CONSENSUS/consensus_{type}.annotatePeaks.txt"'],
+        "PeakQC_tables": ['"QC/PEAKS/{combo}/frip_mqc.tsv"', '"QC/PEAKS/{combo}/peakcount_mqc.tsv"',
+                          '"QC/PEAKS/{combo}/annotation_mqc.tsv"'],
+    }.items():
+        out = _peakqc_rule(text, name).split("output:")[1].split("log:")[0]
+        for path in outputs:
+            assert path in out, (name, path)
+    # the logs follow the peak calling: below the sample, or below the combo for the run
+    for name in PEAKQC_RULES:
+        rule = _peakqc_rule(text, name)
+        log = re.search(r'log:\s+(".*)', rule).group(1)
+        if "{file}" in rule.split("output:")[1].split("log:")[0]:
+            assert log.startswith('"LOGS/{combo}/{file}/PEAKS/"+PEAKENV+"/peakqc_'), (name, log)
+        else:
+            assert log.startswith('"LOGS/{combo}/PEAKS/"+PEAKENV+"/peakqc_'), (name, log)
+
+
+def test_peakqc_rules_use_pinned_envs():
+    text = _read_template("peakqc.smk")
+    for name, env in PEAKQC_ENVS.items():
+        rule = _peakqc_rule(text, name)
+        assert f'conda:  "{env}.yaml"' in rule and f'container: "oras://jfallmann/monsda:{env}"' in rule, name
+    for env, tool in {"deeptools": "deeptools", "phantompeakqualtools": "phantompeakqualtools",
+                      "preseq": "preseq", "homer": "homer"}.items():
+        content = (REPO / "envs" / f"{env}.yaml").read_text()
+        assert content.startswith(f"name: {env}\n"), env
+        assert "  - conda-forge\n  - bioconda\n  - nodefaults\n" in content, env
+        assert re.search(rf"^  - {tool} =\d[\d.]*$", content, flags=re.M), content
+        # exact pins only
+        assert not re.search(r"^  - \S+( [<>]| *$)", content.split("dependencies:")[1], flags=re.M), content
+    # the rules test for an empty BAM with samtools
+    for env in ("deeptools", "phantompeakqualtools"):
+        assert re.search(r"^  - samtools =\d", (REPO / "envs" / f"{env}.yaml").read_text(), flags=re.M), env
+
+
+def test_peakqc_tool_calls():
+    text = _read_template("peakqc.smk")
+    shell = {name: _peakqc_rule(text, name).split("shell:")[1] for name in PEAKQC_RULES}
+    assert "samtools flagstat {input.bam} > {output.flagstat}" in shell["PeakQC_samtools"]
+    assert "samtools idxstats {input.bam} > {output.idxstats}" in shell["PeakQC_samtools"]
+    assert "samtools stats {input.bam} > {output.stats}" in shell["PeakQC_samtools"]
+    assert ("run_spp.R -c={input.bam} -savp={output.pdf} -out={output.spp} -tmpdir=TMP {params.cpara} "
+            in shell["PeakQC_crosscorr"])
+    assert ("bamCoverage -b {input.bam} -o {output.bw} --normalizeUsing CPM {params.pext} -p {threads} "
+            in shell["PeakQC_bigwig"])
+    assert ("plotFingerprint -b ${{bams[@]}} --labels ${{labels[@]}} --outRawCounts {output.raw} "
+            "--outQualityMetrics {output.metrics} --plotFile {output.pdf} {params.pext} -p {threads} "
+            "{params.fpara} ") in shell["PeakQC_fingerprint"]
+    assert ('computeMatrix scale-regions -S ${{bws[@]}} -R \\"$tmpd/genes.bed\\" --samplesLabel ${{labels[@]}} '
+            "-o {output.mat} -p {threads} {params.ppara} ") in shell["PeakQC_profile"]
+    assert "plotProfile -m {output.mat} -o {output.pdf} --outFileNameData {output.tab} " in shell["PeakQC_profile"]
+    for name in ("PeakQC_annotate", "PeakQC_annotate_consensus"):
+        assert "annotatePeaks.pl peaks.bed {params.fa} {params.fmt} annotation {params.apara})" in shell[name], name
+        assert "fmt = PEAKQCANNOFMT" in _peakqc_rule(text, name), name
+    # HOMER reads GTF or GFF3, the annotation of MONSDA can be either
+    assert "PEAKQCANNOFMT = '-gff3' if " in text and "else '-gtf'" in text
+    assert "samtools view -c -L " in shell["PeakQC_tables"] and "total=$(samtools view -c ${{bams[$i]}}" in shell["PeakQC_tables"]
+    for cmd in ("frip --sample ${{labels[$i]}} --reads-in-peaks $inpeaks --reads-total $total --out {output.frip}",
+                "peakcount --sample ${{labels[$i]}} --peaks ${{peaks[$i]}} --out {output.peakcount}",
+                "annotation --sample ${{labels[$i]}} --homer ${{homer[$i]}} --out {output.anno}"):
+        assert "python3 {params.bins}/Analysis/PeakQCSummary.py " + cmd in shell["PeakQC_tables"], cmd
+    # the options of the tools: of the sample for a call per sample, one value for a call per run
+    assert "peak_qc_option(wildcards.file, config, PEAKENV, 'CROSSCORR')" in _peakqc_rule(text, "PeakQC_crosscorr")
+    assert "peak_qc_option(wildcards.file, config, PEAKENV, 'ANNOTATE')" in _peakqc_rule(text, "PeakQC_annotate")
+    assert "peak_qc_run_option(PEAKIPS, config, PEAKENV, 'ANNOTATE')" in _peakqc_rule(text, "PeakQC_annotate_consensus")
+    assert "peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'FINGERPRINT')" in _peakqc_rule(text, "PeakQC_fingerprint")
+    assert "peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'PROFILE')" in _peakqc_rule(text, "PeakQC_profile")
+    # paired-end data: fragments instead of reads
+    assert "PEAKQCEXTEND = '--extendReads' if PEAKS_PAIRED == 'paired' else ''" in text
+    for name in ("PeakQC_bigwig", "PeakQC_fingerprint"):
+        # not "extend", Snakemake keeps that name for itself
+        assert " pext = PEAKQCEXTEND" in _peakqc_rule(text, name), name
+
+
+def test_peakqc_profile_and_annotation_need_an_annotation():
+    text = _read_template("peakqc.smk")
+    assert "PEAKQCANNO = ANNOTATION if ANNOTATION and isinstance(ANNOTATION, str) else None" in text
+    guard = text.index("\n    if PEAKQCANNO:\n")
+    for name in PEAKQC_RULES:
+        inside = name in ("PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus")
+        line = re.search(rf"^( *)rule {name}:", text, flags=re.M)
+        assert len(line.group(1)) == (8 if inside else 4), name
+        assert (text.index(f"rule {name}:") > guard) == (inside or name == "PeakQC_tables"), name
+    tables = _peakqc_rule(text, "PeakQC_tables")
+    assert "homer = expand(" in tables and "if PEAKQCANNO else []" in tables.split("homer = ")[1].split("\n")[0]
+    assert 'anno = ["QC/PEAKS/{combo}/annotation_mqc.tsv"] if PEAKQCANNO else []' in tables
+    # the consensus set of every BAM type is annotated
+    assert ('expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.annotatePeaks.txt", combo=combo, type=PEAKQCTYPES)'
+            in text)
