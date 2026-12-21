@@ -1,4 +1,4 @@
-.PHONY: help install install-dev lint lint-check format test test-installed test-cov build clean clean-build clean-pyc pre-commit deploy sync-config-versions check-config-versions sync-plugin-ref check-plugin-ref
+.PHONY: help install install-dev lint lint-check format test test-installed test-cov build clean clean-build clean-pyc pre-commit deploy sync-config-versions check-config-versions
 
 help:
 	@echo "MONSDA Development Commands:"
@@ -22,8 +22,6 @@ help:
 	@echo "Versioning:"
 	@echo "  make sync-config-versions   Stamp config VERSION fields with the git-tag version"
 	@echo "  make check-config-versions  Verify config VERSION fields match (CI mode)"
-	@echo "  make sync-plugin-ref        Pin the plugin marketplace entry to the latest release tag"
-	@echo "  make check-plugin-ref       Verify the plugin marketplace entry names the latest release tag"
 	@echo ""
 	@echo "Building:"
 	@echo "  make build            Build distribution packages"
@@ -69,12 +67,6 @@ sync-config-versions:
 
 check-config-versions:
 	python scripts/update_config_versions.py --check configs/*.json tests/data/config_*.json
-
-sync-plugin-ref:
-	python scripts/update_plugin_ref.py
-
-check-plugin-ref:
-	python scripts/update_plugin_ref.py --check
 
 build: clean sync-config-versions
 	python -m pip install --upgrade pip

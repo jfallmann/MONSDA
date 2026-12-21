@@ -14,7 +14,7 @@
       "source": {
         "source": "github",
         "repo": "jfallmann/MONSDA",
-        "ref": "v1.6.3"
+        "ref": "stable"
       }
     }
   ]

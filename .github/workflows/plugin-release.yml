@@ -1,8 +1,8 @@
-name: Pin plugin to release
+name: Plugin follows the release
 
-# The plugin entry of .claude-plugin/marketplace.json points to a release tag.
-# After a release is published this opens a pull request that moves it to the
-# new tag (main is protected, so the change cannot be pushed directly).
+# The plugin entry of .claude-plugin/marketplace.json points to the branch
+# "stable". This moves that branch to the tag of a published release, so the
+# plugin always is the skill of the latest release. No commit on main is needed.
 
 on:
   release:
@@ -10,45 +10,29 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to pin"
+        description: "Release tag the plugin should point to"
         required: true
         type: string
 
 permissions:
   contents: write
-  pull-requests: write
+
+concurrency:
+  group: plugin-release
+  cancel-in-progress: false
 
 jobs:
-  pin:
+  move:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
-      - name: Update the pinned tag
-        id: pin
+          fetch-depth: 0
+      - name: Move stable to the release tag
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          git ls-remote --exit-code --tags origin "refs/tags/${TAG}"
-          python scripts/update_plugin_ref.py --ref "${TAG}"
-          if git diff --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Open pull request
-        if: steps.pin.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: |
-          branch="plugin-pin-${TAG}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "${branch}"
-          git commit -am "plugin: pin the marketplace entry to ${TAG}"
-          git push origin "${branch}"
-          gh pr create --base main --head "${branch}" \
-            --title "plugin: pin the marketplace entry to ${TAG}" \
-            --body "Moves the plugin entry of \`.claude-plugin/marketplace.json\` to the release ${TAG}, so plugin users get the skill of that release."
+          commit="$(git rev-list -n 1 "refs/tags/${TAG}")"
+          git cat-file -e "${commit}:.claude-plugin/plugin.json"
+          git push --force origin "${commit}:refs/heads/stable"
+          echo "stable -> ${TAG} (${commit})" >> "$GITHUB_STEP_SUMMARY"
