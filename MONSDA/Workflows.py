@@ -2420,13 +2420,12 @@ def nf_fetch_params(
             PEAKSAMPLES = mp.set_pairing(SAMPLES, config)
             postsamples = mp.get_samples_postprocess(config, "PEAKS")
             pairsamples = config.get("SAMPLES", postsamples)
-            pairing = list()
 
             # one entry per IP sample, "ip" or "ip:control" for samples with an
             # input control, the templates build (bam, control bam) tuples from it
             pairing = list()
             for y in mp.samplecond(PEAKSAMPLES, config):
-                control = mp.get_peak_control(y, config, pairsamples)
+                control = mp.resolve_peak_control(y, config, pairsamples)
                 pairing.append(f"{y}:{control}" if control else y)
             log.debug(
                 f"{logid} PEAKSAMPLES: {PEAKSAMPLES} \tPAIRING: {pairing} \tpostsamples: {postsamples} \tpairsamples: {pairsamples}"

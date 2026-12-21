@@ -69,13 +69,16 @@ def test_no_comparable_keeps_all_samples():
 
 
 def test_get_peak_controls():
-    assert mp.get_peak_controls(CONFIG) == {"in1"}
+    assert mp.get_peak_controls(CONFIG, SAMPLES) == {S("in1")}
 
 
 def test_get_peak_controls_condition_level():
+    # a condition level COMPARABLE replaces the step level one for its condition
     cfg = copy.deepcopy(CONFIG)
     cfg["PEAKS"][COND]["COMPARABLE"] = {"ip2": "in2"}
-    assert mp.get_peak_controls(cfg) == {"in1", "in2"}
+    samples = SAMPLES + [S("in2")]
+    cfg["SETTINGS"][COND]["SAMPLES"].append("in2")
+    assert mp.get_peak_controls(cfg, samples) == {S("in2")}
 
 
 def test_nf_peaksamples_mark_controls(tmp_path, monkeypatch):
@@ -98,3 +101,125 @@ def test_nf_peaksamples_mark_controls(tmp_path, monkeypatch):
     p = COND + os.sep
     assert ret["PEAKSAMPLES"] == f"{p}ip1:{p}in1,{p}ip2,{p}ip3"
     assert "PEAKSAMPLEBACKGROUND" not in ret
+
+
+# --------------------------------------------------------------------------- #
+# Controls are resolved per condition
+# --------------------------------------------------------------------------- #
+
+
+def SC(cond, name):
+    return os.path.join(cond, name)
+
+
+def make_cfg(conds, comparable=None, cond_comparable=None):
+    cfg = {
+        "SETTINGS": {
+            c: {
+                "SAMPLES": list(n),
+                "SEQUENCING": "single",
+                "REFERENCE": "GENOMES/ref.fa",
+                "ANNOTATION": {"GTF": "GENOMES/ref.gtf"},
+                "IP": "wiggle",
+            }
+            for c, n in conds.items()
+        },
+        "PEAKS": {c: {"macs2": {"OPTIONS": {"FINDPEAKS": {"-g": "hs"}}}} for c in conds},
+    }
+    if comparable is not None:
+        cfg["PEAKS"]["COMPARABLE"] = comparable
+    for c, comp in (cond_comparable or {}).items():
+        cfg["PEAKS"][c]["COMPARABLE"] = comp
+    allsamples = [SC(c, x) for c, n in conds.items() for x in n]
+    return cfg, allsamples
+
+
+def test_bare_control_prefers_own_condition():
+    cfg, allsamples = make_cfg(
+        {"A": ["ip1", "in1"], "B": ["ip2", "in1"]}, {"ip1": "in1", "ip2": "in1"}
+    )
+    assert mp.resolve_peak_control(SC("A", "ip1"), cfg, allsamples) == SC("A", "in1")
+    assert mp.resolve_peak_control(SC("B", "ip2"), cfg, allsamples) == SC("B", "in1")
+
+
+def test_same_name_in_other_condition_stays_ip():
+    cfg, allsamples = make_cfg({"A": ["ip1", "in1"], "B": ["in1"]}, {"ip1": "in1"})
+    ret = mp.set_pairing(allsamples, cfg)
+    assert SC("B", "in1") in ret
+    assert SC("A", "in1") not in ret
+
+
+def test_bare_control_falls_back_to_single_other_condition():
+    cfg, allsamples = make_cfg({"A": ["ip1"], "B": ["in1"]}, {"ip1": "in1"})
+    assert mp.resolve_peak_control(SC("A", "ip1"), cfg, allsamples) == SC("B", "in1")
+
+
+def test_ambiguous_bare_control_raises():
+    cfg, allsamples = make_cfg(
+        {"A": ["ip1"], "B": ["in1"], "C": ["in1"]}, {"ip1": "in1"}
+    )
+    with pytest.raises(ValueError, match="in1"):
+        mp.resolve_peak_control(SC("A", "ip1"), cfg, allsamples)
+
+
+def test_ambiguous_bare_control_is_not_swallowed_by_callers():
+    cfg, allsamples = make_cfg(
+        {"A": ["ip1"], "B": ["in1"], "C": ["in1"]}, {"ip1": "in1"}
+    )
+    with pytest.raises(ValueError, match="in1"):
+        mp.set_pairing(allsamples, cfg)
+    with pytest.raises(ValueError, match="in1"):
+        mp.get_pairing(SC("A", "ip1"), "sorted", cfg, allsamples, "combo")
+
+
+def test_qualified_control_is_taken_as_given():
+    cfg, allsamples = make_cfg(
+        {"A": ["ip1"], "B": ["in1"], "C": ["in1"]}, {"ip1": SC("C", "in1")}
+    )
+    assert mp.resolve_peak_control(SC("A", "ip1"), cfg, allsamples) == SC("C", "in1")
+    assert SC("B", "in1") in mp.set_pairing(allsamples, cfg)
+    assert SC("C", "in1") not in mp.set_pairing(allsamples, cfg)
+
+
+def test_condition_level_comparable_is_scoped():
+    cfg, allsamples = make_cfg(
+        {"A": ["ip1", "in1"], "B": ["ip1", "in1"]},
+        cond_comparable={"A": {"ip1": "in1"}},
+    )
+    assert mp.resolve_peak_control(SC("A", "ip1"), cfg, allsamples) == SC("A", "in1")
+    assert mp.resolve_peak_control(SC("B", "ip1"), cfg, allsamples) is None
+    ret = mp.set_pairing(allsamples, cfg)
+    assert SC("B", "in1") in ret
+    assert SC("A", "in1") not in ret
+
+
+def test_list_valued_comparable_is_rejected():
+    cfg, allsamples = make_cfg({"A": ["ip1", "in1", "in2"]}, {"ip1": ["in1", "in2"]})
+    with pytest.raises(ValueError, match="list"):
+        mp.resolve_peak_control(SC("A", "ip1"), cfg, allsamples)
+
+
+def test_get_pairing_uses_own_condition_control():
+    cfg, allsamples = make_cfg(
+        {"A": ["ip1", "in1"], "B": ["ip2", "in1"]}, {"ip1": "in1", "ip2": "in1"}
+    )
+    ret = mp.get_pairing(SC("B", "ip2"), "sorted", cfg, allsamples, "combo")
+    assert ret == "-c MAPPED/combo/B/in1_mapped_sorted.bam"
+
+
+def test_nextflow_peaksamples_uses_resolved_controls(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg, _ = make_cfg(
+        {"A": ["ip1", "in1"], "B": ["ip2", "in1"]}, {"ip1": "in1", "ip2": "in1"}
+    )
+    cfg.update(
+        {"BINS": "", "MAXTHREADS": "2", "PEAKSENV": "macs2", "PEAKSBIN": "macs2"}
+    )
+    for c, n in (("A", ["ip1", "in1"]), ("B", ["ip2", "in1"])):
+        (tmp_path / "FASTQ" / c).mkdir(parents=True)
+        for x in n:
+            (tmp_path / "FASTQ" / c / f"{x}.fastq.gz").touch()
+    cfgfile = tmp_path / "config.json"
+    cfgfile.write_text(json.dumps(cfg))
+    ret = mw.nf_fetch_params(str(cfgfile), condition=("A",), combi=("combo", ""))
+    assert ret["PEAKSAMPLES"] == "A/ip1:A/in1,B/ip2:B/in1"
