@@ -849,7 +849,13 @@ def get_samples_postprocess(config: dict, subwork: str) -> list:
     Returns
     -------
     list
-        list of samples found and checked
+        list of samples found and checked. For DE on consensus peaks
+        (DE.COUNTON 'peaks') without the controls of the peak calling
+
+    Raises
+    ------
+    ConfigError
+        for DE on consensus peaks, see de_peak_samples
     """
     logid = scriptname + ".Params_get_samples_postprocess: "
     cache = {}
@@ -872,6 +878,8 @@ def get_samples_postprocess(config: dict, subwork: str) -> list:
             f = sorted(_relative_fastq_paths(by_sample[sample]))
             log.debug(logid + "SAMPLECHECK: " + str(f))
             RETSAMPLES.extend(sorted(_sample_ids_from_files(f, qualified)))
+    if subwork == "DE" and RETSAMPLES and de_counton(config) == "peaks":
+        RETSAMPLES = de_peak_samples(RETSAMPLES, config)
     log.debug(logid + "SAMPLETEST: " + str(RETSAMPLES))
     if len(RETSAMPLES) < 1:
         log.error(
@@ -3220,6 +3228,320 @@ def peak_qc_run_option(samples: list, config: dict, tool: str, key: str) -> str:
         log.error(scriptname + ".Params_peak_qc_run_option: " + msg)
         raise mu.ConfigError(msg)
     return next(iter(found.values()), "")
+
+
+# MACS tools, only their PEAKS run writes the consensus set and the filtered BAMs
+DE_PEAK_TOOLS = ("macs2", "macs3")
+
+
+def de_counton(config: dict) -> str:
+    """features the DE step counts on
+
+    ``"COUNTON": "peaks"`` at the top level of DE counts the reads on the
+    consensus peaks of a PEAKS run instead of on the genes of the annotation.
+
+    Parameters
+    ----------
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    str
+        'peaks' or 'genes', the default without the key or with an empty value
+
+    Raises
+    ------
+    ConfigError
+        for any other value, a typo must not silently run the gene mode
+    """
+    de = config.get("DE")
+    value = de.get("COUNTON") if mu.dict_inst(de) else None
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "genes"
+    if isinstance(value, str) and value.strip().lower() in ("peaks", "genes"):
+        return value.strip().lower()
+    msg = f"DE.COUNTON has to be 'peaks' or 'genes' (default), got {value!r}"
+    log.error(scriptname + ".Params_de_counton: " + msg)
+    raise mu.ConfigError(msg)
+
+
+def resolve_peak_env(config: dict) -> str:
+    """MACS tool of the PEAKS run that DE on consensus peaks counts on
+
+    ``DE.PEAKTOOL`` if set, otherwise the only MACS tool in ``PEAKS.TOOLS``.
+    The sub-config of the DE step has no PEAKS section, create_subworkflow
+    writes the resolved tool into its ``DE.PEAKTOOL``.
+
+    Parameters
+    ----------
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    str
+        macs2 or macs3
+
+    Raises
+    ------
+    ConfigError
+        if DE.PEAKTOOL is no MACS tool or no tool of the PEAKS step, and
+        without DE.PEAKTOOL if PEAKS is missing, has no MACS tool or several
+    """
+    lead = "DE.COUNTON is 'peaks' but "
+    known = ", ".join(DE_PEAK_TOOLS)
+    de = config.get("DE")
+    peaktool = de.get("PEAKTOOL") if mu.dict_inst(de) else None
+    peaks = config.get("PEAKS")
+    tools = None
+    if mu.dict_inst(peaks) and mu.dict_inst(peaks.get("TOOLS")):
+        tools = [str(x) for x in peaks["TOOLS"]]
+    if peaktool is not None and peaktool != "":
+        if not isinstance(peaktool, str) or peaktool not in DE_PEAK_TOOLS:
+            msg = (
+                lead
+                + f"DE.PEAKTOOL is {peaktool!r}, the consensus peaks are only "
+                + f"written by {known}"
+            )
+        elif tools is not None and peaktool not in tools:
+            msg = (
+                lead
+                + f"DE.PEAKTOOL {peaktool} is not a tool of the PEAKS step "
+                + f"(PEAKS.TOOLS: {', '.join(tools)})"
+            )
+        else:
+            return peaktool
+    elif not mu.dict_inst(peaks):
+        msg = (
+            lead
+            + "the config has no PEAKS section, DE counts on the consensus "
+            + f"peaks of a PEAKS run with {known}"
+        )
+    else:
+        macs = [x for x in (tools or []) if x in DE_PEAK_TOOLS]
+        if len(macs) == 1:
+            return macs[0]
+        if macs:
+            msg = (
+                lead
+                + f"PEAKS.TOOLS has several MACS tools ({', '.join(macs)}), set "
+                + "DE.PEAKTOOL to one of them"
+            )
+        else:
+            msg = (
+                lead
+                + f"PEAKS.TOOLS has no MACS tool ({known}), only these write the "
+                + "consensus peaks"
+            )
+    log.error(scriptname + ".Params_resolve_peak_env: " + msg)
+    raise mu.ConfigError(msg)
+
+
+def _peak_called_conditions(config: dict, tool: str) -> list:
+    """conditions with an entry for the tool in PEAKS, peaks are called for their samples"""
+    ret = list()
+    for condition in sequencing_keysets(config):
+        node, found = config.get("PEAKS"), True
+        for key in list(condition) + [tool]:
+            if not mu.dict_inst(node) or key not in node:
+                found = False
+                break
+            node = node[key]
+        if found:
+            ret.append(condition)
+    return ret
+
+
+def de_peak_samples(samples: list, config: dict) -> list:
+    """DE samples for DE on consensus peaks
+
+    The controls (inputs) of the peak calling are no DE samples. Every other
+    sample has to be an IP sample of the PEAKS run of resolve_peak_env, only
+    those have a filtered BAM to count in. Controls are resolved as in the
+    PEAKS step: for the samples of the conditions with an entry for the tool,
+    searched in the samples of all conditions.
+
+    Parameters
+    ----------
+    samples : list
+        samples of the DE step, DE.EXCLUDE applied
+    config : dict
+        the whole config with its PEAKS section
+
+    Returns
+    -------
+    list
+        samples without the controls, order and form as given
+
+    Raises
+    ------
+    ConfigError
+        if the peak tool cannot be resolved, or a sample that is no control
+        is not called in the PEAKS run
+    """
+    logid = scriptname + ".Params_de_peak_samples: "
+    lead = "DE.COUNTON is 'peaks' but "
+    tool = resolve_peak_env(config)
+    if not mu.dict_inst(config.get("PEAKS")):
+        msg = (
+            lead
+            + "the config has no PEAKS section to resolve the controls of the "
+            + "peak calling from"
+        )
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    pool = get_condition_samples(config, sequencing_keysets(config), "PEAKS")
+    called = get_condition_samples(
+        config, _peak_called_conditions(config, tool), "PEAKS"
+    )
+    controls = get_peak_controls(config, called, pool) if called else set()
+    ips = {_peak_sample(x, config) for x in called} - controls
+    keep = [x for x in samples if _peak_sample(x, config) not in controls]
+    missing = sorted({_peak_sample(x, config) for x in keep} - ips)
+    if missing:
+        msg = (
+            lead
+            + f"no peaks are called with {tool} for the DE sample(s) "
+            + f"{', '.join(missing)} (listed in PEAKS.EXCLUDE, or the condition "
+            + f"has no entry for {tool} in PEAKS), so there is no filtered BAM "
+            + "to count in. Please list them in DE.EXCLUDE or call peaks for them."
+        )
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    dropped = [x for x in samples if x not in keep]
+    if dropped:
+        log.info(
+            logid
+            + "Controls of the peak calling are no DE samples: "
+            + ", ".join(dropped)
+        )
+    return keep
+
+
+def check_de_counton(config: dict, nextflow: bool = False) -> str:
+    """validate DE on consensus peaks before anything is generated
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    nextflow : bool, optional
+        True for a Nextflow run, by default False
+
+    Returns
+    -------
+    str
+        'peaks' or 'genes', see de_counton. Always 'genes' without DE in WORKFLOWS
+
+    Raises
+    ------
+    ConfigError
+        for a value of DE.COUNTON that cannot be read, and in peak mode for a
+        Nextflow run, without PEAKS before DE in WORKFLOWS, without a MACS
+        tool to take the peaks from (resolve_peak_env), with DE.POSTDE
+        enabled, or with another COUNTTOOL than featureCounts
+    """
+    logid = scriptname + ".Params_check_de_counton: "
+    lead = "DE.COUNTON is 'peaks' but "
+    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    de = config.get("DE")
+    if "DE" not in workflows or not mu.dict_inst(de):
+        return "genes"
+    mode = de_counton(config)
+    if mode != "peaks":
+        return mode
+    msg = None
+    if nextflow:
+        msg = (
+            "DE.COUNTON 'peaks' is only available for Snakemake so far, the "
+            "Nextflow workflows would count on genes. Please run without --nextflow."
+        )
+    elif "PEAKS" not in workflows:
+        msg = (
+            lead
+            + "PEAKS is not in WORKFLOWS, DE counts on the consensus peaks and "
+            + "in the filtered BAMs of the PEAKS run of this config"
+        )
+    elif workflows.index("PEAKS") > workflows.index("DE"):
+        msg = (
+            lead
+            + "DE runs first, please list PEAKS before DE in WORKFLOWS, DE reads "
+            + "the files of the PEAKS run"
+        )
+    elif mu.dict_inst(de.get("POSTDE")) and de["POSTDE"].get("enabled"):
+        msg = (
+            "DE.POSTDE is enabled and DE.COUNTON is 'peaks': POSTDE works on "
+            "genes, consensus peaks have no gene IDs. Please set DE.POSTDE.enabled "
+            "to false or remove DE.COUNTON."
+        )
+    if msg:
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    resolve_peak_env(config)
+    for tool in de.get("TOOLS") or []:
+        for options in mu.collect_tool_options(de, tool) or []:
+            counttool = (
+                options.get("COUNTTOOL", "featureCounts")
+                if mu.dict_inst(options)
+                else "featureCounts"
+            )
+            if counttool != "featureCounts":
+                msg = (
+                    lead
+                    + f"COUNTTOOL of {tool} is {counttool}, consensus peaks are "
+                    + "counted with featureCounts only"
+                )
+                log.error(logid + msg)
+                raise mu.ConfigError(msg)
+    if not de.get("COMPARABLE"):
+        log.warning(
+            logid
+            + "DE.COUNTON is 'peaks' and DE has no COMPARABLE: all groups of "
+            + "SETTINGS are compared, also those of the controls of the peak "
+            + "calling, which are not counted. Please set DE.COMPARABLE."
+        )
+    return mode
+
+
+def check_de_peak_samples(config: dict) -> list:
+    """check the samples of DE on consensus peaks before any step runs
+
+    Same check as de_peak_samples makes when the DE step is generated, to be
+    called once the FASTQ files of the run are in place. DE is the last step,
+    without this a sample without called peaks would stop the run only after
+    the mapping and the peak calling.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+
+    Returns
+    -------
+    list
+        the DE samples without the controls of the peak calling, empty in
+        gene mode and if no sample is found (the run reports that itself)
+
+    Raises
+    ------
+    ConfigError
+        see de_peak_samples
+    """
+    de = config.get("DE")
+    if not mu.dict_inst(de) or de_counton(config) != "peaks":
+        return list()
+    conditions = [
+        x for x in sequencing_keysets(config) if len(mu.get_from_dict(de, list(x)))
+    ]
+    try:
+        samples = get_condition_samples(config, conditions, "DE")
+    except mu.ConfigError:
+        raise
+    except ValueError:
+        # FASTQ files that match no sample, reported by the sample check of the run
+        return list()
+    return de_peak_samples(samples, config) if samples else list()
 
 
 @check_run

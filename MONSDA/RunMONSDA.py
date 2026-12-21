@@ -215,6 +215,21 @@ def _fastq_available() -> bool:
     return False
 
 
+def _check_de_peak_samples(config, postprocess) -> None:
+    """DE on consensus peaks: stop before any step runs if a DE sample has no called peaks.
+
+    DE is generated last, after the steps before it have run. Without FASTQ files
+    (FETCH, BASECALL or DEMUX not run yet, e.g. with --save) there is nothing to
+    check here, the DE step checks its samples when it is generated.
+    """
+    if "DE" not in (postprocess or []) or not _fastq_available():
+        return
+    try:
+        mp.check_de_peak_samples(config)
+    except mu.ConfigError as err:
+        sys.exit("DE config invalid: " + str(err))
+
+
 def _demux_first_stage(config, logid) -> list | None:
     """Samples the DEMUX stage will write, or None if the demux is already finished.
 
@@ -444,6 +459,7 @@ def run_snakemake(
             log.info(logid + "Only table based steps configured, no FASTQ samples needed")
             SAMPLES = []
         log.info(logid + "SAMPLES: " + str(SAMPLES))
+        _check_de_peak_samples(config, postprocess)
 
         if preprocess:
             log.info(logid + "STARTING PREPROCESSING")
@@ -1193,6 +1209,12 @@ def main():
             load_postde_config(config)
         except ValueError as err:
             sys.exit("DE.POSTDE config invalid: " + str(err))
+
+        # DE on consensus peaks ("COUNTON": "peaks") needs the PEAKS run of this config
+        try:
+            mp.check_de_counton(config, nextflow=knownargs.nextflow)
+        except mu.ConfigError as err:
+            sys.exit("DE config invalid: " + str(err))
 
         if any(
             x.strip() in mp.TABLE_STEPS for x in str(config.get("WORKFLOWS", "")).split(",")
