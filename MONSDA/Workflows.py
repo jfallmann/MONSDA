@@ -829,6 +829,12 @@ def create_subworkflow(
                             tempconf[subwork]["COMPARABLE"] = config[subwork][
                                 "COMPARABLE"
                             ]
+                        if subwork == "PEAKS" and config[subwork].get("BLACKLIST"):
+                            # step level blacklist of the filtered BAMs, the one of
+                            # a condition comes with the entry of that condition
+                            tempconf[subwork]["BLACKLIST"] = config[subwork][
+                                "BLACKLIST"
+                            ]
 
         except KeyError:
             exc_type, exc_value, exc_tb = sys.exc_info()
@@ -1675,7 +1681,8 @@ def _skip_conditions(config, sconf, subwork, skipped, dropped=None):
     of a skipped condition can be the control of a sample of another condition.
     For the conditions in dropped (skipped for one tool only, so still part of
     the merged sub-config) a copy without their SETTINGS and their entry of the
-    step is returned, sconf itself otherwise.
+    step is returned, sconf itself otherwise. Of the PEAKS entry of a skipped
+    condition only its BLACKLIST is kept, a control is filtered with it.
     """
     if not skipped:
         return sconf
@@ -1685,6 +1692,20 @@ def _skip_conditions(config, sconf, subwork, skipped, dropped=None):
             for key in ("SETTINGS", subwork, "MAPPING_SEQUENCING"):
                 if key in sconf:
                     _drop_condition(sconf[key], list(condition))
+    if subwork == "PEAKS" and mu.dict_inst(sconf.get(subwork)):
+        for condition in skipped:
+            node = config.get(subwork)
+            for key in condition:
+                node = node.get(key) if mu.dict_inst(node) else None
+            blacklist = node.get("BLACKLIST") if mu.dict_inst(node) else None
+            if not blacklist:
+                continue
+            target = sconf[subwork]
+            for key in condition:
+                if not mu.dict_inst(target.get(key)):
+                    target[key] = dict()
+                target = target[key]
+            target["BLACKLIST"] = blacklist
     prefixes = tuple(os.sep.join(x) + os.sep for x in skipped)
     if sconf.get("SAMPLES"):
         sconf["SAMPLES"] = [x for x in sconf["SAMPLES"] if not x.startswith(prefixes)]
