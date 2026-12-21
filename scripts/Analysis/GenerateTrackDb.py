@@ -182,6 +182,18 @@ def parseargs():
         "-m", "--mail", type=str, default="is@egal.com", help="Email of track owner."
     )
     parser.add_argument(
+        "--hubshortlabel",
+        type=str,
+        default=None,
+        help="Short label of the hub in hub.txt, default is the short label of the last track",
+    )
+    parser.add_argument(
+        "--hublonglabel",
+        type=str,
+        default=None,
+        help="Long label of the hub in hub.txt, default is the long label of the last track",
+    )
+    parser.add_argument(
         "-i",
         "--uid",
         type=str,
@@ -216,6 +228,8 @@ def main(
     mail,
     splitbw,
     uid,
+    hubshortlabel=None,
+    hublonglabel=None,
 ):
     try:
         if header and splitbw:
@@ -409,6 +423,11 @@ def main(
                     out.write(gen + "\n")
 
         if hub:
+            # without hub labels the ones of the last track are used
+            if hubshortlabel is not None:
+                shortlabel = hubshortlabel
+            if hublonglabel is not None:
+                longlabel = hublonglabel
             if retracks:
                 hubtxt = "\n".join(
                     [
@@ -484,6 +503,8 @@ if __name__ == "__main__":
         args.mail,
         args.splitbw,
         args.uid,
+        args.hubshortlabel,
+        args.hublonglabel,
     )
 
 ##################################END################################

@@ -432,6 +432,46 @@ def test_nextflow_options_per_condition_only_for_templates_that_read_them():
 # --------------------------------------------------------------------------- #
 
 
+# --------------------------------------------------------------------------- #
+# One track hub for all conditions
+# --------------------------------------------------------------------------- #
+
+
+def test_hub_id_collapses_the_conditions_in_sorted_order():
+    cfg, pool = make_cfg({"B": ["ip1", "in1"], "A": ["ip1"]})
+    assert mp.peak_hub_id(pool, cfg) == "A-B"
+    assert mp.peak_hub_id(list(reversed(pool)), cfg) == "A-B"
+    assert mp.peak_hub_id([SC("A", "ip1")], cfg) == "A"
+    # nested conditions
+    cfg, _ = make_cfg({"B": ["ip1"], "x": ["ip1"], "b": ["ip2"]})
+    cfg["SETTINGS"] = {"B": cfg["SETTINGS"]["B"], "A": {"x": cfg["SETTINGS"]["x"], "b": cfg["SETTINGS"]["b"]}}
+    assert mp.peak_hub_id(["B/ip1", "A/x/ip1", "A/b/ip2"], cfg) == "A_b-A_x-B"
+
+
+def test_nextflow_gets_the_hub_id_of_snakemake(tmp_path, monkeypatch):
+    conds = {"B": ["ip1", "in1"], "A": ["ip1", "in1"]}
+    ret = _nf_params(tmp_path, monkeypatch, conds, {SC("A", "ip1"): "in1", SC("B", "ip1"): "in1"})
+    cfg, pool = make_cfg(conds)
+    assert ret["PEAKHUB"] == mp.peak_hub_id(pool, cfg) == "A-B"
+
+
+def test_track_calls_do_not_depend_on_the_sample_order():
+    args = (["sorted", "sorted_unique"], "map/macs3", "macs3", "/bins", "GENOMES/g", "A-B")
+    calls = mp.peak_track_calls(["B/s1", "A/x/s1"], *args)
+    assert calls == mp.peak_track_calls(["A/x/s1", "B/s1", "B/s1"], *args)
+    single = calls.split(" && mkdir -p ")
+    assert len(single) == 4
+    assert [x.split("_peak_")[0].split("/")[-2:] for x in single] == [["x", "s1"]] * 2 + [["B", "s1"]] * 2
+    assert "-i TRACKS/PEAKS/map/macs3/ -e 1 -f STDIN -u '' -g GENOMES/g" in single[0]
+    assert "-b 'A-B' --hubshortlabel 'A-B' --hublonglabel 'PEAKS map/macs3 A-B'" in single[0]
+    assert single[0].endswith(
+        "touch TRACKS/PEAKS/map/macs3/A/x/s1_peak_sorted.fw.bw.trackdone && "
+        "touch TRACKS/PEAKS/map/macs3/A/x/s1_peak_sorted.re.bw.trackdone "
+        "2> LOGS/map/macs3/A/x/s1/PEAKS/macs3/peaktrack_sorted.log"
+    )
+    assert mp.peak_track_calls([], *args) == ""
+
+
 @pytest.mark.parametrize("tool", ["macs2", "macs3"])
 def test_smk_mapmode_uses_the_peaks_resolved_pairedness(tool):
     text = (REPO / "workflows" / f"{tool}.smk").read_text()

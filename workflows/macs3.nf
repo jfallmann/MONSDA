@@ -12,6 +12,8 @@ ANNOPEAK = get_always('PEAKANNOTATE') ?: null
 PEAKANNO = get_always('PEAKANNO')
 // relative, as written to the hub files by Snakemake
 HUBGENOME = get_always('REFDIR')
+// ID of the one hub of all conditions, peak_hub_id() of MONSDA.Params
+PEAKHUB = get_always('PEAKHUB')
 // BAM types of the Snakemake template
 PEAKTYPES = RUNDEDUP == 'enabled' ? ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] : ['sorted', 'sorted_unique']
 
@@ -231,9 +233,9 @@ process PeakToTRACKS{
     """
 }
 
-// One task for all samples: Snakemake runs GenerateTrackDb.py once per sample and BAM type
-// and all calls append to the same hub files, which only one task can publish here. The
-// script gets the published bigWig paths, it does not read the files.
+// One hub for all conditions of the run, written by one task: one GenerateTrackDb.py call
+// per sample and BAM type in sorted order, the commands of peak_track_calls() of the
+// Snakemake template. The script gets the published bigWig paths, it does not read the files.
 process GenerateTrack{
     conda "base.yaml"
     container "oras://jfallmann/monsda:"+"base"
@@ -256,8 +258,8 @@ process GenerateTrack{
     path "LOGS/${SCOMBO}/**/peaktrack_*.log", emit: log
 
     script:
-    def uid = "TRACKS/PEAKS/${SCOMBO}/"+SETS.replace(File.separator, "_")+"_"
-    def opt = '-n Peaks_'+"$PEAKSENV"+' -s peaks -l TRACKS_peaks_'+"$PEAKSENV"+' -b TRACKS_'+"$PEAKSENV"
+    def uid = "TRACKS/PEAKS/${SCOMBO}/"
+    def opt = "-b '${PEAKHUB}' --hubshortlabel '${PEAKHUB}' --hublonglabel 'PEAKS ${SCOMBO} ${PEAKHUB}'"
     def calls = tracks.collect{ track ->
         def sample = track[0]
         def type = track[1]

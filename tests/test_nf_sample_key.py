@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import MONSDA.Params as mp
 from MONSDA.Workflows import nf_paramize
 
 REPO = Path(__file__).resolve().parents[1]
@@ -153,6 +154,7 @@ SCOMBO = 'map/tool'
 SETS = 'A/x'
 PEAKSENV = 'macs3'
 HUBGENOME = 'GENOMES/g'
+PEAKHUB = 'A_x-B'
 """
 
 TRACK_WORKFLOW = """
@@ -172,7 +174,7 @@ with open(uid + 'trackdb.txt', 'a') as out:
 """
 
 
-def _generatetrack(tmp_path, tool, fail=None):
+def _generatetrack(tmp_path, tool, fail=None, bins=None):
     if not shutil.which("nextflow"):
         pytest.skip("nextflow not on PATH")
     text = (REPO / "workflows" / f"{tool}.nf").read_text()
@@ -180,6 +182,7 @@ def _generatetrack(tmp_path, tool, fail=None):
     script = tmp_path / "bins" / "Analysis" / "GenerateTrackDb.py"
     script.parent.mkdir(parents=True)
     script.write_text(FAKE_TRACKDB)
+    bins = bins or tmp_path / "bins"
     workflow = tmp_path / "samplekey.nf"
     workflow.write_text(nf_paramize(TRACK_PREFIX + process + TRACK_WORKFLOW))
     env = {**os.environ, "JAVA_TOOL_OPTIONS": "-XX:-UseContainerSupport"}
@@ -188,7 +191,7 @@ def _generatetrack(tmp_path, tool, fail=None):
         env["FAKE_TRACKDB_FAIL"] = fail
     return subprocess.run(
         ["nextflow", "run", str(workflow), "-work-dir", str(tmp_path / "work"),
-         "--BINS", str(tmp_path / "bins")],
+         "--BINS", str(bins)],
         cwd=tmp_path, capture_output=True, text=True, timeout=300, env=env,
     )
 
@@ -205,13 +208,44 @@ def test_generatetrack_publishes_hub_markers_and_logs(tmp_path, tool):
         f"LOGS/map/tool/B/s1/PEAKS/{tool}/peaktrack_sorted.log",
         "TRACKS/PEAKS/map/tool/A/x/s1_peak_sorted.fw.bw.trackdone",
         "TRACKS/PEAKS/map/tool/A/x/s1_peak_sorted.re.bw.trackdone",
-        "TRACKS/PEAKS/map/tool/A_x_trackdb.txt",
+        "TRACKS/PEAKS/map/tool/trackdb.txt",
         "TRACKS/PEAKS/map/tool/B/s1_peak_sorted.fw.bw.trackdone",
         "TRACKS/PEAKS/map/tool/B/s1_peak_sorted.re.bw.trackdone",
     ])
-    urls = (tmp_path / "TRACKS/PEAKS/map/tool/A_x_trackdb.txt").read_text().split()
+    urls = (tmp_path / "TRACKS/PEAKS/map/tool/trackdb.txt").read_text().split()
     assert "TRACKS/PEAKS/map/tool/A/x/s1_peak_sorted.fw.bw" in urls
     assert "TRACKS/PEAKS/map/tool/B/s1_peak_sorted.re.bw" in urls
+
+
+HUBFILES = ("trackdb.txt", "genomes.txt", "hub.txt")
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+def test_generatetrack_writes_the_hub_of_snakemake(tmp_path, tool):
+    """The real GenerateTrackDb.py, once through the Nextflow process and once through
+    the commands of the Snakemake rule (given in another sample order): the three hub
+    files are the same byte for byte and name one hub for both conditions."""
+    bins = REPO / "scripts"
+    nfdir = tmp_path / "nf"
+    nfdir.mkdir()
+    result = _generatetrack(nfdir, tool, bins=bins)
+    assert result.returncode == 0, result.stdout + result.stderr
+    smkdir = tmp_path / "smk"
+    (smkdir / "LOGS").mkdir(parents=True)
+    calls = mp.peak_track_calls(["B/s1", "A/x/s1"], ["sorted"], "map/tool", tool, str(bins), "GENOMES/g", "A_x-B")
+    run = subprocess.run(["bash", "-ue", "-c", calls], cwd=smkdir, capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    hub = "TRACKS/PEAKS/map/tool"
+    for name in HUBFILES:
+        assert (nfdir / hub / name).read_bytes() == (smkdir / hub / name).read_bytes(), name
+    assert sorted(p.name for p in (nfdir / hub).glob("*.txt")) == sorted(HUBFILES)
+    assert (nfdir / hub / "hub.txt").read_text() == (
+        "hub A_x-B\nshortLabel A_x-B\nlongLabel PEAKS map/tool A_x-B\n"
+        f"genomesFile {hub}/genomes.txt\nemail is@egal.com\n"
+    )
+    assert (nfdir / hub / "genomes.txt").read_text() == f"genome GENOMES/g\ntrackDb {hub}/trackdb.txt\n"
+    urls = [x.split()[1] for x in (nfdir / hub / "trackdb.txt").read_text().splitlines() if x.startswith("bigDataUrl")]
+    assert urls == [f"{hub}/{s}_peak_sorted.{d}.bw" for s in ("A/x/s1", "B/s1") for d in ("fw", "re")]
 
 
 @pytest.mark.parametrize("failing", ["A/x/s1", "B/s1"])

@@ -155,6 +155,8 @@ Another special case is 'MACS', a peak caller for ChIP-Seq data, which needs to 
 
 Every sample that is a value of 'COMPARABLE' is a control and is not called itself, all other samples are called as IP. IPs without an entry are called without control, so a run without input controls is possible, but peak calls then lack background correction. The control of an IP is looked up in this order: a name qualified with its condition path (e.g. 'Ecoli/WT/sample') is taken as given, a bare name resolves to the sample of that name in the condition of the IP, otherwise to the only sample of that name in another condition. If the IP's own condition has no such sample and several other conditions do, **MONSDA** stops with an error and asks for the qualified name. Keys can be qualified in the same way. A 'COMPARABLE' on a condition level replaces the one on step level for the samples of that condition. Only one control per IP is supported, list values are rejected. A control or key that matches no sample of the step (samples listed in 'EXCLUDE' are not part of it) is an error.
 
+The bigWig tracks of all conditions of a 'MACS' run are collected in one UCSC track hub per tool combination, written to 'TRACKS/PEAKS/<combo>/hub.txt', 'genomes.txt' and 'trackdb.txt'. Name and labels of the hub are the conditions of the run, path separators replaced by '_', sorted and joined with '-' (e.g. 'Ecoli_KO-Ecoli_WT').
+
 For everything else please refer to the :ref:`tutorials`, the :ref:`condition-tree<condition-tree>` and the :ref:`Workflow Overview<WFoverview>`.
 
 Keep in mind that every workflow step needs a corresponding entry in the config file or **MONSDA.py** will throw an error.
