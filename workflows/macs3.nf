@@ -8,8 +8,19 @@ IP = get_always('IP')
 PREPARAMS = get_always('macs3_params_PREPROCESS') ?: ''
 PEAKSPARAMS = get_always('macs3_params_FINDPEAKS') ?: ''
 PEAKSAMPLES = get_always('PEAKSAMPLES').split(',') ?: ''
+// set when the PEAKS section has its own ANNOTATION, as ANNOPEAK in the Snakemake header
+ANNOPEAK = get_always('PEAKANNOTATE') ?: null
+PEAKANNO = get_always('PEAKANNO')
+// relative, as written to the hub files by Snakemake
+HUBGENOME = get_always('REFDIR')
+// BAM types of the Snakemake template
+PEAKTYPES = RUNDEDUP == 'enabled' ? ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] : ['sorted', 'sorted_unique']
 
 include { UnzipGenome; UnzipGenome_no_us } from "manipulate_genome.nf"
+
+// All per sample processes carry the sample key '<condition path>/<sample>' and the BAM
+// type, the publish paths are the ones of the Snakemake template with
+// {combo} = ${SCOMBO}, {file} = ${sample} and {type} = ${type}.
 
 process FindPeaks{
     conda "$PEAKSENV"+".yaml"
@@ -20,39 +31,101 @@ process FindPeaks{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".bed.gz") > 0)      "PEAKS/${SCOMBO}/${CONDITION}/${file(filename).getName()}"                
-        else if (filename == ".log")        "LOGS/${SCOMBO}/${CONDITION}/PEAKS/macs3/findpeaks_${file(filename).getName()}.log"
+        if (filename == "${name_of(sample)}_peak_${type}.bed.gz")      "PEAKS/${SCOMBO}/${sample}_peak_${type}.bed.gz"
+        else if (filename.endsWith(".log"))        "LOGS/${SCOMBO}/${sample}/PEAKS/macs3/findpeaks_macs_${type}.log"
+        else        "PEAKS/${SCOMBO}/${cond_of(sample)}/${filename}"
     }
 
     input:
-    path bam
+    tuple val(sample), val(type), path(bam), path(control, stageAs: 'control/*')
 
     output:
-    path "*_peak*.bed.gz", emit: peak
+    tuple val(sample), val(type), path("*_peak_${type}.bed.gz"), emit: peak
+    path "*_peak_${type}_*", optional: true, emit: macs
     path "*.log", emit: log
 
-    script:     
-    // bam holds the IP bam, plus the control bam for samples with an input control
-    def bams = bam instanceof Collection ? bam.toList() : [bam]
-    bf = bams[0]
-    bc = bams.size() > 1 ? '-c '+bams[1] : ''
-    fn = file(bf).getSimpleName()
-    of = fn.replace("_mapped", "_peak")+".bed"
-    oz = fn.replace("_mapped", "_peak")+".bed.gz"
-    ol = fn.replace("_mapped", "_peak")+".log"
-    pe = PEAKSPARAMS.tokenize().contains('--broad') ? 'broadPeak' : 'narrowPeak'
-    def sortmem = Math.ceil(task.memory.giga as double) as int 
+    script:
+    // control is the BAM of the input control or empty, staged below control/ as it can
+    // have the name of the sample BAM when it comes from another condition
+    def bc = control ? '-c '+control : ''
+    def on = name_of(sample)+'_peak_'+type
+    def oz = on+'.bed.gz'
+    def ol = 'findpeaks_macs_'+type+'.log'
+    def pe = PEAKSPARAMS.tokenize().contains('--broad') ? 'broadPeak' : 'narrowPeak'
     // same rule as the Snakemake template: BAMPE for paired data and BAM types that are not unique
-    def maptype = fn.contains('_mapped_') ? fn.substring(fn.lastIndexOf('_mapped_')) : fn
+    def maptype = type
+    def mapmode = 'BAM'
     if (PEAKPAIRED == 'paired' && !maptype.contains('unique')){
         mapmode = 'BAMPE'
-    }else{
-        mapmode = 'BAM'
     }
-    
-    """      
-    set +o pipefail; export LC_ALL=C; if [[ -n \"\$(samtools view $bf | head -c 1 | tr '\\0\\n' __)\" ]] ;then $PEAKSBIN callpeak -t $bf $bc --outdir . -n $of -f $mapmode $PEAKSPARAMS 2> $ol && gzip *_peaks.$pe 2>> $ol && mv -f *_peaks.${pe}.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo \"File $bf empty\" >> $ol; fi
-    """    
+
+    """
+    set +o pipefail; export LC_ALL=C; if [[ -n \"\$(samtools view $bam | head -c 1 | tr '\\0\\n' __)\" ]] ;then $PEAKSBIN callpeak -t $bam $bc --outdir . -n $on -f $mapmode $PEAKSPARAMS 2> $ol && gzip ${on}_peaks.$pe 2>> $ol && ln ${on}_peaks.${pe}.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo \"File $bam empty\" >> $ol; fi
+    """
+}
+
+
+process AddSequenceToPeak{
+    conda "bedtools.yaml"
+    container "oras://jfallmann/monsda:"+"bedtools"
+    cpus 1
+	cache 'lenient'
+    //validExitStatus 0,1
+
+    publishDir "${workflow.workDir}/../" , mode: 'link',
+    saveAs: {filename ->
+        if (filename.endsWith(".bed.gz"))      "PEAKS/${SCOMBO}/${sample}_peak_seq_${type}.bed.gz"
+        else if (filename.endsWith(".log"))        "LOGS/${SCOMBO}/${sample}/PEAKS/macs3/seq2peaks_${type}.log"
+    }
+
+    input:
+    tuple val(sample), val(type), path(pk), path(fa), path(fai)
+
+    output:
+    tuple val(sample), val(type), path("*_peak_seq_${type}.bed.gz"), emit: peak
+    path "*.log", optional: true, emit: log
+
+    script:
+    def on = name_of(sample)+'_peak_seq_'+type
+    def oz = on+'.bed.gz'
+    def pt = name_of(sample)+'_peak_chr_'+type+'.tmp'
+    def ps = on+'.tmp'
+    def ol = 'seq2peaks_'+type+'.log'
+    def sortmem = Math.ceil(task.memory.giga as double) as int
+
+    """
+    set +o pipefail; export LC_ALL=C; mkdir -p TMP; if [[ -n \"\$(zcat $pk | head -c 1 | tr '\\0\\n' __)\" ]] ;then zcat $pk | perl -wlane '\$F[0] = \$F[0] =~ /^chr/ ? \$F[0] : \"chr\".\$F[0]; print join(\"\\t\",@F[0..5])' > $pt && bedtools getfasta -fi $fa -bed $pt -name -tab -s -fullHeader -fo $ps && cut -d\$'\\t' -f2 $ps|paste -d\$'\\t' <(zcat $pk) - |sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip  > $oz 2> $ol; else gzip < /dev/null > $oz && touch $pt $ps; fi
+    """
+}
+
+
+process AnnotatePeak{
+    conda "perl.yaml"
+    container "oras://jfallmann/monsda:"+"perl"
+    cpus 1
+	cache 'lenient'
+    //validExitStatus 0,1
+
+    publishDir "${workflow.workDir}/../" , mode: 'link',
+    saveAs: {filename ->
+        if (filename.endsWith(".bed.gz"))      "PEAKS/${SCOMBO}/${sample}_peak_anno_${type}.bed.gz"
+        else if (filename.endsWith(".log"))        "LOGS/${SCOMBO}/${sample}/PEAKS/macs3/annotatepeaks_${type}.log"
+    }
+
+    input:
+    tuple val(sample), val(type), path(pk)
+
+    output:
+    tuple val(sample), val(type), path("*_peak_anno_${type}.bed.gz"), emit: peak
+    path "*.log", emit: log
+
+    script:
+    def oz = name_of(sample)+'_peak_anno_'+type+'.bed.gz'
+    def ol = 'annotatepeaks_'+type+'.log'
+
+    """
+    perl $BINS/Universal/AnnotateBed.pl -b $pk -a $PEAKANNO 2> $ol |gzip > $oz
+    """
 }
 
 
@@ -65,30 +138,29 @@ process PeakToBedg{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".bedg.gz") > 0)      "PEAKS/${SCOMBO}/${CONDITION}/${file(filename).getName()}"                
-        else if (filename == ".log")        "LOGS/${SCOMBO}/${CONDITION}/PEAKS/macs3/${file(filename).getName()}_peaktobedgraph.log"
+        if (filename.endsWith(".fw.bedg.gz"))      "PEAKS/${SCOMBO}/${sample}_peak_${type}.fw.bedg.gz"
+        else if (filename.endsWith(".re.bedg.gz"))      "PEAKS/${SCOMBO}/${sample}_peak_${type}.re.bedg.gz"
+        else if (filename.endsWith(".log"))        "LOGS/${SCOMBO}/${sample}/PEAKS/macs3/peak2bedg_${type}.log"
     }
 
     input:
-    path bedf
+    tuple val(sample), val(type), path(pk), path(sizes)
 
     output:
-    path "*fw.bedg.gz", emit: bedgf
-    path "*re.bedg.gz", emit: bedgr
+    tuple val(sample), val(type), path("*.fw.bedg.gz"), path("*.re.bedg.gz"), emit: bedg
     path "*.log", emit: log
 
-    script: 
-    bed = bedf[0]
-    sizes = bedf[1]
-
-    fn = file(bed).getSimpleName()
-    fw = fn+'.fw.bedg.gz'
-    fr = fn+'.re.bedg.gz'
-    ol = fn+".log"
-    def sortmem = Math.ceil(task.memory.giga as double) as int 
+    script:
+    def on = name_of(sample)+'_peak_'+type
+    def fw = on+'.fw.bedg.gz'
+    def fr = on+'.re.bedg.gz'
+    def tfw = on+'.fw.tmp.gz'
+    def tre = on+'.re.tmp.gz'
+    def ol = 'peak2bedg_'+type+'.log'
+    def sortmem = Math.ceil(task.memory.giga as double) as int
 
     """
-    perl $BINS/Universal/Bed2Bedgraph.pl -f <(zcat $bed) -c $sizes -p peak -x tmp.fw.gz -y tmp.re.gz -a track 2>> $ol && zcat tmp.fw.gz | sort --parallel=${task.cpus} -S $sortmem -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2>> $ol && zcat tmp.re.gz |sort -S $sortmem -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2>> $ol
+    mkdir -p TMP; perl $BINS/Universal/Bed2Bedgraph.pl -f $pk -c $sizes -p score -x $tfw -y $tre -a track 2>> $ol && zcat $tfw|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n  |gzip > $fw 2>> $ol &&  zcat $tre|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2>> $ol
     """
 }
 
@@ -102,28 +174,27 @@ process NormalizeBedg{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".norm.bedg.gz") > 0)      "PEAKS/${SCOMBO}/${CONDITION}/${file(filename).getName()}"                
-        else if (filename == ".log")        "LOGS/${SCOMBO}/${CONDITION}/PEAKS/macs3/${file(filename).getName()}_ucscpeaknormalizebedgraph.log"
+        if (filename.endsWith(".fw.norm.bedg.gz"))      "PEAKS/${SCOMBO}/${sample}_peak_${type}.fw.norm.bedg.gz"
+        else if (filename.endsWith(".re.norm.bedg.gz"))      "PEAKS/${SCOMBO}/${sample}_peak_${type}.re.norm.bedg.gz"
+        else if (filename.endsWith(".log"))        "LOGS/${SCOMBO}/${sample}/PEAKS/macs3/ucscpeaknormalizebedgraph_${type}.log"
     }
 
     input:
-    path bedgf
-    path bedgr
+    tuple val(sample), val(type), path(bedgf), path(bedgr)
 
     output:
-    path "*.fw.norm.bedg.gz", emit: bedgf
-    path "*.re.norm.bedg.gz", emit: bedgr
+    tuple val(sample), val(type), path("*.fw.norm.bedg.gz"), path("*.re.norm.bedg.gz"), emit: bedg
     path "*.log", emit: log
 
-    script: 
-    fn = file(bedgf).getSimpleName()
-    fw = fn+'.fw.norm.bedg.gz'
-    fr = fn+'.re.norm.bedg.gz'
-    ol = fn+".log"
-    def sortmem = Math.ceil(task.memory.giga as double) as int 
-    
+    script:
+    def on = name_of(sample)+'_peak_'+type
+    def fw = on+'.fw.norm.bedg.gz'
+    def fr = on+'.re.norm.bedg.gz'
+    def ol = 'ucscpeaknormalizebedgraph_'+type+'.log'
+    def sortmem = Math.ceil(task.memory.giga as double) as int
+
     """
-    export LC_ALL=C; if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then scale=\$(bc <<< \"scale=6;\$(zcat $bedgf|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgf)| sort -S $sortmem -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then scale=\$(bc <<< \"scale=6;\$(zcat $bedgr|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgr)| sort -S $sortmem -T TMP -t\$'\\t' -k1,1 -k2,2n|gzip > $fr 2> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
+    set +o pipefail; export LC_ALL=C; mkdir -p TMP; if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then scale=\$(bc <<< \"scale=6;\$(zcat $bedgf|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgf) | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then scale=\$(bc <<< \"scale=6;\$(zcat $bedgr|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgr) | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
     """
 }
 
@@ -136,32 +207,32 @@ process PeakToTRACKS{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".bw") > 0)      "TRACKS/PEAKS/${SCOMBO}/${CONDITION}/${file(filename).getName()}"                
-        else if (filename == ".log")        "LOGS/${SCOMBO}/${CONDITION}/TRACKS/macs3/${file(filename).getName()}_peaktoucsc.log"
+        if (filename.endsWith(".fw.bw"))      "TRACKS/PEAKS/${SCOMBO}/${sample}_peak_${type}.fw.bw"
+        else if (filename.endsWith(".re.bw"))      "TRACKS/PEAKS/${SCOMBO}/${sample}_peak_${type}.re.bw"
+        else if (filename.endsWith(".log"))        "LOGS/${SCOMBO}/${sample}/PEAKS/macs3/peak2ucsc_${type}.log"
     }
 
     input:
-    path bedgf
-    path rest
-    
+    tuple val(sample), val(type), path(bedgf), path(bedgr), path(sizes)
+
     output:
-    path "*.fw.bw", emit: bwf
-    path "*.re.bw", emit: bwr
+    tuple val(sample), val(type), path("*.fw.bw"), path("*.re.bw"), emit: bw
     path "*.log", emit: log
 
-    script: 
-    bedgr = rest[0]
-    sizes = rest[1]
-    fn = file(bedgf).getSimpleName()
-    fw = fn+'.fw.bw'
-    fr = fn+'.re.bw'
-    ol = fn+".log"
-    
+    script:
+    def on = name_of(sample)+'_peak_'+type
+    def fw = on+'.fw.bw'
+    def fr = on+'.re.bw'
+    def ol = 'peak2ucsc_'+type+'.log'
+
     """
-    export LC_ALL=C; if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat $bedgf > tmp && bedGraphToBigWig tmp $sizes $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat $bedgr > tmp && bedGraphToBigWig tmp $sizes $fr 2>> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
+    export LC_ALL=C; if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat $bedgf > fw_tmp && bedGraphToBigWig fw_tmp $sizes $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat $bedgr > re_tmp && bedGraphToBigWig re_tmp $sizes $fr 2>> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
     """
 }
 
+// One task for all samples: Snakemake runs GenerateTrackDb.py once per sample and BAM type
+// and all calls append to the same hub files, which only one task can publish here. The
+// script gets the published bigWig paths, it does not read the files.
 process GenerateTrack{
     conda "base.yaml"
     container "oras://jfallmann/monsda:"+"base"
@@ -171,55 +242,65 @@ process GenerateTrack{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".txt") > 0)      "TRACKS/PEAKS/${file(filename).getName()}"
-        else if (filename == ".log")        "LOGS/${SCOMBO}/${CONDITION}/TRACKS/macs3/${file(filename).getName()}"
+        if (filename.startsWith("TRACKS/PEAKS/${SCOMBO}/"))      filename
+        else if (filename.startsWith("LOGS/${SCOMBO}/"))        filename
     }
 
     input:
-    path bwf
-    path bwr
+    val tracks
 
     output:
-    path "*.txt", emit: trackdb
-    path "*.log", emit: log
+    path "TRACKS/PEAKS/${SCOMBO}/*.txt", emit: trackdb
+    path "TRACKS/PEAKS/${SCOMBO}/**.trackdone", emit: done
+    path "LOGS/${SCOMBO}/**/peaktrack_*.log", emit: log
 
-    script: 
-    uid= SETS.replace(File.separator, "_")
-    ol = uid+"_GenerateTrack_peaks.log"
-    opt = '-n Peaks_'+"$PEAKSENV"+' -s peaks -l TRACKS_peaks_'+"$PEAKSENV"+' -b TRACKS_'+"$PEAKSENV"
+    script:
+    def uid = "TRACKS/PEAKS/${SCOMBO}/"+SETS.replace(File.separator, "_")+"_"
+    def opt = '-n Peaks_'+"$PEAKSENV"+' -s peaks -l TRACKS_peaks_'+"$PEAKSENV"+' -b TRACKS_'+"$PEAKSENV"
+    def calls = tracks.collect{ track ->
+        def sample = track[0]
+        def type = track[1]
+        def fw = "TRACKS/PEAKS/${SCOMBO}/${sample}_peak_${type}.fw.bw"
+        def fr = "TRACKS/PEAKS/${SCOMBO}/${sample}_peak_${type}.re.bw"
+        def ol = "LOGS/${SCOMBO}/${sample}/PEAKS/macs3/peaktrack_${type}.log"
+        return "mkdir -p \$(dirname $fw) \$(dirname $ol) && echo -e \"${fw}\\n${fr}\"|python3 $BINS/Analysis/GenerateTrackDb.py -i $uid -e 1 -f STDIN -u '' -g $HUBGENOME $opt && touch ${fw}.trackdone && touch ${fr}.trackdone 2> $ol"
+    }.join('\n    ')
+
     """
-    mkdir -p LOGS;touch LOGS/MONSDA.log; bf=($bwf); br=($bwr); blen=\${#bf[@]}; for i in \"\${!bf[@]}\";do f=\${bf[\$i]}; r=\${br[\$i]}; echo -e \"\$f\\n\$r\"|python3 $BINS/Analysis/GenerateTrackDb.py -i $uid -e 1 -f STDIN -u \"TRACKS/$SETS\" -g $REFDIR $opt 2>> $ol;done
+    mkdir -p LOGS; touch LOGS/MONSDA.log
+    $calls
     """
 }
 
 
-workflow PEAKS{ 
+workflow PEAKS{
     take: collection
 
     main:
-    
-    // PEAKSAMPLES entries are "ip" or "ip:control", build (ip bam[, control bam]) items
-    def mapdir = "${workflow.workDir}/../MAPPED/${COMBO}/"
+
+    // PEAKSAMPLES entries are "ip" or "ip:control" sample keys, one item per BAM type:
+    // (sample key, type, ip bam, control bam or nothing)
+    def mapdir = "MAPPED/${COMBO}"
     peaksamples_ch = Channel.fromList(PEAKSAMPLES.toList()).flatMap{ entry ->
         def parts = entry.tokenize(':')
-        def ipname = parts[0].tokenize('/')[-1]
-        def ipfiles = file(mapdir+parts[0]+"_mapped_sorted*.bam")
-        return ipfiles.collect{ f ->
-            if (parts.size() > 1){
-                def suffix = f.getName().substring((ipname+"_mapped_").length())
-                return [f, file(mapdir+parts[1]+"_mapped_"+suffix, checkIfExists: true)]
-            }
-            return [f]
+        return PEAKTYPES.collect{ type ->
+            def suffix = "_mapped_"+type+".bam"
+            def control = parts.size() > 1 ? sample_files(mapdir, parts[1], suffix)[0] : []
+            return tuple(parts[0], type, sample_files(mapdir, parts[0], suffix)[0], control)
         }
     }
     genomefile = Channel.fromPath(REF)
 
     UnzipGenome(genomefile)
     FindPeaks(peaksamples_ch)
+    AddSequenceToPeak(FindPeaks.out.peak.combine(UnzipGenome.out.unzipped).combine(UnzipGenome.out.index))
+    if (ANNOPEAK){
+        AnnotatePeak(AddSequenceToPeak.out.peak)
+    }
     PeakToBedg(FindPeaks.out.peak.combine(UnzipGenome.out.chromsize))
-    NormalizeBedg(PeakToBedg.out.bedgf.collate(1), PeakToBedg.out.bedgr.collate(1))
-    PeakToTRACKS(NormalizeBedg.out.bedgf.collate(1), NormalizeBedg.out.bedgr.collate(1).combine(UnzipGenome.out.chromsize))
-    GenerateTrack(PeakToTRACKS.out.bwf.collect(), PeakToTRACKS.out.bwr.collect())
+    NormalizeBedg(PeakToBedg.out.bedg)
+    PeakToTRACKS(NormalizeBedg.out.bedg.combine(UnzipGenome.out.chromsize))
+    GenerateTrack(PeakToTRACKS.out.bw.map{ sample, type, fw, fr -> [sample, type] }.toSortedList{ a, b -> a[0] <=> b[0] ?: a[1] <=> b[1] })
 
     emit:
     trackdb = GenerateTrack.out.trackdb
