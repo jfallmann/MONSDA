@@ -160,6 +160,12 @@ The repository is a Claude Code plugin marketplace with one plugin, the ```monsd
 /plugin install monsda --marketplace jfallmann/MONSDA
 ```
 
+This follows the default branch, an installed copy is brought up to date with ```/plugin marketplace update monsda``` (third-party marketplaces do not update automatically unless that is switched on under ```/plugin```). To stay on the skill of one release, add the marketplace at its tag instead, e.g.
+
+```
+/plugin marketplace add jfallmann/MONSDA#v1.6.3
+```
+
 The skill itself lives under ```.agents/skills/monsda```.
 
 ## Testing

@@ -1,6 +1,5 @@
 {
   "name": "monsda",
-  "version": "1.6.3",
   "description": "Agent skill for MONSDA: turn an experiment description into a validated MONSDA config and generate, dry-run or run its Snakemake or Nextflow workflows.",
   "author": {
     "name": "Joerg Fallmann"
