@@ -251,11 +251,11 @@ case "$cmd" in
 esac
 """
 
-# records its arguments; FAKE_FAIL=<tool> lets that tool fail
+# records its arguments; FAKE_FAIL=<tool> lets that tool fail, with the message FAKE_FAIL_MSG
 FAKE_TOOL = r"""#!/usr/bin/env bash
 tool=$(basename "$0")
 echo "$tool $*" >> "$FAKE_CALLS"
-if [[ "${FAKE_FAIL:-}" == "$tool" ]]; then echo "$tool: boom" >&2; exit 1; fi
+if [[ "${FAKE_FAIL:-}" == "$tool" ]]; then echo "$tool: ${FAKE_FAIL_MSG:-boom}" >&2; exit 1; fi
 case "$tool" in
     preseq)
         while [[ $# -gt 0 ]]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
@@ -272,6 +272,16 @@ case "$tool" in
                 --plotFile) pdf=$2; shift 2 ;; *) shift ;; esac
         done
         echo "#plotFingerprint --outRawCounts" > "$raw"; echo "Sample" > "$met"; echo pdf > "$pdf" ;;
+    multiBamSummary)
+        while [[ $# -gt 0 ]]; do case "$1" in --outFileName) out=$2; shift 2 ;; *) shift ;; esac; done
+        echo npz > "$out" ;;
+    plotCorrelation)
+        while [[ $# -gt 0 ]]; do
+            case "$1" in --plotFile) pdf=$2; shift 2 ;; --outFileCorMatrix) tab=$2; shift 2 ;; *) shift ;; esac
+        done
+        # deepTools 4 writes the matrix without the comment line that deepTools 3 put first
+        if [[ -n "${FAKE_CORR_HEADER:-}" ]]; then echo "#plotCorrelation --outFileCorMatrix" > "$tab"; else : > "$tab"; fi
+        printf "\t'A_ip1'\t'A_in1'\n'A_ip1'\t1.0000\t0.5000\n'A_in1'\t0.5000\t1.0000\n" >> "$tab"; echo pdf > "$pdf" ;;
     computeMatrix)
         while [[ $# -gt 0 ]]; do case "$1" in -R) cp "$2" "$FAKE_GENES"; shift 2 ;; -o) out=$2; shift 2 ;; *) shift ;; esac; done
         echo matrix > "$out" ;;
@@ -317,8 +327,8 @@ def _run(tmp_path, rule, env=None, **fmt):
     """Run the shell of a rule in tmp_path, returns (process, list of the tool calls)."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
-    for tool in ("samtools", "preseq", "run_spp.R", "bamCoverage", "plotFingerprint", "computeMatrix", "plotProfile",
-                 "annotatePeaks.pl", "multiqc"):
+    for tool in ("samtools", "preseq", "run_spp.R", "bamCoverage", "plotFingerprint", "multiBamSummary",
+                 "plotCorrelation", "computeMatrix", "plotProfile", "annotatePeaks.pl", "multiqc"):
         (bindir / tool).write_text(FAKE_SAMTOOLS if tool == "samtools" else FAKE_TOOL)
         (bindir / tool).chmod(0o755)
     # the header of the workflow creates TMP, Snakemake the directories of outputs and log
@@ -476,6 +486,85 @@ def test_rule_fingerprint_without_any_read(tmp_path):
     assert calls == []
     assert [(tmp_path / x).read_text() for x in vars(out).values()] == ["", "", ""]
     assert log.endswith("no BAM with reads, nothing to plot\n")
+
+
+def _correlation(tmp_path, reads, cpara="", ppara="", env=None):
+    samples = ["A/ip1", "A/in1", "B/ip1"]
+    bams = [_bam(tmp_path, s, r) for s, r in zip(samples, reads)]
+    out = Files(npz=f"QC/PEAKS/{COMBO}/correlation_{QCTYPE}.npz", tab=f"QC/PEAKS/{COMBO}/correlation_{QCTYPE}.tab",
+                pdf=f"QC/PEAKS/{COMBO}/correlation_{QCTYPE}.pdf")
+    log = f"LOGS/{COMBO}/PEAKS/macs3/peakqc_correlation.log"
+    proc, calls = _run(tmp_path, "PeakQC_correlation", env=env, input=Files(bams=" ".join(bams), bais=""), output=out,
+                       params=Files(labels="A_ip1 A_in1 B_ip1", cpara=cpara, ppara=ppara), log=log)
+    return proc, [x for x in calls if not x.startswith("samtools")], bams, out, (tmp_path / log).read_text()
+
+
+def test_rule_correlation_counts_once_and_plots_the_heatmap(tmp_path):
+    proc, calls, bams, out, log = _correlation(tmp_path, [[("chr1", 1)]] * 3, cpara="--binSize 500",
+                                               ppara="--corMethod pearson")
+    assert proc.returncode == 0, proc.stderr
+    # the tool option of the plot follows the defaults, the later --corMethod wins
+    assert calls == [
+        f"multiBamSummary bins --bamfiles {' '.join(bams)} --labels A_ip1 A_in1 B_ip1 --outFileName {out.npz} "
+        "-p 2 --binSize 500",
+        f"plotCorrelation --corData {out.npz} --corMethod spearman --whatToPlot heatmap --plotNumbers --skipZeros "
+        f"--plotFile {out.pdf} --outFileCorMatrix {out.tab} --corMethod pearson"]
+    assert (tmp_path / out.tab).read_text() == CORRMATRIX
+    assert not (tmp_path / (out.tab + ".tmp")).exists()
+    assert log == ""
+
+
+CORRMATRIX = "#plotCorrelation --outFileCorMatrix\n\t'A_ip1'\t'A_in1'\n'A_ip1'\t1.0000\t0.5000\n'A_in1'\t0.5000\t1.0000\n"
+
+
+def test_rule_correlation_matrix_starts_with_the_line_multiqc_looks_for(tmp_path):
+    """MultiQC finds the matrix by its first line, '#plotCorrelation --outFileCorMatrix'.
+    deepTools 4 no longer writes it, so the rule adds it, and only if it is missing."""
+    proc, calls, bams, out, log = _correlation(tmp_path, [[("chr1", 1)]] * 3, env={"FAKE_CORR_HEADER": "1"})
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / out.tab).read_text() == CORRMATRIX
+    assert log == ""
+
+
+def test_rule_correlation_without_a_defined_correlation(tmp_path):
+    """BAMs with a handful of reads share no bin with a count, the correlation is not a number
+    and plotCorrelation stops while clustering: no heatmap, but no failing rule."""
+    msg = "ValueError: The condensed distance matrix must contain only finite values."
+    proc, calls, bams, out, log = _correlation(tmp_path, [[("chr1", 1)]] * 3,
+                                               env={"FAKE_FAIL": "plotCorrelation", "FAKE_FAIL_MSG": msg})
+    assert proc.returncode == 0, proc.stderr
+    assert len(calls) == 2
+    assert (tmp_path / out.npz).read_text() == "npz\n"
+    assert (tmp_path / out.tab).read_text() == "" and (tmp_path / out.pdf).read_text() == ""
+    assert msg in log and log.endswith("correlation is not defined for these BAMs (too few reads), no heatmap\n")
+
+
+def test_rule_correlation_leaves_out_a_bam_without_reads(tmp_path):
+    """The label of a sample stays with its BAM when another one is left out."""
+    proc, calls, bams, out, log = _correlation(tmp_path, [[("chr1", 1)], [], [("chr1", 1)]])
+    assert proc.returncode == 0, proc.stderr
+    assert calls[0] == (f"multiBamSummary bins --bamfiles {bams[0]} {bams[2]} --labels A_ip1 B_ip1 "
+                        f"--outFileName {out.npz} -p 2")
+    assert len(calls) == 2 and calls[1].startswith(f"plotCorrelation --corData {out.npz} ")
+    assert log == f"File {bams[1]} empty, left out\n"
+
+
+@pytest.mark.parametrize("reads", [[[], [], []], [[], [("chr1", 1)], []]])
+def test_rule_correlation_needs_two_bams_with_reads(tmp_path, reads):
+    """Nothing to correlate is no error: empty files and one line in the log."""
+    proc, calls, bams, out, log = _correlation(tmp_path, reads)
+    assert proc.returncode == 0, proc.stderr
+    assert calls == []
+    assert [(tmp_path / x).read_text() for x in vars(out).values()] == ["", "", ""]
+    assert log.endswith("fewer than two BAMs with reads, no correlation\n")
+    assert log.count("\n") == 1 + sum(1 for x in reads if not x)
+
+
+@pytest.mark.parametrize("tool", ["multiBamSummary", "plotCorrelation"])
+def test_rule_correlation_tool_failure_fails_the_rule(tmp_path, tool):
+    """A tool that stops on BAMs with reads is an error (e.g. a wrong argument in the tool option)."""
+    proc, calls, bams, out, log = _correlation(tmp_path, [[("chr1", 1)]] * 3, env={"FAKE_FAIL": tool})
+    assert proc.returncode != 0 and f"{tool}: boom" in log
 
 
 GTF = (

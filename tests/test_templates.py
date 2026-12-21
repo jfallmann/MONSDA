@@ -721,10 +721,12 @@ def test_peakidr_smk_writes_one_table_per_bam_type():
 
 
 PEAKQC_RULES = ["PeakQC_samtools", "PeakQC_preseq", "PeakQC_crosscorr", "PeakQC_bigwig", "PeakQC_fingerprint",
-                "PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus", "PeakQC_tables", "PeakQC_multiqc"]
+                "PeakQC_correlation", "PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus",
+                "PeakQC_tables", "PeakQC_multiqc"]
 PEAKQC_ENVS = {
     "PeakQC_samtools": "samtools", "PeakQC_preseq": "preseq", "PeakQC_crosscorr": "phantompeakqualtools",
-    "PeakQC_bigwig": "deeptools", "PeakQC_fingerprint": "deeptools", "PeakQC_profile": "deeptools",
+    "PeakQC_bigwig": "deeptools", "PeakQC_fingerprint": "deeptools", "PeakQC_correlation": "deeptools",
+    "PeakQC_profile": "deeptools",
     "PeakQC_annotate": "homer", "PeakQC_annotate_consensus": "homer", "PeakQC_tables": "base",
     "PeakQC_multiqc": "qc",
 }
@@ -908,6 +910,51 @@ def test_peakqc_profile_and_annotation_need_an_annotation():
     # the consensus set of every BAM type is annotated
     assert ('expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.annotatePeaks.txt", combo=combo, type=PEAKQCTYPES)'
             in text)
+
+
+def test_peakqc_correlation_heatmap():
+    """Read counts in bins of all IP and control BAMs and their correlation as a heatmap,
+    one job for the run on the BAMs of the fingerprint. Part of the QC, so only with CHIPQC."""
+    text = _read_template("peakqc.smk")
+    # every rule of peakqc.smk is below 'if PEAKCHIPQC:' (test_peakqc_is_opt_in), this one
+    # needs no annotation
+    line = re.search(r"^( *)rule PeakQC_correlation:", text, flags=re.M)
+    assert len(line.group(1)) == 4
+    assert text.index("if PEAKCHIPQC:") < text.index("rule PeakQC_correlation:") < text.index("\n    if PEAKQCANNO:\n")
+    rule = _peakqc_rule(text, "PeakQC_correlation")
+    fingerprint = _peakqc_rule(text, "PeakQC_fingerprint")
+    for name in ("bams", "bais"):
+        line = [x.strip().removeprefix("input:").strip() for x in fingerprint.splitlines() if f"{name} = expand(" in x]
+        assert len(line) == 1 and line[0].rstrip(",") in rule, name
+    assert "labels = ' '.join(PEAKQCLABELS)" in rule
+    out = rule.split("output:")[1].split("log:")[0]
+    for ext in ("npz", "tab", "pdf"):
+        assert f'"QC/PEAKS/{{combo}}/correlation_"+PEAKQCTYPE+".{ext}"' in out, ext
+    assert 'log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakqc_correlation.log"' in rule
+    shell = rule.split("shell:")[1]
+    assert ("multiBamSummary bins --bamfiles ${{bams[@]}} --labels ${{labels[@]}} --outFileName {output.npz} "
+            "-p {threads} {params.cpara} ") in shell
+    # the tool option follows the defaults, so that e.g. a later --corMethod pearson wins
+    assert ("plotCorrelation --corData {output.npz} --corMethod spearman --whatToPlot heatmap --plotNumbers "
+            "--skipZeros --plotFile {output.pdf} --outFileCorMatrix {output.tab} {params.ppara} ") in shell
+    assert "peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'CORRELATION')" in rule
+    assert "peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'CORRPLOT')" in rule
+    # paired-end data needs no extra argument here
+    assert "pext" not in rule and "extendReads" not in rule
+    # fewer than two BAMs with reads: empty files instead of a failing rule
+    assert "${{#bams[@]}} -gt 1" in shell
+    for name in ("npz", "tab", "pdf"):
+        assert f": > {{output.{name}}}" in shell, name
+    # the first line of the matrix is what MultiQC searches for (deeptools/plotCorrelationData)
+    assert '{{print \\"#plotCorrelation --outFileCorMatrix\\"}}' in shell
+    # targets of themall through PEAKQCTARGETS, and inputs of the MultiQC report, which reads the matrix
+    files = text.split("PEAKQCFILES = (")[1].split("\n    )")[0]
+    assert ('expand("QC/PEAKS/{combo}/correlation_{type}.{ext}", combo=combo, type=PEAKQCTYPE, '
+            "ext=['npz', 'tab', 'pdf'])") in files
+    assert "PEAKQCTARGETS = PEAKQCFILES + " in text
+    assert "input:  qc = PEAKQCFILES," in _peakqc_rule(text, "PeakQC_multiqc")
+    for name in ("macs2.smk", "macs3.smk"):
+        assert _read_template(name).count("lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []") == 4, name
 
 
 def test_peakqc_multiqc_output_path():
