@@ -310,3 +310,16 @@ def test_macs_nf_options_use_the_tool_specific_param_names():
         assert f"get_always('{tool}_params_FINDPEAKS')" in text, tool
         assert f"get_always('{tool}_params_PREPROCESS')" in text, tool
         assert "'macs_params_" not in text, tool
+
+
+def test_macs_smk_hub_files_live_in_the_combo_directory():
+    """GenerateTrackDb.py appends trackdb.txt/genomes.txt/hub.txt directly to -i, so the uid
+    needs a path separator after the combo and a trailing underscore, giving
+    TRACKS/PEAKS/<combo>/<condition>_trackdb.txt (no more TRACKS/PEAKS/<combo><condition>trackdb.txt).
+    """
+    expected = ("'TRACKS'+os.sep+'PEAKS'+os.sep+combo+os.sep"
+                "+SETS.replace(os.sep, '_')+'_'")
+    for name in ["macs2.smk", "macs3.smk"]:
+        text = _read_template(name)
+        assert expected in text, name
+        assert "combo+SETS.replace" not in text, name
