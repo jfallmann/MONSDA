@@ -126,6 +126,25 @@ def rep_args(repsargs, staged){
     }
     return repsargs.replaceFirst(/(^|\s)-r\s+\S+/, '$1-r '+ordered.join(','))
 }
+def cond_of(sample){
+    def parts = sample.toString().tokenize('/')
+    return parts.size() > 1 ? parts[0..-2].join('/') : ''
+}
+def name_of(sample){
+    return sample.toString().tokenize('/')[-1]
+}
+def sample_files(root, sample, suffix){
+    def pattern = "${workflow.workDir}/../${root}/${sample}${suffix}"
+    def found = files(pattern).findAll{ f -> f.exists() }
+    if (!found){
+        throw new Exception("sample_files: no file found for sample '"+sample+"' with '"+pattern+"'")
+    }
+    return found.toSorted{ a, b -> a.toString() <=> b.toString() }
+}
+def sample_inputs(root, suffix, samples = null){
+    def keys = (samples == null ? params.gLONGSAMPLES : samples) as List
+    return Channel.fromList(keys).map{ sample -> tuple(sample, sample_files(root, sample, suffix)) }
+}
 
 process qc_raw{
     conda "<REPO>/envs/${params.gQCENV}"+".yaml"
