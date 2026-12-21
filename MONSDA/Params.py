@@ -2093,9 +2093,46 @@ def resolve_sequencing(seqval: str, default_paired: str, default_stranded: str):
     return default_paired, default_stranded
 
 
+def get_peak_controls(config: dict) -> set:
+    """basenames of all samples used as control (input) for peak calling
+
+    A sample is a control if it is a value of ``COMPARABLE`` on the PEAKS step
+    level or on any condition level below it.
+
+    Parameters
+    ----------
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    set
+        basenames of control samples
+    """
+    controls = set()
+
+    def _walk(node):
+        if not isinstance(node, dict):
+            return
+        for k, v in node.items():
+            if k == "COMPARABLE":
+                if isinstance(v, dict):
+                    for c in v.values():
+                        for x in c if isinstance(c, (list, tuple)) else [c]:
+                            controls.add(os.path.basename(str(x)))
+            else:
+                _walk(v)
+
+    _walk(config.get("PEAKS", {}))
+    return controls
+
+
 @check_run
 def set_pairing(samples: list, config: dict) -> list:
-    """get pairs of samples
+    """get the samples to call peaks for
+
+    These are all samples that are not used as control, with or without a
+    matching control in ``COMPARABLE``.
 
     Parameters
     ----------
@@ -2107,24 +2144,59 @@ def set_pairing(samples: list, config: dict) -> list:
     Returns
     -------
     list
-        pairs of samples
+        samples to call peaks for
     """
     logid = scriptname + ".Params_set_pairing: "
-    ret = list()
     cond = conditiononly(samples[0], config)
     pconf = mu.sub_dict(config["PEAKS"], cond)
     log.debug(logid + "SAMPLES: " + str(samples))
     pairlist = pconf.get("COMPARABLE", config["PEAKS"].get("COMPARABLE"))
     log.debug(logid + "PAIRLIST: " + str(pairlist))
-    if pairlist:
-        for k, v in pairlist.items():
-            for x in samples:
-                if str(k) == str(os.path.basename(x)):
-                    ret.extend(samplecond([x], config))
-    else:
+    if not pairlist:
         return samples
+    controls = get_peak_controls(config)
+    ret = list()
+    for x in samples:
+        if str(os.path.basename(x)) not in controls:
+            ret.extend(samplecond([x], config))
     log.debug(logid + "return: " + str(ret))
     return ret
+
+
+@check_run
+def get_peak_control(sample: str, config: dict, samples: list) -> str:
+    """get the control sample for an IP sample, if there is one
+
+    Parameters
+    ----------
+    sample : str
+        IP sample name
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    samples : list
+        samples to search the control in
+
+    Returns
+    -------
+    str
+        control sample with condition path, empty if the sample has no control
+    """
+    logid = scriptname + ".Params_get_peak_control: "
+    cond = conditiononly(sample, config)
+    pconf = mu.sub_dict(config["PEAKS"], cond)
+    pairlist = pconf.get("COMPARABLE", config["PEAKS"].get("COMPARABLE"))
+    if not pairlist:
+        return ""
+    for k, v in pairlist.items():
+        if str(k) == str(os.path.basename(sample)):
+            for x in samples:
+                if str(v) == str(os.path.basename(x)) and x != sample:
+                    log.debug(logid + "Match found: " + str(v) + " : " + str(x))
+                    try:
+                        return samplecond([x], config)[0].replace("MAPPED/", "")
+                    except (KeyError, IndexError):
+                        return x
+    return ""
 
 
 @check_run
@@ -2136,7 +2208,7 @@ def get_pairing(
     scombo: str = "",
     mode: str = "smk",
 ) -> str:
-    """get pairs of samples
+    """get the control argument for peak calling of a sample
 
     Parameters
     ----------
@@ -2156,13 +2228,12 @@ def get_pairing(
     Returns
     -------
     str
-        pairs of samples
+        control argument, empty if the sample has no control
     """
     logid = scriptname + ".Params_get_pairing: "
     cond = conditiononly(sample, config)
     pconf = mu.sub_dict(config["PEAKS"], cond)
     pairlist = pconf.get("COMPARABLE", config["PEAKS"].get("COMPARABLE"))
-    matching = ""
     log.debug(
         logid
         + "PAIRLIST: "
@@ -2174,35 +2245,26 @@ def get_pairing(
         + " Combo: "
         + str(scombo)
     )
-    if pairlist:
-        for k, v in pairlist.items():
-            if str(k) == str(os.path.basename(sample)):
-                for x in samples:
-                    if str(v) == str(os.path.basename(x)) and x != sample:
-                        log.debug(logid + "Match found: " + str(v) + " : " + str(x))
-                        try:
-                            matching = samplecond([x], config)[0].replace("MAPPED/", "")
-                        except (KeyError, IndexError):
-                            matching = x
-                        log.info(logid + "PAIRINGS: " + sample + ": " + str(matching))
-        if not matching or matching == "":
+    matching = get_peak_control(sample, config, samples)
+    if not matching:
+        if pairlist and str(os.path.basename(sample)) in [str(k) for k in pairlist]:
             log.error(
                 logid
                 + f"COMPARABLE set in config but no fitting pair could be found for sample {sample} in {pairlist}. Please check config."
             )
         else:
-            if mode == "smk":
-                retstr = (
-                    f"-c {os.sep.join(['MAPPED', scombo, matching])}_mapped_{stype}.bam"
-                )
-            else:
-                retstr = f"{os.sep.join(['MAPPED', scombo, sample])}_mapped_{stype}.bam, {os.sep.join(['MAPPED', scombo, matching])}_mapped_{stype}.bam"
-
-            log.debug(logid + retstr)
-            return retstr
-    else:
-        log.warning(logid + "No matching sample found")
+            log.warning(
+                logid
+                + f"No control for sample {sample}, calling peaks without input control"
+            )
         return ""
+    log.info(logid + "PAIRINGS: " + sample + ": " + str(matching))
+    if mode == "smk":
+        retstr = f"-c {os.sep.join(['MAPPED', scombo, matching])}_mapped_{stype}.bam"
+    else:
+        retstr = f"{os.sep.join(['MAPPED', scombo, sample])}_mapped_{stype}.bam, {os.sep.join(['MAPPED', scombo, matching])}_mapped_{stype}.bam"
+    log.debug(logid + retstr)
+    return retstr
 
 
 @check_run

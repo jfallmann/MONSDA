@@ -8,7 +8,6 @@ IP = get_always('IP')
 PREPARAMS = get_always('macs_params_PREPROCESS') ?: ''
 PEAKSPARAMS = get_always('macs_params_FINDPEAKS') ?: ''
 PEAKSAMPLES = get_always('PEAKSAMPLES').split(',') ?: ''
-BACKGROUND = get_always('PEAKSAMPLEBACKGROUND') ?: false
 
 include { UnzipGenome; UnzipGenome_no_us } from "manipulate_genome.nf"
 
@@ -33,13 +32,10 @@ process FindPeaks{
     path "*.log", emit: log
 
     script:     
-    if (BACKGROUND){
-        bf = bam[0]
-        bc = '-c '+bam[1]
-    }else{
-        bf = bam
-        bc = ''
-    }    
+    // bam holds the IP bam, plus the control bam for samples with an input control
+    def bams = bam instanceof Collection ? bam.toList() : [bam]
+    bf = bams[0]
+    bc = bams.size() > 1 ? '-c '+bams[1] : ''
     fn = file(bf).getSimpleName()
     of = fn.replace("_mapped", "_peak")+".bed"
     oz = fn.replace("_mapped", "_peak")+".bed.gz"
@@ -52,7 +48,7 @@ process FindPeaks{
     }
     
     """      
-    set +o pipefail; export LC_ALL=C; if [[ -n \"\$(samtools view $bf | head -c 1 | tr '\\0\\n' __)\" ]] ;then $PEAKSBIN callpeak -t $bf $bc --outdir . -n $of -f $mapmode $PEAKSPARAMS 2> $ol && gzip *_peaks.narrowPeak 2>> $ol && mv -f *_peaks.narrowPeak.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo \"File $bam empty\" >> $ol; fi
+    set +o pipefail; export LC_ALL=C; if [[ -n \"\$(samtools view $bf | head -c 1 | tr '\\0\\n' __)\" ]] ;then $PEAKSBIN callpeak -t $bf $bc --outdir . -n $of -f $mapmode $PEAKSPARAMS 2> $ol && gzip *_peaks.narrowPeak 2>> $ol && mv -f *_peaks.narrowPeak.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo \"File $bf empty\" >> $ol; fi
     """    
 }
 
@@ -199,19 +195,24 @@ workflow PEAKS{
 
     main:
     
-    PAIRSAMPLES = PEAKSAMPLES.collect{
-        element -> return "${workflow.workDir}/../MAPPED/${COMBO}/"+element+"_mapped_sorted*.bam"
+    // PEAKSAMPLES entries are "ip" or "ip:control", build (ip bam[, control bam]) items
+    def mapdir = "${workflow.workDir}/../MAPPED/${COMBO}/"
+    peaksamples_ch = Channel.fromList(PEAKSAMPLES.toList()).flatMap{ entry ->
+        def parts = entry.tokenize(':')
+        def ipname = parts[0].tokenize('/')[-1]
+        def ipfiles = file(mapdir+parts[0]+"_mapped_sorted*.bam")
+        return ipfiles.collect{ f ->
+            if (parts.size() > 1){
+                def suffix = f.getName().substring((ipname+"_mapped_").length())
+                return [f, file(mapdir+parts[1]+"_mapped_"+suffix, checkIfExists: true)]
+            }
+            return [f]
+        }
     }
-
-    peaksamples_ch = Channel.fromPath(PAIRSAMPLES)
     genomefile = Channel.fromPath(REF)
 
     UnzipGenome(genomefile)
-    if (BACKGROUND){
-        FindPeaks(peaksamples_ch.collate(2))
-    }else{
-        FindPeaks(peaksamples_ch)
-    }
+    FindPeaks(peaksamples_ch)
     PeakToBedg(FindPeaks.out.peak.combine(UnzipGenome.out.chromsize))
     NormalizeBedg(PeakToBedg.out.bedgf.collate(1), PeakToBedg.out.bedgr.collate(1))
     PeakToTRACKS(NormalizeBedg.out.bedgf.collate(1), NormalizeBedg.out.bedgr.collate(1).combine(UnzipGenome.out.chromsize))
