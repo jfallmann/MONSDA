@@ -2093,37 +2093,135 @@ def resolve_sequencing(seqval: str, default_paired: str, default_stranded: str):
     return default_paired, default_stranded
 
 
-def get_peak_controls(config: dict) -> set:
-    """basenames of all samples used as control (input) for peak calling
+def _peak_sample(sample: str, config: dict) -> str:
+    """sample in samplecond form (condition path plus name)"""
+    try:
+        return samplecond([sample], config)[0].replace("MAPPED/", "")
+    except (KeyError, IndexError):
+        return sample
 
-    A sample is a control if it is a value of ``COMPARABLE`` on the PEAKS step
-    level or on any condition level below it.
+
+def _peak_comparable(sample: str, config: dict) -> dict:
+    """COMPARABLE that applies to a sample, the deepest condition level wins
+
+    The condition level COMPARABLE applies only to samples below that level,
+    the step level one to all samples whose condition has none of its own.
+    """
+    pconf = config["PEAKS"]
+    pairlist = pconf.get("COMPARABLE")
+    for k in conditiononly(sample, config):
+        pconf = pconf.get(k) if mu.dict_inst(pconf) else None
+        if not mu.dict_inst(pconf):
+            break
+        if "COMPARABLE" in pconf:
+            pairlist = pconf["COMPARABLE"]
+    return pairlist
+
+
+def resolve_peak_control(sample: str, config: dict, samples: list):
+    """resolve the control of an IP sample to one concrete sample
+
+    A key or value of ``COMPARABLE`` qualified with its condition path is taken
+    as given. A bare control name resolves to the sample of that name in the
+    condition of the IP, otherwise to the only sample of that name in another
+    condition.
+
+    Parameters
+    ----------
+    sample : str
+        IP sample name
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    samples : list
+        samples to search the control in
+
+    Returns
+    -------
+    str or None
+        control in samplecond form, None if the sample has no control
+
+    Raises
+    ------
+    ConfigError
+        for a list value, or a bare control name that exists in several other
+        conditions but not in the condition of the IP
+    """
+    logid = scriptname + ".Params_resolve_peak_control: "
+    pairlist = _peak_comparable(sample, config)
+    if not pairlist:
+        return None
+    ipname = _peak_sample(sample, config)
+    entry = None
+    for k, v in pairlist.items():
+        if str(k) == ipname:
+            entry = v
+            break
+        if os.sep not in str(k) and str(k) == os.path.basename(ipname):
+            entry = v
+    if entry is None:
+        return None
+    if isinstance(entry, (list, tuple)):
+        raise mu.ConfigError(
+            f"PEAKS COMPARABLE for {ipname} is a list ({entry}), only a single "
+            "control sample per IP sample is supported"
+        )
+    control = str(entry)
+    candidates = list()
+    for x in samples:
+        c = _peak_sample(x, config)
+        if c == ipname or c in candidates:
+            continue
+        if c == control or (
+            os.sep not in control and os.path.basename(c) == control
+        ):
+            candidates.append(c)
+    if os.sep in control:
+        return control if control in candidates else _missing(ipname, control, logid)
+    own = [c for c in candidates if os.path.dirname(c) == os.path.dirname(ipname)]
+    if own:
+        return own[0]
+    if len(candidates) == 1:
+        return candidates[0]
+    if len(candidates) > 1:
+        conds = ", ".join(sorted(os.path.dirname(c) for c in candidates))
+        msg = (
+            f"Control {control} of IP sample {ipname} exists in several other "
+            f"conditions ({conds}) but not in its own, please qualify it with "
+            f"its condition path in PEAKS COMPARABLE, e.g. {candidates[0]}"
+        )
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    return _missing(ipname, control, logid)
+
+
+def _missing(ipname: str, control: str, logid: str):
+    log.error(
+        logid
+        + f"COMPARABLE set in config but control {control} of sample {ipname} could not be found. Please check config."
+    )
+    return None
+
+
+def get_peak_controls(config: dict, samples: list) -> set:
+    """samples that are used as control (input) for peak calling
 
     Parameters
     ----------
     config : dict
         config json file parsed by snakemake.common.configfile
+    samples : list
+        samples to resolve the controls for
 
     Returns
     -------
     set
-        basenames of control samples
+        resolved control samples in samplecond form
     """
     controls = set()
-
-    def _walk(node):
-        if not isinstance(node, dict):
-            return
-        for k, v in node.items():
-            if k == "COMPARABLE":
-                if isinstance(v, dict):
-                    for c in v.values():
-                        for x in c if isinstance(c, (list, tuple)) else [c]:
-                            controls.add(os.path.basename(str(x)))
-            else:
-                _walk(v)
-
-    _walk(config.get("PEAKS", {}))
+    for x in samples:
+        c = resolve_peak_control(x, config, samples)
+        if c:
+            controls.add(c)
     return controls
 
 
@@ -2147,56 +2245,17 @@ def set_pairing(samples: list, config: dict) -> list:
         samples to call peaks for
     """
     logid = scriptname + ".Params_set_pairing: "
-    cond = conditiononly(samples[0], config)
-    pconf = mu.sub_dict(config["PEAKS"], cond)
     log.debug(logid + "SAMPLES: " + str(samples))
-    pairlist = pconf.get("COMPARABLE", config["PEAKS"].get("COMPARABLE"))
-    log.debug(logid + "PAIRLIST: " + str(pairlist))
-    if not pairlist:
+    if not any(_peak_comparable(x, config) for x in samples):
         return samples
-    controls = get_peak_controls(config)
-    ret = list()
-    for x in samples:
-        if str(os.path.basename(x)) not in controls:
-            ret.extend(samplecond([x], config))
+    controls = get_peak_controls(config, samples)
+    ret = [
+        _peak_sample(x, config)
+        for x in samples
+        if _peak_sample(x, config) not in controls
+    ]
     log.debug(logid + "return: " + str(ret))
     return ret
-
-
-@check_run
-def get_peak_control(sample: str, config: dict, samples: list) -> str:
-    """get the control sample for an IP sample, if there is one
-
-    Parameters
-    ----------
-    sample : str
-        IP sample name
-    config : dict
-        config json file parsed by snakemake.common.configfile
-    samples : list
-        samples to search the control in
-
-    Returns
-    -------
-    str
-        control sample with condition path, empty if the sample has no control
-    """
-    logid = scriptname + ".Params_get_peak_control: "
-    cond = conditiononly(sample, config)
-    pconf = mu.sub_dict(config["PEAKS"], cond)
-    pairlist = pconf.get("COMPARABLE", config["PEAKS"].get("COMPARABLE"))
-    if not pairlist:
-        return ""
-    for k, v in pairlist.items():
-        if str(k) == str(os.path.basename(sample)):
-            for x in samples:
-                if str(v) == str(os.path.basename(x)) and x != sample:
-                    log.debug(logid + "Match found: " + str(v) + " : " + str(x))
-                    try:
-                        return samplecond([x], config)[0].replace("MAPPED/", "")
-                    except (KeyError, IndexError):
-                        return x
-    return ""
 
 
 @check_run
@@ -2206,7 +2265,6 @@ def get_pairing(
     config: dict,
     samples: list,
     scombo: str = "",
-    mode: str = "smk",
 ) -> str:
     """get the control argument for peak calling of a sample
 
@@ -2222,8 +2280,6 @@ def get_pairing(
         samples
     scombo : str, optional
         condition and tools to work on, by default ""
-    mode : str, optional
-        snakemake or nextflow mode, by default "smk"
 
     Returns
     -------
@@ -2231,38 +2287,15 @@ def get_pairing(
         control argument, empty if the sample has no control
     """
     logid = scriptname + ".Params_get_pairing: "
-    cond = conditiononly(sample, config)
-    pconf = mu.sub_dict(config["PEAKS"], cond)
-    pairlist = pconf.get("COMPARABLE", config["PEAKS"].get("COMPARABLE"))
-    log.debug(
-        logid
-        + "PAIRLIST: "
-        + str(pairlist)
-        + " SAMPLE: "
-        + str(sample)
-        + " SAMPLES: "
-        + str(samples)
-        + " Combo: "
-        + str(scombo)
-    )
-    matching = get_peak_control(sample, config, samples)
+    matching = resolve_peak_control(sample, config, samples)
     if not matching:
-        if pairlist and str(os.path.basename(sample)) in [str(k) for k in pairlist]:
-            log.error(
-                logid
-                + f"COMPARABLE set in config but no fitting pair could be found for sample {sample} in {pairlist}. Please check config."
-            )
-        else:
-            log.warning(
-                logid
-                + f"No control for sample {sample}, calling peaks without input control"
-            )
+        log.warning(
+            logid
+            + f"No control for sample {sample}, calling peaks without input control"
+        )
         return ""
     log.info(logid + "PAIRINGS: " + sample + ": " + str(matching))
-    if mode == "smk":
-        retstr = f"-c {os.sep.join(['MAPPED', scombo, matching])}_mapped_{stype}.bam"
-    else:
-        retstr = f"{os.sep.join(['MAPPED', scombo, sample])}_mapped_{stype}.bam, {os.sep.join(['MAPPED', scombo, matching])}_mapped_{stype}.bam"
+    retstr = f"-c {os.sep.join(['MAPPED', scombo, matching])}_mapped_{stype}.bam"
     log.debug(logid + retstr)
     return retstr
 
