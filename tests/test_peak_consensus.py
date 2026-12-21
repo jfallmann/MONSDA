@@ -214,3 +214,125 @@ def test_cli_reports_malformed_line_and_missing_file(tmp_path):
     assert res.returncode != 0 and "bad.bed.gz:2" in res.stderr
     res = run_cli(tmp_path / "o2", [str(tmp_path / "missing.bed.gz")], ["a"], ["g"])
     assert res.returncode != 0 and "ERROR" in res.stderr
+
+
+def test_peak_inside_a_longer_peak_does_not_shorten_it(pc):
+    # b ends before a does: the end of the merged interval stays 100, so c still overlaps
+    peaks = {"a": [("chr1", 0, 100)], "b": [("chr1", 10, 20)], "c": [("chr1", 50, 60)]}
+    res = pc.build_consensus(peaks, {"a": "g", "b": "g", "c": "g"}, minreps=2)
+    assert [(p.chrom, p.start, p.end, p.samples) for p in res] == [("chr1", 0, 100, frozenset("abc"))]
+
+
+def test_group_none_is_no_group(pc):
+    # a lookup that returns None for a sample without group: one group with the missing ones
+    peaks = {"a": [("chr1", 0, 10)], "b": [("chr1", 100, 110)], "c": [("chr1", 5, 15)]}
+    assert pc.build_consensus(peaks, {"a": None}, minreps=2) == pc.build_consensus(peaks, {}, minreps=2)
+    res = pc.build_consensus(peaks, {"a": None, "b": "", "c": None}, minreps=2)
+    assert [(p.start, p.end) for p in res] == [(0, 15)]
+
+
+def _unreadable(tmp_path):
+    """Files that cannot be read, name -> path."""
+    good = Path(write_peaks(tmp_path / "good.bed.gz", [("chr1", 100 * n, 100 * n + 50) for n in range(200)]))
+    data = good.read_bytes()
+    files = {
+        # deflate stream damaged: zlib.error
+        "garbage.bed.gz": b"\x1f\x8b\x08\x00garbagegarbagegarbage",
+        "flipped.bed.gz": data[:12] + bytes(b ^ 0xFF for b in data[12:22]) + data[22:],
+        # EOFError
+        "truncated.bed.gz": data[:20],
+        # CRC of the trailer wrong: gzip.BadGzipFile
+        "crc.bed.gz": data[:-8] + bytes(b ^ 0xFF for b in data[-8:-4]) + data[-4:],
+        # latin-1 byte in the name column: UnicodeDecodeError
+        "latin1.bed": "chr1\t10\t20\tpeak_\u00e4\n".encode("latin-1"),
+    }
+    for name, content in files.items():
+        (tmp_path / name).write_bytes(content)
+    (tmp_path / "directory.bed").mkdir()
+    return [str(good)] + [str(tmp_path / name) for name in list(files) + ["directory.bed", "missing.bed.gz"]]
+
+
+def test_cli_names_the_file_that_cannot_be_read(tmp_path):
+    good, *broken = _unreadable(tmp_path)
+    assert len(broken) == 7
+    for path in broken:
+        # the broken file is one of several, the message has to say which
+        res = run_cli(tmp_path / "out", [good, path, good], ["a", "b", "c"], ["g", "g", "g"])
+        assert res.returncode == 1, (path, res.stderr)
+        assert "Traceback" not in res.stderr, res.stderr
+        lines = res.stderr.splitlines()
+        assert len(lines) == 1 and lines[0].startswith(f"ERROR: {path}: "), (path, res.stderr)
+        # the reason, not only the name
+        assert len(lines[0]) > len(f"ERROR: {path}: ") + 5, lines[0]
+        assert lines[0].count(path) == 1, lines[0]
+        assert not list(tmp_path.glob("out*"))
+
+
+@pytest.mark.parametrize("gzipped", [True, False])
+def test_reads_a_pipe(tmp_path, gzipped):
+    """A pipe cannot be opened a second time after the test for the gzip format."""
+    text = "".join(NARROW.format(c="chr1", s=100 * n, e=100 * n + 50, n=n) for n in range(3))
+    data = gzip.compress(text.encode()) if gzipped else text.encode()
+    res = subprocess.run(
+        [sys.executable, str(SCRIPT), "--peaks", "/dev/stdin", "--samples", "a", "--groups", "g",
+         "--prefix", str(tmp_path / "piped")],
+        input=data, capture_output=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    assert b"3 peaks read, 3 consensus peaks" in res.stderr
+    assert [line.split("\t")[:3] for line in gz_lines(tmp_path / "piped.bed.gz")] == [
+        ["chr1", "0", "50"], ["chr1", "100", "150"], ["chr1", "200", "250"]]
+
+
+@pytest.mark.parametrize("line,what", [
+    ("\ufeffchr1\t100\t200", "byte order mark"),
+    ("\t100\t200", "empty chromosome"),
+    (" chr1\t100\t200", "blank before the chromosome"),
+    ("chr1 \t100\t200", "blank after the chromosome"),
+    ("chr 1\t100\t200", "blank in the chromosome"),
+    ("chr1\t1_000\t2_000", "python number syntax"),
+    ("chr1\t 100\t200", "blank before the start"),
+    ("chr1\t100\t200 ", "blank after the end"),
+    ("chr1\t+100\t200", "sign"),
+    ("chr1\t-5\t200", "negative start"),
+    ("chr1\t100.0\t200", "float"),
+    ("chr1\t1e2\t200", "exponent"),
+    ("chr1\t\u0661\u0660\u0660\t200", "digits that are not ASCII"),
+    ("chr1\t100", "two columns"),
+    ("chr1 100 200", "blanks instead of tabs"),
+    ("chr1\t200\t200", "empty interval"),
+    ("chr1\t200\t100", "end before start"),
+])
+@pytest.mark.parametrize("gzipped", [True, False])
+def test_cli_rejects_malformed_lines(tmp_path, line, what, gzipped):
+    bad = tmp_path / ("bad.bed.gz" if gzipped else "bad.bed")
+    content = ("chr1\t10\t20\n# comment\n" + line + "\n").encode("utf-8")
+    bad.write_bytes(gzip.compress(content) if gzipped else content)
+    res = run_cli(tmp_path / "out", [str(bad)], ["a"], ["g"])
+    assert res.returncode == 1, (what, res.stderr)
+    lines = res.stderr.splitlines()
+    # file and line; a BOM at the start of the file is on line 1 there, tested below
+    assert len(lines) == 1 and lines[0].startswith(f"ERROR: {bad}:3: "), (what, res.stderr)
+    assert not list(tmp_path.glob("out*")), what
+
+
+def test_cli_rejects_a_byte_order_mark_at_the_start_of_the_file(tmp_path):
+    bad = tmp_path / "bom.bed"
+    bad.write_bytes(b"\xef\xbb\xbfchr1\t100\t200\n")
+    res = run_cli(tmp_path / "out", [str(bad)], ["a"], ["g"])
+    assert res.returncode == 1 and res.stderr.startswith(f"ERROR: {bad}:1: "), res.stderr
+    assert not list(tmp_path.glob("out*"))
+
+
+def test_valid_lines_are_still_read(pc, tmp_path):
+    plain = tmp_path / "ok.bed"
+    plain.write_bytes(b"chr1\t0\t1\r\nNC_000913.3\t007\t9\tname with blank\nchr|x:y-z\t5\t6\n")
+    assert pc.read_peaks(str(plain)) == [("chr1", 0, 1), ("NC_000913.3", 7, 9), ("chr|x:y-z", 5, 6)]
+
+
+@pytest.mark.parametrize("label", ["c\td", "c\nd", "c\rd"])
+def test_cli_rejects_labels_that_break_the_table(tmp_path, label):
+    a = write_peaks(tmp_path / "a.bed.gz", [("chr1", 100, 200)])
+    res = run_cli(tmp_path / "out", [a, a], [label, "e"], ["g", "g"])
+    assert res.returncode == 1 and res.stderr.startswith("ERROR: "), res.stderr
+    assert "Traceback" not in res.stderr
+    assert not list(tmp_path.glob("out*"))
