@@ -153,6 +153,8 @@ Another special case is 'MACS', a peak caller for ChIP-Seq data, which needs to 
     :language: json
     :lines: 514-517,520-525
 
+Every sample that is a value of 'COMPARABLE' is a control and is not called itself, all other samples are called as IP. IPs without an entry are called without control, so a run without input controls is possible, but peak calls then lack background correction. The control of an IP is looked up in this order: a name qualified with its condition path (e.g. 'Ecoli/WT/sample') is taken as given, a bare name resolves to the sample of that name in the condition of the IP, otherwise to the only sample of that name in another condition. If the IP's own condition has no such sample and several other conditions do, **MONSDA** stops with an error and asks for the qualified name. Keys can be qualified in the same way. A 'COMPARABLE' on a condition level replaces the one on step level for the samples of that condition. Only one control per IP is supported, list values are rejected.
+
 For everything else please refer to the :ref:`tutorials`, the :ref:`condition-tree<condition-tree>` and the :ref:`Workflow Overview<WFoverview>`.
 
 Keep in mind that every workflow step needs a corresponding entry in the config file or **MONSDA.py** will throw an error.

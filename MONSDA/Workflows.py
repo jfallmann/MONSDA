@@ -2417,9 +2417,10 @@ def nf_fetch_params(
         retconf["PEAKIP"] = IP
         PEAKSBIN, PEAKSENV = mp.env_bin_from_config(config, "PEAKS")
         if "macs" in PEAKSENV:
-            PEAKSAMPLES = mp.set_pairing(SAMPLES, config)
+            # one sample pool decides who is a control and which control an IP gets
             postsamples = mp.get_samples_postprocess(config, "PEAKS")
             pairsamples = config.get("SAMPLES", postsamples)
+            PEAKSAMPLES = mp.set_pairing(pairsamples, config)
 
             # one entry per IP sample, "ip" or "ip:control" for samples with an
             # input control, the templates build (bam, control bam) tuples from it
