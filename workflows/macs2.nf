@@ -40,9 +40,11 @@ process FindPeaks{
     of = fn.replace("_mapped", "_peak")+".bed"
     oz = fn.replace("_mapped", "_peak")+".bed.gz"
     ol = fn.replace("_mapped", "_peak")+".log"
-    pe = PEAKSPARAMS.contains('--broad') ? 'broadPeak' : 'narrowPeak'
+    pe = PEAKSPARAMS.tokenize().contains('--broad') ? 'broadPeak' : 'narrowPeak'
     def sortmem = Math.ceil(task.memory.giga as double) as int 
-    if (PAIRED == 'paired' && fn.indexOf("unique") == 0){
+    // same rule as the Snakemake template: BAMPE for paired data and BAM types that are not unique
+    def maptype = fn.contains('_mapped_') ? fn.substring(fn.lastIndexOf('_mapped_')) : fn
+    if (PEAKPAIRED == 'paired' && !maptype.contains('unique')){
         mapmode = 'BAMPE'
     }else{
         mapmode = 'BAM'

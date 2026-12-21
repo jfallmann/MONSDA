@@ -273,6 +273,26 @@ def test_macs_templates_support_broad_peaks():
         text = _read_template(name)
         assert "_peaks.narrowPeak" not in text, name
         assert "broadPeak" in text and "narrowPeak" in text, name
+        # the variable is used in the shell/script, not only defined
+        used = "_peaks.{params.peakext}" if name.endswith(".smk") else "_peaks.$pe"
+        assert used in text, name
+        # exact option match, --broad-cutoff alone does not switch MACS to broad peaks
+        if name.endswith(".smk"):
+            assert "'--broad' in str(" in text and ".split()" in text, name
+        else:
+            assert "PEAKSPARAMS.tokenize().contains('--broad')" in text, name
+
+
+def test_macs_nf_input_format_matches_snakemake():
+    """BAMPE for paired data and BAM types that are not unique, BAM otherwise. The old
+    test fn.indexOf("unique") == 0 was never true, so Nextflow always used BAM.
+    """
+    for name in ["macs2.nf", "macs3.nf"]:
+        text = _read_template(name)
+        assert 'indexOf("unique")' not in text, name
+        assert "PEAKPAIRED == 'paired' && !maptype.contains('unique')" in text, name
+    for name in ["macs2.smk", "macs3.smk"]:
+        assert "'BAMPE' if paired == 'paired' and 'unique' not in wildcards.type" in _read_template(name)
 
 
 def test_macs_peaktobedg_outputs_match_shell():
