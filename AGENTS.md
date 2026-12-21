@@ -115,3 +115,13 @@ warn about `MONSDA.lib` package-data discovery; harmless.
   the golden files in the stage copy, so copy them back with
   `rsync -a ${MONSDA_TEST_HOME:-/tmp/monsda_installed_test}/stage/tests/golden/ tests/golden/`
   and check `git diff tests/golden` only contains the intended lines.
+
+## Agent skill and plugin version
+
+The skill under `.agents/skills/monsda/` is published as a Claude Code plugin
+through `.claude-plugin/`. Plugin managers decide by the `version` in
+`.claude-plugin/plugin.json` whether an installed copy is outdated, so a skill
+change without a new version does not reach users. Whenever a file under
+`.agents/skills/` changes, raise that version in the same pull request: use the
+MONSDA release the skill describes, and for a further skill change within the
+same release raise the patch number.
