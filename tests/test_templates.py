@@ -721,18 +721,19 @@ def test_peakidr_smk_writes_one_table_per_bam_type():
 
 
 PEAKQC_RULES = ["PeakQC_samtools", "PeakQC_preseq", "PeakQC_crosscorr", "PeakQC_bigwig", "PeakQC_fingerprint",
-                "PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus", "PeakQC_tables"]
+                "PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus", "PeakQC_tables", "PeakQC_multiqc"]
 PEAKQC_ENVS = {
     "PeakQC_samtools": "samtools", "PeakQC_preseq": "preseq", "PeakQC_crosscorr": "phantompeakqualtools",
     "PeakQC_bigwig": "deeptools", "PeakQC_fingerprint": "deeptools", "PeakQC_profile": "deeptools",
     "PeakQC_annotate": "homer", "PeakQC_annotate_consensus": "homer", "PeakQC_tables": "base",
+    "PeakQC_multiqc": "qc",
 }
 
 
 def _peakqc_rule(text, name):
     """Source of one rule of peakqc.smk, every rule of it is indented."""
     rest = text.split(f"rule {name}:")[1]
-    return re.split(r"\n\s*rule \w+:|\n    PEAKQCFILES = ", rest, maxsplit=1)[0]
+    return re.split(r"\n\s*rule \w+:|\n    PEAKQCFILES = |\n    PEAKQCTARGETS = |\n\s*#", rest, maxsplit=1)[0]
 
 
 def test_peakqc_is_opt_in():
@@ -899,10 +900,50 @@ def test_peakqc_profile_and_annotation_need_an_annotation():
         inside = name in ("PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus")
         line = re.search(rf"^( *)rule {name}:", text, flags=re.M)
         assert len(line.group(1)) == (8 if inside else 4), name
-        assert (text.index(f"rule {name}:") > guard) == (inside or name == "PeakQC_tables"), name
+        after = inside or name in ("PeakQC_tables", "PeakQC_multiqc")
+        assert (text.index(f"rule {name}:") > guard) == after, name
     tables = _peakqc_rule(text, "PeakQC_tables")
     assert "homer = expand(" in tables and "if PEAKQCANNO else []" in tables.split("homer = ")[1].split("\n")[0]
     assert 'anno = ["QC/PEAKS/{combo}/annotation_mqc.tsv"] if PEAKQCANNO else []' in tables
     # the consensus set of every BAM type is annotated
     assert ('expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.annotatePeaks.txt", combo=combo, type=PEAKQCTYPES)'
             in text)
+
+
+def test_peakqc_multiqc_output_path():
+    """One report for the PEAKS run, not one per condition as the report of the QC step."""
+    text = _read_template("peakqc.smk")
+    assert "QC/Multi/PEAKS/" in text
+    assert "QC/Multi/{combo}/{condition}" not in text
+    rule = _peakqc_rule(text, "PeakQC_multiqc")
+    assert 'output: html = report("QC/Multi/PEAKS/{combo}/multiqc_report.html", category="QC")' in rule
+    # themall asks for the report, and the report for every file of the QC
+    assert "input:  qc = PEAKQCFILES," in rule
+    assert text.count("PEAKQCTARGETS = ") == 1
+    assert 'PEAKQCTARGETS = PEAKQCFILES + expand("QC/Multi/PEAKS/{combo}/multiqc_report.html", combo=combo)' in text
+    assert text.index("PEAKQCFILES = (") < text.index("rule PeakQC_multiqc:") < text.index("PEAKQCTARGETS = ")
+
+
+def test_peakqc_multiqc_scans_the_qc_of_the_run():
+    text = _read_template("peakqc.smk")
+    rule = _peakqc_rule(text, "PeakQC_multiqc")
+    shell = rule.split("shell:")[1]
+    # MultiQC runs inside the directory of the QC files: with -d and "_" as separator the
+    # path of a sample below it gives the label that the tables and the fingerprint use
+    assert "SCAN=QC/PEAKS/{wildcards.combo}" in shell
+    assert 'cd $SCAN && multiqc -f {params.mpara} -d --cl-config \\"prepend_dirs_sep: \'_\'\\" ' in shell
+    assert ("--cl-config \\\"extra_fn_clean_exts: ['_peak_{params.qctype}', '_{params.qctype}', '.lc_extrap']\\\" "
+            in shell)
+    assert "-m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content " in shell
+    assert "-k json -z -o $OUT . " in shell
+    assert "qctype = PEAKQCTYPE" in rule
+    assert "peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'MULTI')" in rule
+    # linked inputs must not be ignored
+    assert not re.search(r"\bmultiqc\b[^\n]*\s-s(?:\s|$)", text)
+    # the report of MACS is a by-product of the peak calling, copied next to the QC files
+    assert ('peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, type=PEAKQCTYPE)'
+            in rule)
+    assert "x=${{p%.bed.gz}}_peaks.xls" in shell and "cp -f $x QC/$x" in shell
+    # the table of the IDR step is part of the report if IDR is switched on
+    assert ('idr = expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=PEAKQCTYPE) if PEAKIDR else []'
+            in rule)

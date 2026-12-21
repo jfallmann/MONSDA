@@ -22,10 +22,16 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 #   PeakQC_annotate      HOMER annotatePeaks.pl for the peaks of every IP sample,
 #   PeakQC_annotate_consensus  and for the consensus peak set of every BAM type, tool option ANNOTATE
 #   PeakQC_tables        tables for MultiQC: FRiP, number of peaks, peaks per annotation category
+#   PeakQC_multiqc       one report for the run, QC/Multi/PEAKS/{combo}/multiqc_report.html,
+#                        tool option MULTI
 # Profile and annotation need an annotation and are left out without one.
-# CROSSCORR and ANNOTATE are read for the condition of the sample. FINGERPRINT, PROFILE and
-# ANNOTATE for the consensus set are used in one call for all conditions and have to agree.
+# CROSSCORR and ANNOTATE are read for the condition of the sample. FINGERPRINT, PROFILE, MULTI
+# and ANNOTATE for the consensus set are used in one call for all conditions and have to agree.
 # A BAM without reads and a sample without peaks give empty files, they stop no rule.
+# MultiQC reads QC/PEAKS/{combo} and nothing else: the reports MACS writes next to the peaks
+# (_peaks.xls) and the table of the IDR step are copied there first. It runs inside that
+# directory with -d and "_" as separator, so the path of a sample below it becomes the label
+# that the tables and the fingerprint use, and every module names a sample the same way.
 if PEAKCHIPQC:
     PEAKQCTYPE = 'sorted_unique_dedup' if rundedup else 'sorted_unique'
     PEAKQCTYPES = ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if rundedup else ['sorted', 'sorted_unique']
@@ -195,5 +201,21 @@ if PEAKCHIPQC:
     else:
         log.warning('PEAKQC: no annotation, the profile over genes and the annotation of the peaks are left out')
 
+    rule PeakQC_multiqc:
+        input:  qc = PEAKQCFILES,
+                peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, type=PEAKQCTYPE),
+                idr = expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=PEAKQCTYPE) if PEAKIDR else []
+        output: html = report("QC/Multi/PEAKS/{combo}/multiqc_report.html", category="QC")
+        log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakqc_multiqc.log"
+        conda:  "qc.yaml"
+        container: "oras://jfallmann/monsda:qc"
+        threads: 1
+        params: mpara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'MULTI'),
+                qctype = PEAKQCTYPE
+        shell:  "export LC_ALL=C.UTF-8; TOP=$(pwd); OUT=$TOP/$(dirname {output.html}); SCAN=QC/PEAKS/{wildcards.combo}; mkdir -p $OUT; : > {log}; "
+                "rm -f $SCAN/idr_*_mqc.tsv; for f in {input.idr}; do if awk '!/^#/{{n++}} END{{exit !(n > 1)}}' $f; then cp -f $f $SCAN/; else echo \"no pair in $f, left out\" >> {log}; fi; done; "
+                "for p in {input.peaks}; do x=${{p%.bed.gz}}_peaks.xls; rm -f QC/$x; if [[ -s $x ]]; then mkdir -p $(dirname QC/$x); cp -f $x QC/$x; else echo \"no report of MACS for $p\" >> {log}; fi; done; "
+                "cd $SCAN && multiqc -f {params.mpara} -d --cl-config \"prepend_dirs_sep: '_'\" --cl-config \"extra_fn_clean_exts: ['_peak_{params.qctype}', '_{params.qctype}', '.lc_extrap']\" -m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content -k json -z -o $OUT . >> $TOP/{log} 2>&1"
+
     # what the including template asks for
-    PEAKQCTARGETS = list(PEAKQCFILES)
+    PEAKQCTARGETS = PEAKQCFILES + expand("QC/Multi/PEAKS/{combo}/multiqc_report.html", combo=combo)
