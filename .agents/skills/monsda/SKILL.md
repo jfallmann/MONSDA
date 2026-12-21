@@ -118,7 +118,10 @@ through unchanged.
   `make test-installed`): it builds the wheel, installs it into a conda env
   made from `envs/monsda_min.yaml`, and runs the whole suite against the
   installed package from a staged copy of `tests/`. Set `MONSDA_TEST_ENV` to
-  reuse an existing env, `MONSDA_TEST_FRESH=1` to rebuild it. On a cluster
+  reuse an existing env, `MONSDA_TEST_FRESH=1` to rebuild it. The Perl script
+  tests need the modules of `envs/perl.yaml`: the runner creates that env once
+  under the work dir and passes its perl as `MONSDA_TEST_PERL` (set it to use
+  an existing one, `MONSDA_TEST_PERLENV=0` skips it and those tests skip). On a cluster
   submit it as a Slurm job with `--time`. Report which tests failed because of
   missing R packages (GSVA, decoupleR) separately from real failures.
 - Test for real. A template or option change is only verified once the real
