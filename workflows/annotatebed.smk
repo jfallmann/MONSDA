@@ -63,7 +63,7 @@ rule AnnotateBed:
             anno = lambda wildcards: tool_params(wildcards.file, None, config, 'ANNOTATE').get('ANNOTATION', ""),
             annop = lambda wildcards: tool_params(wildcards.file, None, config, 'ANNOTATE')['OPTIONS'].get('ANNOTATE', ""),
             annof = lambda wildcards: tool_params(wildcards.file, None, config, 'ANNOTATE').get('ANNOFEATURE', "")
-    shell:  "perl {params.bins}/Universal/AnnotateBed.pl -b {input[0]} -a {params.anno} {params.annof} {params.annop} |gzip > {output[0]}"
+    shell:  "perl {params.bins}/Universal/AnnotateBed.pl -b {input[0]} -a {params.anno} {params.annof} {params.annop} 2> {log} |gzip > {output[0]}"
 
 rule UnzipGenome:
     input:  ref = REFERENCE,

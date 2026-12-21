@@ -323,3 +323,15 @@ def test_macs_smk_hub_files_live_in_the_combo_directory():
         text = _read_template(name)
         assert expected in text, name
         assert "combo+SETS.replace" not in text, name
+
+
+def test_annotate_bed_shells_send_perl_stderr_to_the_log():
+    """`perl ... |gzip > out 2> log` binds the redirect to gzip, so perl's own errors and
+    progress never reached the log. The redirect has to sit on the perl command."""
+    for name in ["macs2.smk", "macs3.smk", "peaks.smk", "piranha.smk", "scyphy.smk", "annotatebed.smk"]:
+        lines = [x for x in _read_template(name).splitlines() if "AnnotateBed.pl" in x]
+        assert lines, name
+        for line in lines:
+            perl_cmd, _, rest = line.partition("|gzip")
+            assert "2> {log}" in perl_cmd, (name, line)
+            assert "2> {log}" not in rest, (name, line)

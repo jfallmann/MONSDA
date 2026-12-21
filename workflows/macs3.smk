@@ -86,7 +86,7 @@ if ANNOPEAK is not None:
         threads: 1
         params: bins=BINS,
                 anno = ANNOTATION
-        shell:  "perl {params.bins}/Universal/AnnotateBed.pl -b {input} -a {params.anno} |gzip > {output} 2> {log}"
+        shell:  "perl {params.bins}/Universal/AnnotateBed.pl -b {input} -a {params.anno} 2> {log} |gzip > {output}"
 
     rule PeakToBedg:
         input:  pk = "PEAKS/{combo}/{file}_peak_{type}.bed.gz",
