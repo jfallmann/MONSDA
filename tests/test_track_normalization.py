@@ -73,8 +73,16 @@ def _bam(path, sam):
 
 
 @pytest.fixture
-def sandbox(tmp_path, monkeypatch):
+def workdir(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def sandbox(workdir):
+    # the fixture runs before the test body, so check here what it needs itself
+    _require('samtools')
+    tmp_path = workdir
     _bam(tmp_path / 'MAPPED/combo/sample_mapped_sorted.bam', SAMPLE_SAM)
     _bam(tmp_path / 'MAPPED/combo/sample_mapped_sorted_unique.bam', UNIQUE_SAM)
     _bam(tmp_path / 'MAPPED/combo/empty_mapped_sorted.bam', EMPTY_SAM)
@@ -279,8 +287,9 @@ def test_nextflow_normalization(sandbox, stranded, paired, plus, minus, uplus, u
     ({'ucsc_TRACKS_params_UCSC': '-b legacy'}, '-b legacy'),
     ({}, ''),
 ])
-def test_nextflow_trackparams_resolution(sandbox, params, expected):
+def test_nextflow_trackparams_resolution(workdir, params, expected):
     _require('nextflow')
+    sandbox = workdir  # needs no BAMs, so it must not depend on samtools
     from MONSDA.Workflows import nf_paramize
     line = next(ln for ln in (WORKFLOWS / 'ucsc.nf').read_text().splitlines()
                 if ln.startswith('TRACKSPARAMS'))
