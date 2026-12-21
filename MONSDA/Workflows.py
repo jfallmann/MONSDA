@@ -744,11 +744,6 @@ def create_subworkflow(config, subwork, conditions, envs=None, stage=None):
                         subwork_sequencing = config[subwork]["SEQUENCING"]
                     else:
                         subwork_sequencing = None
-                    if subwork == "PEAKS" and not subwork_sequencing:
-                        # the PEAKS sub-config has no MAPPING section, carry the
-                        # resolved MAPPING value as the fallback (a tool level
-                        # PEAKS SEQUENCING still wins over it)
-                        subwork_sequencing = mp.mapping_sequencing(config, condition)
                     if ("TOOLS" in config[key] and env == "" and exe == "") and len(
                         mu.get_from_dict(config[key], condition)
                     ) != 0:  # env and exe overrule TOOLS
@@ -802,6 +797,12 @@ def create_subworkflow(config, subwork, conditions, envs=None, stage=None):
                             tempconf[subwork] = mu.subset_dict(
                                 config[subwork], condition
                             )
+                            # replaced the section again, keep the step level
+                            # ANNOTATION/SEQUENCING overrides (see above)
+                            if subwork_annotation:
+                                tempconf[subwork]["ANNOTATION"] = subwork_annotation
+                            if subwork_sequencing:
+                                tempconf[subwork]["SEQUENCING"] = subwork_sequencing
                         if config[subwork].get("CUTOFFS"):
                             tempconf[subwork]["CUTOFFS"] = config[subwork]["CUTOFFS"]
                         if subwork == "COUNTING":
@@ -838,6 +839,13 @@ def create_subworkflow(config, subwork, conditions, envs=None, stage=None):
             "enabled"
         ):
             tempconf["DE"]["POSTDE"] = config["DE"]["POSTDE"]
+
+        if subwork in MAPPING_DOWNSTREAM and tempconf.get("SETTINGS", False):
+            # the sub-config has no MAPPING section, carry its SEQUENCING under
+            # its own key, it is the fallback of every step downstream of MAPPING
+            mapping_seq = mp.mapping_sequencing(config, condition)
+            if mapping_seq:
+                tempconf["MAPPING_SEQUENCING"] = mapping_seq
 
         (
             configs.append(tempconf)
@@ -1119,10 +1127,17 @@ def make_pre(
     return jobs
 
 
+# Steps that consume the MAPPING output and fall back to its SEQUENCING
+MAPPING_DOWNSTREAM = (
+    "PEAKS", "TRACKS", "COUNTING", "CIRCS", "FUSIONS", "DE", "DEU", "DAS", "DTU",
+)
+
+
 # Config blocks of the other workflow steps, a DEMUX subconfig does not carry them
 DEMUX_FOREIGN_KEYS = (
     "QC", "FETCH", "BASECALL", "TRIMMING", "MAPPING", "DEDUP", "COUNTING", "TRACKS",
     "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS", "RUNDEDUP", "PREDEDUP",
+    "MAPPING_SEQUENCING",
 ) + tuple(mp.TABLE_STEPS)
 
 
@@ -2269,19 +2284,19 @@ def nf_fetch_params(
         if not stepenv:
             continue
         stepenv = stepenv.split("_")[0]
-        stepconf = mu.sub_dict(config[step], SETUP)
-        step_toolconf = stepconf.get(stepenv, {})
-        step_seq = step_toolconf.get("SEQUENCING")
-        if not step_seq:
-            step_seq = stepconf.get("SEQUENCING") or config[step].get("SEQUENCING")
         step_paired, step_stranded = mp.resolve_sequencing(
-            step_seq, paired, stranded
+            mp.step_sequencing(config, step, SETUP, stepenv), paired, stranded
         )
         retconf[prefix + "PAIRED"] = step_paired
         retconf[prefix + "STRANDED"] = step_stranded
     # Per-step pairedness/strandedness, default to the global values above and
     # overridden below wherever a workflow step defines its own SEQUENCING key.
     MAPPING_PAIRED, MAPPING_STRANDED = paired, stranded
+    if config.get("MAPPING_SEQUENCING"):
+        # post sub-configs have no MAPPING section, the value is carried in
+        MAPPING_PAIRED, MAPPING_STRANDED = mp.resolve_sequencing(
+            config["MAPPING_SEQUENCING"], paired, stranded
+        )
     if rundedup:
         retconf["RUNDEDUP"] = rundedup
     if prededup:
@@ -2300,12 +2315,9 @@ def nf_fetch_params(
         REF = mapper_dict.get("REFERENCE", MAPCONF.get("REFERENCE"))
         MANNO = mapper_dict.get("ANNOTATION", MAPCONF.get("ANNOTATION"))
         MDECOY = mapper_dict.get("DECOY", MAPCONF.get("DECOY"))
-        MSEQ = mapper_dict.get(
-            "SEQUENCING",
-            MAPCONF.get("SEQUENCING", config["MAPPING"].get("SEQUENCING")),
-        )
+        MSEQ = mp.step_sequencing(config, "MAPPING", SETUP, MAPPERENV)
         MAPPING_PAIRED, MAPPING_STRANDED = mp.resolve_sequencing(
-            MSEQ, paired, stranded
+            MSEQ, MAPPING_PAIRED, MAPPING_STRANDED
         )
         if REF:
             REFERENCE = REF
@@ -2409,8 +2421,8 @@ def nf_fetch_params(
                 ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
             )  # by default GTF forma
         # downstream steps consume the MAPPING output, so default to its pairedness
-        PSEQ = mp.peaks_sequencing(
-            config, SETUP, mp.env_bin_from_config(config, "PEAKS")[1]
+        PSEQ = mp.step_sequencing(
+            config, "PEAKS", SETUP, mp.env_bin_from_config(config, "PEAKS")[1]
         )
         PEAKS_PAIRED, PEAKS_STRANDED = mp.resolve_sequencing(
             PSEQ, MAPPING_PAIRED, MAPPING_STRANDED
@@ -2479,9 +2491,7 @@ def nf_fetch_params(
                 "ANNOTATION", XCONF.get("ANNOTATION", config[x].get("ANNOTATION"))
             )
             XDECOY = x_dict.get("DECOY", XCONF.get("DECOY", config[x].get("DECOY")))
-            XSEQ = x_dict.get(
-                "SEQUENCING", XCONF.get("SEQUENCING", config[x].get("SEQUENCING"))
-            )
+            XSEQ = mp.step_sequencing(config, x, SETUP, XENV)
             # TRACKS/COUNTING consume the MAPPING output, so default to its pairedness
             x_paired, x_stranded = mp.resolve_sequencing(
                 XSEQ, MAPPING_PAIRED, MAPPING_STRANDED
@@ -2561,9 +2571,7 @@ def nf_fetch_params(
                 "ANNOTATION", XCONF.get("ANNOTATION", config[x].get("ANNOTATION"))
             )
             XDECOY = x_dict.get("DECOY", XCONF.get("DECOY", config[x].get("DECOY")))
-            XSEQ = x_dict.get(
-                "SEQUENCING", XCONF.get("SEQUENCING", config[x].get("SEQUENCING"))
-            )
+            XSEQ = mp.step_sequencing(config, x, SETUP, XENV)
             if x == "DTU":
                 # DTU's default salmon path quantifies directly from
                 # TRIMMED_FASTQ, independent of the MAPPING step, so fall
@@ -2698,7 +2706,7 @@ def nf_fetch_params(
                 ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
             )  # by default GTF format will be used
 
-        CSEQ = CIRCCONF.get("SEQUENCING")
+        CSEQ = mp.step_sequencing(config, "CIRCS", SETUP, CIRCENV)
         CIRCS_PAIRED, CIRCS_STRANDED = mp.resolve_sequencing(
             CSEQ, MAPPING_PAIRED, MAPPING_STRANDED
         )
@@ -2726,7 +2734,7 @@ def nf_fetch_params(
                 ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
             )  # by default GTF format will be used
 
-        FSEQ = FUSCONF.get("SEQUENCING")
+        FSEQ = mp.step_sequencing(config, "FUSIONS", SETUP, FUSENV)
         FUSIONS_PAIRED, FUSIONS_STRANDED = mp.resolve_sequencing(
             FSEQ, MAPPING_PAIRED, MAPPING_STRANDED
         )
