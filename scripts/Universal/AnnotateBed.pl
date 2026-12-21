@@ -155,6 +155,7 @@ foreach my $chroms (@chromlist){
 		my @tempuni = split(/\_/,$uni);
 		push @tempuni , split(/\_/,$unique->{$uni});
 
+		my $ichrom     = $tempuni[0]; #internal name (_ replaced by =), key of the annotation intervals
 		(my $chromosome = $tempuni[0]) =~ s/=/_/g;
 		my $start      = $tempuni[1];
 		my $end        = $tempuni[2];
@@ -166,13 +167,13 @@ foreach my $chroms (@chromlist){
 
 		my @intersects;
 		my $res;
-		$res=$intervals->{"$chromosome"}->{"$strand"}->fetch($start,$end) if (defined $intervals->{"$chromosome"}->{"$strand"});
+		$res=$intervals->{"$ichrom"}->{"$strand"}->fetch($start,$end) if (defined $intervals->{"$ichrom"}->{"$strand"});
 		push @intersects , $res if (defined $res);
 
-		if (($strand eq "u" and !defined $intervals->{"$chromosome"}->{"u"}) or ($strand eq "." and !defined $intervals->{"$chromosome"}->{"."})){
-			$res=$intervals->{"$chromosome"}->{"+"}->fetch($start,$end) if (defined $intervals->{"$chromosome"}->{"+"});
+		if (($strand eq "u" and !defined $intervals->{"$ichrom"}->{"u"}) or ($strand eq "." and !defined $intervals->{"$ichrom"}->{"."})){
+			$res=$intervals->{"$ichrom"}->{"+"}->fetch($start,$end) if (defined $intervals->{"$ichrom"}->{"+"});
 			push @intersects , @$res if (defined $res);
-			$res=$intervals->{"$chromosome"}->{"-"}->fetch($start,$end) if (defined $intervals->{"$chromosome"}->{"-"});
+			$res=$intervals->{"$ichrom"}->{"-"}->fetch($start,$end) if (defined $intervals->{"$ichrom"}->{"-"});
 			push @intersects , @$res if (defined $res);
 		}
 
