@@ -1412,7 +1412,8 @@ sub parse_ensembl_gtf{
 		chomp($_);
 		next if ($_ =~ /^#/);
 		my ($seqid, $source, $type, $start, $end, $score, $strand, $phase, $attributes) = split(/\t/,$_);
-		($seqid) =~ s/chr//g;
+		$seqid =~ s/^chr//g;
+		$seqid =~ s/_/=/g; #internal name as in parse_bed and parse_ensembl_gff3
 		$strand	= "u" unless ($strand eq "-" || $strand eq "+");
 
 		###See if we need this region for annotation
