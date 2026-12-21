@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -8,6 +9,8 @@ pytest.importorskip("snakemake")
 
 import MONSDA.Params as mp  # noqa: E402
 import MONSDA.Workflows as mw  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[1]
 
 COND = "Test"
 NAMES = ["ip1", "ip2", "ip3", "in1"]
@@ -223,3 +226,43 @@ def test_nextflow_peaksamples_uses_resolved_controls(tmp_path, monkeypatch):
     cfgfile.write_text(json.dumps(cfg))
     ret = mw.nf_fetch_params(str(cfgfile), condition=("A",), combi=("combo", ""))
     assert ret["PEAKSAMPLES"] == "A/ip1:A/in1,B/ip2:B/in1"
+
+
+def test_qualified_key_is_taken_as_given():
+    cfg, allsamples = make_cfg(
+        {"A": ["ip1", "inA", "inB"], "B": ["ip1", "inB"]},
+        {SC("A", "ip1"): "inA", SC("B", "ip1"): "inB"},
+    )
+    assert mp.resolve_peak_control(SC("A", "ip1"), cfg, allsamples) == SC("A", "inA")
+    assert mp.resolve_peak_control(SC("B", "ip1"), cfg, allsamples) == SC("B", "inB")
+    ret = mp.set_pairing(allsamples, cfg)
+    assert SC("A", "ip1") in ret and SC("B", "ip1") in ret
+    assert SC("A", "inA") not in ret and SC("B", "inB") not in ret
+    # the A/inB sample has no entry and is an IP
+    assert SC("A", "inB") in ret
+
+
+def test_qualified_key_wins_over_bare_key():
+    cfg, allsamples = make_cfg(
+        {"A": ["ip1", "inA", "inX"]}, {"ip1": "inX", SC("A", "ip1"): "inA"}
+    )
+    assert mp.resolve_peak_control(SC("A", "ip1"), cfg, allsamples) == SC("A", "inA")
+
+
+def test_set_and_get_pairing_agree_on_cross_condition_control():
+    # control only in another condition, both callers get the same pool
+    cfg, pool = make_cfg({"A": ["ip1"], "B": ["in1"]}, {"ip1": "in1"})
+    ips = mp.set_pairing(pool, cfg)
+    assert ips == [SC("A", "ip1")]
+    assert mp.get_pairing(SC("A", "ip1"), "sorted", cfg, pool, "combo") == (
+        "-c MAPPED/combo/B/in1_mapped_sorted.bam"
+    )
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+def test_snakemake_templates_use_one_pool(tool):
+    text = (REPO / "workflows" / f"{tool}.smk").read_text()
+    assert "PEAKPOOL = config.get('SAMPLES', get_samples_postprocess(config, 'PEAKS'))" in text
+    assert "set_pairing(PEAKPOOL, config)" in text
+    assert "get_pairing(wildcards.file, wildcards.type, config, PEAKPOOL, scombo)" in text
+    assert "set_pairing(SAMPLES" not in text

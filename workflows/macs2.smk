@@ -1,5 +1,7 @@
 PEAKBIN, PEAKENV = env_bin_from_config(config, 'PEAKS')
-PEAKSAMPLES = set_pairing(SAMPLES, config)
+# one sample pool decides who is a control and which control an IP gets
+PEAKPOOL = config.get('SAMPLES', get_samples_postprocess(config, 'PEAKS'))
+PEAKSAMPLES = set_pairing(PEAKPOOL, config)
 
 log.info('PEAKSAMPLES: '+str(PEAKSAMPLES))
 
@@ -50,7 +52,7 @@ rule FindPeaks:
     conda:  ""+PEAKENV+".yaml"
     container: "oras://jfallmann/monsda:"+PEAKENV+""
     threads: 1
-    params: pairing = lambda wildcards: get_pairing(wildcards.file, wildcards.type, config, config.get('SAMPLES', get_samples_postprocess(config, 'PEAKS')), scombo),
+    params: pairing = lambda wildcards: get_pairing(wildcards.file, wildcards.type, config, PEAKPOOL, scombo),
             ppara = lambda wildcards: tool_params(wildcards.file, None, config, "PEAKS", PEAKENV)['OPTIONS'].get('FINDPEAKS', ""),
             peak = PEAKBIN,
             outdir = lambda wildcards, output: os.path.dirname(output.peak),
