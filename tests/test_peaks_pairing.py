@@ -707,3 +707,20 @@ def test_macs_next_to_another_peak_caller(tmp_path, monkeypatch, engine):
     # tools other than macs2/macs3 are never filtered
     assert mw.tool_conditions(cfg, "PEAKS", "piranha", [("A",), ("B",)]) == ([("A",), ("B",)], [])
     assert mw.tool_conditions(cfg, "PEAKS", "macs3", [("B",), ("A",)]) == ([("A",)], [("B",)])
+
+
+def test_entry_without_options_is_tolerated_for_macs_only(tmp_path, monkeypatch):
+    """The Snakemake templates of the other tools read ['OPTIONS'] and fail on an entry
+    without it, so Nextflow must not run those tools with empty options either."""
+    cfg = _tools_cfg(
+        tmp_path, monkeypatch, {"macs3": "macs3", "piranha": "Piranha"},
+        {"A": {"macs3": {}, "piranha": {}}, "B": {"macs3": OPT, "piranha": OPT}},
+    )
+    macs = mw.nf_tool_params("A/ip1", None, cfg, "PEAKS", "macs3", "macs3", None, None)
+    assert isinstance(macs, str)
+    try:
+        other = mw.nf_tool_params("A/ip1", None, cfg, "PEAKS", "piranha", "Piranha", None, None)
+    except KeyError:
+        other = None
+    assert other is None
+    assert isinstance(mw.nf_tool_params("B/ip1", None, cfg, "PEAKS", "piranha", "Piranha", None, None), str)
