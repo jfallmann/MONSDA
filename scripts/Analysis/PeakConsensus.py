@@ -9,14 +9,18 @@ label form one group together.
 
 Input files are BED-like with chromosome, start and end in the first three
 columns (MACS narrowPeak with 10 and broadPeak with 9 columns, plain BED),
-gzipped or not. An empty or zero-byte file is a sample without peaks.
+gzipped or not. An empty or zero-byte file is a sample without peaks. Start
+and end have to be plain digits and the chromosome a name without blanks; a
+line that is not, or a file that cannot be read, stops the script with
+``ERROR: <file>: <reason>`` and exit code 1 before anything is written.
 
 Written for ``--prefix OUT``:
 
     OUT.bed.gz           6 columns, score = number of supporting samples, strand "."
     OUT.saf              featureCounts SAF, 1-based start, strand "+"
     OUT.gtf.gz           one gene and one exon record per peak, 1-based, strand "."
-    OUT.boolean.tsv.gz   one row per peak, one 0/1 column per sample
+    OUT.boolean.tsv.gz   header line, then one row per peak: peak_id and one 0/1
+                         column per sample
 
 Peak IDs are ``consensus_000001`` upward in chromosome/start order
 (chromosomes in byte order, as ``LC_ALL=C sort -k1,1 -k2,2n``).
@@ -29,12 +33,17 @@ import contextlib
 import gzip
 import io
 import os
+import re
 import sys
+import zlib
 from collections import defaultdict
 from typing import NamedTuple
 
 SAF_HEADER = ("GeneID", "Chr", "Start", "End", "Strand")
 NOGROUP = ""
+COORDINATE = re.compile(r"[0-9]+")
+# what reading a file raises: missing or not a file, damaged gzip, not UTF-8
+READ_ERRORS = (OSError, EOFError, zlib.error, UnicodeDecodeError)
 
 
 class ConsensusPeak(NamedTuple):
@@ -45,29 +54,46 @@ class ConsensusPeak(NamedTuple):
     samples: frozenset
 
 
+def parse_peak_line(line, path, lineno):
+    """(chrom, start, end) of one line of a peak file, ValueError with file and line otherwise."""
+    fields = line.split("\t")
+    # int() would also take blanks, a sign, "1_000" and digits of other scripts
+    if len(fields) < 3 or not all(COORDINATE.fullmatch(x) for x in fields[1:3]):
+        raise ValueError(
+            "%s:%d: no chromosome, start and end in the first three columns: %r"
+            % (path, lineno, line)
+        )
+    chrom, start, end = fields[0], int(fields[1]), int(fields[2])
+    # empty, blanks, or characters that are not printable such as a byte order mark
+    if not chrom or not chrom.isprintable() or any(c.isspace() for c in chrom):
+        raise ValueError("%s:%d: invalid chromosome name %r" % (path, lineno, chrom))
+    if end <= start:
+        raise ValueError("%s:%d: invalid interval %s:%d-%d" % (path, lineno, chrom, start, end))
+    return chrom, start, end
+
+
 def read_peaks(path):
-    """Return the intervals of a peak file as a list of (chrom, start, end)."""
-    with open(path, "rb") as fh:
-        gzipped = fh.read(2) == b"\x1f\x8b"
+    """Return the intervals of a peak file as a list of (chrom, start, end).
+
+    A file that cannot be read or holds a malformed line is a ValueError that
+    starts with the name of the file.
+    """
     intervals = []
-    with (gzip.open if gzipped else open)(path, "rt") as fh:
-        for lineno, line in enumerate(fh, 1):
-            line = line.rstrip("\r\n")
-            if not line.strip() or line.startswith(("#", "track ", "browser ")):
-                continue
-            fields = line.split("\t")
-            try:
-                chrom, start, end = fields[0], int(fields[1]), int(fields[2])
-            except (IndexError, ValueError):
-                raise ValueError(
-                    "%s:%d: no chromosome, start and end in the first three columns: %r"
-                    % (path, lineno, line)
-                ) from None
-            if start < 0 or end <= start:
-                raise ValueError(
-                    "%s:%d: invalid interval %s:%d-%d" % (path, lineno, chrom, start, end)
-                )
-            intervals.append((chrom, start, end))
+    try:
+        # one handle for the test of the format and for the data: a pipe cannot be opened twice
+        with open(path, "rb") as raw:
+            gzipped = raw.peek(2)[:2] == b"\x1f\x8b"
+            with io.TextIOWrapper(
+                gzip.GzipFile(fileobj=raw) if gzipped else raw, encoding="utf-8"
+            ) as fh:
+                for lineno, line in enumerate(fh, 1):
+                    line = line.rstrip("\r\n")
+                    if not line.strip() or line.startswith(("#", "track ", "browser ")):
+                        continue
+                    intervals.append(parse_peak_line(line, path, lineno))
+    except READ_ERRORS as err:
+        reason = err.strerror if isinstance(err, OSError) and err.strerror else err
+        raise ValueError("%s: %s" % (path, reason)) from None
     return intervals
 
 
@@ -79,7 +105,8 @@ def build_consensus(
     peaks:   sample -> list of (chrom, start, end), 0-based half-open. Every
              sample that takes part is a key, a sample without peaks has an
              empty list.
-    groups:  sample -> group. Samples missing here form one group together.
+    groups:  sample -> group. Samples missing here, or with an empty label
+             or None, form one group together.
     minreps: samples of one group that have to support an interval. For a
              smaller group the size of the group is enough.
 
@@ -90,7 +117,7 @@ def build_consensus(
 
     members = defaultdict(set)
     for sample in peaks:
-        members[groups.get(sample, NOGROUP)].add(sample)
+        members[groups.get(sample) or NOGROUP].add(sample)
     needed = {group: min(minreps, len(samples)) for group, samples in members.items()}
 
     merged = []
@@ -178,7 +205,8 @@ def parseargs(argv=None):
     )
     parser.add_argument(
         "--groups", required=True,
-        help="comma separated group labels, one per peak file; samples with an empty label form one group",
+        help="comma separated group labels, one per peak file; samples with an empty label form one "
+        "group. Write --groups=LIST (also --samples=LIST) if the list is empty or starts with '-'",
     )
     parser.add_argument(
         "--minreps", type=int, default=2,
@@ -206,6 +234,10 @@ def main(argv=None):
             )
         if any(not s for s in samples):
             raise ValueError("empty sample label in --samples")
+        # the labels are the header of the boolean table
+        broken = [s for s in samples if any(c in s for c in "\t\n\r")]
+        if broken:
+            raise ValueError("tab or line break in sample label: %r" % broken[0])
         duplicates = sorted({s for s in samples if samples.count(s) > 1})
         if duplicates:
             raise ValueError("sample labels are not unique: %s" % ", ".join(duplicates))
