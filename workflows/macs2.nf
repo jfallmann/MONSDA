@@ -95,7 +95,7 @@ process AddSequenceToPeak{
     def sortmem = Math.ceil(task.memory.giga as double) as int
 
     """
-    set +o pipefail; export LC_ALL=C; mkdir -p TMP; if [[ -n \"\$(zcat $pk | head -c 1 | tr '\\0\\n' __)\" ]] ;then zcat $pk | perl -wlane '\$F[0] = \$F[0] =~ /^chr/ ? \$F[0] : \"chr\".\$F[0]; print join(\"\\t\",@F[0..5])' > $pt && bedtools getfasta -fi $fa -bed $pt -name -tab -s -fullHeader -fo $ps && cut -d\$'\\t' -f2 $ps|paste -d\$'\\t' <(zcat $pk) - |sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip  > $oz 2> $ol; else gzip < /dev/null > $oz && touch $pt $ps; fi
+    set +o pipefail; export LC_ALL=C; mkdir -p TMP; if [[ -n \"\$(zcat $pk | head -c 1 | tr '\\0\\n' __)\" ]] ;then python3 $BINS/Universal/PeakSequence.py prepare -b $pk -f $fai > $pt 2> $ol && bedtools getfasta -fi $fa -bed $pt -name -tab -s -fo $ps 2>> $ol && touch $ps && python3 $BINS/Universal/PeakSequence.py merge -b $pk -s $ps 2>> $ol |sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip  > $oz; else gzip < /dev/null > $oz && touch $pt $ps; fi
     """
 }
 
