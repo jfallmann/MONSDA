@@ -78,8 +78,15 @@ use Bio::Seq;
 use Bio::SeqIO;
 use Bio::AlignIO;
 use Bio::LocatableSeq;
-use Bio::EnsEMBL::Registry;
 use Bio::SeqFeature::Generic;
+
+# Bio::EnsEMBL::Registry is only needed for the mysql/Ensembl API path
+# (Collection.pm refers to it by class name), so load it at run time there.
+if (defined $file and $file eq 'mysql'){
+	unshift @INC, map { $enslibpath . $_ } qw(/ensembl/modules /ensembl-compara/modules /ensembl-variation/modules /bioperl-live);
+	eval { require Bio::EnsEMBL::Registry; Bio::EnsEMBL::Registry->import(); 1 }
+		or die "Bio::EnsEMBL::Registry is required for mysql annotation but could not be loaded (set --enslibpath to an Ensembl API checkout or install perl-ensembl-core): $@\n";
+}
 
 ##################
 # Main
