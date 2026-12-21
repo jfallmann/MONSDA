@@ -119,9 +119,12 @@ warn about `MONSDA.lib` package-data discovery; harmless.
 ## Agent skill and plugin version
 
 The skill under `.agents/skills/monsda/` is published as a Claude Code plugin
-through `.claude-plugin/`. Do not add a `version` to `.claude-plugin/plugin.json`
-or to the plugin entry in `marketplace.json`: without one Claude Code uses the
-commit as version, so every commit on the default branch reaches users on their
-next plugin update, and a marketplace added as `jfallmann/MONSDA#<tag>` stays on
-that release. A fixed version would pin all users to their cached copy until
-somebody remembers to raise it.
+through `.claude-plugin/`. The plugin entry in `marketplace.json` points to a
+release tag of this repository (`source.ref`), like the container images follow
+the release, so plugin users get the skill of the last release and a skill
+change on `main` reaches them with the next one. The tag is moved by
+`scripts/update_plugin_ref.py` (`make sync-plugin-ref`); the workflow
+`plugin-release.yml` runs it when a release is published and opens the pull
+request. Do not add a `version` to `plugin.json` or to the entry: without one
+Claude Code takes the commit of the pinned tag as version, a fixed one would
+keep users on their cached copy.

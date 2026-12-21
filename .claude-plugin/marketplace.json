@@ -11,7 +11,11 @@
       "name": "monsda",
       "description": "Plan, build, validate and run MONSDA configs for HTS/NGS pipelines (QC, mapping, counting, peaks, DE/DEU/DAS/DTU, circRNA, fusions) as Snakemake or Nextflow workflows.",
       "category": "Science",
-      "source": "./"
+      "source": {
+        "source": "github",
+        "repo": "jfallmann/MONSDA",
+        "ref": "v1.6.3"
+      }
     }
   ]
 }
