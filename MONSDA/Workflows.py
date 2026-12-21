@@ -2986,13 +2986,16 @@ def nf_tool_params(
     tp = list()
 
     if not workflows:
-        # a tool entry without OPTIONS runs the tool without options
-        np = (
-            mu.sub_dict(config[subwork], x)[toolenv.split("_")[0]].get("OPTIONS")
-            or OrderedDict()
-            if toolenv
-            else mu.sub_dict(config[subwork], x)["OPTIONS"]
-        )
+        if toolenv:
+            toolentry = mu.sub_dict(config[subwork], x)[toolenv.split("_")[0]]
+            if toolenv.split("_")[0] in SKIP_UNCONFIGURED.get(subwork, ()):
+                # as in the Snakemake templates of these tools, an entry
+                # without OPTIONS runs the tool without options
+                np = toolentry.get("OPTIONS") or OrderedDict()
+            else:
+                np = toolentry["OPTIONS"]
+        else:
+            np = mu.sub_dict(config[subwork], x)["OPTIONS"]
         if subwork in mp.COUNT_STAGES:
             np = mp.normalize_count_options(np)
         if subwork == "QC":
