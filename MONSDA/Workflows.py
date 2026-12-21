@@ -2489,6 +2489,8 @@ def nf_fetch_params(
                 f"{logid} PEAKSAMPLES: {PEAKSAMPLES} \tPAIRING: {pairing} \tpostsamples: {postsamples} \tpairsamples: {pairsamples}"
             )
             retconf["PEAKSAMPLES"] = ",".join(pairing)
+            # one track hub for all conditions, same ID as in the Snakemake template
+            retconf["PEAKHUB"] = mp.peak_hub_id(pairsamples, config)
 
     # TRACKS/COUNTING Variables
     for x in ["TRACKS", "COUNTING"]:

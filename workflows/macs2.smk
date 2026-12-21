@@ -1,3 +1,5 @@
+from MONSDA.Params import peak_hub_id, peak_track_calls
+
 PEAKBIN, PEAKENV = env_bin_from_config(config, 'PEAKS')
 # one sample pool decides who is a control and which control an IP gets
 PEAKPOOL = config.get('SAMPLES', get_samples_postprocess(config, 'PEAKS'))
@@ -150,18 +152,20 @@ rule PeakToTRACKS:
     threads: 1
     shell:  "export LC_ALL=C; if [[ -n \"$(zcat {input.fw} | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat {input.fw} > {output.tfw} && bedGraphToBigWig {output.tfw} {input.sizes} {output.fw} 2> {log}; else touch {output.tfw}; gzip < /dev/null > {output.fw}; echo \"File {input.fw} empty\" >> {log}; fi && if [[ -n \"$(zcat {input.re} | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat {input.re} > {output.tre} && bedGraphToBigWig {output.tre} {input.sizes} {output.re} 2>> {log}; else touch {output.tre}; gzip < /dev/null > {output.re}; echo \"File {input.re} empty\" >> {log}; fi"
 
+# One hub for all conditions of the run. A single job writes it, with the samples in sorted
+# order, so the hub files do not depend on the order in which the peaks were called.
+PEAKTYPES = ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if rundedup else ['sorted', 'sorted_unique']
+PEAKHUB = peak_hub_id(PEAKPOOL, config)
+
 rule GenerateTrack:
-    input:  fw = rules.PeakToTRACKS.output.fw,
-            re = rules.PeakToTRACKS.output.re
-    output: "TRACKS/PEAKS/{combo}/{file}_peak_{type}.fw.bw.trackdone",
-            "TRACKS/PEAKS/{combo}/{file}_peak_{type}.re.bw.trackdone"
-    log:    "LOGS/{combo}/{file}/PEAKS/macs2/peaktrack_{type}.log"
+    input:  fw = expand(rules.PeakToTRACKS.output.fw, combo=combo, file=samplecond(PEAKSAMPLES, config), type=PEAKTYPES),
+            re = expand(rules.PeakToTRACKS.output.re, combo=combo, file=samplecond(PEAKSAMPLES, config), type=PEAKTYPES)
+    output: fw = expand("TRACKS/PEAKS/{combo}/{file}_peak_{type}.fw.bw.trackdone", combo=combo, file=samplecond(PEAKSAMPLES, config), type=PEAKTYPES),
+            re = expand("TRACKS/PEAKS/{combo}/{file}_peak_{type}.re.bw.trackdone", combo=combo, file=samplecond(PEAKSAMPLES, config), type=PEAKTYPES),
+            hub = expand("TRACKS/PEAKS/{combo}/{hubfile}.txt", combo=combo, hubfile=['trackdb', 'genomes', 'hub'])
+    log:    expand("LOGS/{combo}/{file}/PEAKS/macs2/peaktrack_{type}.log", combo=combo, file=samplecond(PEAKSAMPLES, config), type=PEAKTYPES)
     conda:  "base.yaml"
     container: "oras://jfallmann/monsda:base"
-    threads: MAXTHREAD
-    params: bwdir = lambda wildcards: "TRACKS/{src}".format(src=SETS),
-            bins = os.path.abspath(BINS),
-            gen = REFDIR,  #lambda wildcards: os.path.basename(genomepath(wildcards.file, config)),
-            options = '-n Peaks_'+str(PEAKENV)+' -s peaks -l TRACKS_peaks_'+str(PEAKENV)+' -b TRACKS_'+str(PEAKENV),
-            uid = lambda wildcards: "{src}".format(src='TRACKS'+os.sep+'PEAKS'+os.sep+combo+os.sep+SETS.replace(os.sep, '_')+'_')
-    shell: "echo -e \"{input.fw}\\n{input.re}\"|python3 {params.bins}/Analysis/GenerateTrackDb.py -i {params.uid} -e 1 -f STDIN -u '' -g {params.gen} {params.options} && touch {input.fw}.trackdone && touch {input.re}.trackdone 2> {log}"
+    threads: 1
+    params: calls = peak_track_calls(samplecond(PEAKSAMPLES, config), PEAKTYPES, combo, 'macs2', os.path.abspath(BINS), REFDIR, PEAKHUB)
+    shell: "rm -f {output.hub}; {params.calls}"

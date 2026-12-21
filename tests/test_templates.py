@@ -352,17 +352,25 @@ def test_macs_nf_generatetrack_fails_with_any_failing_call():
         assert re.search(r'"""\s+mkdir -p LOGS; touch LOGS/MONSDA\.log\s+\$calls\s+"""', body), nf
 
 
-def test_macs_smk_hub_files_live_in_the_combo_directory():
-    """GenerateTrackDb.py appends trackdb.txt/genomes.txt/hub.txt directly to -i, so the uid
-    needs a path separator after the combo and a trailing underscore, giving
-    TRACKS/PEAKS/<combo>/<condition>_trackdb.txt (no more TRACKS/PEAKS/<combo><condition>trackdb.txt).
+def test_macs_smk_writes_one_hub_for_all_conditions():
+    """The hub covers all conditions, so its files carry no condition in the name
+    (TRACKS/PEAKS/<combo>/{trackdb,genomes,hub}.txt, GenerateTrackDb.py appends the names to
+    -i) and its ID and labels are the collapsed conditions, not the first condition or
+    the sample that happened to be processed last. One job writes it in sorted order.
     """
-    expected = ("'TRACKS'+os.sep+'PEAKS'+os.sep+combo+os.sep"
-                "+SETS.replace(os.sep, '_')+'_'")
     for name in ["macs2.smk", "macs3.smk"]:
         text = _read_template(name)
-        assert expected in text, name
-        assert "combo+SETS.replace" not in text, name
+        tool = name.split(".")[0]
+        body = text.split("rule GenerateTrack:")[1]
+        assert "SETS" not in body, name
+        assert "PEAKHUB = peak_hub_id(PEAKPOOL, config)" in text, name
+        assert ("hub = expand(\"TRACKS/PEAKS/{combo}/{hubfile}.txt\", combo=combo, "
+                "hubfile=['trackdb', 'genomes', 'hub'])") in body, name
+        assert (f"calls = peak_track_calls(samplecond(PEAKSAMPLES, config), PEAKTYPES, combo, '{tool}', "
+                "os.path.abspath(BINS), REFDIR, PEAKHUB)") in body, name
+        assert 'shell: "rm -f {output.hub}; {params.calls}"' in body, name
+        # no wildcards: one job for all samples
+        assert "wildcards" not in body and "{file}_peak_{type}.fw.bw.trackdone\", combo=combo" in body, name
 
 
 MACS_PAIRS = [("macs2.smk", "macs2.nf"), ("macs3.smk", "macs3.nf")]
@@ -423,24 +431,31 @@ def test_macs_nf_paths_equal_snakemake():
         assert "PEAKS/${SCOMBO}/${sample}_peak_anno_${type}.bed.gz" in paths, smk
         assert "TRACKS/PEAKS/${SCOMBO}/${sample}_peak_${type}.re.bw" in paths, smk
         assert f"LOGS/${{SCOMBO}}/${{sample}}/PEAKS/{tool}/peak2ucsc_${{type}}.log" in paths, smk
-        assert len([x for x in paths if x.startswith("LOGS/")]) == 7, sorted(paths)
+        assert len([x for x in paths if x.startswith("LOGS/")]) == 6, sorted(paths)
         text = _read_template(nf)
         for path in sorted(paths):
-            if path.endswith(".trackdone"):
-                # marker files of GenerateTrack, written next to the bigWig paths
-                path = path[: -len(".trackdone")]
             assert f'"{path}"' in text, (nf, path)
+        # GenerateTrack is one job for all samples in both engines, its paths are expand()
+        # targets in Snakemake: marker files next to the bigWig paths and one log per sample
+        smktext = _read_template(smk)
+        assert f'"LOGS/{{combo}}/{{file}}/PEAKS/{tool}/peaktrack_{{type}}.log", combo=combo' in smktext, smk
+        assert f'"LOGS/${{SCOMBO}}/${{sample}}/PEAKS/{tool}/peaktrack_${{type}}.log"' in text, nf
         assert "touch ${fw}.trackdone && touch ${fr}.trackdone" in text, nf
 
 
 def test_macs_nf_hub_files_equal_snakemake():
-    """Hub files TRACKS/PEAKS/<combo>/<condition>_{trackdb,genomes,hub}.txt with the
-    published bigWig paths as bigDataUrl, i.e. the same -i, -u and -g as Snakemake."""
-    for smk, nf in MACS_PAIRS:
-        assert "-i {params.uid} -e 1 -f STDIN -u '' -g {params.gen}" in _read_template(smk), smk
+    """Hub files TRACKS/PEAKS/<combo>/{trackdb,genomes,hub}.txt with the published bigWig
+    paths as bigDataUrl and the hub ID of MONSDA.Params.peak_hub_id, i.e. the commands of
+    MONSDA.Params.peak_track_calls (run and compared in test_nf_sample_key.py)."""
+    for _, nf in MACS_PAIRS:
         text = _read_template(nf)
-        assert '"TRACKS/PEAKS/${SCOMBO}/"+SETS.replace(File.separator, "_")+"_"' in text, nf
-        assert "-i $uid -e 1 -f STDIN -u '' -g $HUBGENOME" in text, nf
+        body = text.split("process GenerateTrack{")[1].split("\nworkflow ")[0]
+        assert "SETS" not in body, nf
+        assert 'def uid = "TRACKS/PEAKS/${SCOMBO}/"\n' in body, nf
+        assert ("def opt = \"-b '${PEAKHUB}' --hubshortlabel '${PEAKHUB}' "
+                "--hublonglabel 'PEAKS ${SCOMBO} ${PEAKHUB}'\"") in body, nf
+        assert "PEAKHUB = get_always('PEAKHUB')" in text, nf
+        assert "-i $uid -e 1 -f STDIN -u '' -g $HUBGENOME $opt" in text, nf
         # Snakemake passes the relative REFDIR
         assert "HUBGENOME = get_always('REFDIR')" in text, nf
         assert 'path "TRACKS/PEAKS/${SCOMBO}/*.txt", emit: trackdb' in text, nf

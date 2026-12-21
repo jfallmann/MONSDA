@@ -2423,6 +2423,85 @@ def get_pairing(
     return retstr
 
 
+def peak_hub_id(samples: list, config: dict) -> str:
+    """ID of the track hub of a PEAKS run, one hub for all conditions
+
+    The conditions of the samples of the step, path separators replaced by
+    ``_``, sorted and joined with ``-`` (``Ecoli_KO-Ecoli_WT``). It does not
+    depend on the order of the samples or of the conditions in the config.
+
+    Parameters
+    ----------
+    samples : list
+        samples of the PEAKS step
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    str
+        hub ID
+    """
+    conditions = {
+        os.path.dirname(_peak_sample(x, config)).replace(os.sep, "_") for x in samples
+    }
+    return "-".join(sorted(x for x in conditions if x))
+
+
+def peak_track_calls(
+    samples: list,
+    types: list,
+    combo: str,
+    tool: str,
+    bins: str,
+    genome: str,
+    hubid: str,
+) -> str:
+    """shell commands that write the track hub of a PEAKS run
+
+    One GenerateTrackDb.py call per sample and BAM type, sorted by sample and
+    type and chained with ``&&``, so the hub files do not depend on the order
+    in which the samples were processed. The GenerateTrack process of the
+    Nextflow templates builds the same commands.
+
+    Parameters
+    ----------
+    samples : list
+        samples peaks were called for, in samplecond form
+    types : list
+        BAM types
+    combo : str
+        tool combination, directory below TRACKS/PEAKS
+    tool : str
+        peak caller, directory of the logs
+    bins : str
+        path to the scripts
+    genome : str
+        genome written to genomes.txt
+    hubid : str
+        ID of the hub, see peak_hub_id
+
+    Returns
+    -------
+    str
+        the commands, empty without samples
+    """
+    hubdir = f"TRACKS/PEAKS/{combo}/"
+    opt = f"-b '{hubid}' --hubshortlabel '{hubid}' --hublonglabel 'PEAKS {combo} {hubid}'"
+    calls = list()
+    for sample, stype in sorted((s, t) for s in set(samples) for t in types):
+        fw = f"{hubdir}{sample}_peak_{stype}.fw.bw"
+        fr = f"{hubdir}{sample}_peak_{stype}.re.bw"
+        ol = f"LOGS/{combo}/{sample}/PEAKS/{tool}/peaktrack_{stype}.log"
+        calls.append(
+            f"mkdir -p $(dirname {fw}) $(dirname {ol}) && "
+            f'echo -e "{fw}\\n{fr}"|python3 {bins}/Analysis/GenerateTrackDb.py '
+            f"-i {hubdir} -e 1 -f STDIN -u '' -g {genome} {opt} && "
+            f"touch {fw}.trackdone && touch {fr}.trackdone 2> {ol}"
+        )
+    return " && ".join(calls)
+
+
 @check_run
 def post_checkpaired(sample: list, config: dict) -> str:
     """check if sample is paired
