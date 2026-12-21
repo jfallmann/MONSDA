@@ -129,7 +129,36 @@ respectively.
 
 For other workload managers please refer to the documentation of ```Snakemake``` and ```Nextflow```.
 
+## Configuration notes
+
+The full description of the config file is part of the [documentation](https://monsda.readthedocs.io/en/latest/?badge=latest), the points below are the ones that are easy to miss.
+
+### ```SEQUENCING``` per step and tool
+
+```SEQUENCING``` (e.g. ```paired,rf```) is set under ```SETTINGS``` and can be overridden per workflow step. The lookup order is the same for every step and for both engines: a value in the block of the tool wins over the value of the condition, which wins over the value at step level, which wins over ```SETTINGS```.
+
+Steps that work on the mapped reads (```PEAKS```, ```TRACKS```, ```COUNTING```, ```CIRCS```, ```FUSIONS```, ```DE```, ```DEU```, ```DAS```) fall back to the value resolved for ```MAPPING``` when they do not define their own. Mapping paired-end data as single-end therefore only needs ```SEQUENCING``` under ```MAPPING```. ```DTU``` quantifies from the trimmed FASTQ files and falls back to ```SETTINGS```.
+
+### Peak calling with MACS (ChIP-seq and similar)
+
+```PEAKS``` with ```macs2``` or ```macs3``` pairs IP samples with their controls via the ```COMPARABLE``` key, a dict of ```"IP sample": "control sample"```:
+
+  * Samples that occur as a value are controls and are not called themselves, all other samples are called as IP.
+  * IP samples without an entry are called without control. This runs, but the peaks lack background correction.
+  * A bare control name resolves to the sample of that name in the condition of the IP first, then to the only sample of that name in another condition. Use the name qualified with the condition path (```ID/CONDITION/sample```) where this is ambiguous.
+  * A control or key that matches no sample of the step stops the run with an error, one control per IP is supported.
+  * Adding ```--broad``` to the ```FINDPEAKS``` options switches the workflow to broad peaks (MACS ```broadPeak``` instead of ```narrowPeak``` output).
+  * The MACS input format (```BAMPE``` or ```BAM```) follows the ```SEQUENCING``` resolved for ```PEAKS```, see above.
+
 ## Testing
+
+### Full test suite against the installed package
+
+```
+bash tests/run_installed_tests.sh [pytest args]     # or: make test-installed
+```
+
+builds a wheel from the checkout, installs it into a conda env created from ```envs/monsda_min.yaml``` and runs the tests from a staged copy outside the repository. The tests therefore see the packaged code and data files and the checkout stays free of caches and generated workflows. Tests that need tools which are not installed (e.g. ```samtools```, ```Rscript``` with the DE packages) are skipped.
 
 ### Quick local unit tests (same path as CI)
 
