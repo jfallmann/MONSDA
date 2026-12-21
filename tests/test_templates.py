@@ -259,3 +259,34 @@ def test_nf_json_manifests_use_classic_slurper():
     assert offenders == [], offenders
     for name in ("guppy.nf", "dorado.nf", "demux_common.nf"):
         assert "groovy.json.JsonSlurperClassic().parse(" in (WORKFLOWS / name).read_text(), name
+
+
+def _read_template(name):
+    return (WORKFLOWS / name).read_text()
+
+
+def test_macs_templates_support_broad_peaks():
+    """With --broad in FINDPEAKS MACS writes *_peaks.broadPeak and no narrowPeak, so the
+    extension must come from a variable instead of being hardcoded in the gzip step.
+    """
+    for name in ["macs2.smk", "macs3.smk", "macs2.nf", "macs3.nf"]:
+        text = _read_template(name)
+        assert "_peaks.narrowPeak" not in text, name
+        assert "broadPeak" in text and "narrowPeak" in text, name
+
+
+def test_macs_peaktobedg_outputs_match_shell():
+    """The shell of PeakToBedg writes {output.tre}, the output must be called tre."""
+    for name in ["macs2.smk", "macs3.smk"]:
+        assert "trw = temp(" not in _read_template(name), name
+
+
+def test_macs_nf_options_use_the_tool_specific_param_names():
+    """MONSDA passes the tool options as --<tool>_params_<STEP>, so a macs3 template that
+    reads macs_params_FINDPEAKS never sees them (and --broad was silently dropped).
+    """
+    for tool in ("macs2", "macs3"):
+        text = _read_template(f"{tool}.nf")
+        assert f"get_always('{tool}_params_FINDPEAKS')" in text, tool
+        assert f"get_always('{tool}_params_PREPROCESS')" in text, tool
+        assert "'macs_params_" not in text, tool
