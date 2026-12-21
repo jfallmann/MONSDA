@@ -1,0 +1,11 @@
+name: idr
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - idr =2.0.4.2
+  - matplotlib-base =3.5.3
+  - numpy =1.19.5
+  - python =3.9.23
+  - scipy =1.9.1

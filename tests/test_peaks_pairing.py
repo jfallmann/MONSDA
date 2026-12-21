@@ -1028,3 +1028,196 @@ def test_consensus_leaves_out_the_samples_of_a_skipped_condition(tmp_path, monke
     assert ips == ["A/ip1", "A/ip2"]
     assert mp.peak_groups(ips, sub) == ["g", "g"]
     assert mp.peak_minreps(ips, sub, "macs3") == 3
+
+
+# --------------------------------------------------------------------------- #
+# IDR between the replicates of a group (opt-in)
+# --------------------------------------------------------------------------- #
+
+
+def _idr_cfg():
+    """g1: ip1, ip2, ip3; g2: ip4; control in1 (it carries the label g1 as well)."""
+    cfg, samples = make_cfg({COND: ["ip1", "ip2", "ip3", "ip4", "in1"]}, {"ip1": "in1"})
+    cfg["SETTINGS"][COND]["GROUPS"] = ["g1", "g1", "g1", "g2", "g1"]
+    return cfg, samples
+
+
+def test_idr_pairs_all_pairs_within_group():
+    cfg, samples = _idr_cfg()
+    # samples in samplecond form; a group of one has no pair, a control is in no pair
+    assert mp.get_idr_pairs(samples, cfg) == {
+        "g1": [(S("ip1"), S("ip2")), (S("ip1"), S("ip3")), (S("ip2"), S("ip3"))],
+        "g2": [],
+    }
+    # sorted, whatever the order of the samples
+    turned = mp.get_idr_pairs(list(reversed(samples)), cfg)
+    assert turned == mp.get_idr_pairs(samples, cfg) and list(turned) == ["g1", "g2"]
+    assert mp.get_idr_pairs([], cfg) == {}
+
+
+def test_idr_pairs_without_comparable_pair_every_sample():
+    cfg, samples = _idr_cfg()
+    del cfg["PEAKS"]["COMPARABLE"]
+    cfg["SETTINGS"][COND]["GROUPS"] = ["g1", "g1", "g2", "g2", "g2"]
+    assert mp.get_idr_pairs(samples, cfg) == {
+        "g1": [(S("ip1"), S("ip2"))],
+        "g2": [(S("in1"), S("ip3")), (S("in1"), S("ip4")), (S("ip3"), S("ip4"))],
+    }
+
+
+def test_idr_pairs_follow_the_groups_across_conditions():
+    """The groups of the consensus set: a label is not qualified by the condition."""
+    cfg = _group_cfg()
+    pool = ["A/ip1", "A/ip2", "A/in1", "B/x/ip1", "B/x/ip2"]
+    assert mp.get_idr_pairs(pool, cfg) == {
+        "ko": [],
+        "wt": [("A/ip1", "A/ip2"), ("A/ip1", "B/x/ip2"), ("A/ip2", "B/x/ip2")],
+    }
+
+
+def test_idr_pairs_need_a_group(caplog):
+    """Samples without a group are one group for the consensus set, but nothing says that
+    they are replicates of each other."""
+    cfg, samples = _idr_cfg()
+    cfg["SETTINGS"][COND]["GROUPS"] = ["g1", "g1", "", None, "g1"]
+    with caplog.at_level("WARNING"):
+        assert mp.get_idr_pairs(samples, cfg) == {"g1": [(S("ip1"), S("ip2"))]}
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "GROUPS" in r.getMessage()]
+    assert len(warnings) == 1 and S("ip3") in warnings[0] and S("ip4") in warnings[0], warnings
+    assert S("ip1") not in warnings[0]
+    del cfg["SETTINGS"][COND]["GROUPS"]
+    assert mp.get_idr_pairs(samples, cfg) == {}
+
+
+def test_idr_names_are_the_files_of_the_pairs():
+    pairs = {"wt": [("A/ip1", "A/ip2"), ("A/ip1", "B/x/ip2")], "ko": [], "+dox/1 h": [("C-1/s.1", "C-1/s.2")]}
+    assert mp.peak_idr_names(pairs) == {
+        "wt/A_ip1_vs_A_ip2": ("A/ip1", "A/ip2"),
+        "wt/A_ip1_vs_B_x_ip2": ("A/ip1", "B/x/ip2"),
+        # a group label is a free text of the config, it becomes one directory
+        "_dox_1_h/C_1_s_1_vs_C_1_s_2": ("C-1/s.1", "C-1/s.2"),
+    }
+    assert mp.peak_idr_names({}) == {} and mp.peak_idr_names({"g": []}) == {}
+    with pytest.raises(mu.ConfigError) as err:
+        mp.peak_idr_names({"g-1": [("A/s1", "A/s2")], "g.1": [("A/s1", "A/s2")]})
+    assert "g_1/A_s1_vs_A_s2" in str(err.value)
+
+
+@pytest.mark.parametrize("value,expected", [
+    (True, True), (False, False), (None, False), ("", False), ("true", True), (" True ", True), ("yes", True),
+    ("on", True), ("1", True), (1, True), ("false", False), ("no", False), ("OFF", False), ("0", False), (0, False),
+])
+def test_peak_idr_is_opt_in(value, expected):
+    cfg, _ = _idr_cfg()
+    assert mp.peak_idr(cfg) is False
+    cfg["PEAKS"]["IDR"] = value
+    assert mp.peak_idr(cfg) is expected
+
+
+@pytest.mark.parametrize("value", ["maybe", "--plot", 2, 0.5, {"macs3": True}, ["true"]])
+def test_peak_idr_rejects_what_it_cannot_read(value):
+    cfg, _ = _idr_cfg()
+    cfg["PEAKS"]["IDR"] = value
+    with pytest.raises(mu.ConfigError, match="IDR") as err:
+        mp.peak_idr(cfg)
+    assert "true" in str(err.value)
+
+
+def test_peak_idr_filetype_follows_findpeaks():
+    """The file type FindPeaks publishes: broadPeak with the option --broad in FINDPEAKS."""
+    cfg = _group_cfg()
+    pair = ("A/ip1", "B/x/ip2")
+    assert mp.peak_idr_filetype(pair, cfg, "macs2") == "narrowPeak"
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["FINDPEAKS"] = "-g 4.6e6 --broad"
+    assert mp.peak_idr_filetype(("A/ip1", "A/ip2"), cfg, "macs2") == "broadPeak"
+    # one narrow and one broad: nothing to compare
+    assert mp.peak_idr_filetype(pair, cfg, "macs2") == ""
+    cfg["PEAKS"]["B"]["x"]["macs2"]["OPTIONS"]["FINDPEAKS"] = "--broad --broad-cutoff 0.1"
+    assert mp.peak_idr_filetype(pair, cfg, "macs2") == "broadPeak"
+    # --broad-cutoff alone does not switch MACS to broad peaks
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["FINDPEAKS"] = "--broad-cutoff 0.1"
+    assert mp.peak_idr_filetype(("A/ip1", "A/ip2"), cfg, "macs2") == "narrowPeak"
+    # an entry without OPTIONS is tolerated for the MACS tools
+    cfg["PEAKS"]["A"]["macs2"] = {}
+    assert mp.peak_idr_filetype(("A/ip1", "A/ip2"), cfg, "macs2") == "narrowPeak"
+    for name in ("macs2.smk", "macs3.smk"):
+        assert "'broadPeak' if '--broad' in str(" in (REPO / "workflows" / name).read_text()
+
+
+def test_peak_idr_options_are_the_tool_option_idr():
+    cfg = _group_cfg()
+    pair = ("A/ip1", "B/x/ip2")
+    assert mp.peak_idr_options(pair, cfg, "macs2") == ""
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["IDR"] = " --idr-threshold 0.1 "
+    assert mp.peak_idr_options(("A/ip1", "A/ip2"), cfg, "macs2") == "--idr-threshold 0.1"
+    # a pair of two conditions is one idr call: the option has to be the same in both
+    with pytest.raises(mu.ConfigError, match="IDR") as err:
+        mp.peak_idr_options(pair, cfg, "macs2")
+    assert "A/ip1" in str(err.value) and "B/x/ip2" in str(err.value)
+    cfg["PEAKS"]["B"]["x"]["macs2"]["OPTIONS"]["IDR"] = "--idr-threshold 0.1"
+    assert mp.peak_idr_options(pair, cfg, "macs2") == "--idr-threshold 0.1"
+    cfg["PEAKS"]["A"]["macs2"] = {}
+    assert mp.peak_idr_options(("A/ip1", "A/ip2"), cfg, "macs2") == ""
+
+
+@pytest.mark.parametrize("value", [True, 0.05, ["--plot"], {"--idr-threshold": 0.1}])
+def test_peak_idr_options_have_to_be_a_string(value):
+    cfg = _group_cfg()
+    cfg["PEAKS"]["A"]["macs2"]["OPTIONS"]["IDR"] = value
+    with pytest.raises(mu.ConfigError, match="IDR") as err:
+        mp.peak_idr_options(("A/ip1", "A/ip2"), cfg, "macs2")
+    assert "macs2" in str(err.value) and "A/ip1" in str(err.value)
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("value,expected", [(True, True), (False, False), (None, False)])
+def test_generated_peaks_workflow_idr_is_opt_in(tmp_path, monkeypatch, tool, value, expected):
+    """The switch is the step level key IDR of PEAKS, it has to reach the sub-config. The
+    rules of peakidr.smk are part of the generated file, but below 'if PEAKIDR:'."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, tool=tool, drop=None)
+    cfg["SETTINGS"]["B"]["GROUPS"] = ["h", "h", "h"]
+    cfg["PEAKS"]["A"][tool]["OPTIONS"]["IDR"] = "--plot"
+    if value is not None:
+        cfg["PEAKS"]["IDR"] = value
+    jobs = _skip_generate("smk", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    assert sub["PEAKS"].get("IDR") is value
+    assert mp.peak_idr(sub) is expected
+    text = Path(jobs[0][0]).read_text()
+    # the include is resolved at generation
+    assert 'include: "peakidr.smk"' not in text
+    assert text.count("PEAKIDR = peak_idr(config)") == 1 and text.count("\nif PEAKIDR:\n") == 1
+    assert (text.index("PEAKSAMPLES = set_pairing(") < text.index("PEAKIDR = peak_idr(config)")
+            < text.index("rule themall:") < text.index("rule PeakConsensus:") < text.index("\nif PEAKIDR:\n")
+            < text.index("    rule PeakIDR:") < text.index("    rule PeakIDRSummary:"))
+    assert text.count('expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=[') == 4
+    # the env of the rule is found
+    assert f'conda:  "{REPO / "envs"}{os.sep}idr.yaml"' in text
+    # the sub-config carries what the helpers read
+    pairs = mp.get_idr_pairs(sub["SAMPLES"], sub, sub["SAMPLES"])
+    assert pairs == {"g": [("A/ip1", "A/ip2")], "h": [("B/ip1", "B/ip2")]}
+    assert sorted(mp.peak_idr_names(pairs)) == ["g/A_ip1_vs_A_ip2", "h/B_ip1_vs_B_ip2"]
+    assert mp.peak_idr_options(pairs["g"][0], sub, tool) == "--plot"
+    assert mp.peak_idr_options(pairs["h"][0], sub, tool) == ""
+    assert mp.peak_idr_filetype(pairs["g"][0], sub, tool) == "narrowPeak"
+
+
+def test_idr_pairs_find_the_control_of_a_skipped_condition(tmp_path, monkeypatch):
+    """B has no entry for the tool: its samples are in no pair, one of them is the control
+    of an IP of A and has to be found in the pool."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"A/ip1": "B/in1", "ip2": "in1"})
+    cfg["PEAKS"]["IDR"] = True
+    jobs = _skip_generate("smk", cfg, tmp_path)
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    assert mp.peak_idr(sub) is True
+    pool = sub["SAMPLES"] + sub["CONTROLSAMPLES"]
+    assert mp.get_idr_pairs(sub["SAMPLES"], sub, pool) == {"g": [("A/ip1", "A/ip2")]}
+
+
+def test_nextflow_generation_ignores_the_idr_key(tmp_path, monkeypatch):
+    """Nextflow has no IDR yet, the step level key must not break its generation."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
+    cfg["PEAKS"]["IDR"] = True
+    jobs = _skip_generate("nf", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs

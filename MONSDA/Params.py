@@ -2879,6 +2879,215 @@ def peak_minreps(samples: list, config: dict, tool: str) -> int:
     return next(iter(found.values()), 2)
 
 
+def peak_idr(config: dict) -> bool:
+    """IDR between the replicates of a PEAKS run is switched on
+
+    Opt-in with ``"IDR": true`` at the top level of ``PEAKS``. The words
+    true, yes, on, 1 and false, no, off, 0 are read as well, anything else is
+    an error: a string that is not empty would otherwise count as true.
+
+    Parameters
+    ----------
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    bool
+        True if IDR is to be run, False without the key
+
+    Raises
+    ------
+    ConfigError
+        if the value is neither true nor false
+    """
+    value = (config.get("PEAKS") or {}).get("IDR")
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, str)):
+        word = str(value).strip().lower()
+        if word in ("true", "yes", "on", "1"):
+            return True
+        if word in ("", "false", "no", "off", "0"):
+            return False
+    msg = (
+        f"PEAKS IDR has to be true or false, got {type(value).__name__}: {value}. "
+        "Arguments for idr are set with the tool option IDR"
+    )
+    log.error(scriptname + ".Params_peak_idr: " + msg)
+    raise mu.ConfigError(msg)
+
+
+def get_idr_pairs(samples: list, config: dict, pool: list = None) -> dict:
+    """replicate pairs of a PEAKS run for IDR
+
+    Per group every unordered pair of its IP samples. Groups are the labels
+    of ``SETTINGS.GROUPS`` as for the consensus peak set (peak_groups), not
+    qualified by the condition. A sample that is the control of another one
+    is in no pair. Samples without a group are in no pair either: nothing says
+    that they are replicates of each other.
+
+    Parameters
+    ----------
+    samples : list
+        samples of the PEAKS step, IP samples and controls, as for set_pairing
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    pool : list, optional
+        samples to search the controls in, by default samples, see set_pairing
+
+    Returns
+    -------
+    dict
+        group label -> sorted list of pairs (tuples of two samples in
+        samplecond form, the first one sorts before the second), in the order
+        of the labels. A group with one IP sample has an empty list
+    """
+    logid = scriptname + ".Params_get_idr_pairs: "
+    ips = sorted({_peak_sample(x, config) for x in set_pairing(samples, config, pool)})
+    members = defaultdict(list)
+    nogroup = list()
+    for sample, group in zip(ips, peak_groups(ips, config)):
+        if group:
+            members[group].append(sample)
+        else:
+            nogroup.append(sample)
+    if nogroup:
+        log.warning(
+            logid
+            + "No IDR for samples without a group in SETTINGS GROUPS, replicates "
+            + "are the samples of one group: "
+            + ", ".join(nogroup)
+        )
+    return {g: list(itertools.combinations(members[g], 2)) for g in sorted(members)}
+
+
+def peak_idr_names(pairs: dict) -> dict:
+    """file names of the replicate pairs of a PEAKS run
+
+    ``<group>/<a>_vs_<b>`` below the IDR directory, with the labels of the
+    two samples (peak_label). The group label is a free text of the config,
+    it is turned into one directory name the same way.
+
+    Parameters
+    ----------
+    pairs : dict
+        pairs per group, see get_idr_pairs
+
+    Returns
+    -------
+    dict
+        name of the pair -> the two samples in samplecond form
+
+    Raises
+    ------
+    ConfigError
+        if two pairs get the same name
+    """
+    names = dict()
+    for group, members in pairs.items():
+        for a, b in members:
+            name = os.sep.join([peak_label(group), f"{peak_label(a)}_vs_{peak_label(b)}"])
+            if name in names:
+                msg = (
+                    f"PEAKS IDR: the pairs {' and '.join(names[name])} and {a} and {b} "
+                    f"get the same file name {name}, please rename a sample or a group"
+                )
+                log.error(scriptname + ".Params_peak_idr_names: " + msg)
+                raise mu.ConfigError(msg)
+            names[name] = (a, b)
+    return names
+
+
+def _peak_option(sample: str, config: dict, tool: str, key: str):
+    """tool option of the PEAKS entry of the condition of a sample, None if not set"""
+    entry = tool_params(sample, None, config, "PEAKS", str(tool).split("_")[0])
+    options = entry.get("OPTIONS") if mu.dict_inst(entry) else None
+    return options.get(key) if mu.dict_inst(options) else None
+
+
+def peak_idr_filetype(pair: tuple, config: dict, tool: str) -> str:
+    """type of the peak files of a replicate pair
+
+    ``broadPeak`` if ``FINDPEAKS`` of the condition of a sample holds the
+    option ``--broad``, ``narrowPeak`` otherwise, as the peak calling rule
+    decides it.
+
+    Parameters
+    ----------
+    pair : tuple
+        two samples in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the options are read for
+
+    Returns
+    -------
+    str
+        narrowPeak or broadPeak, empty if the two samples differ: one file
+        type is given to idr, such a pair cannot be compared
+    """
+    types = {
+        "broadPeak"
+        if "--broad" in str(_peak_option(x, config, tool, "FINDPEAKS") or "").split()
+        else "narrowPeak"
+        for x in pair
+    }
+    return types.pop() if len(types) == 1 else ""
+
+
+def peak_idr_options(pair: tuple, config: dict, tool: str) -> str:
+    """extra arguments of idr for a replicate pair, the tool option ``IDR``
+
+    Parameters
+    ----------
+    pair : tuple
+        two samples in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the options are read for
+
+    Returns
+    -------
+    str
+        arguments for idr, empty without the option
+
+    Raises
+    ------
+    ConfigError
+        if IDR is not a string, or differs between the conditions of the two
+        samples: they are compared in one idr call
+    """
+    logid = scriptname + ".Params_peak_idr_options: "
+    tool = str(tool).split("_")[0]
+    found = list()
+    for sample in pair:
+        value = _peak_option(sample, config, tool, "IDR")
+        if value is None:
+            value = ""
+        if not isinstance(value, str):
+            msg = (
+                f"PEAKS IDR of {tool} for sample {sample} has to be a string of "
+                f"idr arguments, got {type(value).__name__}: {value}"
+            )
+            log.error(logid + msg)
+            raise mu.ConfigError(msg)
+        found.append(value.strip())
+    if len(set(found)) > 1:
+        msg = (
+            f"PEAKS IDR of {tool} differs between the samples {' and '.join(pair)} "
+            f"('{found[0]}' and '{found[1]}'). They are of one group and compared "
+            "in one idr call, please set the same option for their conditions"
+        )
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    return found[0] if found else ""
+
+
 @check_run
 def post_checkpaired(sample: list, config: dict) -> str:
     """check if sample is paired
