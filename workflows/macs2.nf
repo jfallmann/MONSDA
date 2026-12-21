@@ -6,7 +6,6 @@ REFDIR = "${workflow.workDir}/../"+get_always('REFDIR')
 SETS = get_always('SETS')
 IP = get_always('IP')
 PREPARAMS = get_always('macs2_params_PREPROCESS') ?: ''
-PEAKSPARAMS = get_always('macs2_params_FINDPEAKS') ?: ''
 PEAKSAMPLES = get_always('PEAKSAMPLES').split(',') ?: ''
 // set when the PEAKS section has its own ANNOTATION, as ANNOPEAK in the Snakemake header
 ANNOPEAK = get_always('PEAKANNOTATE') ?: null
@@ -51,7 +50,9 @@ process FindPeaks{
     def on = name_of(sample)+'_peak_'+type
     def oz = on+'.bed.gz'
     def ol = 'findpeaks_macs_'+type+'.log'
-    def pe = PEAKSPARAMS.tokenize().contains('--broad') ? 'broadPeak' : 'narrowPeak'
+    // FINDPEAKS options of the condition of the sample, as tool_params(wildcards.file, ...) in Snakemake
+    def peakparams = sample_params('macs2', 'FINDPEAKS', sample)
+    def pe = peakparams.tokenize().contains('--broad') ? 'broadPeak' : 'narrowPeak'
     // same rule as the Snakemake template: BAMPE for paired data and BAM types that are not unique
     def maptype = type
     def mapmode = 'BAM'
@@ -60,7 +61,7 @@ process FindPeaks{
     }
 
     """
-    set +o pipefail; export LC_ALL=C; if [[ -n \"\$(samtools view $bam | head -c 1 | tr '\\0\\n' __)\" ]] ;then $PEAKSBIN callpeak -t $bam $bc --outdir . -n $on -f $mapmode $PEAKSPARAMS 2> $ol && gzip ${on}_peaks.$pe 2>> $ol && ln ${on}_peaks.${pe}.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo \"File $bam empty\" >> $ol; fi
+    set +o pipefail; export LC_ALL=C; if [[ -n \"\$(samtools view $bam | head -c 1 | tr '\\0\\n' __)\" ]] ;then $PEAKSBIN callpeak -t $bam $bc --outdir . -n $on -f $mapmode $peakparams 2> $ol && gzip ${on}_peaks.$pe 2>> $ol && ln ${on}_peaks.${pe}.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo \"File $bam empty\" >> $ol; fi
     """
 }
 

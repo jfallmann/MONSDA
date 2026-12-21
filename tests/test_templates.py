@@ -280,7 +280,7 @@ def test_macs_templates_support_broad_peaks():
         if name.endswith(".smk"):
             assert "'--broad' in str(" in text and ".split()" in text, name
         else:
-            assert "PEAKSPARAMS.tokenize().contains('--broad')" in text, name
+            assert "peakparams.tokenize().contains('--broad')" in text, name
 
 
 def test_macs_nf_input_format_matches_snakemake():
@@ -304,12 +304,40 @@ def test_macs_peaktobedg_outputs_match_shell():
 def test_macs_nf_options_use_the_tool_specific_param_names():
     """MONSDA passes the tool options as --<tool>_params_<STEP>, so a macs3 template that
     reads macs_params_FINDPEAKS never sees them (and --broad was silently dropped).
+    FINDPEAKS is looked up for the condition of each sample, sample_params() of header.nf
+    builds the name from the tool.
     """
     for tool in ("macs2", "macs3"):
         text = _read_template(f"{tool}.nf")
-        assert f"get_always('{tool}_params_FINDPEAKS')" in text, tool
+        assert f"sample_params('{tool}', 'FINDPEAKS', sample)" in text, tool
         assert f"get_always('{tool}_params_PREPROCESS')" in text, tool
         assert "'macs_params_" not in text, tool
+
+
+def test_macs_nf_options_follow_the_condition_of_the_sample():
+    """Snakemake reads FINDPEAKS with tool_params(wildcards.file, ...), i.e. for the
+    condition of each sample. One global option string for the whole post-processing
+    sub-workflow gave every condition the options (and --broad) of the first one.
+    """
+    for smk, nf in MACS_PAIRS:
+        tool = smk.split(".")[0]
+        smktext, text = _read_template(smk), _read_template(nf)
+        # every option set the Snakemake rules look up per sample
+        keys = set(re.findall(
+            r"tool_params\(wildcards\.file, None, config, \"PEAKS\", PEAKENV\)\['OPTIONS'\]\.get\('(\w+)'",
+            smktext))
+        assert keys == {"FINDPEAKS"}, (smk, keys)
+        assert smktext.count("tool_params(wildcards.file") == 2, smk
+        for key in keys:
+            assert f"sample_params('{tool}', '{key}', sample)" in text, (nf, key)
+            # no global option string left that a process could use instead
+            assert f"get_always('{tool}_params_{key}')" not in text, (nf, key)
+        assert "PEAKSPARAMS" not in text, nf
+        assert "-f $mapmode $peakparams 2> $ol" in text, nf
+    assert set(MONSDA.Workflows.NF_CONDPARAMS_TOOLS) >= {"macs2", "macs3"}
+    header = _read_template("header.nf")
+    assert "def sample_params(tool, key, sample){" in header
+    assert "get_always(tool+'_condparams')" in header
 
 
 def test_macs_smk_hub_files_live_in_the_combo_directory():

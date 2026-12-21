@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import shlex
 from pathlib import Path
 
 import pytest
@@ -395,6 +396,35 @@ def test_nextflow_does_not_annotate_peaks_without_an_own_annotation(tmp_path, mo
     ret = _nf_params(tmp_path, monkeypatch, {"A": ["ip1", "in1"]}, {"ip1": "in1"})
     assert "PEAKANNOTATE" not in ret
     assert os.path.isabs(ret["PEAKANNO"]) and ret["PEAKANNO"].endswith("/GENOMES/ref.gtf")
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+def test_nextflow_options_are_passed_per_condition(tool):
+    # --broad in one condition only: every condition keeps its own FINDPEAKS, as
+    # tool_params(wildcards.file, ...) gives them to the Snakemake rule
+    cfg, pool = make_cfg({"A": ["ip1", "in1"], "B": ["ip1"], "C": ["ip1"]})
+    for cond, options in (
+        ("A", {"PREPROCESS": "", "FINDPEAKS": "-g hs --broad"}),
+        ("B", {"FINDPEAKS": "-g hs -q 0.1"}),
+        ("C", {}),
+    ):
+        cfg["PEAKS"][cond] = {tool: {"OPTIONS": options}}
+    name, value = shlex.split(mw.nf_cond_tool_params(pool, cfg, "PEAKS", tool))
+    assert name == f"--{tool}_condparams"
+    bycond = json.loads(value)
+    assert bycond == {
+        "A": {"FINDPEAKS": "-g hs --broad"},
+        "B": {"FINDPEAKS": "-g hs -q 0.1"},
+        "C": {},
+    }
+    for sample in pool:
+        smk = mp.tool_params(sample, None, cfg, "PEAKS", tool)["OPTIONS"].get("FINDPEAKS", "")
+        assert bycond[os.path.dirname(sample)].get("FINDPEAKS", "") == smk, sample
+
+
+def test_nextflow_options_per_condition_only_for_templates_that_read_them():
+    cfg, pool = make_cfg({"A": ["ip1"]})
+    assert mw.nf_cond_tool_params(pool, cfg, "PEAKS", "peaks") == ""
 
 
 # --------------------------------------------------------------------------- #

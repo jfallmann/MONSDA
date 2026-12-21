@@ -107,6 +107,23 @@ def sample_inputs(root, suffix, samples = null){
     return Channel.fromList(keys).map{ sample -> tuple(sample, sample_files(root, sample, suffix)) }
 }
 
+//Tool options of the condition of a sample, as tool_params(wildcards.file, ...) in Snakemake.
+//'<tool>_condparams' is a JSON map of condition path to OPTIONS, written for the tools in
+//NF_CONDPARAMS_TOOLS (Workflows.py). Without it the options '<tool>_params_<key>' of the
+//first condition are used for all samples.
+def sample_params(tool, key, sample){
+    def packed = get_always(tool+'_condparams')
+    if (packed == null){
+        return get_always(tool+'_params_'+key) ?: ''
+    }
+    def bycond = (packed instanceof Map) ? packed : new groovy.json.JsonSlurperClassic().parseText(packed.toString())
+    def cond = cond_of(sample)
+    if (!bycond.containsKey(cond)){
+        throw new Exception("sample_params: no "+tool+" options for condition '"+cond+"' of sample '"+sample+"', known: "+bycond.keySet())
+    }
+    return bycond[cond][key] ?: ''
+}
+
 //Params from CL
 REFERENCE = "${workflow.workDir}/../"+get_always('REFERENCE')
 REFDIR = "${workflow.workDir}/../"+get_always('REFDIR')
