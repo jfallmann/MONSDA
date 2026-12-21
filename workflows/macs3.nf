@@ -5,8 +5,8 @@ REF = get_always('REFERENCE')
 REFDIR = "${workflow.workDir}/../"+get_always('REFDIR')
 SETS = get_always('SETS')
 IP = get_always('IP')
-PREPARAMS = get_always('macs_params_PREPROCESS') ?: ''
-PEAKSPARAMS = get_always('macs_params_FINDPEAKS') ?: ''
+PREPARAMS = get_always('macs3_params_PREPROCESS') ?: ''
+PEAKSPARAMS = get_always('macs3_params_FINDPEAKS') ?: ''
 PEAKSAMPLES = get_always('PEAKSAMPLES').split(',') ?: ''
 
 include { UnzipGenome; UnzipGenome_no_us } from "manipulate_genome.nf"
@@ -40,6 +40,7 @@ process FindPeaks{
     of = fn.replace("_mapped", "_peak")+".bed"
     oz = fn.replace("_mapped", "_peak")+".bed.gz"
     ol = fn.replace("_mapped", "_peak")+".log"
+    pe = PEAKSPARAMS.contains('--broad') ? 'broadPeak' : 'narrowPeak'
     def sortmem = Math.ceil(task.memory.giga as double) as int 
     if (PAIRED == 'paired' && fn.indexOf("unique") == 0){
         mapmode = 'BAMPE'
@@ -48,7 +49,7 @@ process FindPeaks{
     }
     
     """      
-    set +o pipefail; export LC_ALL=C; if [[ -n \"\$(samtools view $bf | head -c 1 | tr '\\0\\n' __)\" ]] ;then $PEAKSBIN callpeak -t $bf $bc --outdir . -n $of -f $mapmode $PEAKSPARAMS 2> $ol && gzip *_peaks.narrowPeak 2>> $ol && mv -f *_peaks.narrowPeak.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo \"File $bf empty\" >> $ol; fi
+    set +o pipefail; export LC_ALL=C; if [[ -n \"\$(samtools view $bf | head -c 1 | tr '\\0\\n' __)\" ]] ;then $PEAKSBIN callpeak -t $bf $bc --outdir . -n $of -f $mapmode $PEAKSPARAMS 2> $ol && gzip *_peaks.$pe 2>> $ol && mv -f *_peaks.${pe}.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo \"File $bf empty\" >> $ol; fi
     """    
 }
 
