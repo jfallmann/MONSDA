@@ -504,6 +504,9 @@ def _skip_cfg(tmp_path, monkeypatch, comparable=None, tool="macs3", drop="B"):
     """MAPPING and PEAKS for the conditions A and B, B has no PEAKS entry."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     monkeypatch.chdir(tmp_path)
+    # the templates of the checkout or of the installed package, whichever the tests run against
+    monkeypatch.setattr(mw, "workflowpath", str(REPO / "workflows"))
+    monkeypatch.setattr(mw, "envpath", str(REPO / "envs") + os.sep)
     names = ["ip1", "ip2", "in1"]
     settings = {
         "SAMPLES": names, "SEQUENCING": "single", "REFERENCE": "GENOMES/ref.fa.gz",
