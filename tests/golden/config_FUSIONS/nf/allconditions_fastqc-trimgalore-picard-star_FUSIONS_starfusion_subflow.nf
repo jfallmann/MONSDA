@@ -131,6 +131,18 @@ def sample_inputs(root, suffix, samples = null){
     def keys = (samples == null ? params.gLONGSAMPLES : samples) as List
     return Channel.fromList(keys).map{ sample -> tuple(sample, sample_files(root, sample, suffix)) }
 }
+def sample_params(tool, key, sample){
+    def packed = get_always(tool+'_condparams')
+    if (packed == null){
+        return get_always(tool+'_params_'+key) ?: ''
+    }
+    def bycond = (packed instanceof Map) ? packed : new groovy.json.JsonSlurperClassic().parseText(packed.toString())
+    def cond = cond_of(sample)
+    if (!bycond.containsKey(cond)){
+        throw new Exception("sample_params: no "+tool+" options for condition '"+cond+"' of sample '"+sample+"', known: "+bycond.keySet())
+    }
+    return bycond[cond][key] ?: ''
+}
 
 process starfusion{
     conda "<REPO>/envs/${params.gFUSENV}"+".yaml"

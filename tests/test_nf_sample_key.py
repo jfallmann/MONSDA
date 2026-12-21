@@ -2,9 +2,11 @@
 
 A post-processing sub-workflow covers all conditions, so its processes carry the
 sample key '<condition path>/<sample>' and publish with it. This runs the helpers
-of header.nf in a small workflow with the same sample name in two conditions.
+of header.nf in a small workflow with the same sample name in two conditions and
+the option lookup per condition.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -54,15 +56,18 @@ def _helpers():
     return text[text.index("//Post-processing sub-workflows run once"):text.index("//Params from CL")]
 
 
-def _run(tmp_path, samples):
+def _nextflow(tmp_path, source, args):
     workflow = tmp_path / "samplekey.nf"
-    workflow.write_text(nf_paramize(PREFIX + _helpers() + WORKFLOW))
+    workflow.write_text(nf_paramize(source))
     return subprocess.run(
-        ["nextflow", "run", str(workflow), "-work-dir", str(tmp_path / "work"),
-         "--LONGSAMPLES", ",".join(samples)],
+        ["nextflow", "run", str(workflow), "-work-dir", str(tmp_path / "work")] + args,
         cwd=tmp_path, capture_output=True, text=True, timeout=300,
         env={**os.environ, "JAVA_TOOL_OPTIONS": "-XX:-UseContainerSupport"},
     )
+
+
+def _run(tmp_path, samples):
+    return _nextflow(tmp_path, PREFIX + _helpers() + WORKFLOW, ["--LONGSAMPLES", ",".join(samples)])
 
 
 @pytest.fixture
@@ -92,3 +97,45 @@ def test_sample_without_input_file_is_an_error(mapped):
     result = _run(mapped, ["A/x/s1", "B/s2"])
     assert result.returncode != 0, result.stdout + result.stderr
     assert "sample_files: no file found for sample 'B/s2'" in result.stdout + result.stderr
+
+
+# --------------------------------------------------------------------------- #
+# sample_params: tool options of the condition of a sample
+# --------------------------------------------------------------------------- #
+
+OPTIONS_WORKFLOW = """
+workflow {
+    Channel.fromList(LONGSAMPLES as List).map{ sample -> "OPT "+sample+" ["+sample_params('tool', 'FINDPEAKS', sample)+"]" }.view()
+}
+"""
+
+CONDPARAMS = {"A/x": {"FINDPEAKS": "-q 0.05 --broad"}, "B": {"FINDPEAKS": "-q 0.1"}, "C": {}}
+
+
+def _options(tmp_path, samples, args):
+    if not shutil.which("nextflow"):
+        pytest.skip("nextflow not on PATH")
+    return _nextflow(tmp_path, PREFIX + _helpers() + OPTIONS_WORKFLOW,
+                     ["--LONGSAMPLES", ",".join(samples), "--tool_params_FINDPEAKS", "-q 1"] + args)
+
+
+def test_options_come_from_the_condition_of_the_sample(tmp_path):
+    result = _options(tmp_path, ["A/x/s1", "B/s1", "C/s1"], ["--tool_condparams", json.dumps(CONDPARAMS)])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "OPT A/x/s1 [-q 0.05 --broad]" in result.stdout
+    assert "OPT B/s1 [-q 0.1]" in result.stdout
+    # a condition without the option gets none, not the one of the first condition
+    assert "OPT C/s1 []" in result.stdout
+
+
+def test_options_without_condition_map_are_the_global_ones(tmp_path):
+    result = _options(tmp_path, ["A/x/s1", "B/s1"], [])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "OPT A/x/s1 [-q 1]" in result.stdout and "OPT B/s1 [-q 1]" in result.stdout
+
+
+def test_options_of_an_unknown_condition_are_an_error(tmp_path):
+    result = _options(tmp_path, ["D/s1"], ["--tool_condparams", json.dumps(CONDPARAMS)])
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "sample_params: no tool options for condition 'D'" in result.stdout + result.stderr
+

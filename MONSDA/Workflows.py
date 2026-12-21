@@ -23,6 +23,7 @@ import collections
 import glob
 import inspect
 import itertools
+import json
 import logging
 import os
 import re
@@ -2914,6 +2915,33 @@ def nf_tool_params(
     return " ".join(tp)
 
 
+# Post-processing tools whose Nextflow template reads the OPTIONS of each
+# sample's own condition with sample_params() of header.nf
+NF_CONDPARAMS_TOOLS = ("macs2", "macs3")
+
+
+@check_run
+def nf_cond_tool_params(samples: list, config: dict, subwork: str, toolenv: str) -> str:
+    """OPTIONS of every condition of a post-processing step as one parameter.
+
+    A post-processing sub-workflow runs once for all conditions, nf_tool_params
+    only passes the options of the first sample. Snakemake looks them up per
+    sample with tool_params(wildcards.file, ...), the same lookup is used here.
+    Returns "--<toolenv>_condparams '<json>'" with the JSON mapping the condition
+    path to its OPTIONS, or "" for tools not in NF_CONDPARAMS_TOOLS.
+    """
+    if toolenv.split("_")[0] not in NF_CONDPARAMS_TOOLS:
+        return ""
+    bycond = OrderedDict()
+    for sample in samples:
+        cond = os.sep.join(sample.split(os.sep)[:-1])
+        if cond in bycond:
+            continue
+        options = mp.tool_params(sample, None, config, subwork, toolenv).get("OPTIONS")
+        bycond[cond] = {str(k): str(v) for k, v in (options or {}).items() if v}
+    return "--" + toolenv + "_condparams " + shlex.quote(json.dumps(bycond))
+
+
 @check_run
 def nf_get_processes(config):
     return get_processes(config)
@@ -4227,6 +4255,7 @@ def nf_make_post(
                         first_condition,
                     )
                 )
+                tp.append(nf_cond_tool_params(subsamples, sconf, subwork, toolenv))
 
                 subjobs.append("\n\n" + "workflow {\n")
                 for w in flowlist:
@@ -4348,6 +4377,7 @@ def nf_make_post(
                     conditions[0],
                 )
             )
+            tp.append(nf_cond_tool_params(subsamples, sconf, subwork, toolenv))
 
             subjobs.append("\n\n" + "workflow {\n")
             for w in flowlist:
