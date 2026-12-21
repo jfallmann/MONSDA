@@ -34,6 +34,16 @@ then
     else
         cat $in | grep -v "^@"| perl -wlane 'print if $F[4] >=60' | pigz -p $threads -f >> $out
     fi
+elif [[ "$1" == *bowtie2* ]] || [[ "$specialmappers" == *bowtie2* ]]
+then
+    # bowtie2 writes no NH tag. A read is unique if it is aligned (AS:i) and
+    # bowtie2 found no second alignment for it (no XS:i).
+    if [[ "$1" == *.gz* ]]
+    then
+        zcat $in | grep -v "^@" | grep -e $'\t''AS:i:' | grep -v -e $'\t''XS:i:' | pigz -p $threads -f >> $out
+    else
+        cat $in | grep -v "^@" | grep -e $'\t''AS:i:' | grep -v -e $'\t''XS:i:' | pigz -p $threads -f >> $out
+    fi
 else
     if [[ "$1" == *.gz* ]]
     then
