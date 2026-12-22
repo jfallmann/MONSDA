@@ -1217,6 +1217,15 @@ def main():
         except ValueError as err:
             sys.exit("DE.POSTDE config invalid: " + str(err))
 
+        # Analysis sets (SET in SETTINGS) and what the conditions of one run of a
+        # post-processing step have to share, also without any SET. Before the
+        # checks of DE and PEAKS, which group their conditions by set. A Nextflow
+        # run stops here on a SET until its generation knows analysis sets.
+        try:
+            mp.check_analysis_sets(config, nextflow=knownargs.nextflow)
+        except mu.ConfigError as err:
+            sys.exit("SETTINGS invalid: " + str(err))
+
         # DE on consensus peaks ("COUNTON": "peaks") needs the PEAKS run of this config
         try:
             mp.check_de_counton(config)

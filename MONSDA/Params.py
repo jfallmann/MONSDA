@@ -28,6 +28,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import traceback as tb
@@ -2418,6 +2419,637 @@ def check_mapping_options(config: dict) -> None:
         raise
 
 
+# --------------------------------------------------------------------------- #
+# Analysis sets: SET in SETTINGS groups the conditions that are analysed together
+# --------------------------------------------------------------------------- #
+
+# The key in SETTINGS, at the level of an ID or of a condition
+SET_KEY = "SET"
+# The key of the set in a sub-config. SETS and SET are taken in the templates and
+# the Nextflow parameters, where they mean the first condition
+SET_CONFIG_KEY = "ANALYSISSET"
+# letters, digits and '-': '_' separates the fields of sub-workflow and result file names
+SET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+# post-processing steps that are generated across conditions, one sub-workflow per set
+SET_STEPS = ("COUNTING", "TRACKS", "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS")
+# steps that are adapted to analysis sets and were run with them. DE only on
+# consensus peaks, see _set_step_verified
+SET_VERIFIED_STEPS = ("PEAKS", "TRACKS")
+# steps whose templates read the annotation of the first condition for all of them
+SET_ANNOTATION_STEPS = ("PEAKS", "COUNTING", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS")
+# levels of the section of a step in the order header.smk reads REFERENCE and
+# ANNOTATION from them, see step_reference
+_REFERENCE_LEVELS = {
+    "PEAKS": ("condition", "tool", "step"),
+    "CIRCS": ("condition", "tool", "step"),
+    "FUSIONS": ("condition", "tool", "step"),
+}
+_REFERENCE_LEVELS_DEFAULT = ("tool", "condition", "step")
+# what of SEQUENCING a step reads for all conditions from the first one, both parts
+# for a step that is not listed
+_LAYOUT_PARTS = {"TRACKS": ("paired",)}
+
+
+def condition_set(config: dict, condition) -> Optional[str]:
+    """analysis set of a condition
+
+    ``SET`` of the deepest level of the condition path in SETTINGS that has the
+    key: a ``SET`` at the level of an ID holds for all conditions below it, the
+    one of a condition wins.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    condition : list or tuple
+        keys of the condition
+
+    Returns
+    -------
+    str or None
+        name of the set, None for a condition without one
+
+    Raises
+    ------
+    ConfigError
+        if the value is no string or holds anything but letters, digits and
+        ``-``. Nothing is converted: ``"SET": 1`` is not the set ``1``
+    """
+    node = config.get("SETTINGS")
+    path, name, where = list(), None, None
+    for key in condition:
+        node = node.get(key) if mu.dict_inst(node) else None
+        if not mu.dict_inst(node):
+            break
+        path.append(str(key))
+        if SET_KEY in node:
+            name, where = node[SET_KEY], ".".join(["SETTINGS"] + path + [SET_KEY])
+    if where is None:
+        return None
+    if not isinstance(name, str) or not SET_NAME.match(name):
+        msg = (
+            f"{where} is {name!r}: the name of an analysis set has to be a string "
+            + "of letters, digits and '-' that starts with a letter or a digit"
+        )
+        log.error(scriptname + ".Params_condition_set: " + msg)
+        raise mu.ConfigError(msg)
+    return name
+
+
+def check_set_names(config: dict, conditions: list = None) -> dict:
+    """analysis set of every condition, with the checks of the names
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    conditions : list, optional
+        the conditions, by default all conditions with read data
+
+    Returns
+    -------
+    dict
+        {condition as tuple: name of its set or None}, in the order of the conditions
+
+    Raises
+    ------
+    ConfigError
+        for a name that is no valid one (condition_set), for ``SET`` as a key of
+        SETTINGS itself and for two names that differ only in case (they would
+        be one directory on a file system that ignores case)
+    """
+    logid = scriptname + ".Params_check_set_names: "
+    settings = config.get("SETTINGS")
+    if not mu.dict_inst(settings):
+        return dict()
+    msg = None
+    if SET_KEY in settings:
+        msg = (
+            f"SETTINGS.{SET_KEY} is not read: the analysis set is a key of an ID "
+            + f"or of a condition (SETTINGS.<ID>.{SET_KEY}, "
+            + f"SETTINGS.<ID>.<condition>.{SET_KEY})"
+        )
+    names = dict()
+    if not msg:
+        if conditions is None:
+            conditions = sequencing_keysets(config)
+        for condition in conditions:
+            names[tuple(condition)] = condition_set(config, condition)
+        spelled = defaultdict(list)
+        for name in dict.fromkeys(x for x in names.values() if x is not None):
+            spelled[name.lower()].append(name)
+        clash = [" and ".join(v) for v in spelled.values() if len(v) > 1]
+        if clash:
+            msg = (
+                f"SETTINGS: the analysis sets {'; '.join(clash)} differ only in "
+                + "case, please give them one spelling or different names"
+            )
+    if msg:
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    return names
+
+
+def has_sets(config: dict) -> bool:
+    """True if a condition of the config has an analysis set"""
+    return any(x is not None for x in check_set_names(config).values())
+
+
+def _step_has_entry(config: dict, step: str, condition) -> bool:
+    """True if the condition has an entry in the section of the step"""
+    section = config.get(step)
+    return bool(mu.dict_inst(section)) and len(
+        mu.get_from_dict(section, list(condition))
+    ) > 0
+
+
+def _set_label(name, capital: bool = False) -> str:
+    """how a message names a set, the conditions of a config without SET are one run"""
+    if name is None:
+        label = "the conditions without SET (they are analysed together)"
+    else:
+        label = f"the analysis set '{name}'"
+    return label[0].upper() + label[1:] if capital else label
+
+
+def step_sets(config: dict, step: str, conditions: list = None) -> dict:
+    """the conditions that take part in a post-processing step, by analysis set
+
+    A condition takes part if it has an entry in the section of the step. One
+    without an entry is in no set, whatever its ``SET``: it is never a
+    sub-workflow of its own, its samples can be controls (PEAKS).
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    step : str
+        post-processing step
+    conditions : list, optional
+        the conditions, by default all conditions with read data
+
+    Returns
+    -------
+    dict
+        {name of the set: conditions as lists}, sets and conditions in the order
+        of the conditions. One entry with the key None for a step in which no
+        condition with a ``SET`` takes part
+
+    Raises
+    ------
+    ConfigError
+        if some of the conditions that take part have a ``SET`` and others have
+        none, naming them, and for what check_set_names finds
+    """
+    if conditions is None:
+        conditions = sequencing_keysets(config)
+    conditions = [list(x) for x in conditions]
+    names = check_set_names(config, conditions)
+    groups = dict()
+    for condition in conditions:
+        if _step_has_entry(config, step, condition):
+            groups.setdefault(names[tuple(condition)], list()).append(condition)
+    if None in groups and len(groups) > 1:
+        without = ", ".join(os.sep.join(x) for x in groups[None])
+        having = ", ".join(
+            f"{os.sep.join(c)} ({name})"
+            for name, conds in groups.items()
+            if name is not None
+            for c in conds
+        )
+        msg = (
+            f"{step}: the condition(s) {without} have no SET in SETTINGS, the "
+            + f"condition(s) {having} have one. The conditions that take part in "
+            + "a step (have an entry for it) need a SET either all or none: "
+            + f"conditions without one would be analysed as one more run of {step}"
+        )
+        log.error(scriptname + ".Params_step_sets: " + msg)
+        raise mu.ConfigError(msg)
+    return groups
+
+
+def analysis_sets(config: dict, step: str, conditions: list) -> list:
+    """the runs of a post-processing step, one per analysis set
+
+    For the generators of both engines (make_post, nf_make_post): each entry is
+    one sub-workflow per tool of the step.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    step : str
+        post-processing step
+    conditions : list
+        the conditions of the run
+
+    Returns
+    -------
+    list
+        (name of the set, its conditions as lists) per set, in the order of the
+        conditions. ``[(None, None)]`` if no condition with a ``SET`` takes part
+        in the step: one run that is not restricted, as without analysis sets
+
+    Raises
+    ------
+    ConfigError
+        see step_sets
+    """
+    groups = step_sets(config, step, conditions)
+    if not groups or None in groups:
+        return [(None, None)]
+    return list(groups.items())
+
+
+def set_tool_dir(toolenv: str, setname: str = None) -> str:
+    """directory of the results of a tool below ``<STEP>/<combination>``
+
+    The tool, with the name of the analysis set for a named set
+    (``macs3-<set>``). It is the last part of ``combo`` of a sub-workflow.
+    """
+    return f"{toolenv}-{setname}" if setname else str(toolenv)
+
+
+def set_file_prefix(setname: str = None) -> str:
+    """first field of the file names of the sub-workflow and sub-config of a post-processing step"""
+    return f"set-{setname}" if setname else "allconditions"
+
+
+def _step_level(config: dict, step: str, condition, tool, key: str, levels) -> tuple:
+    """(value, level) of a key of the section of a step, the first level that has the key"""
+    sconf = config.get(step)
+    sconf = sconf if mu.dict_inst(sconf) else {}
+    cconf = sconf
+    for k in condition:
+        cconf = cconf.get(k) if mu.dict_inst(cconf) else None
+    cconf = cconf if mu.dict_inst(cconf) else {}
+    tconf = cconf.get(tool) if tool else None
+    nodes = {"condition": cconf, "tool": tconf if mu.dict_inst(tconf) else {}, "step": sconf}
+    for level in levels:
+        if key in nodes[level]:
+            return nodes[level][key], level
+    return None, None
+
+
+def _step_reference(config: dict, step: str, condition, tool=None) -> tuple:
+    """step_reference with the levels the values come from"""
+    settings = config.get("SETTINGS")
+    for k in condition:
+        settings = settings.get(k) if mu.dict_inst(settings) else None
+    settings = settings if mu.dict_inst(settings) else {}
+    tool = str(tool).split("_")[0] if tool else None
+    levels = _REFERENCE_LEVELS.get(step, _REFERENCE_LEVELS_DEFAULT)
+    ref, reflevel = _step_level(config, step, condition, tool, "REFERENCE", levels)
+    if not ref:
+        ref, reflevel = settings.get("REFERENCE"), "SETTINGS"
+    annolevels = ("condition",) if step in ("CIRCS", "FUSIONS") else levels
+    anno, annolevel = _step_level(config, step, condition, tool, "ANNOTATION", annolevels)
+    if not anno:
+        default = settings.get("ANNOTATION")
+        default = default if mu.dict_inst(default) else {}
+        anno = default.get("GTF") if default.get("GTF") else default.get("GFF")
+        annolevel = "SETTINGS"
+    return ref, anno, reflevel, annolevel
+
+
+def step_reference(config: dict, step: str, condition, tool=None) -> tuple:
+    """REFERENCE and ANNOTATION a post-processing step resolves for a condition
+
+    The lookups of ``header.smk``, which reads them for the first condition of a
+    sub-workflow only. The section of the step comes first: for PEAKS, CIRCS
+    and FUSIONS the level of the condition before the entry of the tool before
+    the level of the step, for the other steps the entry of the tool first
+    (CIRCS and FUSIONS read ANNOTATION at the level of the condition only).
+    Without a value there REFERENCE of SETTINGS, and of ANNOTATION of SETTINGS
+    the GTF, the GFF if that is empty.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    step : str
+        post-processing step
+    condition : list or tuple
+        keys of the condition
+    tool : str, optional
+        tool of the step, without it the entry of a tool is not looked at
+
+    Returns
+    -------
+    tuple
+        (REFERENCE, ANNOTATION), None for what is not set
+    """
+    return _step_reference(config, step, condition, tool)[:2]
+
+
+def _settings_layout(config: dict, condition) -> tuple:
+    """(paired, stranded) of SEQUENCING of SETTINGS of a condition"""
+    settings = config.get("SETTINGS")
+    for k in condition:
+        settings = settings.get(k) if mu.dict_inst(settings) else None
+    value = settings.get("SEQUENCING") if mu.dict_inst(settings) else None
+    return resolve_sequencing(value if isinstance(value, str) else None, "", "")
+
+
+def step_layout(config: dict, step: str, condition, tool=None) -> tuple:
+    """read layout and strandedness a post-processing step resolves for a condition
+
+    As ``header.smk`` does for the first condition of a sub-workflow:
+    ``SEQUENCING`` of the step (step_sequencing), then that of MAPPING for the
+    condition, then the one of SETTINGS. DTU does not fall back to MAPPING.
+
+    Returns
+    -------
+    tuple
+        (paired, stranded), e.g. ('paired', 'rf')
+    """
+    tool = str(tool).split("_")[0] if tool else None
+    paired, stranded = _settings_layout(config, condition)
+    if step != "DTU" and mu.dict_inst(config.get("MAPPING")):
+        paired, stranded = resolve_sequencing(
+            mapping_sequencing(config, condition), paired, stranded
+        )
+    return resolve_sequencing(
+        step_sequencing(config, step, condition, tool), paired, stranded
+    )
+
+
+def _set_step_verified(config: dict, step: str) -> bool:
+    """True for the steps that are adapted to analysis sets: PEAKS, TRACKS, DE on consensus peaks"""
+    if step == "DE":
+        try:
+            return de_counton(config) == "peaks"
+        except mu.ConfigError:
+            return True  # reported by the DE check
+    return step in SET_VERIFIED_STEPS
+
+
+def _set_tool_conditions(step: str, tool, conditions: list, config: dict) -> list:
+    """conditions of a set the tool runs for: a MACS tool skips those without an entry for it"""
+    if step == "PEAKS" and tool in DE_PEAK_TOOLS:
+        called = {tuple(x) for x in _peak_called_conditions(config, tool)}
+        return [x for x in conditions if tuple(x) in called]
+    return list(conditions)
+
+
+def _check_set_references(config: dict, step: str, groups: dict) -> None:
+    """genome and annotation of the conditions that a step analyses together
+
+    - Inside a set (and for the conditions of a config without SET, which are
+      one run) REFERENCE has to be the same, and ANNOTATION where the step
+      reads it: the sub-workflow takes both from its first condition.
+    - A key of the step level that holds a file of one genome (ANNOTATION,
+      for PEAKS also BLACKLIST) must not be what sets of different genomes
+      resolve, and DE.POSTDE works with one organism.
+    - The control of an IP sample (PEAKS, MACS tools) has to be of the genome
+      of the IP.
+    """
+    logid = scriptname + ".Params_check_analysis_sets: "
+    section = config[step]
+    tools = [str(x) for x in (section.get("TOOLS") or {})] or [None]
+    annotated = step in SET_ANNOTATION_STEPS and not (
+        step == "DE" and _set_step_verified(config, step)
+    )
+    msg = None
+    setrefs = dict()  # set -> REFERENCE values of its conditions
+    steplevel = {"ANNOTATION": dict(), "BLACKLIST": dict()}  # key -> set -> REFERENCE
+    for tool in tools:
+        for name, conditions in groups.items():
+            seen = dict()
+            for condition in _set_tool_conditions(step, tool, conditions, config):
+                ref, anno, _, annolevel = _step_reference(config, step, condition, tool)
+                key = (str(ref), str(anno) if annotated else None)
+                seen.setdefault(key, list()).append(os.sep.join(condition))
+                setrefs.setdefault(name, dict())[str(ref)] = None
+                if annotated and annolevel == "step":
+                    steplevel["ANNOTATION"].setdefault(name, str(ref))
+                if step == "PEAKS" and section.get("BLACKLIST"):
+                    # peak_blacklist: the deepest level of the condition wins
+                    node, own = section, False
+                    for k in condition:
+                        node = node.get(k) if mu.dict_inst(node) else None
+                        own = own or bool(mu.dict_inst(node) and node.get("BLACKLIST"))
+                    if not own:
+                        steplevel["BLACKLIST"].setdefault(name, str(ref))
+            if len(seen) > 1 and not msg:
+                detail = "; ".join(
+                    f"{', '.join(conds)}: REFERENCE {ref}"
+                    + (f", ANNOTATION {anno}" if annotated else "")
+                    for (ref, anno), conds in seen.items()
+                )
+                msg = (
+                    f"{step}: {_set_label(name)} "
+                    + ("differ" if name is None else "mixes conditions that differ")
+                    + f" in REFERENCE{' or ANNOTATION' if annotated else ''} "
+                    + f"({detail}). A post-processing step reads both from one "
+                    + "condition for all of them. Conditions that must not be "
+                    + "analysed together need their own SET in SETTINGS."
+                )
+    for key, refs in steplevel.items():
+        if not msg and len(set(refs.values())) > 1:
+            sets = ", ".join(f"'{k}' ({v})" for k, v in refs.items())
+            msg = (
+                f"{step}.{key} at the level of the step is used by the analysis "
+                + f"sets {sets}, which differ in REFERENCE: one file cannot fit "
+                + f"two genomes. Please set {key} at the level of the conditions "
+                + f"({step}.<condition>.{key})."
+            )
+    postde = section.get("POSTDE") if step == "DE" else None
+    if not msg and mu.dict_inst(postde) and postde.get("enabled"):
+        refs = {k: ", ".join(v) for k, v in setrefs.items() if k is not None}
+        if len(set(refs.values())) > 1:
+            sets = ", ".join(f"'{k}' ({v})" for k, v in refs.items())
+            msg = (
+                f"DE.POSTDE is enabled and the analysis sets {sets} differ in "
+                + "REFERENCE: POSTDE works with one organism for all sets. Please "
+                + "run the sets of one genome in a config of their own or set "
+                + "DE.POSTDE.enabled to false."
+            )
+    if not msg and step == "PEAKS":
+        every = sequencing_keysets(config)
+        pool = _settings_samples(config, every, "PEAKS")
+        for tool in [x for x in tools if x in DE_PEAK_TOOLS]:
+            for name, conditions in groups.items():
+                called = _set_tool_conditions(step, tool, conditions, config)
+                for sample in _settings_samples(config, called, "PEAKS"):
+                    try:
+                        control = resolve_peak_control(sample, config, pool)
+                    except mu.ConfigError:
+                        # resolved with the samples found in FASTQ, the
+                        # sub-workflow reports what does not resolve there
+                        continue
+                    if not control:
+                        continue
+                    own = step_reference(config, step, sample.split(os.sep)[:-1], tool)[0]
+                    other = step_reference(config, step, control.split(os.sep)[:-1], tool)[0]
+                    if str(own) != str(other) and not msg:
+                        msg = (
+                            f"PEAKS: the control {control} of the IP sample "
+                            + f"{sample} is of a condition with another REFERENCE "
+                            + f"({other}, the IP: {own}). A control has to be "
+                            + "mapped to the genome of its IP."
+                        )
+    if msg:
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+
+
+def _check_set_layout(config: dict, step: str, groups: dict) -> None:
+    """read layout and strandedness of the conditions that a step analyses together
+
+    A sub-workflow takes SEQUENCING from its first condition for all of them.
+    The MACS tools of PEAKS and DE on consensus peaks resolve the layout per
+    sample and are not checked.
+    """
+    section = config[step]
+    if step == "DE" and _set_step_verified(config, step):
+        return
+    parts = _LAYOUT_PARTS.get(step, ("paired", "stranded"))
+    for tool in [str(x) for x in (section.get("TOOLS") or {})] or [None]:
+        if step == "PEAKS" and tool in DE_PEAK_TOOLS:
+            continue
+        for name, conditions in groups.items():
+            seen = dict()
+            for condition in conditions:
+                paired, stranded = step_layout(config, step, condition, tool)
+                key = tuple(
+                    x for x, part in ((paired, "paired"), (stranded, "stranded")) if part in parts
+                )
+                seen.setdefault(key, list()).append(os.sep.join(condition))
+            if len(seen) > 1:
+                detail = "; ".join(
+                    f"{', '.join(conds)}: {','.join(x or 'unstranded' for x in key)}"
+                    for key, conds in seen.items()
+                )
+                msg = (
+                    f"{step}: {_set_label(name)} "
+                    + ("differ" if name is None else "mixes conditions that differ")
+                    + f" in SEQUENCING ({detail}). {step} reads "
+                    + f"{'the read layout' if len(parts) == 1 else 'read layout and strandedness'}"
+                    + " from one condition for all of them. Conditions that must "
+                    + "not be analysed together need their own SET in SETTINGS."
+                )
+                log.error(scriptname + ".Params_check_analysis_sets: " + msg)
+                raise mu.ConfigError(msg)
+
+
+def _comparable_groups(comparable) -> list:
+    """(name of the comparison, group) for every group a COMPARABLE names"""
+    ret = list()
+    if not mu.dict_inst(comparable):
+        return ret
+    for name, sides in comparable.items():
+        for side in sides if isinstance(sides, (list, tuple)) else []:
+            for group in side if isinstance(side, (list, tuple)) else [side]:
+                ret.append((str(name), str(group)))
+    return ret
+
+
+def _check_set_comparisons(config: dict, step: str, groups: dict) -> None:
+    """every analysis set that runs DE, DEU, DAS or DTU needs the groups of every comparison
+
+    COMPARABLE of a step is one for all sets, each set gets it unchanged. A set
+    without a group of a comparison would stop in R, after the mapping and
+    the counting. DE on consensus peaks checks this with the samples it counts
+    (de_peak_samples). Nothing is checked without analysis sets, and for a set
+    without any group in SETTINGS.
+    """
+    if step not in ("DE", "DEU", "DAS", "DTU") or None in groups:
+        return
+    if step == "DE" and _set_step_verified(config, step):
+        return
+    wanted = _comparable_groups(config[step].get("COMPARABLE"))
+    for name, conditions in groups.items():
+        samples = _settings_samples(config, conditions, step)
+        have = sorted({x for x in peak_groups(samples, config) if x})
+        if not have:
+            continue
+        for comparison, group in wanted:
+            if group not in have:
+                msg = (
+                    f"{step}: {_set_label(name)} has no sample of the group "
+                    + f"{group} that the comparison {comparison} of "
+                    + f"{step}.COMPARABLE names (groups of the set: "
+                    + f"{', '.join(have)}). COMPARABLE holds for every analysis "
+                    + "set: the groups of its comparisons have to exist in each "
+                    + f"set that runs {step}."
+                )
+                log.error(scriptname + ".Params_check_analysis_sets: " + msg)
+                raise mu.ConfigError(msg)
+
+
+def check_analysis_sets(config: dict, nextflow: bool = False) -> dict:
+    """validate the analysis sets and what the conditions of a run share, at startup
+
+    The same check for both engines. It also covers configs without any ``SET``:
+    their conditions are one run per post-processing step.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    nextflow : bool, optional
+        True for a Nextflow run, which does not know analysis sets yet
+
+    Returns
+    -------
+    dict
+        {condition as tuple: name of its set or None}
+
+    Raises
+    ------
+    ConfigError
+        - a ``SET`` that is no valid name, names that differ only in case, ``SET``
+          as a key of SETTINGS (check_set_names),
+        - a ``SET`` in a config that runs with Nextflow,
+        - per post-processing step in WORKFLOWS: conditions with and without
+          ``SET`` that take part in the step (step_sets); conditions of one set,
+          or of a config without ``SET``, that differ in REFERENCE, in ANNOTATION
+          where the step reads it, or in read layout and strandedness where the
+          step reads them from one condition; ANNOTATION or BLACKLIST of the
+          step level used by sets of different genomes; DE.POSTDE with sets of
+          different genomes; a control of another genome than its IP; a set
+          without a group of a comparison of DE, DEU, DAS or DTU
+    """
+    logid = scriptname + ".Params_check_analysis_sets: "
+    if not mu.dict_inst(config.get("SETTINGS")):
+        return dict()
+    conditions = sequencing_keysets(config)
+    names = check_set_names(config, conditions)
+    named = list(dict.fromkeys(x for x in names.values() if x is not None))
+    if named and nextflow:
+        msg = (
+            f"SETTINGS: analysis sets (SET: {', '.join(named)}) are not available "
+            + "with --nextflow yet, the Nextflow workflows would analyse all "
+            + "conditions together. Please run without --nextflow or remove SET."
+        )
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    for step in workflows:
+        if step not in SET_STEPS or not mu.dict_inst(config.get(step)):
+            continue
+        groups = step_sets(config, step, conditions)
+        if not groups:
+            continue
+        if None not in groups and not _set_step_verified(config, step):
+            log.warning(
+                logid
+                + f"analysis sets are not yet verified for {step}: the step is "
+                + f"generated once per set ({', '.join(str(x) for x in groups)}), "
+                + "but it is not adapted to sets and was not run with them"
+            )
+        for check in (_check_set_references, _check_set_layout, _check_set_comparisons):
+            try:
+                check(config, step, groups)
+            except mu.ConfigError:
+                raise
+            except Exception as err:
+                # a config this check cannot read is left to the sub-workflow
+                log.debug(logid + f"{check.__name__} of {step} not run: {err!r}")
+    return names
+
+
 def _peak_has_settings(sample: str, config: dict) -> bool:
     """False for a sample whose condition is not part of SETTINGS
 
@@ -2761,9 +3393,12 @@ def peak_filter(sample: str, config: dict, tool: str) -> str:
     """read filter of a sample for the filtered BAMs of a PEAKS run
 
     The tool option ``FILTER`` of the condition of the sample, arguments for
-    ``samtools view``. A sample of a condition without an entry for the tool
-    (the control of a sample of another condition) has none: it is filtered
-    with the ``BLACKLIST`` only, a warning names it once.
+    ``samtools view``. A sample without SETTINGS in the sub-config is the
+    control of a sample of another condition (one that is skipped for the tool
+    or belongs to another analysis set): its ``FILTER`` is the one the generator
+    carried in ``CONTROLFILTER`` (peak_control_filters). Without that key (a
+    sub-config of an older version) it has none: it is filtered with the
+    ``BLACKLIST`` only, a warning names it once.
 
     Parameters
     ----------
@@ -2787,6 +3422,10 @@ def peak_filter(sample: str, config: dict, tool: str) -> str:
     logid = scriptname + ".Params_peak_filter: "
     tool = str(tool).split("_")[0]
     if not _peak_has_settings(sample, config):
+        carried = config.get("CONTROLFILTER")
+        carried = carried.get(tool) if mu.dict_inst(carried) else None
+        if mu.dict_inst(carried) and sample in carried:
+            return str(carried[sample] or "").strip()
         if (sample, tool) not in _PEAK_FILTER_WARNED:
             _PEAK_FILTER_WARNED.add((sample, tool))
             log.warning(
@@ -2807,6 +3446,81 @@ def peak_filter(sample: str, config: dict, tool: str) -> str:
             f"samtools view arguments, got {type(value).__name__}: {value}"
         )
     return value.strip()
+
+
+def peak_control_filters(
+    config: dict, tool: str, called: list, pool: list, setname: str = None
+) -> dict:
+    """read filter of the controls that a PEAKS run takes from other conditions
+
+    A PEAKS run (the conditions of one analysis set with an entry for the tool,
+    or all of them without sets) filters its own copy of every control. A
+    control from a condition of the run is filtered like every sample of it. A
+    control from another condition takes the ``FILTER`` of its own entry for
+    the tool if its condition has one (a condition of another set), otherwise
+    the ``FILTER`` of its IP (a condition without an entry for the tool).
+
+    To be called on the whole config when the sub-config of the run is written,
+    the result goes into ``CONTROLFILTER`` of the sub-config (see peak_filter),
+    for both engines.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    tool : str
+        peak caller
+    called : list
+        samples of the run, in samplecond form
+    pool : list
+        samples the controls are searched in: called and those of all other
+        conditions
+    setname : str, optional
+        analysis set of the run, for the message
+
+    Returns
+    -------
+    dict
+        {control in samplecond form: FILTER, empty for none} for the controls
+        from conditions that are not part of the run
+
+    Raises
+    ------
+    ConfigError
+        if one control without an entry of its own belongs to IP samples of the
+        run with different FILTER
+    """
+    tool = str(tool).split("_")[0]
+    own = {_peak_sample(x, config) for x in called}
+    conditions = {os.path.dirname(x) for x in own}
+    entries = [list(x) for x in _peak_called_conditions(config, tool)]
+    found = dict()
+    for sample in called:
+        control = resolve_peak_control(sample, config, pool)
+        if not control or os.path.dirname(control) in conditions:
+            continue
+        if control.split(os.sep)[:-1] in entries:
+            source, value = control, peak_filter(control, config, tool)
+        else:
+            source = _peak_sample(sample, config)
+            value = peak_filter(source, config, tool)
+        found.setdefault(control, dict())[source] = value
+    ret = dict()
+    for control, values in found.items():
+        if len(set(values.values())) > 1:
+            detail = ", ".join(f"{k}: {v!r}" for k, v in sorted(values.items()))
+            msg = (
+                f"PEAKS: the control {control} has no entry for {tool} and takes "
+                + f"the FILTER of its IP samples, which differ in {_set_label(setname)} "
+                + f"({detail}). One run filters one copy of a control: please give "
+                + "these conditions the same FILTER, give the condition of the "
+                + f"control an entry for {tool} with its own FILTER, or put the "
+                + "conditions into different analysis sets (SET in SETTINGS)."
+            )
+            log.error(scriptname + ".Params_peak_control_filters: " + msg)
+            raise mu.ConfigError(msg)
+        ret[control] = next(iter(values.values()))
+    return ret
 
 
 def peak_blacklist(sample: str, config: dict):
@@ -3008,6 +3722,8 @@ def peak_hub_id(samples: list, config: dict) -> str:
     The conditions of the samples of the step, path separators replaced by
     ``_``, sorted and joined with ``-`` (``Ecoli_KO-Ecoli_WT``). It does not
     depend on the order of the samples or of the conditions in the config.
+    The hub of an analysis set (``ANALYSISSET`` of the sub-config) is named
+    after the set.
 
     Parameters
     ----------
@@ -3021,10 +3737,46 @@ def peak_hub_id(samples: list, config: dict) -> str:
     str
         hub ID
     """
+    if config.get(SET_CONFIG_KEY):
+        return str(config[SET_CONFIG_KEY])
     conditions = {
         os.path.dirname(_peak_sample(x, config)).replace(os.sep, "_") for x in samples
     }
     return "-".join(sorted(x for x in conditions if x))
+
+
+def track_hub_uid(config: dict, sets: str) -> str:
+    """prefix of the hub files of a TRACKS run (``-i`` of GenerateTrackDb.py)
+
+    ``TRACKS/<first condition>`` with the path separators of the condition
+    replaced by ``_``, as before; for an analysis set (``ANALYSISSET`` of the
+    sub-config) ``TRACKS/set-<name>_``, one hub per set.
+
+    Parameters
+    ----------
+    config : dict
+        sub-config of the TRACKS run
+    sets : str
+        first condition of the sub-config, SETS of the header
+    """
+    if config.get(SET_CONFIG_KEY):
+        return "TRACKS" + os.sep + set_file_prefix(config[SET_CONFIG_KEY]) + "_"
+    return "TRACKS" + os.sep + str(sets).replace(os.sep, "_")
+
+
+def track_hub_options(config: dict, options: str) -> str:
+    """arguments of GenerateTrackDb.py for a TRACKS run, with the labels of the hub of a set
+
+    The tool options as given; for an analysis set the name and the labels of
+    the hub come first, so that the tool options can still replace them.
+    """
+    name = config.get(SET_CONFIG_KEY)
+    if not name:
+        return options
+    return (
+        f"-b '{name}' --hubshortlabel '{name}' --hublonglabel 'TRACKS {name}' "
+        + str(options or "")
+    ).strip()
 
 
 def peak_track_calls(
@@ -3543,13 +4295,34 @@ def peak_qc_option(sample: str, config: dict, tool: str, key: str) -> str:
     return value.strip()
 
 
-def peak_qc_run_option(samples: list, config: dict, tool: str, key: str) -> str:
+def _set_multiqc_title(value: str, setname: str) -> str:
+    """arguments of MultiQC with the name of the analysis set in the title of the report"""
+    args = shlex.split(value or "")
+    for i, arg in enumerate(args):
+        if arg in ("--title", "-i") and i + 1 < len(args):
+            args[i + 1] = f"{args[i + 1]} {setname}"
+            break
+        if arg.startswith("--title="):
+            args[i] = f"{arg} {setname}"
+            break
+    else:
+        args += ["--title", setname]
+    return " ".join(shlex.quote(x) for x in args)
+
+
+def peak_qc_run_option(
+    samples: list, config: dict, tool: str, key: str, setname: str = None
+) -> str:
     """extra arguments of a QC tool that is called once for a PEAKS run
 
     The tool option ``key`` (``FINGERPRINT``, ``PROFILE``, ``ANNOTATE`` for
     the consensus set) of the conditions of the samples. One call covers the
     samples of all conditions: a condition without the option follows the
     others, two conditions with different values are an error.
+
+    The run of an analysis set (``setname``, by default ``ANALYSISSET`` of the
+    sub-config) gets the name of the set into the title of its MultiQC report
+    (``MULTI``): appended to a title of the option, the title without one.
 
     Parameters
     ----------
@@ -3573,6 +4346,7 @@ def peak_qc_run_option(samples: list, config: dict, tool: str, key: str) -> str:
         if the option is not a string or differs between conditions
     """
     tool = str(tool).split("_")[0]
+    setname = setname or config.get(SET_CONFIG_KEY)
     found = dict()
     for sample in samples:
         condition = os.path.dirname(str(sample))
@@ -3584,12 +4358,16 @@ def peak_qc_run_option(samples: list, config: dict, tool: str, key: str) -> str:
         msg = (
             f"PEAKS {key} of {tool} differs between conditions "
             f"({', '.join(f'{k}: {v}' for k, v in sorted(found.items()))}), but it "
-            "is used in one call for all conditions of the run. Please set the "
-            "same option for all of them"
+            "is used in one call for all conditions of the run"
+            + (f" of {_set_label(setname)}" if setname else "")
+            + ". Please set the same option for all of them"
         )
         log.error(scriptname + ".Params_peak_qc_run_option: " + msg)
         raise mu.ConfigError(msg)
-    return next(iter(found.values()), "")
+    value = next(iter(found.values()), "")
+    if key == "MULTI" and setname:
+        return _set_multiqc_title(value, setname)
+    return value
 
 
 # MACS tools, only their PEAKS run writes the consensus set and the filtered BAMs
@@ -3628,7 +4406,26 @@ def de_counton(config: dict) -> str:
     raise mu.ConfigError(msg)
 
 
-def resolve_peak_env(config: dict) -> str:
+def de_peak_dir(config: dict, scombo: str) -> str:
+    """directory of the PEAKS run that DE on consensus peaks reads
+
+    ``PEAKS/<combination>/<tool>``, for the DE run of an analysis set the PEAKS
+    run of the same set, ``PEAKS/<combination>/<tool>-<set>``. The one place
+    that knows this path, for both engines.
+
+    Parameters
+    ----------
+    config : dict
+        sub-config of the DE run
+    scombo : str
+        tool combination of the steps before, can be empty
+    """
+    return os.sep.join(
+        [x for x in ["PEAKS", scombo, resolve_peak_env(config, rundir=True)] if x]
+    )
+
+
+def resolve_peak_env(config: dict, rundir: bool = False) -> str:
     """MACS tool of the PEAKS run that DE on consensus peaks counts on
 
     ``DE.PEAKTOOL`` if set, otherwise the only MACS tool in ``PEAKS.TOOLS``.
@@ -3639,6 +4436,11 @@ def resolve_peak_env(config: dict) -> str:
     ----------
     config : dict
         config json file parsed by snakemake.common.configfile
+    rundir : bool, optional
+        True returns the directory of that PEAKS run below
+        ``PEAKS/<combination>`` instead: the tool, and for the DE run of an
+        analysis set (``ANALYSISSET`` of the sub-config) the tool with the set
+        (set_tool_dir). See de_peak_dir
 
     Returns
     -------
@@ -3673,7 +4475,7 @@ def resolve_peak_env(config: dict) -> str:
                 + f"(PEAKS.TOOLS: {', '.join(tools)})"
             )
         else:
-            return peaktool
+            return set_tool_dir(peaktool, config.get(SET_CONFIG_KEY)) if rundir else peaktool
     elif not mu.dict_inst(peaks):
         msg = (
             lead
@@ -3683,7 +4485,7 @@ def resolve_peak_env(config: dict) -> str:
     else:
         macs = [x for x in (tools or []) if x in DE_PEAK_TOOLS]
         if len(macs) == 1:
-            return macs[0]
+            return set_tool_dir(macs[0], config.get(SET_CONFIG_KEY)) if rundir else macs[0]
         if macs:
             msg = (
                 lead
@@ -3779,14 +4581,18 @@ def _check_de_conditions(config: dict, controls: set, discover, conditions=None)
     return skipped
 
 
-def _check_de_comparisons(config: dict, samples: list) -> None:
+def _check_de_comparisons(config: dict, samples: list, setname: str = None) -> None:
     """the comparisons of DE on consensus peaks need a counted sample for every group
 
     The R step stops on a group that is no column of the count table, after
-    the mapping, the peak calling and the counting.
+    the mapping, the peak calling and the counting. With analysis sets the
+    samples are those of one set: DE.COMPARABLE holds for every set, each set
+    that runs DE needs the groups of every comparison.
     """
     logid = scriptname + ".Params_de_peak_samples: "
     lead = "DE.COUNTON is 'peaks' but "
+    if setname:
+        lead += f"in {_set_label(setname)} "
     hint = (
         "the controls of the peak calling and the samples in DE.EXCLUDE are "
         + "not counted"
@@ -3829,14 +4635,81 @@ def _check_de_comparisons(config: dict, samples: list) -> None:
         raise mu.ConfigError(msg)
 
 
+def _de_peak_runs(config: dict) -> list:
+    """the runs of DE on consensus peaks: (set, all conditions with that SET)
+
+    ``[(None, None)]`` without analysis sets in DE, one run over all
+    conditions. The conditions of a set include those without an entry in DE,
+    they belong to the PEAKS run of the set and can hold its controls.
+    """
+    groups = step_sets(config, "DE")
+    if not groups or None in groups:
+        return [(None, None)]
+    names = check_set_names(config)
+    return [(name, [list(c) for c, n in names.items() if n == name]) for name in groups]
+
+
+def _de_peak_called(config: dict, tool: str, discover, conditions=None) -> list:
+    """samples peaks are called for with the tool, of all conditions or of those given"""
+    called = [
+        x
+        for x in _peak_called_conditions(config, tool)
+        if conditions is None or list(x) in conditions
+    ]
+    return discover(config, called, "PEAKS")
+
+
 def de_peak_samples(samples: list, config: dict, settings: bool = False) -> list:
-    """DE samples for DE on consensus peaks
+    """DE samples for DE on consensus peaks, see _de_peak_samples_set
+
+    With analysis sets (``SET`` in SETTINGS) every set that takes part in DE is
+    a run of its own on the PEAKS run of the same set: the controls are those
+    of the peak calling of the set, a sample that is only the control of an IP
+    of another set is counted in its own. The checks are made per set.
+    """
+    runs = _de_peak_runs(config)
+    if runs == [(None, None)]:
+        return _de_peak_samples_set(samples, config, settings)
+    samples = list(dict.fromkeys(samples))
+    names = check_set_names(config)
+    discover = _settings_samples if settings else get_condition_samples
+    keep, controls = list(), set()
+    for name, conditions in runs:
+        prefixes = tuple(os.sep.join(x) + os.sep for x in conditions)
+        mine = [x for x in samples if _peak_sample(x, config).startswith(prefixes)]
+        keep.extend(_de_peak_samples_set(mine, config, settings, name, conditions))
+        try:
+            called = _de_peak_called(config, resolve_peak_env(config), discover, conditions)
+            pool = discover(config, sequencing_keysets(config), "PEAKS")
+            controls |= get_peak_controls(config, called, pool) if called else set()
+        except mu.ConfigError:
+            if not settings:
+                raise
+    # conditions without SET hold no sample to count, e.g. the inputs of all sets
+    unassigned = [list(c) for c, n in names.items() if n is None]
+    if unassigned:
+        _check_de_conditions(config, controls, discover, unassigned)
+    return [x for x in samples if x in keep]
+
+
+def _de_peak_samples_set(
+    samples: list,
+    config: dict,
+    settings: bool = False,
+    setname: str = None,
+    conditions: list = None,
+) -> list:
+    """DE samples for DE on consensus peaks, of one run
 
     The controls (inputs) of the peak calling are no DE samples. Every other
     sample has to be an IP sample of the PEAKS run of resolve_peak_env, only
     those have a filtered BAM to count in. Controls are resolved as in the
     PEAKS step: for the samples of the conditions with an entry for the tool,
     searched in the samples of all conditions.
+
+    For the run of an analysis set, ``setname`` is its name and ``conditions``
+    are the conditions with that ``SET``: the PEAKS run, the conditions
+    without an entry in DE and the comparisons are those of the set.
 
     What is left are the samples that are counted. A condition without an
     entry in DE must not hold one of them, and the comparisons of DE have to
@@ -3883,7 +4756,7 @@ def de_peak_samples(samples: list, config: dict, settings: bool = False) -> list
         raise mu.ConfigError(msg)
     discover = _settings_samples if settings else get_condition_samples
     pool = discover(config, sequencing_keysets(config), "PEAKS")
-    called = discover(config, _peak_called_conditions(config, tool), "PEAKS")
+    called = _de_peak_called(config, tool, discover, conditions)
     try:
         controls = get_peak_controls(config, called, pool) if called else set()
     except mu.ConfigError:
@@ -3906,9 +4779,9 @@ def de_peak_samples(samples: list, config: dict, settings: bool = False) -> list
         )
         log.error(logid + msg)
         raise mu.ConfigError(msg)
-    _check_de_conditions(config, controls, discover)
+    _check_de_conditions(config, controls, discover, conditions)
     if keep:
-        _check_de_comparisons(config, keep)
+        _check_de_comparisons(config, keep, setname)
     dropped = [x for x in samples if x not in keep]
     if dropped and not settings:
         log.info(
@@ -3970,12 +4843,21 @@ def de_peak_conditions(config: dict, conditions: list) -> list:
     if left:
         tool = resolve_peak_env(config)
         pool = get_condition_samples(config, sequencing_keysets(config), "PEAKS")
-        called = get_condition_samples(
-            config, _peak_called_conditions(config, tool), "PEAKS"
-        )
-        controls = get_peak_controls(config, called, pool) if called else set()
+        runs = _de_peak_runs(config)
+        check, controls = left, set()
+        if runs != [(None, None)]:
+            # the controls of the peak calling of each set that runs DE; a
+            # condition of a set that does not run DE is left out without a check
+            names = check_set_names(config)
+            desets = {name for name, _ in runs}
+            check = [
+                x for x in left if names.get(tuple(x)) is None or names[tuple(x)] in desets
+            ]
+        for _, setconds in runs:
+            called = _de_peak_called(config, tool, get_condition_samples, setconds)
+            controls |= get_peak_controls(config, called, pool) if called else set()
         for condition in _check_de_conditions(
-            config, controls, get_condition_samples, left
+            config, controls, get_condition_samples, check
         ):
             log.info(
                 logid
@@ -4446,14 +5328,19 @@ def check_peak_options(config: dict) -> None:
     conditions = sequencing_keysets(config)
     _check_peak_key_levels(config, macs, conditions)
     pool = _settings_samples(config, conditions, "PEAKS")
+    # one PEAKS run per analysis set, the options of a run are checked per set
+    runs = analysis_sets(config, "PEAKS", conditions)
     for tool in macs:
-        try:
-            _check_peak_tool_options(config, tool, pool, idr, chipqc)
-        except mu.ConfigError:
-            raise
-        except Exception as err:
-            # a config this check cannot read is left to the sub-workflow, as before
-            log.debug(logid + f"options of {tool} not checked: {err!r}")
+        for setname, setconds in runs:
+            try:
+                _check_peak_tool_options(
+                    config, tool, pool, idr, chipqc, setconds, setname
+                )
+            except mu.ConfigError:
+                raise
+            except Exception as err:
+                # a config this check cannot read is left to the sub-workflow, as before
+                log.debug(logid + f"options of {tool} not checked: {err!r}")
 
 
 def _peak_run_has_annotation(config: dict, tool: str) -> bool:
@@ -4484,11 +5371,23 @@ def _peak_run_has_annotation(config: dict, tool: str) -> bool:
     return False
 
 
-def _check_peak_tool_options(config: dict, tool: str, pool: list, idr: bool, chipqc: bool):
-    """the checks of check_peak_options for one MACS tool, pool are the samples of all conditions"""
+def _check_peak_tool_options(
+    config: dict,
+    tool: str,
+    pool: list,
+    idr: bool,
+    chipqc: bool,
+    conditions: list = None,
+    setname: str = None,
+):
+    """the checks of check_peak_options for one MACS tool and one run
+
+    pool are the samples of all conditions. conditions and setname are those of
+    an analysis set, without them the run covers all conditions.
+    """
     for sample in pool:
         peak_blacklist(sample, config)
-    called = _settings_samples(config, _peak_called_conditions(config, tool), "PEAKS")
+    called = _de_peak_called(config, tool, _settings_samples, conditions)
     if not called:
         return
     for sample in called:
@@ -4500,6 +5399,8 @@ def _check_peak_tool_options(config: dict, tool: str, pool: list, idr: bool, chi
         # the controls are resolved with the samples found in FASTQ, the
         # sub-workflow reports what does not resolve there
         return
+    # one FILTER for a control that is taken from a condition without an entry
+    peak_control_filters(config, tool, called, pool, setname)
     peak_labels(ips)
     peak_minreps(ips, config, tool)
     if idr:
@@ -4518,9 +5419,9 @@ def _check_peak_tool_options(config: dict, tool: str, pool: list, idr: bool, chi
         for key in PEAK_RUN_OPTIONS:
             if key == "PROFILE" and not annotated:
                 continue
-            peak_qc_run_option(qcsamples, config, tool, key)
+            peak_qc_run_option(qcsamples, config, tool, key, setname)
         if annotated:
-            peak_qc_run_option(ips, config, tool, "ANNOTATE")
+            peak_qc_run_option(ips, config, tool, "ANNOTATE", setname)
         for sample in qcsamples:
             for key in PEAK_SAMPLE_OPTIONS:
                 peak_qc_option(sample, config, tool, key)
