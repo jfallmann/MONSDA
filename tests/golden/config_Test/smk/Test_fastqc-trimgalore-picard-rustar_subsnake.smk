@@ -107,7 +107,7 @@ REFDIR = str(os.path.dirname(REFERENCE)) if REFERENCE else ""
 INDEX = SETTINGS.get('INDEX')
 INDEX2 = SETTINGS.get('INDEX2')
 PREFIX = SETTINGS.get('PREFIX')
-ANNO = SETTINGS.get('ANNOTATION')
+ANNO = SETTINGS.get('ANNOTATION') or {}
 DECOY = SETTINGS.get("DECOY")
 IP = SETTINGS.get('IP')
 rundedup = True if (config.get('RUNDEDUP')) == 'enabled' else False

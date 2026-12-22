@@ -8,6 +8,8 @@ already shipped at least once, see the docstrings of the individual tests.
 import re
 from pathlib import Path
 
+import pytest
+
 import MONSDA.Params
 import MONSDA.Workflows
 
@@ -234,6 +236,31 @@ def test_qc_trimming_and_dedup_use_step_sequencing():
     rustqc_nf = (WORKFLOWS / "rustqc.nf").read_text()
     assert "rustqc_stranded(QC_STRANDED)" in rustqc_smk
     assert "rustqc_stranded(QCSTRANDED" in rustqc_nf
+
+
+@pytest.mark.parametrize("settings,expected", [
+    ({}, None),
+    ({"ANNOTATION": None}, None),
+    ({"ANNOTATION": {}}, None),
+    ({"ANNOTATION": {"GTF": "", "GFF": ""}}, ""),
+    ({"ANNOTATION": {"GTF": "", "GFF": "a.gff.gz"}}, "a.gff.gz"),
+    ({"ANNOTATION": {"GTF": "a.gtf.gz", "GFF": "a.gff.gz"}}, "a.gtf.gz"),
+    ({"ANNOTATION": {"GFF": "a.gff.gz"}}, "a.gff.gz"),
+])
+def test_header_smk_reads_settings_without_annotation(settings, expected):
+    """SETTINGS without the key ANNOTATION stopped every sub-workflow with "argument of type
+    'NoneType' is not iterable". No annotation is what empty GTF and GFF say as well: the step
+    runs without one."""
+    lines = (WORKFLOWS / "header.smk").read_text().splitlines()
+    anno = [x for x in lines if x.startswith("ANNO = ")]
+    assert len(anno) == 1, anno
+    # the fallback of every step to the annotation of SETTINGS is the same expression
+    fallback = {x.strip() for x in lines if x.strip().startswith("ANNOTATION = ANNO.get(")}
+    assert len(fallback) == 1, fallback
+    scope = {"SETTINGS": settings}
+    exec(anno[0], scope)
+    exec(fallback.pop(), scope)
+    assert scope["ANNOTATION"] == expected and not (expected is None and scope["ANNOTATION"])
 
 
 def test_sra_nextflow_prefetch_uses_unambiguous_groovy_filename():
