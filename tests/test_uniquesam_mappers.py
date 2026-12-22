@@ -102,3 +102,58 @@ def test_bwa_filter_unchanged(tmp_path, toolpath):
 
 def test_nh_tag_filter_unchanged(tmp_path, toolpath):
     assert _unique(tmp_path, toolpath, 'fastqc-star-picard', NHTAG) == ['unique']
+
+
+# --------------------------------------------------------------------------- #
+# mapper named by the caller
+# --------------------------------------------------------------------------- #
+
+def _aln(name, flag, pos, tags, mapq=42):
+    unmapped = bool(flag & 4)
+    fields = [name, str(flag), '*' if unmapped else 'chr1', str(pos), '0' if unmapped else str(mapq),
+              '*' if unmapped else '10M', '*', '0', '0', 'ACGTACGTAC', 'IIIIIIIIII']
+    return '\t'.join(fields + tags) + '\n'
+
+
+def _run(tmp_path, toolpath, combo, records, *args, compressed=True):
+    """(return code, stderr, [(name, flag), ...] of the unique file) of a call with the
+    arguments after the thread number"""
+    indir = tmp_path / 'MAPPED' / combo
+    indir.mkdir(parents=True, exist_ok=True)
+    sam = indir / ('s1_mapped_sorted.sam.gz' if compressed else 's1_mapped_sorted.sam')
+    if compressed:
+        with gzip.open(sam, 'wt') as fh:
+            fh.write(HEADER + ''.join(records))
+    else:
+        sam.write_text(HEADER + ''.join(records))
+    out = indir / 's1_mapped_sorted_unique.sam.gz'
+    cmd = ['bash', str(SCRIPT), str(sam.relative_to(tmp_path)), str(out.relative_to(tmp_path)), '1', *args]
+    result = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True,
+                            env=dict(os.environ, PATH=toolpath))
+    body = []
+    if out.exists():
+        with gzip.open(out, 'rt') as fh:
+            lines = fh.read().splitlines()
+        header = [line for line in lines if line.startswith('@')]
+        assert header[:3] == HEADER.splitlines()
+        body = [(line.split('\t')[0], int(line.split('\t')[1])) for line in lines if not line.startswith('@')]
+    # nothing but the input and the output is left in the directory
+    assert {p.name for p in indir.iterdir()} <= {sam.name, out.name}
+    return result.returncode, result.stderr, body
+
+
+def test_mapper_argument_wins_over_the_path(tmp_path, toolpath):
+    """A condition or sample with bwa or minimap in its name selected the filter of that
+    mapper: bowtie2 output below such a path went through unfiltered."""
+    for combo, records, mapper in (('fastqc-bowtie2-picard/ID/bwa_test', BOWTIE2, 'bowtie2'),
+                                   ('fastqc-bowtie2-picard/ID/minimap_test', BOWTIE2, 'bowtie2'),
+                                   ('fastqc-star-picard/ID/bwa_test', NHTAG, 'star'),
+                                   ('fastqc-star-picard/ID/bowtie2_test', NHTAG, 'star'),
+                                   ('fastqc-bwa-picard/ID/minimap_test', BWA, 'bwa')):
+        rc, err, body = _run(tmp_path / mapper / combo.replace('/', '_'), toolpath, combo, records, mapper)
+        assert rc == 0, err
+        assert [name for name, _ in body] == ['unique'], (combo, mapper)
+    # without the argument the path is all there is: unchanged, the first match decides
+    rc, err, body = _run(tmp_path / 'guess', toolpath, 'fastqc-bowtie2-picard/ID/bwa_test', BOWTIE2)
+    assert rc == 0, err
+    assert [name for name, _ in body] == ['unique', 'multi', 'unmapped']

@@ -689,8 +689,9 @@ rule uniqsam:
     conda: "<REPO>/envs/samtools.yaml"
     container: "oras://ghcr.io/jfallmann/monsda:samtools"+"-VERSION"
     threads: MAXTHREAD
-    params: bins=BINS
-    shell:  "{params.bins}/Shells/UniqueSam_woPicard.sh {input.sortedsam} {output.uniqsam} {threads} 2> {log}"
+    params: bins=BINS,
+            mapper = MAPPERENV
+    shell:  "{params.bins}/Shells/UniqueSam_woPicard.sh {input.sortedsam} {output.uniqsam} {threads} {params.mapper} 2> {log}"
 rule sam2bamuniq:
     input: uniqsam = rules.uniqsam.output,
            bam = rules.sam2bam.output
