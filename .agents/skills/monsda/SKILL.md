@@ -81,22 +81,37 @@ list: `reference/config-guide.md` (section "ChIP-seq keys") and
   `minreps=<n>`); `PEAKS.IDR: true` adds IDR between replicates;
   `PEAKS.CHIPQC: true` adds the ChIP QC and a MultiQC report. `IDR` and
   `CHIPQC` are read at the `PEAKS` top level only, the tool options in
-  `PEAKS.<ID>.<CONDITION>.<tool>.OPTIONS` only. Place every key exactly there:
-  at another level most of them are ignored without a message (list in
-  `reference/config-guide.md`), and the validator does not report it either.
+  `PEAKS.<ID>.<CONDITION>.<tool>.OPTIONS` only. A key at another level stops
+  MONSDA at startup with a message that names where it belongs
+  (`PEAKS: ... would be ignored. ...`); the validator reports the same.
+- Single-end data of a small genome: add `--nomodel --extsize <fragment size>`
+  to `FINDPEAKS`, MACS often cannot build its model there and the call fails.
+  Set `--numberOfSamples` in `FINGERPRINT` for a small genome (number times
+  500 below the genome size).
+- After the run read `PEAKS/<combo>/peak_summary.tsv`: control, reads and
+  number of peaks of every IP, and which IP was called without control.
 - Differential binding: `DE.COUNTON: "peaks"` (top level of `DE`, optional
   `DE.PEAKTOOL` if both MACS tools are listed). `PEAKS` has to come before
   `DE` in `WORKFLOWS`.
-- **Engine: Snakemake only.** With `--nextflow` the PEAKS keys above are
-  ignored without a message and `DE.COUNTON: "peaks"` stops MONSDA at startup.
-  Say so to the user before they pick `--nextflow` for ChIP-seq. Likewise
-  for uniquely mapped reads: the `sorted_unique` BAM of `bowtie2` (aligned, no
-  `XS:i` tag) works with Snakemake. With `--nextflow` it is still empty, as is
-  that of `bwa` as first tool of the tool combination, and that of `minimap`
-  holds all primary alignments (see `reference/workflows.md`).
-- `scripts/validate_config.py` checks these keys (see `reference/config-guide.md`
-  for what it leaves to `monsda --save`); pass `--nextflow` if the run will use
-  Nextflow.
+- **Several experiments in one config** (several ChIP targets, shared inputs,
+  two genomes): give each its own analysis set with `SET` in `SETTINGS`, at
+  the level of an ID or of a condition. Each set gets its own consensus peaks,
+  IDR, QC report, hub and DE on peaks, below `<tool>-<set>/`. Without sets all
+  conditions with a `PEAKS` entry share one consensus set, and MONSDA stops if
+  they differ in `REFERENCE`. Details and the rules for shared inputs:
+  `reference/config-guide.md` (section "Analysis sets"); a complete config is
+  `configs/tutorial_chipseq_sets.json`.
+- **Engines:** all of this works with Snakemake and with `--nextflow`, with
+  the same keys, checks and result files. With Nextflow the run needs
+  `process.memory` in its Nextflow configuration (see
+  `reference/workflows.md`). The container images of the new ChIP
+  environments are built with the next release, use conda until then.
+- **Paired-end data:** the `sorted_unique` BAMs hold complete pairs only (a
+  pair is unique if both mates are). `MAPPING.UNIQUEPAIRS: "off"` (step or
+  condition level, values `"on"`/`"off"`) decides every mate on its own as up
+  to 1.6.3. MACS reads every BAM type of a paired-end sample as `BAMPE`.
+- `scripts/validate_config.py` checks these keys, for both engines (see
+  `reference/config-guide.md` for what it leaves to `monsda --save`).
 
 ## Preprocessing
 

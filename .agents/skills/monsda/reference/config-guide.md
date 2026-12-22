@@ -148,6 +148,12 @@ Each step listed in `WORKFLOWS` needs:
   flags. DTU is the exception: its default salmon path quantifies from the
   trimmed FASTQ directly, independent of MAPPING, so it falls back to the
   global value instead.
+- `MAPPING.UNIQUEPAIRS` (`"on"`, the default, or `"off"`; step level or any
+  level of the condition path, deepest wins; not inside a tool entry): for
+  paired-end data `"on"` keeps only complete pairs in the `sorted_unique` BAM
+  (a pair is unique only if both mates are), `"off"` decides every mate on its
+  own as MONSDA did up to 1.6.3. Any other value (`false`, `"OFF"`) is an
+  error at startup. Single-end data is not affected.
 - Inside each tool's block, `OPTIONS` holds one key per sub-step (e.g.
   `INDEX` vs `MAP` for a mapper) with a **raw command-line string** of extra
   flags for that tool — exactly as you'd type them, minus anything MONSDA
@@ -197,17 +203,89 @@ Each step listed in `WORKFLOWS` needs:
     condition, and a condition without any `PEAKS` entry is only skipped if
     all `PEAKS` tools are `macs2`/`macs3`.
 
+## Analysis sets (`SET` in `SETTINGS`)
+
+Full docs: `docs/source/config.rst` ("Analysis sets"); complete config:
+`configs/tutorial_chipseq_sets.json` (two targets with shared inputs, a second
+genome).
+
+A post-processing step analyses **all** conditions with an entry for it in one
+run: one consensus peak set, one count table, groups compared across
+conditions. Use `SET` whenever one config holds conditions that must not be
+analysed together (several ChIP targets, two genomes, two experiments).
+
+```json
+"SETTINGS": {
+  "Ecoli": {
+    "Fnr":   {"SET": "Ecoli-Fnr",  "SAMPLES": ["fnr_aer_ip1", "fnr_ana_ip1"]},
+    "ArcA":  {"SET": "Ecoli-ArcA", "SAMPLES": ["arca_aer_ip1", "arca_ana_ip1"]},
+    "input": {"SAMPLES": ["aer_input1", "ana_input1"]}
+  },
+  "Bsub": {
+    "SET": "Bsub-Fnr",
+    "aerobic":   {"SAMPLES": ["bs_aer_ip1", "bs_aer_input1"]},
+    "anaerobic": {"SAMPLES": ["bs_ana_ip1", "bs_ana_input1"]}
+  }
+}
+```
+
+- **Placement:** `SETTINGS.<ID>.SET` or at any level of the condition path;
+  it holds for everything below, the deepest level wins. `SETTINGS.SET` (top
+  level) is an error.
+- **Name:** a string of letters, digits and `-`, starting with a letter or
+  digit (`"SET": 1`, `a_b`, `a/b` are errors; so are two names that differ only
+  in case).
+- **All or none per step:** of the conditions with an entry for a step either
+  all have a `SET` or none. A condition without an entry for the step needs
+  none (e.g. a condition that only holds shared inputs, without `PEAKS` and
+  `DE` entry).
+- **What a set gets:** its own run of the step. PEAKS: filtered BAMs, peaks,
+  one consensus set, IDR, QC, MultiQC report (set name in the title), peak
+  summary, hub. DE on peaks: one analysis per set on the peaks of the same
+  set. TRACKS: one hub per set (`TRACKS/set-<set>_hub.txt`). Groups only meet
+  within a set, so sets can reuse group labels.
+- **Paths:** the set is appended to the tool directory:
+  `PEAKS/<combination>/macs3-<set>/`, `QC/PEAKS/<combination>/macs3-<set>/`,
+  `QC/Multi/PEAKS/<combination>/macs3-<set>/multiqc_report.html`,
+  `DE/<combination>/deseq2_DE-<set>/`, `LOGS/<combination>/macs3-<set>/`;
+  sub-workflows `set-<set>_<combination>_<STEP>_<tool>_subsnake.smk`.
+- **Shared inputs:** (a) a condition of their own without `PEAKS` entry and
+  without `SET`: usable as control by IPs of every set of the same genome,
+  each set filters (with the `FILTER` of its IPs) and QCs its own copy; (b)
+  inputs inside the condition of their IPs belong to that set. A control of a
+  condition with another `REFERENCE` than its IP is an error.
+- **`COMPARABLE` is global:** `DE.COMPARABLE` (also DEU/DAS/DTU) is handed to
+  every set unchanged, so every set needs samples of every group a comparison
+  names: use the same group labels in all sets, or an empty `COMPARABLE`.
+  Experiments that need different comparisons belong into different configs.
+- **Step-level files:** `PEAKS.BLACKLIST` or a step-level `ANNOTATION` used by
+  sets of different genomes is an error, put them at the ID or condition level
+  (`PEAKS.Ecoli.BLACKLIST`). `DE.POSTDE` with DE sets of different genomes is
+  an error.
+- **Verified steps:** PEAKS, TRACKS and DE with `COUNTON: "peaks"`, both
+  engines. COUNTING, DE on genes, DEU, DAS, DTU, CIRCS, FUSIONS are generated
+  once per set with the warning `analysis sets are not yet verified for
+  <STEP>`; tell the user.
+- **Also without `SET`:** MONSDA stops at startup (`SETTINGS invalid: ...`) if
+  the conditions a post-processing step analyses together differ in
+  `REFERENCE` or `ANNOTATION`, or in `SEQUENCING` where the step takes the
+  layout from one condition (not MACS PEAKS, not DE on peaks). The fix is a
+  `SET` per group of conditions that belong together. A MAPPING-only config is
+  not affected.
+- **Existing run directory:** results made without sets stay in
+  `<STEP>/<combination>/<tool>/` and are not reused when `SET` is added; the
+  sets write to `<tool>-<set>/` and the post-processing runs again. Remove the
+  old results or use a new directory.
+- The Configurator does not write `SET`; add it by hand.
+
 ## ChIP-seq keys (`PEAKS` with `macs2`/`macs3`, DE on peaks)
 
 Full docs: `docs/source/config.rst` ("Keys for ChIP-seq with MACS"),
 `docs/source/workflows.rst` ("ChIP-seq with MACS", "DE on consensus peaks"),
-`configs/tutorial_chipseq.json`. **Snakemake only**: with `--nextflow` all
-keys of this section under `PEAKS` are ignored, without error or warning
-(MONSDA does not even check them), and `DE.COUNTON: "peaks"` stops MONSDA at
-startup (`DE config invalid: DE.COUNTON 'peaks' is only available for Snakemake
-so far ...`). Other peak callers (`peaks`, `piranha`, `scyphy`) do not read
-them either; with Snakemake a warning names `BLACKLIST`/`IDR`/`CHIPQC` if they
-are set and such a tool is listed.
+`configs/tutorial_chipseq.json`. The keys, the startup checks and the result
+files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
+`piranha`, `scyphy`) do not read the keys of this section; a warning names
+`BLACKLIST`/`IDR`/`CHIPQC` if they are set and such a tool is listed.
 
 ### IP, input and replicates
 
@@ -223,33 +301,33 @@ are set and such a tool is listed.
   PEAKS. A sample that is not a value of `COMPARABLE` is called as IP, also an
   input; without any `COMPARABLE` every sample is called as IP without control.
   An IP without entry is called without control (log line only, no error).
-- `PEAKS.EXCLUDE`: bare name (every condition with such a sample) or with the
-  condition path. `DE.EXCLUDE` takes the bare name only: an entry with the
-  condition path is ignored there without a message and the sample stays a DE
-  sample. MONSDA's error messages name samples with their path, put the bare
-  name into `DE.EXCLUDE`.
+- `EXCLUDE` (`PEAKS.EXCLUDE`, `DE.EXCLUDE`, same for every step): an entry is
+  the bare name (every condition with such a sample) or the name with its
+  condition path (`Ecoli/KO/KO_ip2`, one sample). MONSDA's error messages name
+  samples with their path, that form can be copied into the list. A
+  `DE.EXCLUDE` entry that matches no sample is a warning at startup.
+- A control whose BAM has no reads after filtering is like no control: the IP
+  is called without it, with a `WARNING`. `PEAKS/<combo>/peak_summary.tsv`
+  lists control, reads and number of peaks of every IP and names these cases.
 
 ### Keys and the level each is read at
 
 | Key | Level | Value |
 |---|---|---|
 | `PEAKS.BLACKLIST` | `PEAKS` or a condition (any level of its path), deepest wins; inside a tool entry or its `OPTIONS` it is an error | one BED file, gzipped or not; alignments overlapping it are removed. Empty/missing: none |
-| `PEAKS.IDR` | `PEAKS` only (on a condition ignored without a message, IDR does not run) | `true`/`false` (default); also `yes,on,1`/`no,off,0`, anything else is an error |
-| `PEAKS.CHIPQC` | `PEAKS` only (on a condition ignored without a message, the QC does not run) | same as `IDR`; QC plus one MultiQC report |
+| `PEAKS.IDR` | `PEAKS` only; on a condition or directly in a tool entry it is an error | `true`/`false` (default); also `yes,on,1`/`no,off,0`, anything else is an error |
+| `PEAKS.CHIPQC` | `PEAKS` only; on a condition or in a tool entry (also its `OPTIONS`) it is an error | same as `IDR`; QC plus one MultiQC report |
 | `DE.COUNTON` | `DE` top level only; below it an error | `"genes"` (default) or `"peaks"`; anything else is an error |
 | `DE.PEAKTOOL` | `DE` top level only; below it an error | `"macs2"` or `"macs3"`, one of `PEAKS.TOOLS`; optional if `PEAKS.TOOLS` holds one MACS tool, required if both |
 
 Tool options, `PEAKS.<ID>.<CONDITION>.<tool>.OPTIONS.<KEY>` of `macs2`/`macs3`,
 each a string of extra command line arguments (empty or missing: none). They
 are read in `<tool>.OPTIONS` only, there is no fallback to another level.
-`FILTER` at the condition level or step level is an error at startup. The
-following are ignored without a message, the run starts as if they were not
-set: `FILTER` directly in the tool entry outside `OPTIONS`
-(`PEAKS.<ID>.<CONDITION>.<tool>.FILTER`, peaks are then called on unfiltered
-reads); `CONSENSUS` and the QC options anywhere outside `OPTIONS` (tool entry,
-condition or step level; `minreps` then stays 2); `IDR` and `CHIPQC` at the
-condition level or directly in the tool entry. Neither MONSDA nor
-`validate_config.py` reports these, so check the level by eye.
+Anywhere else (step level, condition level, directly in the tool entry
+outside `OPTIONS`) each of them stops MONSDA at startup, e.g.
+`PEAKS config invalid: PEAKS: PEAKS.Ecoli.WT.CONSENSUS would be ignored.
+CONSENSUS is a tool option (PEAKS.<condition>.<tool>.OPTIONS.CONSENSUS)`.
+`validate_config.py` reports the same.
 
 | Option | Passed to | Between conditions |
 |---|---|---|
@@ -266,12 +344,20 @@ different values stop MONSDA at startup. The name `IDR` exists twice:
 `PEAKS.IDR` is the switch, the tool option `IDR` holds arguments. `FINGERPRINT`
 etc. are only used with the QC; profile and annotation of the QC need an
 annotation (`PEAKS.ANNOTATION` or the GTF/GFF of `SETTINGS`), without one they
-are left out. A wrong `CROSSCORR` or `PRESEQ` argument does not fail the run:
-the rule writes empty files and says why in its log.
+are left out, and `PROFILE`/`ANNOTATE` are then not checked. A wrong
+`CROSSCORR` or `PRESEQ` argument fails the rule (`ERROR: preseq lc_extrap
+failed ...` in its log); only a library the tool cannot evaluate (too few
+reads, no duplicates, no cross-correlation) gives empty files. With analysis
+sets "all conditions" means the conditions of one set. `MULTI` may hold a
+title (`--title "ChIP QC"`), the file name of the report is fixed. Small
+genome: `--numberOfSamples <n>` in `FINGERPRINT` (n times 500 below the genome
+size) and `--nomodel --extsize <fragment size>` in `FINDPEAKS` for single-end
+data, MACS otherwise fails where it cannot build its model.
 
 `PEAKS.<ID>.<CONDITION>.macs3` without an entry skips the condition for the
 tool (see `COMPARABLE` above); its samples can still be controls, and are then
-filtered with the blacklist only (a warning names them).
+filtered with the `FILTER` of their IP samples (which have to agree within one
+run) and the blacklist.
 
 ### DE on peaks
 
@@ -287,7 +373,10 @@ called peaks (e.g. one in `PEAKS.EXCLUDE`) must be in `DE.EXCLUDE` as well.
 Groups are the `GROUPS` labels of the counted samples; empty `COMPARABLE`
 compares all against all of them, a comparison naming a group without a counted
 sample (e.g. the label of the inputs) is an error. Feature IDs are
-`consensus_000001` etc. `QUANT` can stay empty.
+`consensus_000001` etc. `QUANT` can stay empty. Works with both engines. Do
+not switch `COUNTON` in a run directory that already holds DE results together
+with `--rerun-triggers mtime`: the count tables have the same names in both
+modes and would not be rebuilt.
 
 ### Minimal ChIP-seq config
 
@@ -359,25 +448,33 @@ set `VERSION` to the installed version):
 }
 ```
 
-`scripts/validate_config.py` checks: `DE.COUNTON` value, `PEAKS` in
-`WORKFLOWS` before `DE` for `peaks`, `DE.PEAKTOOL` is a MACS tool of
-`PEAKS.TOOLS`, `COUNTON`/`PEAKTOOL` below the `DE` top level, `FILTER` at the
-step or condition level and `BLACKLIST` inside a tool entry, `IDR`/`CHIPQC`
-values, `FILTER`/`CONSENSUS` form, QC and IDR option types, a missing
-`BLACKLIST` file (warning) and IPs without a control in `COMPARABLE` (warning).
+`scripts/validate_config.py` follows MONSDA's startup checks, for both engines
+(`--nextflow` is accepted and changes nothing). It checks: `DE.COUNTON` value,
+`PEAKS` in `WORKFLOWS` before `DE` for `peaks`, `DE.PEAKTOOL` is a MACS tool of
+`PEAKS.TOOLS`, `COUNTON`/`PEAKTOOL` below the `DE` top level; every ChIP key of
+`PEAKS` at a level where nothing reads it (tool options outside `OPTIONS`,
+`IDR`/`CHIPQC` below the step, `BLACKLIST` inside a tool entry); `IDR`/`CHIPQC`
+values, `FILTER`/`CONSENSUS` form, QC and IDR option types;
+`MAPPING.UNIQUEPAIRS` (value `"on"`/`"off"`, level); `SET` in `SETTINGS` (name,
+`SETTINGS.SET`, names that differ only in case, conditions of a step with and
+without `SET`); `DE.EXCLUDE` (unknown entry is a warning, a group left without
+samples in gene mode an error); a missing `BLACKLIST` file (warning), IPs
+without a control in `COMPARABLE` (warning) and a step that is not verified
+with sets (warning).
+
+It is never stricter than MONSDA: where MONSDA reads an option only for some
+samples and the script cannot tell, it warns (tool option `IDR` outside a
+replicate pair, `PROFILE`/`ANNOTATE` without an annotation).
 
 Only MONSDA itself stops for, at `monsda --save`: differences of the "must
 agree" options between conditions, control names that match no sample (only a
 warning of the validator) or several conditions, another `COUNTTOOL` than
 featureCounts, a condition without `DE` entry that holds samples to
 count, a comparison of `DE.COMPARABLE` that names a group without a counted
-sample, and samples that get the same label. A validator run without errors is
-therefore no substitute for `monsda --save`.
-
-In one case the validator is stricter than MONSDA: a tool option `IDR` that is
-no string (with `PEAKS.IDR` on) is an error for every condition, MONSDA checks
-it only for the samples of a replicate pair. The placements that are ignored
-without a message (see the tool options above) are reported by neither.
+sample, samples that get the same label, and what the conditions of one run
+have to share (`REFERENCE`, `ANNOTATION`, read layout, the groups of a
+comparison in every set, the `FILTER` of a shared control). A validator run
+without errors is therefore no substitute for `monsda --save`.
 
 ## Fastest path: samplesheet instead of hand-written SETTINGS
 

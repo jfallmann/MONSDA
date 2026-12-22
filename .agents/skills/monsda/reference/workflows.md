@@ -15,8 +15,8 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 | `DEDUP` | Remove/mark duplicates | `umitools: umi_tools`, `fgumi: fgumi` (UMI extraction + dedup), `picard: picard` (position-based) |
 | `COUNTING` | Quantify reads/transcripts | `countreads: featureCounts`, `salmon: salmon` (FASTQ or, via `OPTIONS.BAM = "transcriptome"\|"genome"`, directly from BAM), `kallisto: kallisto`, `oarfish: oarfish` (long-read, from transcriptome BAM), `alevinfry: alevin-fry` (needs a piscem RAD file), `simpleaf: simpleaf` (self-contained single-cell index+map+quant) |
 | `TRACKS` | trackdb.txt + BIGWIG for UCSC/genome browsers | `ucsc: ucsc` |
-| `PEAKS` | Peak calling (ChIP/RIP/CLIP) | `piranha: piranha` (CLIP/RIP), `macs2: macs2`/`macs3: macs3` (ChIP TF binding; `COMPARABLE` maps IP to control, see config-guide.md; outputs `PEAKS/<combo>/<condition>/<sample>_peak_<type>...` plus `_peak_seq_` sequences and, with a PEAKS-level `ANNOTATION`, `_peak_anno_`; one UCSC track hub for all conditions at `TRACKS/PEAKS/<combo>/{hub.txt,genomes.txt,trackdb.txt}`, hub ID = sorted conditions joined with `-`; same layout in Snakemake and Nextflow; a condition without a macs entry is skipped; with Snakemake `macs2`/`macs3` also filter reads, build consensus peaks and optionally run IDR and ChIP QC, see "ChIP-seq with MACS" below), `scyphy: piranha` (cyPhyRNA-Seq), `peaks: peaks` (quick/unpublished window scan) |
-| `DE` | Differential gene expression | `deseq2`, `edger` (R scripts under `Analysis/DE/`; with Snakemake `COUNTON: "peaks"` counts on the consensus peaks of `macs2`/`macs3` instead of genes, see "ChIP-seq with MACS" below; both accept a `COUNTTOOL` option selecting the counter: `featureCounts` for short reads, default, or `oarfish` for long-read BAMs — oarfish quantifies from the mapped genome BAM and transcript counts are aggregated to gene level; tool options come from `OPTIONS.QUANT`, a legacy `OPTIONS.COUNT` is still accepted as a fallback and `QUANT` wins on conflict) |
+| `PEAKS` | Peak calling (ChIP/RIP/CLIP) | `piranha: piranha` (CLIP/RIP), `macs2: macs2`/`macs3: macs3` (ChIP TF binding; `COMPARABLE` maps IP to control, see config-guide.md; outputs `PEAKS/<combo>/<condition>/<sample>_peak_<type>...` plus `_peak_seq_` sequences and, with a PEAKS-level `ANNOTATION`, `_peak_anno_`; one UCSC track hub for all conditions at `TRACKS/PEAKS/<combo>/{hub.txt,genomes.txt,trackdb.txt}`, hub ID = sorted conditions joined with `-`; same layout in Snakemake and Nextflow; a condition without a macs entry is skipped; `macs2`/`macs3` also filter reads, build consensus peaks and optionally run IDR and ChIP QC, one run per analysis set if `SET` is used, see "ChIP-seq with MACS" below), `scyphy: piranha` (cyPhyRNA-Seq), `peaks: peaks` (quick/unpublished window scan) |
+| `DE` | Differential gene expression | `deseq2`, `edger` (R scripts under `Analysis/DE/`; `COUNTON: "peaks"` counts on the consensus peaks of `macs2`/`macs3` instead of genes, see "ChIP-seq with MACS" below; both accept a `COUNTTOOL` option selecting the counter: `featureCounts` for short reads, default, or `oarfish` for long-read BAMs — oarfish quantifies from the mapped genome BAM and transcript counts are aggregated to gene level; tool options come from `OPTIONS.QUANT`, a legacy `OPTIONS.COUNT` is still accepted as a fallback and `QUANT` wins on conflict) |
 | `DEU` | Differential exon usage | `dexseq`, `edger` (both accept a `COUNTTOOL` option; only `featureCounts`, the default, is currently implemented) |
 | `DAS` | Differential alternative splicing | `edger`, `diego` (both accept a `COUNTTOOL` option; only `featureCounts`, the default, is currently implemented) |
 | `DTU` | Differential transcript usage | `dexseq`, `drimseq`, `spit` (all three accept an optional `TERMINUS` option to pre-group transcripts, and a `COUNTTOOL` option selecting the quantifier: `salmon` for short reads, default, or `oarfish` for long-read BAMs; `TERMINUS` only works with `COUNTTOOL: salmon`) |
@@ -29,18 +29,19 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 Full docs: `docs/source/workflows.rst` ("ChIP-seq with MACS", "DE on consensus
 peaks"); keys and levels: `reference/config-guide.md`.
 
-**Engine status.** Everything below works with Snakemake only, with Nextflow
-it is not available in this version. With
-`--nextflow` the PEAKS workflow calls peaks as before and writes no filtered
-BAMs, consensus set, IDR or QC; the keys `BLACKLIST`, `IDR`, `CHIPQC` and the
-tool options `FILTER`, `CONSENSUS`, `IDR`, `FINGERPRINT`, `PROFILE`,
-`CROSSCORR`, `ANNOTATE`, `CORRELATION`, `CORRPLOT`, `PRESEQ`, `MULTI` are
-ignored without error or warning (even a wrong value is not checked), and
-`DE.COUNTON: "peaks"` is refused at startup. `peaks`, `piranha` and `scyphy`
-do not read these keys with either engine.
+**Engine status.** Everything below works with Snakemake and with
+`--nextflow`: same keys, same startup checks, same result and log files. One
+requirement with Nextflow: its configuration has to set `process.memory` (as
+`profile_nextflow/nextflow.config` does). The MACS workflows size a sort by
+the memory of the process and stop with `Cannot get property 'giga' on null
+object` without it. `peaks`, `piranha` and `scyphy` do not read the keys of
+this part with either engine. The container images of the new ChIP
+environments are built with the next release, use conda until then.
 
-One PEAKS run covers all conditions with an entry for the tool. `<combo>` is
-the tool combination with the caller (`bwa-picard/macs3`), `<type>` the BAM type
+One PEAKS run covers all conditions with an entry for the tool; with analysis
+sets (`SET` in `SETTINGS`, see `reference/config-guide.md`) there is one run
+per set. `<combo>` is the tool combination with the caller (`bwa-picard/macs3`,
+with a set `bwa-picard/macs3-<set>`), `<type>` the BAM type
 (`sorted`, `sorted_unique`, and with DEDUP `sorted_dedup`, `sorted_unique_dedup`),
 `<label>` a sample named by condition path + name with non-alphanumerics as `_`
 (`Ecoli_WT_WT_ip1`; equal labels stop MONSDA at startup).
@@ -50,12 +51,25 @@ the tool combination with the caller (`bwa-picard/macs3`), `<type>` the BAM type
    arguments) and `BLACKLIST` (`bedtools intersect -v`); without both a link to
    the mapped BAM. Paired-end: whole pairs are kept. A blacklist with no
    chromosome of the BAM header stops the rule (`ERROR: no blacklist chromosome
-   found in BAM header`); do not use a BED file with `track`/`browser`/`#` lines.
+   found in BAM header`); `track`, `browser`, `#` and empty lines are skipped.
+   A control from a condition outside the run (no entry for the tool, or of
+   another set) is filtered with its own `FILTER` if its condition has an entry
+   for the tool, else with the `FILTER` of its IPs, which have to agree.
 2. **Peak calling** on the filtered BAMs: `PEAKS/<combo>/<condition>/<sample>_peak_<type>.bed.gz`
    (narrowPeak, or broadPeak with `--broad`) plus the MACS files. A control BAM
-   without reads is dropped (call without `-c`, warning in the rule log); an IP
-   BAM without reads gives empty outputs. The rule removes stale MACS outputs, so
-   a rerun after a config change needs no cleaning.
+   without reads is dropped (call without `-c`, `WARNING: control <bam> has no
+   reads, calling <ip bam> WITHOUT control`); an IP BAM without reads gives
+   empty outputs. If MACS cannot build its model (single-end data, few paired
+   peaks, typical for small genomes) the rule fails with `ERROR: <macs> could
+   not build its model ... Set the fragment size with --nomodel --extsize <n>
+   in the tool option FINDPEAKS`. Paired-end samples are read as `BAMPE` for
+   every BAM type, `--nomodel`/`--extsize` have no effect there. The rule
+   removes stale MACS outputs, so a rerun after a config change needs no
+   cleaning. `PEAKS/<combo>/peak_summary.tsv` lists per IP and BAM type the
+   control, the reads of both, the number of peaks and a status (`called with
+   control`, `called without control: none assigned`, `WARNING: called without
+   control: the control has no reads`, `WARNING: not called: the IP has no
+   reads`); the `WARNING` lines are also printed in the log of the run.
 3. **Consensus** (always, no switch): `PEAKS/<combo>/CONSENSUS/consensus_<type>.{bed.gz,saf,gtf.gz,boolean.tsv.gz}`.
    Peaks of all IP samples (not controls) are merged; an interval is kept if in
    at least one group `min(minreps, group size)` samples have a peak.
@@ -63,42 +77,56 @@ the tool combination with the caller (`bwa-picard/macs3`), `<type>` the BAM type
    `PEAKS/<combo>/IDR/<group>/<a>_vs_<b>_<type>.idr.txt.gz` (+ `.idr.log`) and
    `PEAKS/<combo>/IDR/idr_<type>_mqc.tsv`. idr needs at least 20 peaks per
    sample; smaller pairs give empty results and a zero row. It is a measure, it
-   does not change the peak files.
+   does not change the peak files. In `.idr.log` check the line `Final
+   parameter values`: a first value near 0 means the fit is not usable.
 5. **ChIP QC** (`PEAKS.CHIPQC`): per sample samtools flagstat/idxstats/stats,
    preseq (always the `sorted_unique` BAM), phantompeakqualtools NSC/RSC,
    CPM bigWig; per run fingerprint, read count correlation (Spearman heatmap),
    profile over genes and HOMER annotation (the last two need an annotation),
    FRiP/peak count/annotation tables, all below `QC/PEAKS/<combo>/`; the report
-   is `QC/Multi/PEAKS/<combo>/multiqc_report.html`. Reads the `sorted_unique_dedup`
-   BAMs with DEDUP in the workflow, else `sorted_unique`. Empty BAMs and samples
-   without peaks give empty files and stop no rule.
+   is `QC/Multi/PEAKS/<combo>/multiqc_report.html` (fixed name, data in
+   `multiqc_data` next to it; it holds the samples of this run only, named by
+   label). Reads the `sorted_unique_dedup` BAMs with DEDUP in the workflow,
+   else `sorted_unique`. Empty BAMs, samples without peaks and libraries
+   preseq or `run_spp.R` cannot evaluate give empty files and stop no rule; a
+   wrong argument in `PRESEQ` or `CROSSCORR` fails the rule.
 6. **DE on peaks** (`DE.COUNTON: "peaks"`): featureCounts with `-s 0 -F SAF` on
    the filtered BAMs and `consensus_<type>.saf` (`-p --countReadPairs` for paired
    samples, layout taken from the PEAKS run); outputs as for genes below
-   `DE/<combo>/`, feature IDs `consensus_000001`. An empty consensus set stops
-   the counting rule (`ERROR: consensus peak set is empty, nothing to count`);
-   a counted sample without reads too (`list the sample in DE.EXCLUDE`).
+   `DE/<combination>/<tool>_DE/` (with a set `<tool>_DE-<set>/`, counted on the
+   peaks of the same set), feature IDs `consensus_000001`. An empty consensus
+   set stops the counting rule (`ERROR: consensus peak set is empty, nothing to
+   count`); a counted sample without reads too (`ERROR: no reads in <bam>, list
+   the sample <ID>/<condition>/<sample> in DE.EXCLUDE`; the name with its path
+   can be put into `DE.EXCLUDE` as it is). With few peaks DESeq2 may fall back
+   to gene-wise dispersions and figures may be placeholders, each with a
+   `WARNING` in the log.
 
 Mixed layouts in one run are resolved per sample. Startup errors are reported as
 `PEAKS config invalid: ...` / `DE config invalid: ...` before any job runs.
 
 **Uniquely mapped reads (`sorted_unique` BAM).** The BAM the later steps (DE,
-PEAKS ...) read for unique reads is selected per mapper. With Snakemake: `bwa`
-(any mapper with `bwa` in its name) no `XA:Z`/`SA:Z` tag, `minimap` MAPQ >= 60,
-`bowtie2` aligned (`AS:i`) and no `XS:i` tag (no second best alignment;
-`bowtie2` writes no `NH` tag), all others `NH:i:1` (or `tp:A:P`). With
-`--nextflow` this differs in this version, always without an error message:
+PEAKS ...) read for unique reads is selected per mapper, in the same way with
+both engines: `bwa` (any mapper with `bwa` in its name) no `XA:Z`/`SA:Z` tag,
+`minimap` MAPQ >= 60, `bowtie2` aligned (`AS:i`) and no `XS:i` tag (no second
+best alignment; `bowtie2` writes no `NH` tag), all others `NH:i:1` (or
+`tp:A:P`).
 
-- `bowtie2`: the unique BAM is still empty.
-- `bwa` as first tool of the tool combination (`bwa`, `bwa-picard`: no QC,
-  TRIMMING or DEDUP step before MAPPING in `WORKFLOWS`, as in the ChIP-seq
-  example config): selected by `NH:i:1`/`tp:A:P`, tags BWA does not write, so
-  the unique BAM is empty. With a tool before it (`fastqc-trimgalore-bwa`) BWA
-  is selected as with Snakemake.
-- `minimap`: selected by `NH:i:1`/`tp:A:P`, which keeps all primary alignments
-  whatever their MAPQ.
+Paired-end data: a pair is unique only if both mates are, the unique BAM holds
+complete pairs only. `MAPPING.UNIQUEPAIRS: "off"` (step level or any level of
+the condition path, deepest wins; values exactly `"on"`, the default, or
+`"off"`) decides every mate on its own, as MONSDA did up to 1.6.3. Any other
+value, and the key inside a tool entry or its `OPTIONS`, stops MONSDA at
+startup (`MAPPING config invalid: ...`). With `"on"` the step reads the
+alignments twice and sorts read names (up to 1 GB memory, temporary files next
+to the output).
 
-Use Snakemake if a later step needs the unique reads of one of these mappers.
+**Upgrading a run directory of MONSDA <= 1.6.3.** Paired-end unique BAMs
+(complete pairs) and the MACS input format of the unique BAM types (`BAMPE`)
+changed, so counts and peaks based on them change. Snakemake reruns the
+changed steps and everything after them in an existing directory, also for
+single-end data (same results there). `--rerun-triggers mtime` at the end of
+the `monsda` call avoids the rerun; results of both versions are then mixed.
 
 ## DEMUX pools
 

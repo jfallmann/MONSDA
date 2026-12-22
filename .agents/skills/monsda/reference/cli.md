@@ -54,10 +54,10 @@ everything downstream without removing it from `WORKFLOWS`), `--profile
    `scripts/` directory) — catches invalid JSON, missing step blocks, a
    `VERSION` mismatch, and `SETTINGS`/`REFERENCE`/`ANNOTATION` paths that
    don't exist on disk, before anything talks to Snakemake/Nextflow. It also
-   checks the ChIP-seq keys of `PEAKS` and `DE` (`COUNTON`, `PEAKTOOL`,
-   `BLACKLIST`, `FILTER`, `IDR`, `CHIPQC`, ...); add `--nextflow` if the run
-   will use Nextflow (the `PEAKS` keys are then skipped, as MONSDA ignores them
-   there, and `DE.COUNTON: "peaks"` is an error).
+   checks, as MONSDA does at startup and for both engines, the ChIP-seq keys
+   of `PEAKS` and `DE` (`COUNTON`, `PEAKTOOL`, `BLACKLIST`, `FILTER`, `IDR`,
+   `CHIPQC`, ... and keys at a level where nothing reads them), the analysis
+   sets (`SET` in `SETTINGS`), `MAPPING.UNIQUEPAIRS` and `DE.EXCLUDE`.
 2. Generate without executing:
    ```bash
    monsda -c CONFIG.json -d DIRECTORY -j 2 --save
