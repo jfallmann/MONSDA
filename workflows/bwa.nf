@@ -12,7 +12,11 @@ MAPUIDX = MAPUIDX.replace('.idx','')
 IDXPARAMS = get_always('bwa_params_INDEX') ?: ''
 MAPPARAMS = get_always('bwa_params_MAP') ?: ''
 
-IDXBIN = MAPBIN.split('_')[0]
+// The binary comes as 'bwa_mem' for "bwa mem" of the config. The index is built with its
+// first word, as MAPPERBIN.split(' ')[0] in bwa.smk. MONSDA folds the two assignments of
+// MAPBIN into one when it writes the workflow, so IDXBIN sees the value with the blank:
+// it is split at both.
+IDXBIN = MAPBIN.tokenize('_ ')[0]
 MAPBIN = MAPBIN.replace('_', ' ')
 
 //MAPPING PROCESSES
