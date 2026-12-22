@@ -1353,3 +1353,367 @@ def test_nextflow_generation_ignores_the_chipqc_key(tmp_path, monkeypatch):
     cfg["PEAKS"]["CHIPQC"] = True
     jobs = _skip_generate("nf", cfg, tmp_path)
     assert jobs and len(jobs) == 1, jobs
+
+
+# --------------------------------------------------------------------------- #
+# Read layout per sample, one PEAKS run covers conditions with different layouts
+# --------------------------------------------------------------------------- #
+
+
+def _layout_sub(tmp_path, monkeypatch, tweak, comparable=None, drop=None):
+    """Sub-config and sample pool of the Snakemake PEAKS sub-workflow of _skip_cfg after tweak(cfg)."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, comparable, drop=drop)
+    tweak(cfg)
+    jobs = _skip_generate("smk", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    return sub, sub["SAMPLES"] + sub.get("CONTROLSAMPLES", [])
+
+
+def test_peak_sequencing_follows_the_settings_of_the_condition(tmp_path, monkeypatch):
+    def tweak(cfg):
+        cfg["SETTINGS"]["A"]["SEQUENCING"] = "paired,rf"
+
+    sub, pool = _layout_sub(tmp_path, monkeypatch, tweak)
+    assert mp.peak_sequencing("A/ip1", sub, "macs3", pool) == "paired"
+    assert mp.peak_sequencing("A/in1", sub, "macs3", pool) == "paired"
+    assert mp.peak_sequencing("B/ip1", sub, "macs3", pool) == "single"
+    # the whole config gives the same answer, it is what the DE step resolves from
+    cfg = _skip_cfg(tmp_path / "whole", monkeypatch, drop=None)
+    tweak(cfg)
+    assert mp.peak_sequencing("A/ip1", cfg, "macs3", mapper="star") == "paired"
+    assert mp.peak_sequencing("B/ip1", cfg, "macs3", mapper="star") == "single"
+
+
+@pytest.mark.parametrize("level", ["tool", "condition", "step"])
+def test_peak_sequencing_of_peaks_wins_per_condition(tmp_path, monkeypatch, level):
+    """SEQUENCING below PEAKS for one condition must not reach the samples of the other one,
+    whichever of the two comes first in the sub-config."""
+    def tweak(cfg):
+        if level == "tool":
+            cfg["PEAKS"]["B"]["macs3"]["SEQUENCING"] = "paired"
+        elif level == "condition":
+            cfg["PEAKS"]["B"]["SEQUENCING"] = "paired"
+        else:
+            cfg["PEAKS"]["SEQUENCING"] = "paired"
+
+    sub, pool = _layout_sub(tmp_path, monkeypatch, tweak)
+    expected = "paired" if level == "step" else "single"
+    assert mp.peak_sequencing("A/ip1", sub, "macs3", pool) == expected
+    assert mp.peak_sequencing("B/ip1", sub, "macs3", pool) == "paired"
+    assert mp.peak_sequencing("B/in1", sub, "macs3", pool) == "paired"
+
+
+def test_peak_sequencing_falls_back_to_the_mapping_of_the_condition(tmp_path, monkeypatch):
+    def tweak(cfg):
+        cfg["SETTINGS"]["A"]["SEQUENCING"] = "paired"
+        cfg["SETTINGS"]["B"]["SEQUENCING"] = "paired"
+        # e.g. only read 1 is mapped
+        cfg["MAPPING"]["B"]["star"]["SEQUENCING"] = "single"
+
+    sub, pool = _layout_sub(tmp_path, monkeypatch, tweak)
+    assert "MAPPING" not in sub
+    assert mp.peak_sequencing("A/ip1", sub, "macs3", pool) == "paired"
+    assert mp.peak_sequencing("B/ip1", sub, "macs3", pool) == "single"
+
+
+def test_peak_sequencing_of_a_control_from_a_skipped_condition(tmp_path, monkeypatch):
+    """B has no entry for the tool and no SETTINGS in the sub-config: its sample is read
+    like the IP it is the control of."""
+    def tweak(cfg):
+        cfg["SETTINGS"]["A"]["SEQUENCING"] = "paired"
+        cfg["SETTINGS"]["B"]["SEQUENCING"] = "paired"
+
+    sub, pool = _layout_sub(tmp_path, monkeypatch, tweak, {"A/ip1": "B/in1", "ip2": "in1"}, drop="B")
+    assert list(sub["SETTINGS"]) == ["A"]
+    assert mp.peak_sequencing("B/in1", sub, "macs3", pool) == "paired"
+    # no sample has B/ip1 as control, nothing is known about it
+    assert mp.peak_sequencing("B/ip1", sub, "macs3", pool) == ""
+
+
+def test_peak_sequencing_control_of_ips_with_different_layouts_is_an_error(tmp_path, monkeypatch):
+    def tweak(cfg):
+        cfg["SETTINGS"]["C"] = copy.deepcopy(cfg["SETTINGS"]["A"])
+        cfg["SETTINGS"]["C"]["SEQUENCING"] = "paired"
+        cfg["MAPPING"]["C"] = copy.deepcopy(cfg["MAPPING"]["A"])
+        cfg["PEAKS"]["C"] = copy.deepcopy(cfg["PEAKS"]["A"])
+        (tmp_path / "FASTQ" / "C").mkdir(parents=True)
+        for name in ("ip1", "ip2", "in1"):
+            (tmp_path / "FASTQ" / "C" / f"{name}.fastq.gz").touch()
+
+    sub, pool = _layout_sub(tmp_path, monkeypatch, tweak, {"A/ip1": "B/in1", "C/ip1": "B/in1"}, drop="B")
+    with pytest.raises(mu.ConfigError, match="B/in1.*A/ip1.*C/ip1"):
+        mp.peak_sequencing("B/in1", sub, "macs3", pool)
+
+
+def test_peak_bam_format_is_that_of_the_sample(tmp_path, monkeypatch):
+    """BAMPE for the paired-end condition only, and as before not for the BAM types of
+    uniquely mapped reads."""
+    def tweak(cfg):
+        cfg["SETTINGS"]["A"]["SEQUENCING"] = "paired"
+
+    sub, pool = _layout_sub(tmp_path, monkeypatch, tweak, {"ip1": "in1", "ip2": "in1"})
+    for bamtype, expected in (("sorted", "BAMPE"), ("sorted_dedup", "BAMPE"), ("sorted_unique", "BAM"),
+                              ("sorted_unique_dedup", "BAM")):
+        assert mp.peak_bam_format("A/ip1", bamtype, sub, "macs3", pool) == expected, bamtype
+        assert mp.peak_bam_format("B/ip1", bamtype, sub, "macs3", pool) == "BAM", bamtype
+
+
+def test_peak_bam_format_without_control(tmp_path, monkeypatch):
+    def tweak(cfg):
+        cfg["SETTINGS"]["A"]["SEQUENCING"] = "paired"
+
+    sub, pool = _layout_sub(tmp_path, monkeypatch, tweak)
+    assert mp.peak_bam_format("A/ip1", "sorted", sub, "macs3", pool) == "BAMPE"
+    assert mp.peak_bam_format("B/ip1", "sorted", sub, "macs3", pool) == "BAM"
+
+
+def test_peak_bam_format_of_a_paired_ip_with_a_single_end_control(tmp_path, monkeypatch, caplog):
+    """MACS reads IP and control in one format. BAMPE on a single-end control ends in an
+    error of MACS, so both are read as single reads."""
+    def tweak(cfg):
+        cfg["SETTINGS"]["A"]["SEQUENCING"] = "paired"
+
+    sub, pool = _layout_sub(tmp_path, monkeypatch, tweak, {"A/ip1": "B/in1", "ip2": "in1"})
+    with caplog.at_level("WARNING"):
+        assert mp.peak_bam_format("A/ip1", "sorted", sub, "macs3", pool) == "BAM"
+    assert "A/ip1 is paired-end, its control B/in1 is not" in caplog.text
+    assert mp.peak_bam_format("A/ip2", "sorted", sub, "macs3", pool) == "BAMPE"
+    # a single-end IP with a paired-end control: single reads as well
+    assert mp.peak_bam_format("B/ip2", "sorted", sub, "macs3", pool) == "BAM"
+
+
+def test_generation_keeps_the_order_of_the_conditions(tmp_path, monkeypatch):
+    """The merged sub-config must not depend on the hash seed of the interpreter: the
+    conditions are worked on in the order they are given."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, drop=None)
+    for cond in ("Z", "M", "C", "Q", "D"):
+        cfg["SETTINGS"][cond] = copy.deepcopy(cfg["SETTINGS"]["A"])
+        cfg["MAPPING"][cond] = copy.deepcopy(cfg["MAPPING"]["A"])
+        cfg["PEAKS"][cond] = copy.deepcopy(cfg["PEAKS"]["A"])
+    conditions = [("Z",), ("A",), ("M",), ("C",), ("Q",), ("B",), ("D",)]
+    _, configs = mw.create_subworkflow(cfg, "PEAKS", conditions, stage="POST", envs=["macs3"])
+    assert [list(x["SETTINGS"]) for x in configs] == [[c[0]] for c in conditions]
+    assert list(mw.get_combo(["MAPPING"], cfg, conditions)) == conditions
+
+
+# --------------------------------------------------------------------------- #
+# BLACKLIST of a nested condition, EXCLUDE with the condition path
+# --------------------------------------------------------------------------- #
+
+
+def _nested_cfg(tmp_path, monkeypatch):
+    """Conditions A/x, A/y and B, with the samples ip1, ip2, in1 each."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, drop=None)
+    for section in ("SETTINGS", "MAPPING", "PEAKS"):
+        tools = cfg[section].pop("TOOLS", None)
+        leaf = cfg[section].pop("A")
+        cfg[section]["A"] = {"x": copy.deepcopy(leaf), "y": copy.deepcopy(leaf)}
+        if tools:
+            cfg[section] = dict({"TOOLS": tools}, **cfg[section])
+    for sub in ("x", "y"):
+        (tmp_path / "FASTQ" / "A" / sub).mkdir(parents=True)
+        for name in ("ip1", "ip2", "in1"):
+            (tmp_path / "FASTQ" / "A" / sub / f"{name}.fastq.gz").touch()
+    for name in ("ip1", "ip2", "in1"):
+        (tmp_path / "FASTQ" / "A" / f"{name}.fastq.gz").unlink()
+    return cfg
+
+
+def test_peak_blacklist_of_an_upper_level_of_nested_conditions_is_kept(tmp_path, monkeypatch):
+    """PEAKS.A.BLACKLIST with the conditions A/x and A/y: the key sits at no leaf condition
+    and not at the step level, it has to reach the sub-config all the same."""
+    cfg = _nested_cfg(tmp_path, monkeypatch)
+    cfg["PEAKS"]["BLACKLIST"] = "GENOMES/step.bed"
+    cfg["PEAKS"]["A"]["BLACKLIST"] = "GENOMES/a.bed"
+    cfg["PEAKS"]["A"]["y"]["BLACKLIST"] = "GENOMES/y.bed"
+    jobs = _skip_generate("smk", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    assert mp.peak_blacklist("A/x/ip1", sub) == "GENOMES/a.bed"
+    assert mp.peak_blacklist("A/y/ip1", sub) == "GENOMES/y.bed"
+    assert mp.peak_blacklist("B/ip1", sub) == "GENOMES/step.bed"
+
+
+def test_peaks_exclude_takes_the_condition_path(tmp_path, monkeypatch):
+    """Two conditions hold a sample ip2: an entry with the condition path removes one of
+    them, a bare name both, as before."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, drop=None)
+    cfg["PEAKS"]["EXCLUDE"] = ["B/ip2"]
+    assert sorted(mp.get_samples_postprocess(cfg, "PEAKS")) == ["A/in1", "A/ip1", "A/ip2", "B/in1", "B/ip1"]
+    assert sorted(mp.get_condition_samples(cfg, [("A",), ("B",)], "PEAKS")) == [
+        "A/in1", "A/ip1", "A/ip2", "B/in1", "B/ip1"]
+    cfg["PEAKS"]["EXCLUDE"] = ["ip2"]
+    assert sorted(mp.get_samples_postprocess(cfg, "PEAKS")) == ["A/in1", "A/ip1", "B/in1", "B/ip1"]
+    assert sorted(mp.get_condition_samples(cfg, [("A",), ("B",)], "PEAKS")) == ["A/in1", "A/ip1", "B/in1", "B/ip1"]
+
+
+def test_nextflow_generation_ignores_blacklist_and_filter(tmp_path, monkeypatch):
+    """Nextflow has no read filter yet. BLACKLIST at the step level and at a skipped
+    condition and the tool option FILTER must not break its generation or change the
+    samples and controls of the run."""
+    comparable = {"A/ip1": "B/in1", "ip2": "in1"}
+    plain = _skip_generate("nf", _skip_cfg(tmp_path / "plain", monkeypatch, comparable), tmp_path / "plain")
+    cfg = _skip_cfg(tmp_path / "keys", monkeypatch, comparable)
+    cfg["PEAKS"]["BLACKLIST"] = "GENOMES/step.bed.gz"
+    cfg["PEAKS"]["B"] = {"BLACKLIST": "GENOMES/b.bed"}
+    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FILTER"] = "-q 30"
+    jobs = _skip_generate("nf", cfg, tmp_path / "keys")
+    assert plain and len(plain) == 1 and jobs and len(jobs) == 1, (plain, jobs)
+
+    def condparams(job):
+        args = shlex.split(job[2])
+        return json.loads(args[args.index("--macs3_condparams") + 1])
+
+    assert jobs[0][3]["PEAKSAMPLES"] == plain[0][3]["PEAKSAMPLES"] == "A/ip1:B/in1,A/ip2:A/in1"
+    with_keys, without = condparams(jobs[0]), condparams(plain[0])
+    assert with_keys["A"].pop("FILTER") == "-q 30"
+    assert with_keys == without
+
+
+# --------------------------------------------------------------------------- #
+# Keys of the filter, consensus, IDR and QC part are checked at startup
+# --------------------------------------------------------------------------- #
+
+
+def _startup_cfg(tmp_path, monkeypatch, tweak=None, comparable=None):
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"} if comparable is None else comparable, drop=None)
+    cfg["SETTINGS"]["B"]["GROUPS"] = ["h"] * 3
+    if tweak:
+        tweak(cfg)
+    return cfg
+
+
+def test_check_peak_options_accepts_a_full_config(tmp_path, monkeypatch, caplog):
+    def tweak(cfg):
+        cfg["PEAKS"].update({"IDR": True, "CHIPQC": "yes", "BLACKLIST": "GENOMES/bl.bed"})
+        cfg["PEAKS"]["B"]["BLACKLIST"] = "GENOMES/b.bed"
+        for cond in ("A", "B"):
+            cfg["PEAKS"][cond]["macs3"]["OPTIONS"].update({
+                "FILTER": "-q 30", "CONSENSUS": "minreps=2", "MULTI": "--title x", "FINGERPRINT": "--skipZeros"})
+        cfg["PEAKS"]["A"]["macs3"]["OPTIONS"].update({"IDR": "--plot", "CROSSCORR": "-s=-100:5:600", "PRESEQ": "-l 100"})
+
+    cfg = _startup_cfg(tmp_path, monkeypatch, tweak)
+    with caplog.at_level("WARNING"):
+        assert mp.check_peak_options(cfg) is None
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+@pytest.mark.parametrize("key,value,match", [
+    ("IDR", "maybe", "PEAKS IDR has to be true or false"),
+    ("CHIPQC", "--skipZeros", "PEAKS CHIPQC has to be true or false"),
+    ("BLACKLIST", ["a.bed"], "PEAKS BLACKLIST has to be the path"),
+])
+def test_check_peak_options_rejects_step_level_values(tmp_path, monkeypatch, key, value, match):
+    cfg = _startup_cfg(tmp_path, monkeypatch, lambda cfg: cfg["PEAKS"].update({key: value}))
+    with pytest.raises(mu.ConfigError, match=match):
+        mp.check_peak_options(cfg)
+
+
+@pytest.mark.parametrize("options,switch,match", [
+    ({"A": {"CONSENSUS": "minreps=0"}}, None, "PEAKS CONSENSUS of macs3 for condition A"),
+    ({"A": {"CONSENSUS": "minreps=2"}, "B": {"CONSENSUS": "minreps=3"}}, None, "CONSENSUS of macs3 differs"),
+    ({"A": {"FILTER": {"-q": 30}}}, None, "PEAKS FILTER of macs3"),
+    ({"A": {"MULTI": "--title A"}, "B": {"MULTI": "--title B"}}, "CHIPQC", "PEAKS MULTI of macs3 differs"),
+    ({"A": {"CORRPLOT": "--corMethod pearson"}, "B": {"CORRPLOT": "x"}}, "CHIPQC", "PEAKS CORRPLOT of macs3 differs"),
+    ({"A": {"ANNOTATE": "-gid"}, "B": {"ANNOTATE": "-size 200"}}, "CHIPQC", "PEAKS ANNOTATE of macs3 differs"),
+    ({"A": {"PRESEQ": ["-l", 100]}}, "CHIPQC", "PEAKS PRESEQ of macs3"),
+    ({"A": {"IDR": 0.05}}, "IDR", "PEAKS IDR of macs3 for sample"),
+])
+def test_check_peak_options_rejects_tool_options(tmp_path, monkeypatch, options, switch, match):
+    def tweak(cfg):
+        for cond, values in options.items():
+            cfg["PEAKS"][cond]["macs3"]["OPTIONS"].update(values)
+        if switch:
+            cfg["PEAKS"][switch] = True
+
+    cfg = _startup_cfg(tmp_path, monkeypatch, tweak)
+    with pytest.raises(mu.ConfigError, match=match):
+        mp.check_peak_options(cfg)
+
+
+def test_check_peak_options_reads_options_only_if_their_step_is_on(tmp_path, monkeypatch):
+    """Options of the QC and of IDR that differ stop no run that does not use them, as in
+    the sub-workflow."""
+    def tweak(cfg):
+        cfg["PEAKS"]["A"]["macs3"]["OPTIONS"].update({"MULTI": "--title A", "IDR": "--plot"})
+        cfg["PEAKS"]["B"]["macs3"]["OPTIONS"].update({"MULTI": "--title B"})
+        cfg["SETTINGS"]["B"]["GROUPS"] = ["g"] * 3
+
+    cfg = _startup_cfg(tmp_path, monkeypatch, tweak)
+    assert mp.check_peak_options(cfg) is None
+    cfg["PEAKS"]["IDR"] = True
+    with pytest.raises(mu.ConfigError, match="PEAKS IDR of macs3 differs between the samples"):
+        mp.check_peak_options(cfg)
+
+
+def test_check_peak_options_controls_do_not_count_for_the_consensus(tmp_path, monkeypatch):
+    """B holds only controls of A: its CONSENSUS is read by nothing and must not stop the run."""
+    def tweak(cfg):
+        cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["CONSENSUS"] = "minreps=2"
+        cfg["PEAKS"]["B"]["macs3"]["OPTIONS"]["CONSENSUS"] = "minreps=3"
+
+    comparable = {"A/ip1": "B/ip1", "A/ip2": "B/ip2", "A/in1": "B/in1"}
+    cfg = _startup_cfg(tmp_path, monkeypatch, tweak, comparable)
+    assert mp.check_peak_options(cfg) is None
+
+
+@pytest.mark.parametrize("where,match", [
+    (("PEAKS", "FILTER"), r"PEAKS\.FILTER would be ignored"),
+    (("PEAKS", "A", "FILTER"), r"PEAKS\.A\.FILTER would be ignored"),
+    (("PEAKS", "A", "macs3", "BLACKLIST"), r"PEAKS\.A\.macs3\.BLACKLIST would be ignored"),
+    (("PEAKS", "A", "macs3", "OPTIONS", "BLACKLIST"), r"PEAKS\.A\.macs3\.OPTIONS\.BLACKLIST would be ignored"),
+])
+def test_check_peak_options_rejects_filter_and_blacklist_at_the_wrong_level(tmp_path, monkeypatch, where, match):
+    def tweak(cfg):
+        node = cfg
+        for key in where[:-1]:
+            node = node[key]
+        node[where[-1]] = "-q 30" if where[-1] == "FILTER" else "GENOMES/bl.bed"
+
+    cfg = _startup_cfg(tmp_path, monkeypatch, tweak)
+    with pytest.raises(mu.ConfigError, match=match):
+        mp.check_peak_options(cfg)
+
+
+def test_check_peak_options_warns_for_tools_without_the_chip_part(tmp_path, monkeypatch, caplog):
+    """CHIPQC, IDR and BLACKLIST are read by the templates of the MACS tools only."""
+    cfg = _startup_cfg(tmp_path, monkeypatch)
+    cfg["PEAKS"]["TOOLS"]["piranha"] = "Piranha"
+    for cond in ("A", "B"):
+        cfg["PEAKS"][cond]["piranha"] = {"OPTIONS": {"FINDPEAKS": ""}}
+    with caplog.at_level("WARNING"):
+        mp.check_peak_options(cfg)
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    cfg["PEAKS"]["CHIPQC"] = True
+    with caplog.at_level("WARNING"):
+        mp.check_peak_options(cfg)
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "CHIPQC only applies to macs2, macs3" in warnings[0] and "piranha" in warnings[0]
+
+
+def test_check_peak_options_leaves_nextflow_and_other_runs_alone(tmp_path, monkeypatch):
+    cfg = _startup_cfg(tmp_path, monkeypatch, lambda cfg: cfg["PEAKS"].update({"IDR": "maybe", "FILTER": "-q 30"}))
+    # Nextflow does not read the keys
+    assert mp.check_peak_options(cfg, nextflow=True) is None
+    cfg["WORKFLOWS"] = "MAPPING"
+    assert mp.check_peak_options(cfg) is None
+
+
+def test_check_peak_options_leaves_unresolved_controls_to_the_workflow(tmp_path, monkeypatch):
+    """The controls are resolved with the samples found in FASTQ, a control that SETTINGS
+    does not list is reported there, with the samples that were searched."""
+    cfg = _startup_cfg(tmp_path, monkeypatch, comparable={"ip1": "nosuch"})
+    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["CONSENSUS"] = "minreps=2"
+    cfg["PEAKS"]["B"]["macs3"]["OPTIONS"]["CONSENSUS"] = "minreps=3"
+    assert mp.check_peak_options(cfg) is None
+
+
+def test_startup_calls_the_peak_check():
+    import inspect
+
+    import MONSDA.RunMONSDA as mr
+
+    text = inspect.getsource(mr.main)
+    assert "mp.check_peak_options(config, nextflow=knownargs.nextflow)" in text
+    assert 'sys.exit("PEAKS config invalid: " + str(err))' in text

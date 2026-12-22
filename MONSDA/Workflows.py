@@ -494,7 +494,7 @@ def get_combo(wfs, config, conditions):
     if wfs is None or len(wfs) < 1:
         return None
 
-    for condition in list(set(conditions)):
+    for condition in list(dict.fromkeys(conditions)):
         ret = list()
         for subwork in wfs:
             listoftools, listofconfigs = create_subworkflow(
@@ -651,7 +651,7 @@ def create_subworkflow(
     toollist = list()
     configs = list()
 
-    for condition in list(set(conditions)):
+    for condition in list(dict.fromkeys(conditions)):
         try:
             env = str(mu.sub_dict(config[subwork], condition)[stage + "ENV"])
         except (KeyError, TypeError):
@@ -835,6 +835,12 @@ def create_subworkflow(
                             tempconf[subwork]["BLACKLIST"] = config[subwork][
                                 "BLACKLIST"
                             ]
+                        if subwork == "PEAKS":
+                            # and the one of a level above the condition in a
+                            # nested condition tree
+                            _carry_blacklist(
+                                config[subwork], tempconf[subwork], condition
+                            )
                         if (
                             subwork == "PEAKS"
                             and config[subwork].get("IDR") is not None
@@ -883,6 +889,19 @@ def create_subworkflow(
                 for key in condition[:-1]:
                     carry = carry[key]
                 carry[condition[-1]] = mapping_seq
+
+        if subwork == "PEAKS" and tempconf.get("SETTINGS", False):
+            # SEQUENCING of PEAKS at the condition or step level, carried per
+            # condition like the one of MAPPING: at the step level of the merged
+            # sub-config the conditions overwrite each other. The rules of the
+            # Snakemake templates resolve the read layout per sample from it
+            # (mp.peak_sequencing), the tool level value stays in the tool entry.
+            peak_seq = mp.step_sequencing(config, subwork, condition, None)
+            if peak_seq:
+                carry = tempconf["PEAKS_SEQUENCING"]
+                for key in condition[:-1]:
+                    carry = carry[key]
+                carry[condition[-1]] = peak_seq
 
         (
             configs.append(tempconf)
@@ -1696,6 +1715,28 @@ def _drop_condition(node, condition):
     del node[condition[0]]
 
 
+def _carry_blacklist(source, target, condition):
+    """Copy the BLACKLIST of every level of a condition path of PEAKS into a sub-config.
+
+    source is the PEAKS section of the config, target the one of the sub-config.
+    The levels of the path are created in target where they are missing (a
+    skipped condition has no entry there), nothing else is copied.
+    """
+    node = source
+    for depth, key in enumerate(condition, 1):
+        node = node.get(key) if mu.dict_inst(node) else None
+        if not mu.dict_inst(node):
+            return
+        if not node.get("BLACKLIST"):
+            continue
+        level = target
+        for k in condition[:depth]:
+            if not mu.dict_inst(level.get(k)):
+                level[k] = dict()
+            level = level[k]
+        level["BLACKLIST"] = node["BLACKLIST"]
+
+
 def _skip_conditions(config, sconf, subwork, skipped, dropped=None):
     """Sub-config without the samples of skipped conditions.
 
@@ -1711,23 +1752,12 @@ def _skip_conditions(config, sconf, subwork, skipped, dropped=None):
     if dropped:
         sconf = copy.deepcopy(sconf)
         for condition in dropped:
-            for key in ("SETTINGS", subwork, "MAPPING_SEQUENCING"):
+            for key in ("SETTINGS", subwork, "MAPPING_SEQUENCING", "PEAKS_SEQUENCING"):
                 if key in sconf:
                     _drop_condition(sconf[key], list(condition))
     if subwork == "PEAKS" and mu.dict_inst(sconf.get(subwork)):
         for condition in skipped:
-            node = config.get(subwork)
-            for key in condition:
-                node = node.get(key) if mu.dict_inst(node) else None
-            blacklist = node.get("BLACKLIST") if mu.dict_inst(node) else None
-            if not blacklist:
-                continue
-            target = sconf[subwork]
-            for key in condition:
-                if not mu.dict_inst(target.get(key)):
-                    target[key] = dict()
-                target = target[key]
-            target["BLACKLIST"] = blacklist
+            _carry_blacklist(config.get(subwork), sconf[subwork], condition)
     prefixes = tuple(os.sep.join(x) + os.sep for x in skipped)
     if sconf.get("SAMPLES"):
         sconf["SAMPLES"] = [x for x in sconf["SAMPLES"] if not x.startswith(prefixes)]
@@ -1900,6 +1930,7 @@ def make_post(
                 # subconf is shared by the combinations, do not keep the carried value of
                 # the previous one
                 subconf.pop("MAPPING_SEQUENCING", None)
+                subconf.pop("PEAKS_SEQUENCING", None)
                 subconf.pop("CONTROLSAMPLES", None)
                 subconf.update(sconf)
 
