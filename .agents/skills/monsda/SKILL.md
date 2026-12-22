@@ -104,10 +104,9 @@ list: `reference/config-guide.md` (section "ChIP-seq keys") and
   `reference/config-guide.md` (section "Analysis sets"); a complete config is
   `configs/tutorial_chipseq_sets.json`.
 - **Engines:** all of this works with Snakemake and with `--nextflow`, with
-  the same keys, checks and result files. With Nextflow the run needs
-  `process.memory` in its Nextflow configuration (see
-  `reference/workflows.md`). The container images of the new ChIP
-  environments are built with the next release, use conda until then.
+  the same keys, checks and result files (see `reference/workflows.md`). The
+  container images of the new ChIP environments are built with the next
+  release, use conda until then.
 - **Paired-end data:** the `sorted_unique` BAMs hold complete pairs only (a
   pair is unique if both mates are). `MAPPING.UNIQUEPAIRS: "off"` (step or
   condition level, values `"on"`/`"off"`) decides every mate on its own as up

@@ -769,15 +769,18 @@ section says "the run", that is the run of one set, or the one run of a config w
     and with Nextflow (``--nextflow``): the keys, the startup checks, the result files and the
     log files are the same. Where this section says "rule", that is a process with Nextflow.
 
-    One thing is needed with Nextflow only: the processes of the MACS workflows that sort
-    (``AddSequenceToPeak``, ``PeakToBedg``, ``NormalizeBedg``) size the sort by the memory of the
-    process. The Nextflow configuration of the run has to set one (``process.memory``, as
-    ``profile_nextflow/nextflow.config`` of the repository does), otherwise these processes stop
-    with ``Cannot get property 'giga' on null object``.
+    The processes of the MACS workflows that sort (``AddSequenceToPeak``, ``PeakToBedg``,
+    ``NormalizeBedg``) and those of ``TRACKS`` with ``ucsc`` give the sort the memory of the
+    process if the Nextflow configuration of the run sets one (``process.memory``, as
+    ``profile_nextflow/nextflow.config`` of the repository does), and 4 GB if it sets none, like
+    the Snakemake rules without a memory resource. A run of this section needs no
+    ``process.memory``.
 
     The other peak callers (``peaks``, ``piranha``, ``scyphy``) do not read the keys of this
     section with either engine. A warning names ``BLACKLIST``, ``IDR`` and ``CHIPQC`` if they are
-    set and such a tool is listed in ``TOOLS``.
+    set and such a tool is listed in ``TOOLS``. With Nextflow their workflows still need a
+    ``process.memory`` in the configuration of the run, their sort processes stop without one
+    (``Cannot get property 'giga' on null object``).
 
 Further tools used by this part, each in its own conda environment:
 

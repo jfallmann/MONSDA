@@ -167,7 +167,7 @@ For ```macs2``` and ```macs3``` the ```PEAKS``` step can filter the reads before
 
 Wrong values and keys at a level where nothing would read them stop MONSDA at startup (```PEAKS config invalid: ...```, ```DE config invalid: ...```) and the message names the place the key belongs to: a tool option such as ```FILTER``` or ```CONSENSUS``` outside the ```OPTIONS``` of the tool, ```IDR``` or ```CHIPQC``` below the top level of ```PEAKS```, ```BLACKLIST``` inside the entry of a tool, ```COUNTON``` or ```PEAKTOOL``` below the top level of ```DE```. ```EXCLUDE``` of a step takes a sample name (every condition with a sample of that name) or the name with its condition path (```ID/CONDITION/sample```). ```configs/tutorial_chipseq.json``` is a complete example, the documentation describes all outputs, the checks and how to read the QC.
 
-This part works with Snakemake and with Nextflow (```--nextflow```), with the same keys, checks and result files. With Nextflow the configuration of the run has to set a memory for the processes (```process.memory```, as ```profile_nextflow/nextflow.config``` does): some processes of the MACS workflows size a sort by it and stop without it. The container images for the new environments are built with the next release, until then it runs with conda.
+This part works with Snakemake and with Nextflow (```--nextflow```), with the same keys, checks and result files. The container images for the new environments are built with the next release, until then it runs with conda.
 
 ### Analysis sets: several experiments in one config
 

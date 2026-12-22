@@ -30,12 +30,13 @@ Full docs: `docs/source/workflows.rst` ("ChIP-seq with MACS", "DE on consensus
 peaks"); keys and levels: `reference/config-guide.md`.
 
 **Engine status.** Everything below works with Snakemake and with
-`--nextflow`: same keys, same startup checks, same result and log files. One
-requirement with Nextflow: its configuration has to set `process.memory` (as
-`profile_nextflow/nextflow.config` does). The MACS workflows size a sort by
-the memory of the process and stop with `Cannot get property 'giga' on null
-object` without it. `peaks`, `piranha` and `scyphy` do not read the keys of
-this part with either engine. The container images of the new ChIP
+`--nextflow`: same keys, same startup checks, same result and log files. A
+Nextflow run of this part needs no `process.memory` in its configuration: the
+sort calls of the MACS workflows and of `TRACKS` with `ucsc` take the memory
+of the process if one is set and 4 GB otherwise. `peaks`, `piranha` and
+`scyphy` do not read the keys of this part with either engine, and with
+Nextflow their workflows still stop without `process.memory` (`Cannot get
+property 'giga' on null object`). The container images of the new ChIP
 environments are built with the next release, use conda until then.
 
 One PEAKS run covers all conditions with an entry for the tool; with analysis

@@ -208,7 +208,7 @@ Workflows include:
 
 .. note::
 
-    The keys used here are part of **MONSDA** versions later than 1.6.3, and the container images for the new tools are built with the next release, so run this tutorial with conda. It works with Snakemake and with Nextflow (``--nextflow``); with Nextflow the configuration of the run has to set a memory for the processes (``process.memory``), see the note on the engines in :ref:`chipseq-peaks`.
+    The keys used here are part of **MONSDA** versions later than 1.6.3, and the container images for the new tools are built with the next release, so run this tutorial with conda. It works with Snakemake and with Nextflow (``--nextflow``), see the note on the engines in :ref:`chipseq-peaks`.
 
 The config contains no "FETCH" step and the sample names are placeholders, so place your own single-end FASTQ files as ``FASTQ/Ecoli/WT/WT_ip1.fastq.gz``, ``WT_ip2.fastq.gz``, ``WT_input1.fastq.gz`` and ``WT_input2.fastq.gz`` and likewise below ``FASTQ/Ecoli/KO``, or change "SAMPLES" (and "COMPARABLE" of "PEAKS") to the names of your files. Genome and annotation are the same as in the other tutorials.
 
