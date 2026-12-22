@@ -278,6 +278,112 @@ tools:
         expected_flags: ["-t", "--treatment", "--outdir", "-n", "--name", "-f"]
         source_refs: [workflows/macs3.smk]
 
+  # ChIP QC of the PEAKS step (workflows/peakqc.smk, Snakemake only). One entry per binary,
+  # the deepTools commands share one container.
+  deeptools_bamcoverage:
+    container: deeptools
+    binary: bamCoverage
+    known_gap: true
+    gap_reason: "no deeptools container yet (envs/deeptools.yaml is new with the ChIP QC of the PEAKS step); the flags were checked against the help of the conda env (deeptools 4.1.0). Flip known_gap to false once deeptools-<version>.sif exists"
+    invocations:
+      - name: help
+        args: ["--help"]
+        expected_flags: ["-b", "-o", "--normalizeUsing", "--extendReads", "-p"]
+        source_refs: [workflows/peakqc.smk]
+
+  deeptools_plotfingerprint:
+    container: deeptools
+    binary: plotFingerprint
+    known_gap: true
+    gap_reason: "no deeptools container yet (envs/deeptools.yaml is new with the ChIP QC of the PEAKS step); the flags were checked against the help of the conda env (deeptools 4.1.0). Flip known_gap to false once deeptools-<version>.sif exists"
+    invocations:
+      - name: help
+        args: ["--help"]
+        expected_flags: ["-b", "--labels", "--outRawCounts", "--outQualityMetrics", "--plotFile", "--extendReads", "-p"]
+        source_refs: [workflows/peakqc.smk]
+
+  deeptools_multibamsummary:
+    container: deeptools
+    binary: multiBamSummary
+    known_gap: true
+    gap_reason: "no deeptools container yet (envs/deeptools.yaml is new with the ChIP QC of the PEAKS step); the flags were checked against the help of the conda env (deeptools 4.1.0). Flip known_gap to false once deeptools-<version>.sif exists"
+    invocations:
+      - name: bins
+        args: ["bins", "--help"]
+        expected_flags: ["--bamfiles", "--labels", "--outFileName", "-p"]
+        source_refs: [workflows/peakqc.smk]
+
+  deeptools_plotcorrelation:
+    container: deeptools
+    binary: plotCorrelation
+    known_gap: true
+    gap_reason: "no deeptools container yet (envs/deeptools.yaml is new with the ChIP QC of the PEAKS step); the flags were checked against the help of the conda env (deeptools 4.1.0). Flip known_gap to false once deeptools-<version>.sif exists"
+    invocations:
+      - name: help
+        args: ["--help"]
+        expected_flags: ["--corData", "--corMethod", "--whatToPlot", "--plotNumbers", "--skipZeros", "--plotFile", "--outFileCorMatrix"]
+        source_refs: [workflows/peakqc.smk]
+
+  deeptools_computematrix:
+    container: deeptools
+    binary: computeMatrix
+    known_gap: true
+    gap_reason: "no deeptools container yet (envs/deeptools.yaml is new with the ChIP QC of the PEAKS step); the flags were checked against the help of the conda env (deeptools 4.1.0). Flip known_gap to false once deeptools-<version>.sif exists"
+    invocations:
+      - name: scale-regions
+        args: ["scale-regions", "--help"]
+        expected_flags: ["-S", "-R", "--samplesLabel", "-o", "-p"]
+        source_refs: [workflows/peakqc.smk]
+
+  deeptools_plotprofile:
+    container: deeptools
+    binary: plotProfile
+    known_gap: true
+    gap_reason: "no deeptools container yet (envs/deeptools.yaml is new with the ChIP QC of the PEAKS step); the flags were checked against the help of the conda env (deeptools 4.1.0). Flip known_gap to false once deeptools-<version>.sif exists"
+    invocations:
+      - name: help
+        args: ["--help"]
+        expected_flags: ["-m", "-o", "--outFileNameData", "--regionsLabel"]
+        source_refs: [workflows/peakqc.smk]
+
+  phantompeakqualtools:
+    container: phantompeakqualtools
+    binary: run_spp.R
+    known_gap: true
+    gap_reason: "no phantompeakqualtools container yet (envs/phantompeakqualtools.yaml is new with the ChIP QC of the PEAKS step); the flags were checked against the help of the conda env (phantompeakqualtools 1.2.2). Flip known_gap to false once phantompeakqualtools-<version>.sif exists"
+    invocations:
+      # run_spp.R has no help option: without arguments it prints its usage and ends with 1
+      - name: usage
+        args: []
+        expect_exit: [1]
+        expected_text: ["-c=", "-savp", "-out=", "-tmpdir="]
+        source_refs: [workflows/peakqc.smk]
+
+  preseq:
+    container: preseq
+    binary: preseq
+    known_gap: true
+    gap_reason: "no preseq container yet (envs/preseq.yaml is new with the ChIP QC of the PEAKS step); the flags were checked against the help of the conda env (preseq 3.2.0). Flip known_gap to false once preseq-<version>.sif exists"
+    invocations:
+      # -seg_len is not hardcoded, it is the documented use of the tool option PRESEQ
+      - name: lc_extrap
+        args: ["lc_extrap"]
+        expected_text: ["-B", "-P", "-o", "-seg_len"]
+        source_refs: [workflows/peakqc.smk]
+
+  homer:
+    container: homer
+    binary: annotatePeaks.pl
+    known_gap: true
+    gap_reason: "no homer container yet (envs/homer.yaml is new with the ChIP QC of the PEAKS step); the flags were checked against the help of the conda env (homer 5.1). Flip known_gap to false once homer-<version>.sif exists"
+    invocations:
+      # annotatePeaks.pl prints its usage without arguments and ends with 0, as it does
+      # for an argument it does not know (the rules test for an empty output)
+      - name: usage
+        args: []
+        expected_text: ["-gtf", "-gff3"]
+        source_refs: [workflows/peakqc.smk]
+
   umitools:
     container: umitools
     binary: umi_tools

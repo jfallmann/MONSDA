@@ -281,11 +281,13 @@ case "$cmd" in
 esac
 """
 
-# records its arguments; FAKE_FAIL=<tool> lets that tool fail, with the message FAKE_FAIL_MSG
+# records its arguments; FAKE_FAIL=<tool> lets that tool fail, with the message FAKE_FAIL_MSG;
+# FAKE_SILENT=<tool> lets it end with a message, no output and exit status 0
 FAKE_TOOL = r"""#!/usr/bin/env bash
 tool=$(basename "$0")
 echo "$tool $*" >> "$FAKE_CALLS"
 if [[ "${FAKE_FAIL:-}" == "$tool" ]]; then echo "$tool: ${FAKE_FAIL_MSG:-boom}" >&2; exit 1; fi
+if [[ "${FAKE_SILENT:-}" == "$tool" ]]; then echo "$tool: -sizes not recognized" >&2; exit 0; fi
 case "$tool" in
     preseq)
         while [[ $# -gt 0 ]]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
@@ -419,14 +421,17 @@ def test_rule_samtools_writes_the_three_files(tmp_path):
     assert "samtools stats" in (tmp_path / out.stats).read_text()
 
 
-@pytest.mark.parametrize("paired", ["", "-P"])
-def test_rule_preseq(tmp_path, paired):
+@pytest.mark.parametrize("paired,ppara", [("", ""), ("-P", ""), ("-P", "-seg_len 1000000000")])
+def test_rule_preseq(tmp_path, paired, ppara):
+    """The tool option PRESEQ is part of the call: preseq -P counts a pair only if its mates
+    are within -seg_len (5000) of each other, spliced or long-range pairs need more."""
     bam = _bam(tmp_path, "A/ip1", [("chr1", 5)] * 3, stype="sorted_unique")
     out = Files(lc=f"QC/PEAKS/{COMBO}/A/ip1.lc_extrap.txt")
     log = f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_preseq.log"
-    proc, calls = _run(tmp_path, "PeakQC_preseq", input=Files(bam=bam), output=out, params=Files(paired=paired), log=log)
+    proc, calls = _run(tmp_path, "PeakQC_preseq", input=Files(bam=bam), output=out,
+                       params=Files(paired=paired, ppara=ppara), log=log)
     assert proc.returncode == 0, proc.stderr
-    assert calls == [" ".join(f"preseq lc_extrap -B {paired} -o {out.lc} {bam}".split())]
+    assert calls == [" ".join(f"preseq lc_extrap -B {paired} -o {out.lc} {ppara} {bam}".split())]
     assert (tmp_path / out.lc).read_text().startswith("TOTAL_READS\tEXPECTED_DISTINCT")
 
 
@@ -436,7 +441,7 @@ def test_rule_preseq_failure_gives_an_empty_file(tmp_path):
     out = Files(lc=f"QC/PEAKS/{COMBO}/A/ip1.lc_extrap.txt")
     log = f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_preseq.log"
     proc, calls = _run(tmp_path, "PeakQC_preseq", env={"FAKE_FAIL": "preseq"}, input=Files(bam=bam), output=out,
-                       params=Files(paired=""), log=log)
+                       params=Files(paired="", ppara=""), log=log)
     assert proc.returncode == 0, proc.stderr
     assert len(calls) == 1
     assert (tmp_path / out.lc).read_text() == ""
@@ -455,10 +460,27 @@ def test_rule_crosscorr(tmp_path):
     # one line of 11 fields per sample
     lines = (tmp_path / out.spp).read_text().splitlines()
     assert len(lines) == 1 and len(lines[0].split("\t")) == 11
-    # a failing tool fails the rule
-    proc, _ = _run(tmp_path, "PeakQC_crosscorr", env={"FAKE_FAIL": "run_spp.R"}, input=Files(bam=bam), output=out,
-                   params=Files(cpara=""), log=log)
-    assert proc.returncode != 0 and "boom" in (tmp_path / log).read_text()
+
+
+def test_rule_crosscorr_failure_gives_empty_files(tmp_path):
+    """Run_spp.R stops on a library of a few hundred reads
+    ("missing value where TRUE/FALSE needed"). As for preseq the files are written empty
+    and the log says so, the run goes on to the report."""
+    bam = _bam(tmp_path, "A/ip1", [("chr1", 5)] * 3)
+    out = Files(spp=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.spp.out", pdf=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.spp.pdf")
+    log = f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_crosscorr.log"
+    # what a run that stopped half way left behind
+    for path in vars(out).values():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("half written")
+    proc, calls = _run(tmp_path, "PeakQC_crosscorr", env={"FAKE_FAIL": "run_spp.R"}, input=Files(bam=bam), output=out,
+                       params=Files(cpara=""), log=log)
+    assert proc.returncode == 0, proc.stderr
+    assert len([x for x in calls if x.startswith("run_spp.R")]) == 1
+    for path in vars(out).values():
+        assert (tmp_path / path).read_text() == ""
+    text = (tmp_path / log).read_text()
+    assert "run_spp.R: boom" in text and f"run_spp.R failed for {bam}, writing empty files" in text
 
 
 @pytest.mark.parametrize("rule,outputs,tool", [
@@ -711,6 +733,21 @@ def test_rules_annotate_fail_with_homer(tmp_path, rule):
     proc, calls, out, _, log = _annotate(tmp_path, rule, pk, env={"FAKE_FAIL": "annotatePeaks.pl"})
     assert proc.returncode != 0
     assert "annotatePeaks.pl: boom" in log and _leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize("rule", ["PeakQC_annotate", "PeakQC_annotate_consensus"])
+def test_rules_annotate_fail_if_homer_writes_nothing(tmp_path, rule):
+    """AnnotatePeaks.pl of HOMER 5.1 leaves an argument it does not know with a
+    message, no output and exit status 0. The empty file was read as a sample without
+    peaks: a row of zeros in the table next to a peak count above zero."""
+    pk = _peaks(tmp_path, "A/ip1", [("chr1", 100, 200)])
+    proc, calls, out, _, log = _annotate(tmp_path, rule, pk, apara="-sizes 200", env={"FAKE_SILENT": "annotatePeaks.pl"})
+    assert proc.returncode == 1
+    error = f"ERROR: annotatePeaks.pl wrote no annotation for {pk}"
+    assert error in proc.stderr and error in log
+    # the message of HOMER comes first
+    assert log.index("-sizes not recognized") < log.index(error)
+    assert _leftovers(tmp_path) == []
 
 
 def _tables(tmp_path, with_annotation=True):
