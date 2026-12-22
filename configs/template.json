@@ -325,6 +325,9 @@
         {
             "Condition": "Control"
         },
+        "BLACKLIST": "", # macs2/macs3 with Snakemake: BED file (gzipped or not) with regions to exclude, alignments that overlap one of them are removed before peak calling. Can also be set on the level of a condition, the deepest level wins. Not a tool option
+        "IDR": false, # macs2/macs3 with Snakemake: true runs idr for every pair of replicates (IP samples with the same label in GROUPS of SETTINGS). Only read at the top level of PEAKS
+        "CHIPQC": false, # macs2/macs3 with Snakemake: true runs the ChIP QC of IP samples and controls and writes a MultiQC report to QC/Multi/PEAKS. Only read at the top level of PEAKS
         "id": {
             "condition": {
                 "setting": {  # See above
@@ -334,7 +337,18 @@
                               "macs2": {
                                 "OPTIONS":
                                   {
-                                      "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100"
+                                      "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100", # Options for peak calling
+                                      "FILTER": "", # Read filter before peak calling, arguments of samtools view that select reads, e.g. "-q 30 -F 1804", leave blank for no filter
+                                      "CONSENSUS": "minreps=2", # Replicates of one group that need to have a peak for a consensus peak, default 2, same value for all conditions
+                                      "IDR": "", # Options for idr, only used with IDR set to true at the top level of PEAKS
+                                      "FINGERPRINT": "", # Options for deepTools plotFingerprint, this and the following options are only used with CHIPQC set to true at the top level of PEAKS. Same value for all conditions
+                                      "PROFILE": "", # Options for deepTools computeMatrix scale-regions, same value for all conditions
+                                      "CROSSCORR": "", # Options for run_spp.R of phantompeakqualtools
+                                      "ANNOTATE": "", # Options for HOMER annotatePeaks.pl, same value for all conditions
+                                      "CORRELATION": "", # Options for deepTools multiBamSummary bins, same value for all conditions
+                                      "CORRPLOT": "", # Options for deepTools plotCorrelation, same value for all conditions
+                                      "PRESEQ": "", # Options for preseq lc_extrap
+                                      "MULTI": "" # Options for the MultiQC report of the ChIP QC, same value for all conditions
                                   }
                               },
                               "peaks": {
@@ -363,6 +377,8 @@
             "deseq2" : "Analysis/DE/DESEQ2.R",
             "edger"  : "Analysis/DE/EDGER.R"
         },
+        "COUNTON": "genes", # Features the reads are counted on: "genes" (default) or "peaks", the consensus peaks of the PEAKS run with macs2/macs3 of this config. "peaks" needs PEAKS before DE in WORKFLOWS and runs with Snakemake only so far. Only read at the top level of DE
+        "PEAKTOOL": "", # With COUNTON "peaks": macs2 or macs3, only needed if PEAKS runs both. Only read at the top level of DE
         "COMPARABLE" :
         {
             "contrast_WTvsKO": [["WT"],["KO1","KO2"]]

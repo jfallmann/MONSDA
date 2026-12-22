@@ -191,3 +191,64 @@ Starting the run with 12 cores (defining more will be capped by the config file 
 Will start the run in the current directory and generate a "FASTQ" sub-directory containing the downloaded sample, a "GENOME/Ecoli/INDICES" directory containing the built indices, including the one built for salmon later on, a "QC" directory containing all FASTQC/RustQC reports and MULTIQC output, a "TRIMMED_FASTQ" directory for trimgalore and cutadapt output, a "DEDUP" directory for umi_tools/fgumi (runs before trimming and after mapping) and picard (runs after mapping) output and a "MAPPING" directory containing the mapped files. Furthermore, "DE/DEU/DAS/DTU" directories will be created which will hold output from counting with FeatureCounts (or salmon for DTU) and DE/DEU/DAS/DTU input and output from EDGER, DESeq2, Diego and DrimSeq respectively. Again, **MONSDA** will create a "LOG" directory containing it's own log, as well as logs of all executed jobs and again a "JOBS" directory for command-line calls. 
 
 A successful run will show the message 'Workflow finished, no error'. Be aware that this is indeed an exhaustive workflow and will require a decent amount of disk-space, memory and compute-time, depending on the hardware at your disposal.
+
+.. _tutorial-chipseq:
+
+ChIP-seq with replicates and DE on peaks
+########################################
+
+This use case is a ChIP-seq experiment with two conditions (WT/KO), each with two IP replicates and two input controls. Peaks are called with MACS3, and the read counts in the consensus peaks are compared between the conditions. What the steps do in detail is described in :ref:`chipseq-peaks` and :ref:`de-on-peaks`, the keys in :ref:`config-chipseq`.
+
+Workflows include:
+
+    - MAPPING: Read mapping with bwa
+    - DEDUP: Removal of duplicates with picard
+    - PEAKS: Read filtering, peak calling with MACS3, consensus peaks, IDR between the replicates and ChIP QC
+    - DE: Differential analysis of the read counts in the consensus peaks with DESeq2 and EdgeR
+
+.. note::
+
+    This tutorial runs with Snakemake only. With ``--nextflow`` **MONSDA** stops at startup for this config, because ``"COUNTON": "peaks"`` is not available for Nextflow in this version. The keys used here are part of **MONSDA** versions later than 1.6.3, and the container images for the new tools are built with the next release, so run it with conda.
+
+The config contains no "FETCH" step and the sample names are placeholders, so place your own single-end FASTQ files as ``FASTQ/Ecoli/WT/WT_ip1.fastq.gz``, ``WT_ip2.fastq.gz``, ``WT_input1.fastq.gz`` and ``WT_input2.fastq.gz`` and likewise below ``FASTQ/Ecoli/KO``, or change "SAMPLES" (and "COMPARABLE" of "PEAKS") to the names of your files. Genome and annotation are the same as in the other tutorials.
+
+"BLACKLIST" expects a BED file with regions to exclude from the analysis. For human, mouse and some other model organisms such lists are published, use the one of your assembly and make sure it uses the chromosome names of your reference. There is no such list for *E. coli*. To have a file that shows how the key works, we simply write the rRNA genes of the annotation to a BED file. If you do not need a blacklist, remove the key from the config.
+
+.. code-block:: bash
+
+    zcat GENOMES/Ecoli/ecoli.gtf.gz | awk -F'\t' -v OFS='\t' '$3 == "gene" && /gene_biotype "rRNA"/ {print $1, $4-1, $5}' > GENOMES/Ecoli/blacklist.bed
+
+The config file for this run looks as follows:
+
+.. literalinclude:: ../../configs/tutorial_chipseq.json
+    :language: json
+
+"SETTINGS" lists IPs and inputs as samples of their condition. "GROUPS" tells **MONSDA** which IPs are replicates of each other ("WT" and "KO"); the inputs get a label of their own, which is not used any further. In "PEAKS" the "COMPARABLE" key assigns its input to every IP. Samples that are listed there as a value are controls: they are filtered and are part of the QC, but no peaks are called for them and they are not counted in "DE".
+
+In "PEAKS", "BLACKLIST", "IDR" and "CHIPQC" are set at the top level of the step. All other settings are options of the tool and are set for each condition:
+
+    - FINDPEAKS: options of ``macs3 callpeak``. The genome size of *E. coli* is set with ``-g``. ``-p 1e-3`` is a relaxed threshold, which is what the IDR analysis expects, see below.
+    - FILTER: options of ``samtools view`` that select the reads to keep, here a mapping quality of at least 30 and no unmapped, secondary, QC-failed or duplicate-flagged reads. Duplicates are removed by picard in the DEDUP step, not by this filter.
+    - CONSENSUS: a consensus peak has to be found in at least 2 replicates of one group.
+    - IDR, CORRPLOT, CROSSCORR, PRESEQ: further options for *idr*, *plotCorrelation*, *run_spp.R* and *preseq*, left empty here.
+    - FINGERPRINT, PROFILE, CORRELATION: options for the deepTools calls. The values account for the small genome: *plotFingerprint* samples 9000 instead of 500000 bins, the read count correlation is calculated in bins of 500 nt instead of 10 kb and the profile shows 500 nt up- and downstream of the genes.
+    - ANNOTATE: options of the *HOMER* script ``annotatePeaks.pl``.
+    - MULTI: options of *MultiQC*, here a title for the report.
+
+In "DE", ``"COUNTON": "peaks"`` switches from counting on genes to counting on the consensus peaks of the "PEAKS" step, and "PEAKTOOL" names the peak caller. With only one of *macs2*/*macs3* in the config, as here, "PEAKTOOL" can be left out. "COMPARABLE" defines one comparison of the groups "WT" and "KO".
+
+"VERSION" has to be the version of your installation (``monsda --version``), so copy the config and change the key before starting the run with 8 cores
+
+.. code-block:: bash
+
+    cp ${CONDA_PREFIX}/share/MONSDA/configs/tutorial_chipseq.json tutorial_chipseq.json
+    monsda -j 8 -c tutorial_chipseq.json --directory ${PWD}
+
+This will generate the "GENOMES/Ecoli/INDICES" and "MAPPED" directories as in the other tutorials and a "PEAKS/bwa-picard/macs3" directory. It contains the filtered BAM files in "FILTERED", the peak files of every IP below "Ecoli/WT" and "Ecoli/KO", the consensus peak set in "CONSENSUS" and the *idr* results of the two replicate pairs in "IDR". The QC files are written to "QC/PEAKS/bwa-picard/macs3", the report to "QC/Multi/PEAKS/bwa-picard/macs3/multiqc_report.html" and the results of the differential analysis to "DE/bwa-picard/deseq2_DE" and "DE/bwa-picard/edger_DE". All files are listed in :ref:`chipseq-peaks`, which also explains how to read the QC values.
+
+A few things to keep in mind when you adapt this config to your data:
+
+    - A relaxed threshold in FINDPEAKS gives peak lists that contain noise. That is intended for *idr*, but the consensus set and with it the DE analysis are built from the same lists. The CONSENSUS filter removes peaks that are found in one replicate only; if you do not need IDR, use a more stringent threshold (e.g. ``-q 0.05``) instead.
+    - For broad marks add ``--broad`` to FINDPEAKS. IDR is of limited use for broad peaks.
+    - For paired-end data set "SEQUENCING" to "paired" and name the files ``<sample>_R1.fastq.gz`` and ``<sample>_R2.fastq.gz``. "PEAKS" and "DE" follow the layout of the samples, see :ref:`chipseq-peaks`.
+    - Adapt ``-g`` in FINDPEAKS and the deepTools options to the size of your genome. For a large genome FINGERPRINT, PROFILE and CORRELATION can stay empty.

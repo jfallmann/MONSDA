@@ -512,13 +512,43 @@
     "ENV" : "",
     "BIN" : "",
     "IP": "",
+    "comment": {
+        "BLACKLIST": "macs2/macs3 with Snakemake: BED file (gzipped or not) with regions to exclude, alignments that overlap one of them are removed before peak calling. Set here for all conditions or on the level of a condition, the deepest level wins. Not a tool option. Leave blank for no blacklist",
+        "IDR": "macs2/macs3 with Snakemake: true runs idr for every pair of replicates (IP samples with the same label in GROUPS of SETTINGS), default false. Only read here at the top level of PEAKS",
+        "CHIPQC": "macs2/macs3 with Snakemake: true runs the ChIP QC (samtools, preseq, phantompeakqualtools, deepTools, HOMER, FRiP) of IP samples and controls and writes a MultiQC report to QC/Multi/PEAKS, default false. Only read here at the top level of PEAKS"
+    },
+    "BLACKLIST": "",
+    "IDR": false,
+    "CHIPQC": false,
     "macs3": {
       "CLIP": "",
       "comment": {
-          "FINDPEAKS": "Set options for peak finding procedure"
+          "FINDPEAKS": "Set options for peak finding procedure",
+          "FILTER": "Read filter applied before peak calling: arguments of samtools view that select reads, e.g. '-q 30 -F 1804'. Leave blank for no filter",
+          "CONSENSUS": "Consensus peak set of the replicates: 'minreps=<number>' is the number of replicates of one group (GROUPS in SETTINGS) that need to have a peak, default 2. Has to be the same for all conditions",
+          "IDR": "Options for idr, only used if IDR is set to true at the top level of PEAKS. Leave blank for the defaults",
+          "FINGERPRINT": "Options for deepTools plotFingerprint, only used if CHIPQC is set to true at the top level of PEAKS. For a small genome lower --numberOfSamples, e.g. '--numberOfSamples 9000' for 4.6 Mb. Has to be the same for all conditions",
+          "PROFILE": "Options for deepTools computeMatrix scale-regions (profile over genes), only used with CHIPQC. Has to be the same for all conditions",
+          "CROSSCORR": "Options for run_spp.R of phantompeakqualtools (strand cross-correlation, NSC and RSC), only used with CHIPQC",
+          "ANNOTATE": "Options for HOMER annotatePeaks.pl, only used with CHIPQC. Has to be the same for all conditions",
+          "CORRELATION": "Options for deepTools multiBamSummary bins (read count correlation), e.g. '--binSize 500' for a small genome, only used with CHIPQC. Has to be the same for all conditions",
+          "CORRPLOT": "Options for deepTools plotCorrelation, e.g. '--corMethod pearson' instead of the default spearman, only used with CHIPQC. Has to be the same for all conditions",
+          "PRESEQ": "Options for preseq lc_extrap (library complexity), only used with CHIPQC",
+          "MULTI": "Options for the MultiQC report of the ChIP QC, only used with CHIPQC. Has to be the same for all conditions"
       },
       "OPTIONS": {
-          "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100"
+          "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100",
+          "FILTER": "",
+          "CONSENSUS": "minreps=2",
+          "IDR": "",
+          "FINGERPRINT": "",
+          "PROFILE": "",
+          "CROSSCORR": "",
+          "ANNOTATE": "",
+          "CORRELATION": "",
+          "CORRPLOT": "",
+          "PRESEQ": "",
+          "MULTI": ""
       }
     },
     "scyphy": {
@@ -537,10 +567,32 @@
     "macs2": {
       "CLIP": "",
       "comment": {
-          "FINDPEAKS": "Set options for peak finding procedure"
+          "FINDPEAKS": "Set options for peak finding procedure",
+          "FILTER": "Read filter applied before peak calling: arguments of samtools view that select reads, e.g. '-q 30 -F 1804'. Leave blank for no filter",
+          "CONSENSUS": "Consensus peak set of the replicates: 'minreps=<number>' is the number of replicates of one group (GROUPS in SETTINGS) that need to have a peak, default 2. Has to be the same for all conditions",
+          "IDR": "Options for idr, only used if IDR is set to true at the top level of PEAKS. Leave blank for the defaults",
+          "FINGERPRINT": "Options for deepTools plotFingerprint, only used if CHIPQC is set to true at the top level of PEAKS. For a small genome lower --numberOfSamples, e.g. '--numberOfSamples 9000' for 4.6 Mb. Has to be the same for all conditions",
+          "PROFILE": "Options for deepTools computeMatrix scale-regions (profile over genes), only used with CHIPQC. Has to be the same for all conditions",
+          "CROSSCORR": "Options for run_spp.R of phantompeakqualtools (strand cross-correlation, NSC and RSC), only used with CHIPQC",
+          "ANNOTATE": "Options for HOMER annotatePeaks.pl, only used with CHIPQC. Has to be the same for all conditions",
+          "CORRELATION": "Options for deepTools multiBamSummary bins (read count correlation), e.g. '--binSize 500' for a small genome, only used with CHIPQC. Has to be the same for all conditions",
+          "CORRPLOT": "Options for deepTools plotCorrelation, e.g. '--corMethod pearson' instead of the default spearman, only used with CHIPQC. Has to be the same for all conditions",
+          "PRESEQ": "Options for preseq lc_extrap (library complexity), only used with CHIPQC",
+          "MULTI": "Options for the MultiQC report of the ChIP QC, only used with CHIPQC. Has to be the same for all conditions"
       },
       "OPTIONS": {
-          "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100"
+          "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100",
+          "FILTER": "",
+          "CONSENSUS": "minreps=2",
+          "IDR": "",
+          "FINGERPRINT": "",
+          "PROFILE": "",
+          "CROSSCORR": "",
+          "ANNOTATE": "",
+          "CORRELATION": "",
+          "CORRPLOT": "",
+          "PRESEQ": "",
+          "MULTI": ""
       }
     },
     "peaks": {
@@ -573,6 +625,12 @@
     },
     "ENV" : "",
     "BIN" : "",
+    "comment": {
+        "COUNTON": "Features the reads are counted on: 'genes' (default) are the genes of the annotation, 'peaks' the consensus peaks of the PEAKS run with macs2/macs3 of this config. 'peaks' needs PEAKS before DE in WORKFLOWS, COUNTTOOL featureCounts, POSTDE disabled, and runs with Snakemake only so far. Only read here at the top level of DE",
+        "PEAKTOOL": "With COUNTON 'peaks': macs2 or macs3, the peak caller whose consensus peaks are counted on. Only needed if PEAKS runs both, leave blank otherwise. Only read here at the top level of DE"
+    },
+    "COUNTON": "genes",
+    "PEAKTOOL": "",
     "COMPARABLE": {
       "WTvsKO": [
         [],

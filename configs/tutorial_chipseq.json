@@ -1,0 +1,182 @@
+{
+    "WORKFLOWS": "MAPPING, DEDUP, PEAKS, DE",
+    "BINS": "",
+    "MAXTHREADS": "8",
+    "VERSION": "1.6.3",
+    "SETTINGS": {
+        "Ecoli": {
+            "WT": {
+                "SAMPLES": ["WT_ip1", "WT_ip2", "WT_input1", "WT_input2"],
+                "GROUPS": ["WT", "WT", "WT_input", "WT_input"],
+                "SEQUENCING": "single",
+                "REFERENCE": "GENOMES/Ecoli/ecoli.fa.gz",
+                "INDEX": "",
+                "PREFIX": "",
+                "ANNOTATION": {
+                    "GTF": "GENOMES/Ecoli/ecoli.gtf.gz",
+                    "GFF": "GENOMES/Ecoli/ecoli.gff.gz"
+                }
+            },
+            "KO": {
+                "SAMPLES": ["KO_ip1", "KO_ip2", "KO_input1", "KO_input2"],
+                "GROUPS": ["KO", "KO", "KO_input", "KO_input"],
+                "SEQUENCING": "single",
+                "REFERENCE": "GENOMES/Ecoli/ecoli.fa.gz",
+                "INDEX": "",
+                "PREFIX": "",
+                "ANNOTATION": {
+                    "GTF": "GENOMES/Ecoli/ecoli.gtf.gz",
+                    "GFF": "GENOMES/Ecoli/ecoli.gff.gz"
+                }
+            }
+        }
+    },
+    "MAPPING": {
+        "TOOLS": {
+            "bwa": "bwa mem"
+        },
+        "Ecoli": {
+            "WT": {
+                "bwa": {
+                    "OPTIONS": {
+                        "INDEX": "-a bwtsw",
+                        "MAP": ""
+                    }
+                }
+            },
+            "KO": {
+                "bwa": {
+                    "OPTIONS": {
+                        "INDEX": "-a bwtsw",
+                        "MAP": ""
+                    }
+                }
+            }
+        }
+    },
+    "DEDUP": {
+        "TOOLS": {
+            "picard": "picard"
+        },
+        "Ecoli": {
+            "WT": {
+                "picard": {
+                    "OPTIONS": {
+                        "JAVA": "",
+                        "DEDUP": "--VALIDATION_STRINGENCY SILENT"
+                    }
+                }
+            },
+            "KO": {
+                "picard": {
+                    "OPTIONS": {
+                        "JAVA": "",
+                        "DEDUP": "--VALIDATION_STRINGENCY SILENT"
+                    }
+                }
+            }
+        }
+    },
+    "PEAKS": {
+        "TOOLS": {
+            "macs3": "macs3"
+        },
+        "COMPARABLE": {
+            "WT_ip1": "WT_input1",
+            "WT_ip2": "WT_input2",
+            "KO_ip1": "KO_input1",
+            "KO_ip2": "KO_input2"
+        },
+        "BLACKLIST": "GENOMES/Ecoli/blacklist.bed",
+        "IDR": true,
+        "CHIPQC": true,
+        "Ecoli": {
+            "WT": {
+                "macs3": {
+                    "OPTIONS": {
+                        "FINDPEAKS": "-g 4.6e6 --nomodel --extsize 200 -p 1e-3",
+                        "FILTER": "-q 30 -F 1804",
+                        "CONSENSUS": "minreps=2",
+                        "IDR": "",
+                        "FINGERPRINT": "--skipZeros --numberOfSamples 9000",
+                        "PROFILE": "-b 500 -a 500 --skipZeros",
+                        "CORRELATION": "--binSize 500",
+                        "CORRPLOT": "",
+                        "CROSSCORR": "",
+                        "PRESEQ": "",
+                        "ANNOTATE": "-gid",
+                        "MULTI": "--title ChIP_QC"
+                    }
+                }
+            },
+            "KO": {
+                "macs3": {
+                    "OPTIONS": {
+                        "FINDPEAKS": "-g 4.6e6 --nomodel --extsize 200 -p 1e-3",
+                        "FILTER": "-q 30 -F 1804",
+                        "CONSENSUS": "minreps=2",
+                        "IDR": "",
+                        "FINGERPRINT": "--skipZeros --numberOfSamples 9000",
+                        "PROFILE": "-b 500 -a 500 --skipZeros",
+                        "CORRELATION": "--binSize 500",
+                        "CORRPLOT": "",
+                        "CROSSCORR": "",
+                        "PRESEQ": "",
+                        "ANNOTATE": "-gid",
+                        "MULTI": "--title ChIP_QC"
+                    }
+                }
+            }
+        }
+    },
+    "DE": {
+        "TOOLS": {
+            "deseq2": "Analysis/DE/DESEQ2.R",
+            "edger": "Analysis/DE/EDGER.R"
+        },
+        "COUNTON": "peaks",
+        "PEAKTOOL": "macs3",
+        "COMPARABLE": {
+            "WT-vs-KO": [["WT"], ["KO"]]
+        },
+        "CUTOFFS": {
+            "padj": "0.05",
+            "lfc": "1"
+        },
+        "EXCLUDE": [],
+        "Ecoli": {
+            "WT": {
+                "deseq2": {
+                    "OPTIONS": {
+                        "COUNTTOOL": "featureCounts",
+                        "QUANT": "",
+                        "DE": ""
+                    }
+                },
+                "edger": {
+                    "OPTIONS": {
+                        "COUNTTOOL": "featureCounts",
+                        "QUANT": "",
+                        "DE": ""
+                    }
+                }
+            },
+            "KO": {
+                "deseq2": {
+                    "OPTIONS": {
+                        "COUNTTOOL": "featureCounts",
+                        "QUANT": "",
+                        "DE": ""
+                    }
+                },
+                "edger": {
+                    "OPTIONS": {
+                        "COUNTTOOL": "featureCounts",
+                        "QUANT": "",
+                        "DE": ""
+                    }
+                }
+            }
+        }
+    }
+}

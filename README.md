@@ -152,6 +152,25 @@ Steps that work on the mapped reads (```PEAKS```, ```TRACKS```, ```COUNTING```, 
   * The bigWig tracks of all conditions go into one UCSC track hub per tool combination (```TRACKS/PEAKS/<combo>/hub.txt```, ```genomes.txt```, ```trackdb.txt```), named after the conditions of the run (e.g. ```Ecoli_KO-Ecoli_WT```).
   * A condition without an entry for ```macs2``` or ```macs3``` under ```PEAKS``` is skipped for that tool (decided per tool, logged at generation), an existing but empty entry runs the tool without options. Its samples can still be used as control of an IP of another condition. Other peak callers need an entry for each condition; a condition without any ```PEAKS``` entry is only skipped if all ```PEAKS``` tools are ```macs2```/```macs3```.
 
+### ChIP-seq: read filter, consensus peaks, IDR, QC and DE on peaks
+
+For ```macs2``` and ```macs3``` the ```PEAKS``` step can filter the reads before the call, builds a consensus peak set from the replicates and, on request, adds the IDR between replicates and a ChIP QC with its own MultiQC report. ```DE``` (DESeq2, edgeR) can count on the consensus peaks instead of on genes. Replicates are the IP samples with the same label in ```GROUPS``` of ```SETTINGS```. The keys:
+
+  * ```FILTER``` (tool option, ```PEAKS.<condition>.<tool>.OPTIONS```): arguments of ```samtools view``` that select the reads peaks are called on, e.g. ```-q 30 -F 1804```.
+  * ```BLACKLIST``` (top level of ```PEAKS``` or level of a condition, the deepest level wins, not inside the entry of a tool): BED file, alignments that overlap one of its regions are removed. Filtered BAMs are written to ```PEAKS/<combo>/FILTERED/```.
+  * ```CONSENSUS``` (tool option): ```minreps=<number>```, default 2. A merged peak is kept if that many replicates of at least one group have it. The set is always written, to ```PEAKS/<combo>/CONSENSUS/consensus_<type>.bed.gz```, ```.saf```, ```.gtf.gz``` and ```.boolean.tsv.gz```.
+  * ```IDR``` (```true``` at the top level of ```PEAKS```): runs ```idr``` for every pair of IP samples of one group, results in ```PEAKS/<combo>/IDR/```. The tool option of the same name holds further arguments for ```idr```.
+  * ```CHIPQC``` (```true``` at the top level of ```PEAKS```): samtools statistics, preseq, strand cross-correlation (NSC/RSC), deepTools fingerprint, read count correlation and profile over genes, HOMER annotation and FRiP for the IP samples and their controls, written to ```QC/PEAKS/<combo>/``` and collected in ```QC/Multi/PEAKS/<combo>/multiqc_report.html```. The tool options ```PRESEQ```, ```CROSSCORR```, ```FINGERPRINT```, ```CORRELATION```, ```CORRPLOT```, ```PROFILE```, ```ANNOTATE``` and ```MULTI``` hold further arguments for the calls.
+  * ```COUNTON``` (top level of ```DE```): ```"peaks"``` counts the reads of the filtered BAMs of the IP samples on the consensus peaks, ```"genes"``` is the default. ```PEAKTOOL``` (top level of ```DE```) names ```macs2``` or ```macs3``` if ```PEAKS``` runs both. ```PEAKS``` has to be listed before ```DE``` in ```WORKFLOWS```.
+
+Wrong values and keys at a level where they are not read stop MONSDA at startup (```PEAKS config invalid: ...```, ```DE config invalid: ...```). ```configs/tutorial_chipseq.json``` is a complete example, the documentation describes all outputs, the checks and how to read the QC.
+
+This part works with Snakemake. With ```--nextflow``` it is not available in this version: the ```PEAKS``` keys above are ignored without a message, peaks are called on the mapped BAMs as before, and ```"COUNTON": "peaks"``` stops MONSDA at startup. The container images for the new environments are built with the next release, until then it runs with conda.
+
+### Uniquely mapped reads of Bowtie2
+
+Bowtie2 has no tag that marks a unique alignment. With Snakemake the ```sorted_unique``` BAM of a Bowtie2 mapping now holds the aligned reads without a second best alignment (no ```XS:i``` tag). With ```--nextflow``` the unique BAM of Bowtie2 is still empty in this version, without an error.
+
 ## Agent skill (Claude Code plugin)
 
 The repository is a Claude Code plugin marketplace with one plugin, the ```monsda``` skill, which helps an agent to turn an experiment description into a validated config and to generate, dry-run and run the workflows. Install it in Claude Code with
