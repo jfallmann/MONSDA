@@ -75,6 +75,7 @@ params.gMAPANNO = get_always('MAPPINGANNO')
 params.gMAPPREFIX = get_always('MAPPINGPREFIX')
 params.gIDXPARAMS = get_always('rustar_params_INDEX') ?: ''
 params.gMAPPARAMS = get_always('rustar_params_MAP') ?: ''
+params.gUNIQUEMODE = get_always('MAPPINGUNIQUEMODE') ?: 'reads'
 params.gMQCENV = get_always('PREQCENV')
 params.gMQCBIN = get_always('PREQCBIN')
 params.gMQCPARAMS = get_always('fastqc_params_MULTI') ?: ''
@@ -581,7 +582,7 @@ process uniqsam{
     uniq = fn+'_unique.sam.gz'
     def mapper = get_always('MAPPINGENV') ?: ''
     """
-    ${params.gBINS}/Shells/UniqueSam_woPicard.sh $sam $uniq ${task.cpus} $mapper 2> uniq.log
+    ${params.gBINS}/Shells/UniqueSam_woPicard.sh $sam $uniq ${task.cpus} $mapper ${params.gUNIQUEMODE} 2> uniq.log
     """
 }
 process sam2bamuniq{
@@ -668,7 +669,7 @@ process mqc{
         cp -f "\$VERSIONS" "\$OUT"/
     fi
     export LC_ALL=C.UTF-8
-    multiqc -f ${params.gMQCPARAMS} \$MODS -k json -z -o "\$OUT" \$SCAN
+    multiqc -f ${params.gMQCPARAMS} \$MODS -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o "\$OUT" \$SCAN
     """
 }
 workflow MULTIQC{
