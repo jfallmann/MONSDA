@@ -75,6 +75,9 @@ include: "peakqc.smk"
 # The files MACS wrote in an earlier run are removed first, they are no declared outputs and
 # would stop gzip or stay next to the new ones (narrowPeak next to broadPeak).
 # A control without reads is like no control: the IP is called without -c, the log says so.
+# MACS that cannot build its model (too few paired peaks, a weak IP) ends with an error, and so
+# does the rule: an empty peak file would hide that FINDPEAKS needs --nomodel --extsize <n>.
+# The log and the error stream get a line that says so.
 rule FindPeaks:
     input:  bam = expand("PEAKS/{combo}/FILTERED/{{file}}_mapped_{{type}}.bam", combo=combo),
             control = lambda wildcards: peak_control_bam(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, bamdir=PEAKFILTERDIR) or []
@@ -96,9 +99,12 @@ rule FindPeaks:
             "control=\"{params.pairing}\"; "
             "if [[ -n \"{input.control}\" && -z \"$(samtools view {input.control} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
             "echo \"WARNING: control {input.control} has no reads, calling without control\" >> {log}; control=\"\"; fi; "
-            "{params.peak} callpeak -t {input.bam} $control --outdir {params.outdir} -n {params.outname} -f {params.mapmode} {params.ppara} 2>> {log} "
-            "&& gzip -f {params.outdir}/{params.outname}_peaks.{params.peakext} 2>> {log} "
-            "&& ln -sfn {params.outname}_peaks.{params.peakext}.gz {output.peak} 2>> {log}; "
+            "if {params.peak} callpeak -t {input.bam} $control --outdir {params.outdir} -n {params.outname} -f {params.mapmode} {params.ppara} 2>> {log}; then "
+            "gzip -f {params.outdir}/{params.outname}_peaks.{params.peakext} 2>> {log} "
+            "&& ln -sfn {params.outname}_peaks.{params.peakext}.gz {output.peak} 2>> {log} || exit 1; "
+            "else if grep -q 'Process for pairing-model is terminated' {log}; then "
+            "echo \"ERROR: {params.peak} could not build its model for {input.bam}, too few paired peaks (see above). Set the fragment size with --nomodel --extsize <n> in the tool option FINDPEAKS\" | tee -a {log} >&2; fi; "
+            "exit 1; fi; "
             "else gzip < /dev/null > {output.peak}; echo \"File {input.bam} empty\" >> {log}; fi"
 
 

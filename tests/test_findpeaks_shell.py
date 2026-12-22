@@ -35,7 +35,7 @@ FAKE_MACS = r"""#!/usr/bin/env bash
 echo "$*" >> "$FAKE_CALLS"
 echo "threads=${MACS3_NUM_THREADS:-unset}" >> "$FAKE_CALLS"
 [[ "$1" == callpeak ]] || exit 2
-if [[ -n "${FAKE_FAIL:-}" ]]; then echo "macs failed" >&2; exit 3; fi
+if [[ -n "${FAKE_FAIL:-}" ]]; then echo "${FAKE_FAIL_MSG:-macs failed}" >&2; exit ${FAKE_FAIL_RC:-3}; fi
 ext=narrowPeak; outdir=""; name=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -46,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 echo "INFO fake macs" >&2
+if [[ -n "${FAKE_OTHER_KIND:-}" ]]; then ext=otherPeak; fi
 printf 'chr1\t1\t10\t%s\n' "${FAKE_PEAK:-peak}" > "$outdir/${name}_peaks.$ext"
 echo "# table" > "$outdir/${name}_peaks.xls"
 [[ $ext == broadPeak ]] || echo "summit" > "$outdir/${name}_summits.bed"
@@ -205,6 +206,47 @@ def test_findpeaks_shell_fails_if_the_peak_caller_fails(tmp_path, tool):
     assert proc.returncode != 0
     assert "macs failed" in (tmp_path / LOG).read_text()
     assert not (tmp_path / OUT).exists()
+    # no advice for a failure the rule does not know
+    assert "--nomodel" not in proc.stderr + (tmp_path / LOG).read_text()
+
+
+# the last lines of MACS3 3.1.0 and MACS2 2.2.9.1 for an IP without enough paired peaks, exit status 1
+NO_MODEL = {
+    "macs3": "WARNING @ 22 Dec 2026 09:46:05: [69 MB] #2 MACS3 needs at least 100 paired peaks at + and - strand to "
+             "build the model, but can only find 0! Please make your MFOLD range broader and try again. If MACS3 "
+             "still can't build the model, we suggest to use --nomodel and --extsize 147 or other fixed number "
+             "instead. \nWARNING @ 22 Dec 2026 09:46:05: [69 MB] #2 Process for pairing-model is terminated! ",
+    "macs2": "WARNING @ Tue, 22 Dec 2026 09:46:07: Too few paired peaks (0) so I can not build the model! Broader "
+             "your MFOLD range parameter may erase this error. If it still can't build the model, we suggest to "
+             "use --nomodel and --extsize 147 or other fixed number instead. \n"
+             "WARNING @ Tue, 22 Dec 2026 09:46:07: Process for pairing-model is terminated!",
+}
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_findpeaks_shell_no_model_is_a_failure_that_names_the_remedy(tmp_path, tool):
+    """MACS ends with exit status 1 if it cannot build its model (a weak IP and FINDPEAKS
+    without --nomodel). That stays a failure and gives no empty peak file, but the log and
+    the error stream say what to set."""
+    proc, calls = _run(tmp_path, tool, env={"FAKE_FAIL": "1", "FAKE_FAIL_MSG": NO_MODEL[tool], "FAKE_FAIL_RC": "1"})
+    assert proc.returncode == 1
+    assert len([x for x in calls if x.startswith("callpeak")]) == 1
+    log = (tmp_path / LOG).read_text()
+    hint = [x for x in log.splitlines() if x.startswith("ERROR: ")]
+    assert len(hint) == 1 and hint[0] in proc.stderr
+    assert IP in hint[0] and "--nomodel --extsize <n>" in hint[0] and "FINDPEAKS" in hint[0]
+    # after the messages of MACS
+    assert log.index("Process for pairing-model is terminated!") < log.index(hint[0])
+    assert not (tmp_path / OUT).exists() and not (tmp_path / OUT).is_symlink()
+    assert _macs_files(tmp_path) == []
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_findpeaks_shell_fails_if_the_peak_file_cannot_be_packed(tmp_path, tool):
+    """MACS ended well but wrote no peak file of the kind the rule expects."""
+    proc, _ = _run(tmp_path, tool, ppara="-g 1", env={"FAKE_OTHER_KIND": "1"})
+    assert proc.returncode != 0
+    assert not (tmp_path / OUT).exists() and not (tmp_path / OUT).is_symlink()
 
 
 def test_findpeaks_shell_macs3_gets_the_threads_of_the_rule(tmp_path):
