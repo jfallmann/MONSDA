@@ -773,6 +773,14 @@ def create_subworkflow(
                         tempconf[subwork]["ANNOTATION"] = subwork_annotation
                     if subwork_sequencing:
                         tempconf[subwork]["SEQUENCING"] = subwork_sequencing
+                    if (
+                        subwork == "MAPPING"
+                        and mp.mapping_uniquepairs(config, condition) == "off"
+                    ):
+                        # resolved for the condition (its level before the step
+                        # level): with TOOLS the sub-config holds the tool entry
+                        # of the condition only
+                        tempconf[subwork]["UNIQUEPAIRS"] = "off"
 
                     if stage and stage == "POST":
                         tempconf["SAMPLES"] = mp.get_samples_postprocess(config, key)
