@@ -666,6 +666,12 @@ else:
             shell: "{params.mapp} {params.mpara} {params.stranded} --outSAMattributes NH HI nM AS CR UR CB UB GX GN sS sQ sM --outSAMtype BAM SortedByCoordinate --runThreadN {threads} --genomeDir {input.uidx} --readFilesCommand zcat --readFilesIn {params.r1} {params.r2} --outFileNamePrefix {output.tmp}. --outReadsUnmapped Fastx &> {log} && samtools view -h {output.tmp}.Aligned.sortedByCoord.out.bam | gzip > {output.mapped} && rm -f {output.tmp}.Aligned.sortedByCoord.out.bam; touch {output.tmp}.Unmapped.out.mate1 {output.tmp}.Unmapped.out.mate2 && cat {output.tmp}.Unmapped.out.mate1 | paste - - - - |tr \"\\t\" \"\\n\" |gzip > {output.unmapped_r1} && cat {output.tmp}.Unmapped.out.mate2| paste - - - - |tr \"\\t\" \"\\n\"| gzip > {output.unmapped_r2} && rm -f {output.tmp}.Unmapped.out* && mv -f {output.tmp}*Log.out {output.log} && mv -f {output.tmp}*Log.final.out {output.log_final} && rm -f {output.tmp}*.Log.progress.out && mv {output.tmp}*.out* {params.tocopy} 2>> {log} && touch {output.tmp} "
 
 
+from MONSDA.Params import mapping_uniquepairs
+# Unique reads of paired-end data: a pair is unique only when both mates are, the unique BAM
+# holds complete pairs only. "UNIQUEPAIRS": "off" in MAPPING decides every mate on its own, as
+# up to 1.6.3. Single-end data is always decided read by read. The mapper is named, the script
+# does not have to guess it from the path.
+UNIQUEMODE = 'pairs' if MAPPING_PAIRED == 'paired' and mapping_uniquepairs(config, SETUP) == 'on' else 'reads'
 rule sortsam:
     input:  mapps = rules.mapping.output.mapped
     output: sortedsam = report("MAPPED/{combo}/{file}_mapped_sorted.sam.gz", category="SORTING"),
@@ -698,8 +704,9 @@ rule uniqsam:
     container: "oras://ghcr.io/jfallmann/monsda:samtools"+"-VERSION"
     threads: MAXTHREAD
     params: bins=BINS,
-            mapper = MAPPERENV
-    shell:  "{params.bins}/Shells/UniqueSam_woPicard.sh {input.sortedsam} {output.uniqsam} {threads} {params.mapper} 2> {log}"
+            mapper = MAPPERENV,
+            uniquemode = UNIQUEMODE
+    shell:  "{params.bins}/Shells/UniqueSam_woPicard.sh {input.sortedsam} {output.uniqsam} {threads} {params.mapper} {params.uniquemode} 2> {log}"
 rule sam2bamuniq:
     input: uniqsam = rules.uniqsam.output,
            bam = rules.sam2bam.output

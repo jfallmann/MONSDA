@@ -105,7 +105,7 @@ def test_nh_tag_filter_unchanged(tmp_path, toolpath):
 
 
 # --------------------------------------------------------------------------- #
-# mapper named by the caller
+# mapper named by the caller, and pairs of paired-end data
 # --------------------------------------------------------------------------- #
 
 def _aln(name, flag, pos, tags, mapq=42):
@@ -157,3 +157,143 @@ def test_mapper_argument_wins_over_the_path(tmp_path, toolpath):
     rc, err, body = _run(tmp_path / 'guess', toolpath, 'fastqc-bowtie2-picard/ID/bwa_test', BOWTIE2)
     assert rc == 0, err
     assert [name for name, _ in body] == ['unique', 'multi', 'unmapped']
+
+
+# tags and MAPQ of a unique alignment, of a multi-mapped one and of an unmapped read, per branch
+BRANCHES = {
+    'bwa': dict(unique=(['NM:i:0', 'AS:i:10', 'XS:i:0'], 42), multi=(['NM:i:0', 'AS:i:10', 'XA:Z:chr1,+300,10M,0;'], 0),
+                unmapped=['AS:i:0', 'XS:i:0'], unmapped_passes=True),
+    'bwa2': dict(unique=(['NM:i:0', 'AS:i:10', 'XS:i:0'], 42), multi=(['NM:i:0', 'SA:Z:chr1,500,+,5S5M,60,0;'], 42),
+                 unmapped=['AS:i:0', 'XS:i:0'], unmapped_passes=True),
+    'minimap': dict(unique=(['NM:i:0', 'tp:A:P'], 60), multi=(['NM:i:0', 'tp:A:P'], 3),
+                    unmapped=[], unmapped_passes=False),
+    'bowtie2': dict(unique=(['AS:i:0', 'XN:i:0', 'YT:Z:CP'], 42), multi=(['AS:i:0', 'XS:i:0', 'XN:i:0', 'YT:Z:CP'], 1),
+                    unmapped=['YT:Z:UP'], unmapped_passes=False),
+    'star': dict(unique=(['NH:i:1', 'HI:i:1'], 255), multi=(['NH:i:2', 'HI:i:1'], 3),
+                 unmapped=['NH:i:0'], unmapped_passes=False),
+    'hisat2': dict(unique=(['NH:i:1'], 60), multi=(['NH:i:4'], 1),
+                   unmapped=['YT:Z:UP'], unmapped_passes=False),
+}
+
+# name, flag, position, kind; in the order of a coordinate sorted file
+PAIRS = [
+    ('both', 99, 100, 'unique'),            # both mates unique: the pair stays
+    ('onemulti', 99, 110, 'unique'),        # second mate multi-mapped
+    ('bothmulti', 99, 120, 'multi'),
+    ('mateunmapped', 73, 130, 'unique'),    # second mate unmapped, its line is in the file
+    ('matemissing', 73, 140, 'unique'),     # second mate unmapped and not written
+    ('disc', 65, 150, 'unique'),            # not a proper pair, both mates unique: stays
+    ('firstmulti', 99, 160, 'multi'),       # first mate multi-mapped
+    ('twice', 65, 170, 'unique'),           # two alignments of the first mate, none of the second
+    ('twice', 2113, 180, 'unique'),
+    ('nomate', 0, 190, 'unique'),           # a read without the flag of a mate
+    ('both', 147, 300, 'unique'),
+    ('onemulti', 147, 310, 'multi'),
+    ('bothmulti', 147, 320, 'multi'),
+    ('disc', 129, 350, 'unique'),
+    ('firstmulti', 147, 360, 'unique'),
+    ('mateunmapped', 133, 0, 'unmapped'),
+]
+
+
+def _pair_records(branch):
+    spec = BRANCHES[branch]
+    records = []
+    for name, flag, pos, kind in PAIRS:
+        if kind == 'unmapped':
+            records.append(_aln(name, flag, pos, spec['unmapped']))
+        else:
+            tags, mapq = spec[kind]
+            records.append(_aln(name, flag, pos, tags, mapq))
+    return records
+
+
+def _line_filter(branch):
+    """what the filter of the branch keeps when every alignment is decided on its own"""
+    passes = BRANCHES[branch]['unmapped_passes']
+    return [(name, flag) for name, flag, _, kind in PAIRS if kind == 'unique' or (kind == 'unmapped' and passes)]
+
+
+@pytest.mark.parametrize('branch', sorted(BRANCHES))
+@pytest.mark.parametrize('compressed', [True, False])
+def test_pairs_are_unique_only_when_both_mates_are(tmp_path, toolpath, branch, compressed):
+    """Paired-end data: one mate multi-mapped, both multi-mapped, one unmapped (with and
+    without its line in the file) remove the whole pair, for every filter of the script.
+    The alignments that stay keep their order."""
+    rc, err, body = _run(tmp_path, toolpath, 'work', _pair_records(branch), branch, 'pairs', compressed=compressed)
+    assert rc == 0, err
+    assert body == [('both', 99), ('disc', 65), ('both', 147), ('disc', 129)]
+    removed = len(_line_filter(branch)) - 4
+    assert f'mate is not uniquely mapped (or the read itself is unmapped): {removed}\n' in err
+
+
+@pytest.mark.parametrize('branch', sorted(BRANCHES))
+@pytest.mark.parametrize('mode', [None, 'reads'])
+def test_reads_mode_decides_every_alignment_on_its_own(tmp_path, toolpath, branch, mode):
+    """Without the fifth argument and with `reads` the output is that of the line filter, as
+    up to 1.6.3: single-end data, and paired-end data with UNIQUEPAIRS off."""
+    args = [branch] + ([mode] if mode else [])
+    rc, err, body = _run(tmp_path, toolpath, 'work', _pair_records(branch), *args)
+    assert rc == 0, err
+    assert body == _line_filter(branch)
+    assert 'paired-end' not in err
+
+
+def test_pairs_mode_guesses_the_mapper_from_the_path_without_a_name(tmp_path, toolpath):
+    # mode as fourth argument, e.g. a caller with an empty mapper variable
+    rc, err, body = _run(tmp_path, toolpath, 'fastqc-bowtie2-picard', _pair_records('bowtie2'), 'pairs')
+    assert rc == 0, err
+    assert body == [('both', 99), ('disc', 65), ('both', 147), ('disc', 129)]
+
+
+def test_unknown_mode_is_an_error(tmp_path, toolpath):
+    rc, err, _ = _run(tmp_path, toolpath, 'work', _pair_records('bwa'), 'bwa', 'paired')
+    assert rc != 0
+    assert "has to be pairs or reads, got 'paired'" in err
+
+
+def test_pairs_mode_without_alignments(tmp_path, toolpath):
+    for sub, records in (('none', []), ('nounique', [_aln('m', 99, 100, ['NH:i:2']), _aln('m', 147, 200, ['NH:i:2'])])):
+        rc, err, body = _run(tmp_path / sub, toolpath, 'work', records, 'star', 'pairs')
+        assert rc == 0, err
+        assert body == []
+
+
+def test_pairs_mode_fails_on_an_unreadable_input(tmp_path, toolpath):
+    indir = tmp_path / 'MAPPED' / 'work'
+    indir.mkdir(parents=True)
+    (indir / 's1_mapped_sorted.sam.gz').write_bytes(b'no gzip')
+    result = subprocess.run(['bash', str(SCRIPT), 'MAPPED/work/s1_mapped_sorted.sam.gz', 'MAPPED/work/out.sam.gz', '1',
+                             'star', 'pairs'], cwd=tmp_path, capture_output=True, text=True,
+                            env=dict(os.environ, PATH=toolpath))
+    assert result.returncode != 0
+    assert 'could not work out the complete pairs' in result.stderr
+    assert sorted(p.name for p in indir.iterdir()) == ['out.sam.gz', 's1_mapped_sorted.sam.gz']
+
+
+def test_pairs_mode_matches_a_reference_on_many_reads(tmp_path, toolpath):
+    """4000 read names in file order of their alignments; the line numbers that are skipped
+    in the second pass cross several powers of ten."""
+    import random
+
+    rng = random.Random(7)
+    alignments = []
+    for i in range(4000):
+        name = f'r{i}'
+        kinds = rng.choice([('u', 'u'), ('u', 'u'), ('u', 'u'), ('u', 'm'), ('m', 'u'), ('m', 'm'), ('u', None), (None, 'u')])
+        for mate, kind in zip((1, 2), kinds):
+            if kind is None:
+                continue
+            flag = (99 if mate == 1 else 147)
+            alignments.append((rng.randrange(1, 900), name, flag, kind))
+    alignments.sort(key=lambda x: x[0])
+    records = [_aln(name, flag, pos, ['NH:i:1'] if kind == 'u' else ['NH:i:3']) for pos, name, flag, kind in alignments]
+    complete = {}
+    for _, name, flag, kind in alignments:
+        if kind == 'u':
+            complete.setdefault(name, set()).add(flag)
+    expected = [(name, flag) for _, name, flag, kind in alignments if kind == 'u' and len(complete[name]) == 2]
+    rc, err, body = _run(tmp_path, toolpath, 'work', records, 'star', 'pairs')
+    assert rc == 0, err
+    assert body == expected
+    assert len(expected) > 2000

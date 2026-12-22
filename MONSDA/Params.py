@@ -2297,6 +2297,127 @@ def carried_mapping_sequencing(config: dict, condition):
     return node if isinstance(node, str) and node else None
 
 
+UNIQUEPAIRS_VALUES = ("on", "off")
+
+
+def _uniquepairs_value(value, where: str) -> str:
+    """UNIQUEPAIRS value as read at ``where``, a ConfigError if it is neither on nor off"""
+    if not isinstance(value, str) or value not in UNIQUEPAIRS_VALUES:
+        raise mu.ConfigError(
+            f'{where} has to be "on" or "off", got {type(value).__name__}: {value!r}'
+        )
+    return value
+
+
+def mapping_uniquepairs(config: dict, condition) -> str:
+    """UNIQUEPAIRS of MAPPING for a condition, ``on`` without the key
+
+    Paired-end data: with ``on`` the unique BAM holds complete pairs only, a
+    pair is unique only when both mates are. With ``off`` every mate is decided
+    on its own, as up to 1.6.3, and a mate can be left without its partner.
+    Single-end data is not touched by the key.
+
+    Read like ``BLACKLIST`` of PEAKS: ``MAPPING.UNIQUEPAIRS`` at the step level,
+    the value at the level of the condition wins (the deepest level in a nested
+    condition tree). In the sub-config of a MAPPING run the value resolved for
+    its condition sits at the step level, written by create_subworkflow.
+
+    Parameters
+    ----------
+    config : dict
+        config with a MAPPING section
+    condition : list or tuple
+        keys of the condition
+
+    Returns
+    -------
+    str
+        on or off
+
+    Raises
+    ------
+    ConfigError
+        if the value that applies is neither "on" nor "off"
+    """
+    mconf = config.get("MAPPING")
+    if not mu.dict_inst(mconf):
+        return "on"
+    value, where = mconf.get("UNIQUEPAIRS"), "MAPPING.UNIQUEPAIRS"
+    node = mconf
+    for i, k in enumerate(condition):
+        node = node.get(k) if mu.dict_inst(node) else None
+        if not mu.dict_inst(node):
+            break
+        if node.get("UNIQUEPAIRS") is not None:
+            value = node["UNIQUEPAIRS"]
+            where = "MAPPING." + ".".join(str(x) for x in condition[: i + 1]) + ".UNIQUEPAIRS"
+    if value is None:
+        return "on"
+    return _uniquepairs_value(value, where)
+
+
+def check_mapping_options(config: dict) -> None:
+    """validate UNIQUEPAIRS of MAPPING at startup
+
+    The key is read when the MAPPING sub-workflow is generated. Here the whole
+    config is checked, so that a wrong value or a key at a level where nothing
+    reads it stops MONSDA before any step runs.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+
+    Raises
+    ------
+    ConfigError
+        for a value that is neither "on" nor "off", and for UNIQUEPAIRS below
+        the level of a condition (in a tool entry or its OPTIONS)
+    """
+    logid = scriptname + ".Params_check_mapping_options: "
+    mconf = config.get("MAPPING")
+    if not mu.dict_inst(mconf):
+        return
+    settings = config.get("SETTINGS")
+    conditions = (
+        [tuple(x) for x in mu.keysets_from_dict(settings, "SAMPLES")]
+        if mu.dict_inst(settings)
+        else []
+    )
+    levels = {c[:i] for c in conditions for i in range(len(c) + 1)} | {()}
+
+    def walk(node, path):
+        found = []
+        for k, v in node.items():
+            if k == "UNIQUEPAIRS":
+                found.append(path)
+            elif mu.dict_inst(v):
+                found.extend(walk(v, path + (str(k),)))
+        return found
+
+    try:
+        misplaced = []
+        for path in walk(mconf, ()):
+            where = ".".join(("MAPPING",) + path + ("UNIQUEPAIRS",))
+            if path not in levels:
+                misplaced.append(where)
+                continue
+            node = mconf
+            for k in path:
+                node = node[k]
+            _uniquepairs_value(node["UNIQUEPAIRS"], where)
+        if misplaced:
+            raise mu.ConfigError(
+                ", ".join(sorted(misplaced))
+                + ": UNIQUEPAIRS is not read there, it belongs to the level of a "
+                "condition (MAPPING.<condition>.UNIQUEPAIRS) or of the step "
+                "(MAPPING.UNIQUEPAIRS)"
+            )
+    except mu.ConfigError as err:
+        log.error(logid + str(err))
+        raise
+
+
 def _peak_has_settings(sample: str, config: dict) -> bool:
     """False for a sample whose condition is not part of SETTINGS
 

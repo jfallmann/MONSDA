@@ -743,6 +743,12 @@ elif bwaalg == 'bwasw':
             shell:  "{params.mapp} {params.mpara} -t {threads} {input.ref} {input.query} 2> {log}| tee >(samtools view -h -F 4 |gzip > {output.mapped}) >(samtools view -h -f 4 |samtools fastq -n - | pigz > {output.unmapped}) 2>> {log} >/dev/null && touch {output.unmapped}"
 
 
+from MONSDA.Params import mapping_uniquepairs
+# Unique reads of paired-end data: a pair is unique only when both mates are, the unique BAM
+# holds complete pairs only. "UNIQUEPAIRS": "off" in MAPPING decides every mate on its own, as
+# up to 1.6.3. Single-end data is always decided read by read. The mapper is named, the script
+# does not have to guess it from the path.
+UNIQUEMODE = 'pairs' if MAPPING_PAIRED == 'paired' and mapping_uniquepairs(config, SETUP) == 'on' else 'reads'
 rule sortsam:
     input:  mapps = rules.mapping.output.mapped
     output: sortedsam = report("MAPPED/{combo}/{file}_mapped_sorted.sam.gz", category="SORTING"),
@@ -775,8 +781,9 @@ rule uniqsam:
     container: "oras://ghcr.io/jfallmann/monsda:samtools"+"-VERSION"
     threads: MAXTHREAD
     params: bins=BINS,
-            mapper = MAPPERENV
-    shell:  "{params.bins}/Shells/UniqueSam_woPicard.sh {input.sortedsam} {output.uniqsam} {threads} {params.mapper} 2> {log}"
+            mapper = MAPPERENV,
+            uniquemode = UNIQUEMODE
+    shell:  "{params.bins}/Shells/UniqueSam_woPicard.sh {input.sortedsam} {output.uniqsam} {threads} {params.mapper} {params.uniquemode} 2> {log}"
 rule sam2bamuniq:
     input: uniqsam = rules.uniqsam.output,
            bam = rules.sam2bam.output

@@ -1205,6 +1205,12 @@ def main():
                 + "\n  ".join(option_problems)
             )
 
+        # UNIQUEPAIRS of MAPPING, read when the MAPPING sub-workflow is generated
+        try:
+            mp.check_mapping_options(config)
+        except mu.ConfigError as err:
+            sys.exit("MAPPING config invalid: " + str(err))
+
         try:
             load_postde_config(config)
         except ValueError as err:
