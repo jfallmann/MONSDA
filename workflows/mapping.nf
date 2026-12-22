@@ -1,5 +1,13 @@
 //POST MAPPING PROCESSES
 
+// Unique reads of paired-end data: a pair is unique only when both mates are, the unique BAM
+// holds complete pairs only. "UNIQUEPAIRS": "off" in MAPPING decides every mate on its own, as
+// up to 1.6.3. Single-end data is always decided read by read. UNIQUEMODE of mapping.smk:
+// MONSDA resolves it for the condition when the workflow is generated (nf_fetch_params). It
+// is a global of the template and so a part of the task hash, a changed UNIQUEPAIRS runs
+// uniqsam again with -resume.
+UNIQUEMODE = get_always('MAPPINGUNIQUEMODE') ?: 'reads'
+
 process sortsam{
     conda "samtools.yaml"
     container "oras://jfallmann/monsda:"+"samtools"
@@ -88,11 +96,11 @@ process uniqsam{
     fn = file(sam[0]).getSimpleName()
     uniq = fn+'_unique.sam.gz'
     // The script picks the filter for unique reads by mapper (bwa, minimap, bowtie2, NH:i:1
-    // for all others). Snakemake hands it MAPPED/<combo>/..., which holds the mapper; the
-    // staged file here does not, so the mapper is named.
+    // for all others) and gets its name, {params.mapper} of the Snakemake rule; the staged
+    // file does not hold it. The fifth argument is {params.uniquemode}, pairs or reads.
     def mapper = get_always('MAPPINGENV') ?: ''
     """
-    $BINS/Shells/UniqueSam_woPicard.sh $sam $uniq ${task.cpus} $mapper 2> uniq.log
+    $BINS/Shells/UniqueSam_woPicard.sh $sam $uniq ${task.cpus} $mapper $UNIQUEMODE 2> uniq.log
     """
 }
 

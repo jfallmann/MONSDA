@@ -2823,6 +2823,14 @@ def nf_fetch_params(
         retconf["MAPPINGPREFIX"] = PREFIX
         retconf["MAPPINGPAIRED"] = MAPPING_PAIRED
         retconf["MAPPINGSTRANDED"] = MAPPING_STRANDED
+        # unique reads, UNIQUEMODE of mapping.smk: complete pairs for paired-end
+        # data unless UNIQUEPAIRS of MAPPING is off for the condition
+        retconf["MAPPINGUNIQUEMODE"] = (
+            "pairs"
+            if MAPPING_PAIRED == "paired"
+            and mp.mapping_uniquepairs(config, SETUP) == "on"
+            else "reads"
+        )
 
     # Peak Calling Variables
     if "PEAKS" in config:
