@@ -180,14 +180,24 @@ For ``macs2`` and ``macs3`` the PEAKS step can filter the reads before the call,
 peak set from the replicates and, on request, adds the IDR between replicates and a ChIP QC. DE can
 count on the consensus peaks instead of on genes. What these parts do and which files they write
 is described in :ref:`chipseq-peaks` and :ref:`de-on-peaks`, this section lists the keys and the
-level each of them is read at. A key at another level is not read; where MONSDA can tell, it stops
-at startup and names the key.
+level each of them is read at. A key at another level is not read. MONSDA stops at startup and
+names the key for ``FILTER`` at the level of the step or of a condition, for ``BLACKLIST`` inside
+the entry of a tool and for ``COUNTON`` and ``PEAKTOOL`` below the top level of ``DE``. The other
+keys of this section are ignored without a message at a level where they are not read:
+``FILTER`` directly in the entry of a tool instead of its ``OPTIONS``, ``CONSENSUS`` and the
+options of the QC anywhere outside ``OPTIONS``, ``IDR`` and ``CHIPQC`` at the level of a condition
+or directly in the entry of a tool.
 
 .. note::
 
     These keys are read by the Snakemake workflows. With ``--nextflow`` the keys of ``PEAKS``
     listed here are ignored without a message in this version, and ``"COUNTON": "peaks"`` in
     ``DE`` stops MONSDA at startup.
+
+The Configurator and the web Configurator write the tool options (``FILTER``, ``CONSENSUS`` and
+the others below) into the ``OPTIONS`` of ``macs2`` and ``macs3``. They do not set the keys of the
+step level, ``BLACKLIST``, ``IDR`` and ``CHIPQC`` of ``PEAKS`` and ``COUNTON`` and ``PEAKTOOL`` of
+``DE``: add these keys to the written config by hand.
 
 Keys of the ``PEAKS`` section:
 
@@ -299,20 +309,35 @@ Keys of the ``DE`` section:
    * - ``EXCLUDE``
      - ``DE``
      - list of bare sample names. In contrast to ``PEAKS.EXCLUDE`` a name with the condition
-       path is not accepted
+       path is ignored there without a message, the sample stays a DE sample
 
-A minimal example of both sections, the tool options shortened to those of this part:
+A minimal example of both sections, the tool options shortened to those of this part. ``SETTINGS``
+holds the two conditions ``Ecoli/WT`` and ``Ecoli/KO``, each with two IP samples and their inputs;
+the ``GROUPS`` label of the IP samples is ``WT`` and ``KO``:
 
 .. code-block:: json
 
     "PEAKS": {
         "TOOLS": {"macs3": "macs3"},
-        "COMPARABLE": {"WT_ip1": "WT_input1", "WT_ip2": "WT_input2"},
+        "COMPARABLE": {
+            "WT_ip1": "WT_input1", "WT_ip2": "WT_input2",
+            "KO_ip1": "KO_input1", "KO_ip2": "KO_input2"
+        },
         "BLACKLIST": "GENOMES/Ecoli/blacklist.bed",
         "IDR": true,
         "CHIPQC": true,
         "Ecoli": {
             "WT": {
+                "macs3": {
+                    "OPTIONS": {
+                        "FINDPEAKS": "-g 4.6e6 --nomodel --extsize 200 -p 1e-3",
+                        "FILTER": "-q 30 -F 1804",
+                        "CONSENSUS": "minreps=2",
+                        "FINGERPRINT": "--skipZeros --numberOfSamples 9000"
+                    }
+                }
+            },
+            "KO": {
                 "macs3": {
                     "OPTIONS": {
                         "FINDPEAKS": "-g 4.6e6 --nomodel --extsize 200 -p 1e-3",
@@ -331,9 +356,17 @@ A minimal example of both sections, the tool options shortened to those of this 
         "Ecoli": {
             "WT": {
                 "deseq2": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "", "DE": ""}}
+            },
+            "KO": {
+                "deseq2": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "", "DE": ""}}
             }
         }
     }
+
+Both conditions have an entry in both sections. With ``"COUNTON": "peaks"`` every condition that
+holds a sample to count needs an entry in ``DE``, and a comparison of ``DE.COMPARABLE`` can only
+name groups with a counted sample (the controls of the peak calling and the samples in
+``DE.EXCLUDE`` are not counted). Otherwise MONSDA stops at startup, see :ref:`de-on-peaks`.
 
 ``configs/tutorial_chipseq.json`` is a complete config, see the :ref:`tutorial <tutorial-chipseq>`.
 

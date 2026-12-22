@@ -163,13 +163,13 @@ For ```macs2``` and ```macs3``` the ```PEAKS``` step can filter the reads before
   * ```CHIPQC``` (```true``` at the top level of ```PEAKS```): samtools statistics, preseq, strand cross-correlation (NSC/RSC), deepTools fingerprint, read count correlation and profile over genes, HOMER annotation and FRiP for the IP samples and their controls, written to ```QC/PEAKS/<combo>/``` and collected in ```QC/Multi/PEAKS/<combo>/multiqc_report.html```. The tool options ```PRESEQ```, ```CROSSCORR```, ```FINGERPRINT```, ```CORRELATION```, ```CORRPLOT```, ```PROFILE```, ```ANNOTATE``` and ```MULTI``` hold further arguments for the calls.
   * ```COUNTON``` (top level of ```DE```): ```"peaks"``` counts the reads of the filtered BAMs of the IP samples on the consensus peaks, ```"genes"``` is the default. ```PEAKTOOL``` (top level of ```DE```) names ```macs2``` or ```macs3``` if ```PEAKS``` runs both. ```PEAKS``` has to be listed before ```DE``` in ```WORKFLOWS```.
 
-Wrong values and keys at a level where they are not read stop MONSDA at startup (```PEAKS config invalid: ...```, ```DE config invalid: ...```). ```configs/tutorial_chipseq.json``` is a complete example, the documentation describes all outputs, the checks and how to read the QC.
+Wrong values, ```FILTER``` at the level of the step or of a condition, ```BLACKLIST``` inside the entry of a tool and ```COUNTON``` or ```PEAKTOOL``` below the top level of ```DE``` stop MONSDA at startup (```PEAKS config invalid: ...```, ```DE config invalid: ...```). Other keys at a level where they are not read are ignored without a message, for example ```FILTER``` directly in the entry of a tool instead of its ```OPTIONS```, or ```CONSENSUS``` at the level of a condition. ```configs/tutorial_chipseq.json``` is a complete example, the documentation describes all outputs, the checks and how to read the QC.
 
 This part works with Snakemake. With ```--nextflow``` it is not available in this version: the ```PEAKS``` keys above are ignored without a message, peaks are called on the mapped BAMs as before, and ```"COUNTON": "peaks"``` stops MONSDA at startup. The container images for the new environments are built with the next release, until then it runs with conda.
 
 ### Uniquely mapped reads of Bowtie2
 
-Bowtie2 has no tag that marks a unique alignment. With Snakemake the ```sorted_unique``` BAM of a Bowtie2 mapping now holds the aligned reads without a second best alignment (no ```XS:i``` tag). With ```--nextflow``` the unique BAM of Bowtie2 is still empty in this version, without an error.
+Bowtie2 has no tag that marks a unique alignment. With Snakemake the ```sorted_unique``` BAM of a Bowtie2 mapping now holds the aligned reads without a second best alignment (no ```XS:i``` tag). With ```--nextflow``` the unique BAM of Bowtie2 is still empty in this version, without an error. The reads of BWA as first tool of the tool combination (empty unique BAM) and of minimap2 (primary alignments instead of a mapping quality of at least 60) are selected differently under Nextflow as well, see "Uniquely mapped reads" in the documentation of the workflows.
 
 ## Agent skill (Claude Code plugin)
 
