@@ -1,5 +1,7 @@
 // MultiQC of a preprocessing run without a processing combo (e.g. QC only):
 // multiqc.nf without the combo path segment.
+// The names of the report and of its data are set after the tool option MULTI, as in the
+// Snakemake rules: with a title MultiQC would put it in front of the file name.
 MQCENV=get_always('PREQCENV')
 MQCBIN=get_always('PREQCBIN')
 MQCPARAMS = get_always('fastqc_params_MULTI') ?: ''
@@ -48,7 +50,7 @@ process mqc{
         cp -f "\$VERSIONS" "\$OUT"/
     fi
     export LC_ALL=C.UTF-8
-    multiqc -f $MQCPARAMS \$MODS -k json -z -o "\$OUT" \$SCAN
+    multiqc -f $MQCPARAMS \$MODS -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o "\$OUT" \$SCAN
     """
 }
 

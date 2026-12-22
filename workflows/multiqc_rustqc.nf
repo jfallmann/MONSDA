@@ -3,6 +3,8 @@ MQCBIN=get_always('POSTQCBIN')
 MQCPARAMS = get_always('rustqc_params_MULTI') ?: ''
 PREQCENV = get_always('PREQCENV') ?: 'fastqc'
 
+// The names of the report and of its data are set after the tool option MULTI, as in the
+// Snakemake rule: with a title MultiQC would put it in front of the file name.
 process mqc{
     conda "$MQCENV"+".yaml"
     container "oras://jfallmann/monsda:"+"$MQCENV"
@@ -55,7 +57,7 @@ process mqc{
         cp -f "\$VERSIONS" "\$OUT"/
     fi
     export LC_ALL=C.UTF-8
-    multiqc -f $MQCPARAMS \$MODS -k json -z -o "\$OUT" \$SCAN
+    multiqc -f $MQCPARAMS \$MODS -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o "\$OUT" \$SCAN
     """
 }
 
