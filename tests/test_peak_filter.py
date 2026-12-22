@@ -285,7 +285,59 @@ def test_peak_filter_shell_no_warning_if_all_blacklist_chromosomes_are_known(tmp
     assert "WARNING" not in (tmp_path / LOG).read_text()
 
 
-@pytest.mark.parametrize("content", ["", "\n\n"])
+BED_HEADER = 'track name=blacklist description="x y"\nbrowser position chr2:1-1000\n#comment line\n'
+
+
+def _blacklist_text(tmp_path, text, name="GENOMES/bl.bed"):
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if name.endswith(".gz"):
+        with gzip.open(path, "wt") as fh:
+            fh.write(text)
+    else:
+        path.write_text(text)
+    return name
+
+
+@pytest.mark.parametrize("name", ["GENOMES/bl.bed", "GENOMES/bl.bed.gz"])
+def test_peak_filter_shell_header_lines_of_the_blacklist_are_no_chromosomes(tmp_path, name):
+    """track, browser and comment lines and empty lines of a BED file were named in the
+    warning as chromosomes that the BAM does not have."""
+    blacklist = _blacklist_text(tmp_path, BED_HEADER + "chr2\t0\t100\n\n# more\nchr2\t200\t300\n", name)
+    proc, calls = _run(tmp_path, blacklist=blacklist)
+    assert proc.returncode == 0, proc.stderr
+    assert "WARNING" not in (tmp_path / LOG).read_text()
+    assert _records(tmp_path) == ["r1", "r2"]
+    assert f"bedtools intersect -v -abam stdin -b {blacklist}" in calls
+
+
+def test_peak_filter_shell_warning_names_chromosomes_only(tmp_path):
+    text = BED_HEADER + "chr2\t0\t100\ntrack name=second\n\nchrUn_other\t0\t100\ntrackless\t0\t5\n"
+    blacklist = _blacklist_text(tmp_path, text)
+    proc, _ = _run(tmp_path, blacklist=blacklist)
+    assert proc.returncode == 0, proc.stderr
+    start = "WARNING: blacklist chromosomes that are not in the BAM header"
+    warning = [x for x in (tmp_path / LOG).read_text().splitlines() if x.startswith(start)]
+    assert len(warning) == 1
+    # a name that only starts like a header word is a chromosome
+    assert warning[0].split(": ")[-1].split() == ["chrUn_other", "trackless"]
+
+
+def test_peak_filter_shell_header_lines_are_no_common_chromosome(tmp_path):
+    """Header lines do not count as an interval: a blacklist with other chromosome names only
+    stops as before."""
+    blacklist = _blacklist_text(tmp_path, BED_HEADER + "2\t0\t100\n")
+    proc, calls = _run(tmp_path, blacklist=blacklist)
+    assert proc.returncode == 1
+    assert ERROR in proc.stderr and ERROR in (tmp_path / LOG).read_text()
+    assert calls == [f"samtools view -H {MAPPED}"]
+
+
+@pytest.mark.parametrize("content", [
+    "", "\n\n",
+    # header and comment lines only, blank lines only
+    "#comment only\n", "track name=x\n", BED_HEADER + "\n", "browser hide all\n\n# c\n", "  \n\t\n", "\r\n",
+])
 def test_peak_filter_shell_blacklist_without_interval_stops(tmp_path, content):
     """The message named the chromosomes, the file has none."""
     (tmp_path / "GENOMES").mkdir()
