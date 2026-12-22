@@ -2639,7 +2639,9 @@ def nf_fetch_params(
     INDEX2 = SETTINGS.get("INDEX2")
     UIDX = SETTINGS.get("UIDX")
     PREFIX = SETTINGS.get("PREFIX")
-    ANNO = SETTINGS.get("ANNOTATION")
+    # SETTINGS without the key ANNOTATION is an annotation with empty GTF and
+    # GFF, as in header.smk: the steps below look into ANNO
+    ANNO = SETTINGS.get("ANNOTATION") or {}
     ANNOTATION = ANNO.get("GTF") if ANNO else ""
     DECOY = SETTINGS.get("DECOY")
     IP = SETTINGS.get("IP")
