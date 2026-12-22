@@ -292,6 +292,36 @@ scaled_png_geometry <- function(n, base_w = 1900, base_h = 1200, base_res = 300,
     list(width = width, height = height, res = base_res, cex = cex, margin = cex_margin)
 }
 
+## A legend of the groups to the right of the plot region, where it cannot
+## cover a point: a legend inside the region ("topright") hid the sample that
+## an MDS plot put into that corner. reserve_legend_margin() goes before the
+## plot: it widens the right margin of the open device by the width of the
+## longest label and returns the cex to draw the legend with, which is smaller
+## than the one asked for when the labels would take more than max_share of
+## the device width or more lines than the device is high. legend_in_margin()
+## goes after the plot.
+reserve_legend_margin <- function(labels, cex = 0.8, max_share = 0.4, min_cex = 0.3) {
+    labels <- as.character(labels)
+    din <- graphics::par("din")
+    cin <- graphics::par("cin")
+    mai <- graphics::par("mai")
+    ## at cex 1: the longest label plus symbol and gaps, and one line a label
+    width1 <- max(graphics::strwidth(labels, units = "inches", cex = 1), 0) + 5 * cin[1]
+    height1 <- (length(labels) + 1) * cin[2]
+    cex <- max(min_cex, min(cex, max_share * din[1] / width1, (din[2] - mai[3]) / height1))
+    mai[4] <- min(max(mai[4], width1 * cex), max_share * din[1])
+    graphics::par(mai = mai)
+    invisible(cex)
+}
+
+legend_in_margin <- function(labels, col, pch = 16, cex = 0.8) {
+    usr <- graphics::par("usr")
+    x <- if (graphics::par("xlog")) 10^usr[2] else usr[2]
+    y <- if (graphics::par("ylog")) 10^usr[4] else usr[4]
+    graphics::legend(x = x, y = y, legend = as.character(labels), col = col, pch = pch, cex = cex,
+        xjust = 0, yjust = 1, bty = "n", xpd = NA)
+}
+
 ## Base-R (no gplots/pheatmap dependency, so the same function works in every
 ## DE/DAS/DEU/DTU conda env) sample-to-sample Pearson correlation heatmap.
 ## Unlike a Euclidean-distance heatmap.2 plot, the color scale here is a

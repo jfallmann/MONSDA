@@ -5,7 +5,6 @@ suppressPackageStartupMessages({
     require(rtracklayer)
     require(RUVSeq)
     require(dplyr)
-    require(GenomeInfoDb)
     require(EnhancedVolcano)
 })
 
@@ -29,14 +28,20 @@ deopts_raw <- if (argsLen > 7) args[8:argsLen] else character(0)
 print(args)
 
 ## FUNCS
-libp <- paste0(gsub("/bin/conda", "/envs/monsda", Sys.getenv("CONDA_EXE")), "/share/MONSDA/scripts/lib/_lib.R")
+## the _lib.R that ships with this script wins, the one of an installed MONSDA
+## is only taken for a script that was copied without its lib directory
+postde_args <- commandArgs(trailingOnly = FALSE)
+postde_file <- sub("^--file=", "", postde_args[grep("^--file=", postde_args)])
+libp <- if (length(postde_file) > 0) {
+    file.path(dirname(normalizePath(postde_file[1])), "..", "..", "lib", "_lib.R")
+} else {
+    ""
+}
 if (!file.exists(libp)) {
-    postde_args <- commandArgs(trailingOnly = FALSE)
-    postde_file <- sub("^--file=", "", postde_args[grep("^--file=", postde_args)])
-    if (length(postde_file) == 0) {
-        stop("Rscript --file path not found in commandArgs")
-    }
-    libp <- file.path(dirname(normalizePath(postde_file)), "..", "..", "lib", "_lib.R")
+    libp <- paste0(gsub("/bin/conda", "/envs/monsda", Sys.getenv("CONDA_EXE")), "/share/MONSDA/scripts/lib/_lib.R")
+}
+if (!file.exists(libp)) {
+    stop("_lib.R not found, neither in ../../lib of this script nor in an installed MONSDA")
 }
 source(libp)
 
@@ -229,9 +234,14 @@ plot_sample_correlation_heatmap(
 ## create file MDS-plot with and without summarized replicates
 out <- paste("Figures/DE", "EDGER", combi, "DataSet", "figure", "AllConditionsMDS.png", sep = "_")
 png(out, width=ds_geom$width, height=ds_geom$height, res=ds_geom$res)
+## the legend of the groups goes to the right of the plot region, a legend
+## inside it covers the sample that lands in its corner
+if (ncol(dge) >= 3) {
+    legend_cex <- reserve_legend_margin(levels(as.factor(dge$samples$group)), cex = 0.8)
+}
 safe_plotMDS(dge, col = as.numeric(dge$samples$group), pch = 16, cex = ds_geom$cex)
 if (ncol(dge) >= 3) {
-    legend("topright", legend = levels(as.factor(dge$samples$group)), col = seq_along(levels(as.factor(dge$samples$group))), pch = 16, cex = 0.8)
+    legend_in_margin(levels(as.factor(dge$samples$group)), col = seq_along(levels(as.factor(dge$samples$group))), pch = 16, cex = legend_cex)
 }
 dev.off()
 

@@ -26,14 +26,20 @@ if (!importmode %in% c("no", "scaledTPM")) {
 print(args)
 
 ## FUNCS
-libp <- paste0(gsub("/bin/conda", "/envs/monsda", Sys.getenv("CONDA_EXE")), "/share/MONSDA/scripts/lib/_lib.R")
+## the _lib.R that ships with this script wins, the one of an installed MONSDA
+## is only taken for a script that was copied without its lib directory
+postde_args <- commandArgs(trailingOnly = FALSE)
+postde_file <- sub("^--file=", "", postde_args[grep("^--file=", postde_args)])
+libp <- if (length(postde_file) > 0) {
+    file.path(dirname(normalizePath(postde_file[1])), "..", "..", "lib", "_lib.R")
+} else {
+    ""
+}
 if (!file.exists(libp)) {
-    postde_args <- commandArgs(trailingOnly = FALSE)
-    postde_file <- sub("^--file=", "", postde_args[grep("^--file=", postde_args)])
-    if (length(postde_file) == 0) {
-        stop("Rscript --file path not found in commandArgs")
-    }
-    libp <- file.path(dirname(normalizePath(postde_file)), "..", "..", "lib", "_lib.R")
+    libp <- paste0(gsub("/bin/conda", "/envs/monsda", Sys.getenv("CONDA_EXE")), "/share/MONSDA/scripts/lib/_lib.R")
+}
+if (!file.exists(libp)) {
+    stop("_lib.R not found, neither in ../../lib of this script nor in an installed MONSDA")
 }
 source(libp)
 
