@@ -7,6 +7,9 @@ DEANNO = get_always('DEANNO')
 COUNTPARAMS = get_always('edger_DE_params_QUANT') ?: ''
 DEPARAMS = get_always('edger_DE_params_DE') ?: ''
 DEREPS = get_always('DEREPS') ?: ''
+// The samples DE counts, DESAMPLES of the Snakemake template: the samples of the run
+// without those in DE.EXCLUDE, resolved by MONSDA when the workflow is generated
+DESAMPLES = get_always('DESAMPLES') ? get_always('DESAMPLES').split(',') : LONGSAMPLES
 DECOMP = get_always('DECOMP') ?: ''
 DECOMPS = get_always('DECOMPS') ?: ''
 PVAL = get_always('DEPVAL') ?: ''
@@ -330,11 +333,11 @@ workflow DE{
 
     if (COUNTTOOL == 'featureCounts'){
         if (RUNDEDUP){
-            MAPPEDSAMPLES = LONGSAMPLES.collect{
+            MAPPEDSAMPLES = DESAMPLES.collect{
                 element -> return "${workflow.workDir}/../MAPPED/${COMBO}/"+element+"_mapped_sorted_unique_dedup.bam"
             }
         }else{
-            MAPPEDSAMPLES = LONGSAMPLES.collect{
+            MAPPEDSAMPLES = DESAMPLES.collect{
                 element -> return "${workflow.workDir}/../MAPPED/${COMBO}/"+element+"_mapped_sorted_unique.bam"
             }
         }
@@ -345,7 +348,7 @@ workflow DE{
         featurecount_edger(annogtf.combine(mapsamples_ch.collate(1)))
         countcts = featurecount_edger.out.fc_cts
     }else{
-        MAPPEDSAMPLES = LONGSAMPLES.collect{
+        MAPPEDSAMPLES = DESAMPLES.collect{
             element -> return "${workflow.workDir}/../MAPPED/${COMBO}/"+element+"_mapped_sorted.bam"
         }
         mapsamples_ch = Channel.fromPath(MAPPEDSAMPLES.sort())

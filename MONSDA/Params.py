@@ -5008,22 +5008,20 @@ def check_de_counton(config: dict) -> str:
     return mode
 
 
-def check_de_exclude(config: dict, nextflow: bool = False) -> list:
+def check_de_exclude(config: dict) -> list:
     """DE.EXCLUDE before anything is generated
 
     An entry that names no sample of SETTINGS is a warning, nothing is
     excluded by it. In gene mode the comparisons have to work without the
     excluded samples: a group whose samples are all excluded has no column in
     the count table and the R step stops on it, after the mapping and the
-    counting. Peak mode checks its comparisons in check_de_counton.
+    counting. Peak mode checks its comparisons in check_de_counton. Both
+    engines read DE.EXCLUDE, the check is the same for them.
 
     Parameters
     ----------
     config : dict
         the whole config
-    nextflow : bool, optional
-        True for a Nextflow run, which does not read DE.EXCLUDE: nothing is
-        checked. By default False
 
     Returns
     -------
@@ -5040,7 +5038,7 @@ def check_de_exclude(config: dict, nextflow: bool = False) -> list:
     logid = scriptname + ".Params_check_de_exclude: "
     workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
     de = config.get("DE")
-    if nextflow or "DE" not in workflows or not mu.dict_inst(de):
+    if "DE" not in workflows or not mu.dict_inst(de):
         return list()
     if not de.get("EXCLUDE") or not mu.dict_inst(config.get("SETTINGS")):
         return list()

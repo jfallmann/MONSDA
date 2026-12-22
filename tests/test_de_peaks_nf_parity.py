@@ -244,14 +244,17 @@ def test_scripts_are_the_shells_of_the_rules(tool, name):
         mapping = [(("{input.tbl}", new) if old == "{input.cnt}" else (old, new)) for old, new in mapping]
     if name == "featurecount_unique":
         # the checks of peak mode are a param of the rule, the text de_peak_guard returns
-        # for its annotation, BAM, log and threads
+        # for its annotation, BAM, log, threads and the sample (the message for a BAM
+        # without reads names it, in the form DE.EXCLUDE takes)
         assert shell.count("{params.peakcheck}{params.countb} ") == 1
         assert ("peakcheck = lambda wildcards, input, threads: de_peak_guard(input.anno, input.reads, "
-                "DECOUNTLOG.format(combo=wildcards.combo, file=wildcards.file), threads) if DEONPEAKS else ''"
-                ) in pk._smk_rule(_smk(tool), rule)
-        guard = mp.de_peak_guard("{input.anno}", "{input.reads}", "{log}", "{threads}")
+                "DECOUNTLOG.format(combo=wildcards.combo, file=wildcards.file), threads, wildcards.file) "
+                "if DEONPEAKS else ''") in pk._smk_rule(_smk(tool), rule)
+        guard = mp.de_peak_guard("{input.anno}", "{input.reads}", "{log}", "{threads}", "{wildcards.file}")
         assert guard.count("{input.anno}") == 1 and guard.count("{input.reads}") == 2 and guard.count("{log}") == 3
+        assert guard.count("list the sample {wildcards.file} in DE.EXCLUDE") == 1
         shell = shell.replace("{params.peakcheck}", guard)
+        mapping = mapping + [("{wildcards.file}", "${sample}")]
     # TMP: the directory of sort in the count rule, and of the arguments file of the table
     assert dirs.startswith("TMP ") == (name in ("featurecount_unique", "prepare_count_table")), name
     assert ("-T TMP " in shell) == (name == "featurecount_unique")
@@ -575,8 +578,9 @@ def test_settings_come_from_params_py(tool):
         assert "".join(python.split()) in source, python
 
     same("DEBIN, DEENV = env_bin_from_config(config", 'tool = toolenv.split("_")[0]')
-    same("DESAMPLES = samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config)",
-         'samples = mp.samplecond(config["SAMPLES"], config)')
+    # the samples in DE.EXCLUDE are no DE samples
+    same("DESAMPLES = without_excluded(samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config), config, 'DE')",
+         'samples = mp.without_excluded(mp.samplecond(config["SAMPLES"], config), config, "DE")')
     same("usededup = config.get('RUNDEDUP', False)", 'usededup = config.get("RUNDEDUP", False)')
     same("DEPEAKTOOL = resolve_peak_env(config)", "peaktool = mp.resolve_peak_env(config)")
     same("DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, resolve_peak_env(config, rundir=True)] if x])",
@@ -594,8 +598,14 @@ def test_settings_come_from_params_py(tool):
     same('cts   = "DE/{combo}/Featurecounts/{file}_mapped_sorted_unique.counts.gz" if not usededup else',
          'counts = [f"DE/{combo}/Featurecounts/{x}_mapped_{peaktype}.counts.gz" for x in samples]')
     assert "combo=os.sep.join([xforxin[scombo,toolenv]ifx])" in source
-    assert "str.join(os.sep, [str(envlist[i]), toolenv])" in inspect.getsource(mw.make_post)
-    same("comparison = comparable_as_string(config,'DE')", 'comparison = mp.comparable_as_string(config, "DE")')
+    # {combo} of Snakemake is the tool below the mapping combo; for an analysis set the
+    # tool with the set, which a Nextflow run does not get to (check_analysis_sets)
+    post = inspect.getsource(mw._make_post_set)
+    assert "tooldir = mp.set_tool_dir(toolenv, setname)" in post
+    assert "str.join(os.sep, [str(envlist[i]), tooldir])" in post
+    assert mp.set_tool_dir("deseq2_DE", None) == "deseq2_DE"
+    same("comparison = comparable_as_string(config, 'DE', DESAMPLES)",
+         'comparison = mp.comparable_as_string(config, "DE", samples)')
     same('compstr = [i.split(":")[0] for i in comparison.split(",")]',
          'meta["comps"] = [i.split(":")[0] for i in comparison.split(",")]')
     # the tool option DE of the first DE sample, and whether it names control genes
@@ -611,8 +621,14 @@ def test_settings_come_from_params_py(tool):
     # replicates of gene mode (all samples of the run) are not passed then
     fetch = "".join("".join(x for x in inspect.getsource(mw.nf_fetch_params).splitlines() if not x.strip().startswith("#")).split())
     assert ('ifx=="DE"andmp.de_counton(config)=="peaks":retconf["DEPEAKS"]=shlex.quote(json.dumps(nf_de_peaks('
-            'config,mp.env_bin_from_config(config,x)[1],combi[0]ifcombiandcombi[0]else"",)))else:REPS=mp.get_reps(') in fetch
+            'config,mp.env_bin_from_config(config,x)[1],combi[0]ifcombiandcombi[0]else"",)))else:counted=LONGSAMPLES') in fetch
     assert fetch.count('"DEPEAKS"') == 1 and fetch.count('retconf[x+"REPS"]') == 1
+    # gene mode: the samples in DE.EXCLUDE are no DE samples there either, DESAMPLES of the
+    # Snakemake template is a parameter of the Nextflow one, see test_gene_mode_excludes_samples
+    assert ('else:counted=LONGSAMPLESifx=="DE":counted=mp.without_excluded(LONGSAMPLES,config,x)'
+            'retconf["DESAMPLES"]=str.join(",",counted)REPS=mp.get_reps('
+            '[s+"_mapped_sorted_unique.counts.gz"forsincounted],config,x,"nf",)') in fetch
+    assert 'comparison=mp.comparable_as_string(config,x,countedifx=="DE"elseNone)' in fetch
     assert "DEONPEAKS = de_counton(config) == 'peaks'" in smk
 
     # in the template: nothing of it is worked out again, no option or config key is read
@@ -719,7 +735,7 @@ def _depeaks(para):
 
 def _from_snakemake(sub, tool, scombo="star"):
     """What the Snakemake template works out of its sub-config, in the form of DEPEAKS."""
-    samples = mp.samplecond(sub["SAMPLES"], sub)
+    samples = mp.without_excluded(mp.samplecond(sub["SAMPLES"], sub), sub, "DE")
     peaktool = mp.resolve_peak_env(sub)
     peaktype = "sorted_unique_dedup" if sub.get("RUNDEDUP", False) else "sorted_unique"
     persample = {}
@@ -731,7 +747,7 @@ def _from_snakemake(sub, tool, scombo="star"):
         if mp.peak_sequencing(sample, sub, peaktool) == "paired":
             persample[sample]["paired"] = True
     reps = mp.get_reps_file([f"DE/{scombo}/{tool}_DE/Featurecounts/{x}_mapped_{peaktype}.counts.gz" for x in samples], sub, "DE")
-    comparison = mp.comparable_as_string(sub, "DE")
+    comparison = mp.comparable_as_string(sub, "DE", samples)
     depara = mp.tool_params(samples[0], None, sub, "DE", tool)["OPTIONS"].get("DE", "")
     return {
         "dir": f"PEAKS/{scombo}/{peaktool}", "type": peaktype, "samples": samples, "sample": persample,
@@ -776,6 +792,64 @@ def test_gene_mode_generates_the_gene_templates(tmp_path, monkeypatch):
         for line in template.splitlines():
             if line.startswith("process "):
                 assert line in text, (tool, line)
+        # without DE.EXCLUDE the DE samples are the samples of the run
+        assert para["DESAMPLES"] == para["LONGSAMPLES"] == "A/in1,A/ip1,A/ip2,B/in1,B/ip1,B/ip2", tool
+
+
+@pytest.mark.parametrize("comparable", [True, False], ids=["comparable", "all_vs_all"])
+def test_gene_mode_excludes_samples(tmp_path, monkeypatch, comparable):
+    """DE.EXCLUDE in gene mode. Snakemake takes the samples out in the template (DESAMPLES)
+    and compares the groups that are left; Nextflow gets the same samples as the parameter
+    DESAMPLES, counts those, and its replicates and comparisons are the ones of these
+    samples. The other samples of the run stay what they are (LONGSAMPLES)."""
+    for tool in TOOLS:
+        smk = pk._read(f"{tool}_DE.smk")
+        assert ("DESAMPLES = without_excluded(samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config), "
+                "config, 'DE')") in smk, tool
+        assert "comparison = comparable_as_string(config, 'DE', DESAMPLES)" in smk, tool
+        template = "\n".join(comment_remover(pk._read(f"{tool}_DE.nf").splitlines()))
+        assert "DESAMPLES = get_always('DESAMPLES') ? get_always('DESAMPLES').split(',') : LONGSAMPLES" in template.splitlines(), tool
+        assert template.count("MAPPEDSAMPLES = DESAMPLES.collect{") == 3 and "LONGSAMPLES.collect{" not in template, tool
+    config = dep.cfg(counton=None)
+    config["DE"]["EXCLUDE"] = ["B/ip2", "in1"]
+    if not comparable:
+        del config["DE"]["COMPARABLE"]
+    for tool, (text, para, sub) in _generated(config, tmp_path, monkeypatch).items():
+        assert para["LONGSAMPLES"] == "A/in1,A/ip1,A/ip2,B/in1,B/ip1,B/ip2", tool
+        assert para["DESAMPLES"] == "A/ip1,A/ip2,B/ip1", tool
+        # the sub-config of Snakemake gives the same samples and the same comparisons
+        assert sub["DE"]["EXCLUDE"] == ["B/ip2", "in1"], tool
+        desamples = mp.without_excluded(para["LONGSAMPLES"].split(","), sub, "DE")
+        assert ",".join(desamples) == para["DESAMPLES"], tool
+        assert para["DECOMP"] == mp.comparable_as_string(sub, "DE", desamples), tool
+        assert para["DECOMP"] == ("A-vs-B:g-vs-h" if comparable else "g-vs-h:g-vs-h,h-vs-g:h-vs-g"), tool
+        assert para["DECOMPS"] == ",".join(x.split(":")[0] for x in para["DECOMP"].split(",")), tool
+        # replicates: the count tables of the DE samples and their groups
+        assert para["DEREPS"].startswith(
+            "'-r ip1_mapped_sorted_unique.counts.gz,ip2_mapped_sorted_unique.counts.gz,ip1_mapped_sorted_unique.counts.gz "), tool
+        assert "-c g,g,h " in para["DEREPS"] and "in1" not in para["DEREPS"], tool
+        # the generated workflow counts the DE samples
+        assert ("params.gDESAMPLES = get_always('DESAMPLES') ? get_always('DESAMPLES').split(',') : params.gLONGSAMPLES"
+                in text), tool
+        assert text.count("MAPPEDSAMPLES = params.gDESAMPLES.collect{") == 3, tool
+        assert "params.gLONGSAMPLES.collect{" not in text, tool
+
+
+def test_exclude_check_runs_for_both_engines():
+    """A comparison left without samples stops the run before anything is generated, for
+    Nextflow as for Snakemake: both read DE.EXCLUDE."""
+    import MONSDA.RunMONSDA as mr
+
+    assert list(inspect.signature(mp.check_de_exclude).parameters) == ["config"]
+    main = inspect.getsource(mr.main)
+    assert main.count("mp.check_de_exclude(config)") == 1 and "check_de_exclude(config, nextflow" not in main
+    assert main.index("mp.check_de_counton(config)") < main.index("mp.check_de_exclude(config)")
+    config = dep.cfg(counton=None)
+    config["SETTINGS"]["B"]["GROUPS"] = ["h", "h2", "h_in"]
+    config["DE"]["COMPARABLE"] = {"x": [["g"], ["h2"]]}
+    config["DE"]["EXCLUDE"] = ["B/ip2"]
+    with pytest.raises(dep.mu.ConfigError, match="comparison x of DE.COMPARABLE names the group h2"):
+        mp.check_de_exclude(config)
 
 
 def test_settings_of_the_peaks_run_reach_the_parameter(tmp_path, monkeypatch):

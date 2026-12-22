@@ -421,10 +421,12 @@ def test_bam_without_reads_stops_both_engines(tmp_path, bindir, monkeypatch):
     for tool in TOOLS:
         smkrun, nfrun = runs[tool]
         assert smkrun.returncode != 0 and nfrun.returncode != 0
-        message = re.compile(r"ERROR: no reads in " + re.escape(PEAKDIR) + r"/FILTERED/[AB]/ip[12]_mapped_" + BAMTYPE
-                             + r"\.bam, list the sample in DE\.EXCLUDE")
-        assert message.search(smkrun.stdout + smkrun.stderr)
-        assert message.search(nfrun.stdout + nfrun.stderr)
+        # the message names the sample in the form DE.EXCLUDE takes, the one of the BAM
+        message = re.compile(r"ERROR: no reads in " + re.escape(PEAKDIR) + r"/FILTERED/([AB]/ip[12])_mapped_" + BAMTYPE
+                             + r"\.bam, list the sample ([AB]/ip[12]) in DE\.EXCLUDE")
+        for run in (smkrun, nfrun):
+            found = message.search(run.stdout + run.stderr)
+            assert found and found.group(1) == found.group(2), run.stdout + run.stderr
         assert not (nf / "DE").exists()
     assert not [x for x in _nf_calls(nf) if x.startswith(("featureCounts", "Rscript"))]
 

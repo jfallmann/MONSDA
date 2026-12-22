@@ -1266,23 +1266,23 @@ def test_exclude_entry_that_matches_no_sample_is_a_warning(caplog, counton):
         assert _warned(caplog) == []
 
 
-def test_exclude_check_is_for_a_snakemake_run_with_de(caplog):
-    """Nextflow does not read DE.EXCLUDE so far, and without DE in WORKFLOWS nothing does."""
-    config = cfg(counton=None)
-    config["DE"]["EXCLUDE"] = ["ip9"]
-    config["DE"]["COMPARABLE"] = {"x": [["g"], ["h"]]}
-    with caplog.at_level("WARNING"):
-        assert mp.check_de_exclude(config, nextflow=True) == []
-        config["WORKFLOWS"] = "MAPPING,PEAKS"
-        assert mp.check_de_exclude(config) == []
-    assert _warned(caplog) == []
+def test_exclude_check_is_for_a_run_with_de(caplog):
+    """Both engines read DE.EXCLUDE, the check does not ask which one runs. Without DE in
+    WORKFLOWS nothing reads the list."""
     import inspect
 
     import MONSDA.RunMONSDA as mr
 
+    assert list(inspect.signature(mp.check_de_exclude).parameters) == ["config"]
+    config = cfg(counton=None)
+    config["DE"]["EXCLUDE"] = ["ip9"]
+    config["DE"]["COMPARABLE"] = {"x": [["g"], ["h"]]}
+    with caplog.at_level("WARNING"):
+        config["WORKFLOWS"] = "MAPPING,PEAKS"
+        assert mp.check_de_exclude(config) == []
+    assert _warned(caplog) == []
     main = inspect.getsource(mr.main)
-    assert main.index("mp.check_de_counton(config)") < main.index(
-        "mp.check_de_exclude(config, nextflow=knownargs.nextflow)")
+    assert main.index("mp.check_de_counton(config)") < main.index("mp.check_de_exclude(config)")
 
 
 def test_gene_mode_comparison_with_a_group_that_is_excluded_is_refused():
@@ -1305,12 +1305,6 @@ def test_gene_mode_comparison_with_a_group_that_is_excluded_is_refused():
     config["DE"]["COMPARABLE"] = {"x": [["g"], ["nogroup"]]}
     config["DE"]["EXCLUDE"] = ["B/ip2"]
     assert mp.check_de_exclude(config) == []
-    # Nextflow counts the excluded samples, nothing to refuse there
-    config = cfg(counton=None)
-    config["SETTINGS"]["B"]["GROUPS"] = ["h", "h2", "h_in"]
-    config["DE"]["COMPARABLE"] = {"x": [["g"], ["h2"]]}
-    config["DE"]["EXCLUDE"] = ["B/ip2"]
-    assert mp.check_de_exclude(config, nextflow=True) == []
 
 
 def test_gene_mode_without_comparable_needs_two_groups_after_exclude():

@@ -3088,6 +3088,7 @@ def nf_fetch_params(
             if REF:
                 REFERENCE = REF
                 REFDIR = str(os.path.dirname(REFERENCE))
+            counted = None
             if x == "DE" and mp.de_counton(config) == "peaks":
                 # DE on consensus peaks: samples, read layouts, tool options,
                 # replicates, comparisons and cutoffs as the Snakemake template
@@ -3103,14 +3104,26 @@ def nf_fetch_params(
                     )
                 )
             else:
+                # DESAMPLES of deseq2_DE.smk and edger_DE.smk: the samples in
+                # DE.EXCLUDE are no DE samples, they are neither counted nor a
+                # replicate, and a comparison of all groups is one of the groups
+                # that are left. The templates read the samples as the
+                # parameter DESAMPLES. The other steps do not read EXCLUDE here,
+                # as their Snakemake templates
+                counted = LONGSAMPLES
+                if x == "DE":
+                    counted = mp.without_excluded(LONGSAMPLES, config, x)
+                    retconf["DESAMPLES"] = str.join(",", counted)
                 REPS = mp.get_reps(
-                    [x + "_mapped_sorted_unique.counts.gz" for x in LONGSAMPLES],
+                    [s + "_mapped_sorted_unique.counts.gz" for s in counted],
                     config,
                     x,
                     "nf",
                 )
                 retconf[x + "REPS"] = f"'{REPS}'"
-            comparison = mp.comparable_as_string(config, x)
+            comparison = mp.comparable_as_string(
+                config, x, counted if x == "DE" else None
+            )
             compstr = ",".join([i.split(":")[0] for i in comparison.split(",")])
             retconf[x + "COMP"] = comparison
             retconf[x + "COMPS"] = compstr
@@ -3810,7 +3823,8 @@ def nf_de_peaks(config: dict, toolenv: str, scombo: str) -> dict:
     peaktool = mp.resolve_peak_env(config)
     peakdir = os.sep.join([x for x in ["PEAKS", scombo, peaktool] if x])
     peaktype = "sorted_unique_dedup" if usededup else "sorted_unique"
-    samples = mp.samplecond(config["SAMPLES"], config)
+    # DESAMPLES of the Snakemake templates: the samples in DE.EXCLUDE are no DE samples
+    samples = mp.without_excluded(mp.samplecond(config["SAMPLES"], config), config, "DE")
     # {combo} of the Snakemake template and SCOMBO of the Nextflow one
     combo = os.sep.join([x for x in [scombo, toolenv] if x])
     counts = [
@@ -3830,7 +3844,7 @@ def nf_de_peaks(config: dict, toolenv: str, scombo: str) -> dict:
     repsfile = mp.get_reps_file(counts, config, "DE")[1:]
     with open(repsfile) as fh:
         repsargs = fh.read().splitlines()
-    comparison = mp.comparable_as_string(config, "DE")
+    comparison = mp.comparable_as_string(config, "DE", samples)
     depara = mp.tool_params(samples[0], None, config, "DE", tool)["OPTIONS"].get("DE", "")
     meta = OrderedDict()
     meta["dir"] = peakdir
