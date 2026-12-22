@@ -2881,9 +2881,11 @@ def peak_bam_format(
 ) -> str:
     """format MACS reads the BAMs of a sample in, BAMPE or BAM
 
-    BAMPE for a paired-end sample (see peak_sequencing), MACS then takes the
-    fragments from the read pairs. The BAM types of uniquely mapped reads are
-    read as BAM, a mate can be missing there. MACS
+    BAMPE for a paired-end sample (see peak_sequencing) and every BAM type, MACS
+    then takes the fragments from the read pairs. That holds for the BAM types
+    of uniquely mapped reads as well: they hold complete pairs (UNIQUEPAIRS of
+    MAPPING, the default), and from a pair that lost a mate (UNIQUEPAIRS off)
+    MACS still reads the fragment if the first mate is left. MACS
     reads IP and control in one format, so a paired-end IP whose control is not
     paired-end is read as BAM as well.
 
@@ -2892,7 +2894,7 @@ def peak_bam_format(
     sample : str
         IP sample in samplecond form
     bamtype : str
-        BAM type, e.g. sorted or sorted_unique
+        BAM type, e.g. sorted or sorted_unique; the format does not depend on it
     config : dict
         config json file parsed by snakemake.common.configfile
     tool : str
@@ -2905,8 +2907,6 @@ def peak_bam_format(
     str
         BAMPE or BAM
     """
-    if "unique" in str(bamtype):
-        return "BAM"
     if peak_sequencing(sample, config, tool, pool) != "paired":
         return "BAM"
     control = resolve_peak_control(sample, config, pool or [sample])

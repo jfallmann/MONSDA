@@ -1452,16 +1452,16 @@ def test_peak_sequencing_control_of_ips_with_different_layouts_is_an_error(tmp_p
 
 
 def test_peak_bam_format_is_that_of_the_sample(tmp_path, monkeypatch):
-    """BAMPE for the paired-end condition only, and as before not for the BAM types of
-    uniquely mapped reads."""
+    """BAMPE for the paired-end condition only, there for every BAM type: QC and DE on
+    peaks read the types of uniquely mapped reads, which were called as single reads."""
     def tweak(cfg):
         cfg["SETTINGS"]["A"]["SEQUENCING"] = "paired"
 
     sub, pool = _layout_sub(tmp_path, monkeypatch, tweak, {"ip1": "in1", "ip2": "in1"})
-    for bamtype, expected in (("sorted", "BAMPE"), ("sorted_dedup", "BAMPE"), ("sorted_unique", "BAM"),
-                              ("sorted_unique_dedup", "BAM")):
-        assert mp.peak_bam_format("A/ip1", bamtype, sub, "macs3", pool) == expected, bamtype
-        assert mp.peak_bam_format("B/ip1", bamtype, sub, "macs3", pool) == "BAM", bamtype
+    for tool in ("macs3", "macs2"):
+        for bamtype in ("sorted", "sorted_dedup", "sorted_unique", "sorted_unique_dedup"):
+            assert mp.peak_bam_format("A/ip1", bamtype, sub, tool, pool) == "BAMPE", (tool, bamtype)
+            assert mp.peak_bam_format("B/ip1", bamtype, sub, tool, pool) == "BAM", (tool, bamtype)
 
 
 def test_peak_bam_format_without_control(tmp_path, monkeypatch):
@@ -1482,8 +1482,10 @@ def test_peak_bam_format_of_a_paired_ip_with_a_single_end_control(tmp_path, monk
     sub, pool = _layout_sub(tmp_path, monkeypatch, tweak, {"A/ip1": "B/in1", "ip2": "in1"})
     with caplog.at_level("WARNING"):
         assert mp.peak_bam_format("A/ip1", "sorted", sub, "macs3", pool) == "BAM"
+        assert mp.peak_bam_format("A/ip1", "sorted_unique", sub, "macs3", pool) == "BAM"
     assert "A/ip1 is paired-end, its control B/in1 is not" in caplog.text
     assert mp.peak_bam_format("A/ip2", "sorted", sub, "macs3", pool) == "BAMPE"
+    assert mp.peak_bam_format("A/ip2", "sorted_unique_dedup", sub, "macs3", pool) == "BAMPE"
     # a single-end IP with a paired-end control: single reads as well
     assert mp.peak_bam_format("B/ip2", "sorted", sub, "macs3", pool) == "BAM"
 

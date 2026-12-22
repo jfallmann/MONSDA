@@ -285,7 +285,8 @@ def test_macs_templates_support_broad_peaks():
 
 
 def test_macs_nf_input_format_matches_snakemake():
-    """BAMPE for paired data and BAM types that are not unique, BAM otherwise. The old
+    """BAMPE for paired data, BAM otherwise; in Snakemake for every BAM type (the Nextflow
+    templates still leave out the unique types here). The old
     test fn.indexOf("unique") == 0 was never true, so Nextflow always used BAM.
     """
     for name in ["macs2.nf", "macs3.nf"]:
