@@ -29,15 +29,15 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 Full docs: `docs/source/workflows.rst` ("ChIP-seq with MACS", "DE on consensus
 peaks"); keys and levels: `reference/config-guide.md`.
 
-**Engine status.** Everything below works with Snakemake only. With
+**Engine status.** Everything below works with Snakemake only, with Nextflow
+it is not available in this version. With
 `--nextflow` the PEAKS workflow calls peaks as before and writes no filtered
 BAMs, consensus set, IDR or QC; the keys `BLACKLIST`, `IDR`, `CHIPQC` and the
 tool options `FILTER`, `CONSENSUS`, `IDR`, `FINGERPRINT`, `PROFILE`,
 `CROSSCORR`, `ANNOTATE`, `CORRELATION`, `CORRPLOT`, `PRESEQ`, `MULTI` are
 ignored without error or warning (even a wrong value is not checked), and
 `DE.COUNTON: "peaks"` is refused at startup. `peaks`, `piranha` and `scyphy`
-do not read these keys with either engine. Nextflow parity is in progress on
-another branch.
+do not read these keys with either engine.
 
 One PEAKS run covers all conditions with an entry for the tool. `<combo>` is
 the tool combination with the caller (`bwa-picard/macs3`), `<type>` the BAM type
@@ -82,11 +82,23 @@ the tool combination with the caller (`bwa-picard/macs3`), `<type>` the BAM type
 Mixed layouts in one run are resolved per sample. Startup errors are reported as
 `PEAKS config invalid: ...` / `DE config invalid: ...` before any job runs.
 
-**Uniquely mapped reads of `bowtie2`.** `bowtie2` writes no `NH` tag. With
-Snakemake the `sorted_unique` BAM now holds aligned reads without an `XS:i` tag
-(no second best alignment), the BAM the later steps read for unique reads. With
-`--nextflow` the unique BAM of a `bowtie2` mapping is still empty in this
-version, without an error message; use Snakemake or another mapper there.
+**Uniquely mapped reads (`sorted_unique` BAM).** The BAM the later steps (DE,
+PEAKS ...) read for unique reads is selected per mapper. With Snakemake: `bwa`
+(any mapper with `bwa` in its name) no `XA:Z`/`SA:Z` tag, `minimap` MAPQ >= 60,
+`bowtie2` aligned (`AS:i`) and no `XS:i` tag (no second best alignment;
+`bowtie2` writes no `NH` tag), all others `NH:i:1` (or `tp:A:P`). With
+`--nextflow` this differs in this version, always without an error message:
+
+- `bowtie2`: the unique BAM is still empty.
+- `bwa` as first tool of the tool combination (`bwa`, `bwa-picard`: no QC,
+  TRIMMING or DEDUP step before MAPPING in `WORKFLOWS`, as in the ChIP-seq
+  example config): selected by `NH:i:1`/`tp:A:P`, tags BWA does not write, so
+  the unique BAM is empty. With a tool before it (`fastqc-trimgalore-bwa`) BWA
+  is selected as with Snakemake.
+- `minimap`: selected by `NH:i:1`/`tp:A:P`, which keeps all primary alignments
+  whatever their MAPQ.
+
+Use Snakemake if a later step needs the unique reads of one of these mappers.
 
 ## DEMUX pools
 

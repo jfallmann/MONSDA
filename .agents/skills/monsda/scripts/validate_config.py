@@ -136,9 +136,13 @@ def check_peaks_comparable(config, leaves, errors, warnings):
 # ---------------------------------------------------------------------------
 # ChIP-seq keys of PEAKS and DE.COUNTON. The checks follow MONSDA's own startup
 # checks (MONSDA/Params.py: check_peak_options, check_de_counton,
-# resolve_peak_env, peak_blacklist, peak_minreps) and are not stricter than
-# those. What needs the samples found in FASTQ, or compares options between
-# conditions, is left to `monsda --save`.
+# resolve_peak_env, peak_blacklist, peak_minreps). They look at every tool
+# entry, MONSDA only at the entries of the samples that use an option: a tool
+# option IDR that is no string is an error here for every condition, in MONSDA
+# only for the samples of a replicate pair. Left to `monsda --save`: what needs
+# the samples found in FASTQ, what compares options between conditions, equal
+# sample labels, and the samples and groups of a DE on peaks (a condition
+# without DE entry, a comparison that names a group without a counted sample).
 # ---------------------------------------------------------------------------
 
 MACS_TOOLS = ("macs2", "macs3")

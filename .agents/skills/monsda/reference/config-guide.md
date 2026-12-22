@@ -224,21 +224,32 @@ are set and such a tool is listed.
   input; without any `COMPARABLE` every sample is called as IP without control.
   An IP without entry is called without control (log line only, no error).
 - `PEAKS.EXCLUDE`: bare name (every condition with such a sample) or with the
-  condition path. `DE.EXCLUDE` takes the bare name only.
+  condition path. `DE.EXCLUDE` takes the bare name only: an entry with the
+  condition path is ignored there without a message and the sample stays a DE
+  sample. MONSDA's error messages name samples with their path, put the bare
+  name into `DE.EXCLUDE`.
 
 ### Keys and the level each is read at
 
 | Key | Level | Value |
 |---|---|---|
 | `PEAKS.BLACKLIST` | `PEAKS` or a condition (any level of its path), deepest wins; inside a tool entry or its `OPTIONS` it is an error | one BED file, gzipped or not; alignments overlapping it are removed. Empty/missing: none |
-| `PEAKS.IDR` | `PEAKS` only (ignored on a condition) | `true`/`false` (default); also `yes,on,1`/`no,off,0`, anything else is an error |
-| `PEAKS.CHIPQC` | `PEAKS` only (ignored on a condition) | same as `IDR`; QC plus one MultiQC report |
+| `PEAKS.IDR` | `PEAKS` only (on a condition ignored without a message, IDR does not run) | `true`/`false` (default); also `yes,on,1`/`no,off,0`, anything else is an error |
+| `PEAKS.CHIPQC` | `PEAKS` only (on a condition ignored without a message, the QC does not run) | same as `IDR`; QC plus one MultiQC report |
 | `DE.COUNTON` | `DE` top level only; below it an error | `"genes"` (default) or `"peaks"`; anything else is an error |
 | `DE.PEAKTOOL` | `DE` top level only; below it an error | `"macs2"` or `"macs3"`, one of `PEAKS.TOOLS`; optional if `PEAKS.TOOLS` holds one MACS tool, required if both |
 
 Tool options, `PEAKS.<ID>.<CONDITION>.<tool>.OPTIONS.<KEY>` of `macs2`/`macs3`,
-each a string of extra command line arguments (empty or missing: none). `FILTER`
-at the condition level or step level instead is an error at startup.
+each a string of extra command line arguments (empty or missing: none). They
+are read in `<tool>.OPTIONS` only, there is no fallback to another level.
+`FILTER` at the condition level or step level is an error at startup. The
+following are ignored without a message, the run starts as if they were not
+set: `FILTER` directly in the tool entry outside `OPTIONS`
+(`PEAKS.<ID>.<CONDITION>.<tool>.FILTER`, peaks are then called on unfiltered
+reads); `CONSENSUS` and the QC options anywhere outside `OPTIONS` (tool entry,
+condition or step level; `minreps` then stays 2); `IDR` and `CHIPQC` at the
+condition level or directly in the tool entry. Neither MONSDA nor
+`validate_config.py` reports these, so check the level by eye.
 
 | Option | Passed to | Between conditions |
 |---|---|---|
@@ -251,13 +262,12 @@ at the condition level or step level instead is an error at startup.
 
 `PRESEQ` to `MULTI` are read with `PEAKS.CHIPQC` only. "Must agree": one call
 covers all conditions; a condition without the option follows the others, two
-different values stop MONSDA at startup. Tool options win over condition level
-values. The name `IDR` exists twice: `PEAKS.IDR` is the switch, the tool option
-`IDR` holds arguments. `FINGERPRINT` etc. are only used with the QC; profile
-and annotation of the QC need an annotation (`PEAKS.ANNOTATION` or the GTF/GFF
-of `SETTINGS`), without one they are left out. A wrong `CROSSCORR` or `PRESEQ`
-argument does not fail the run: the rule writes empty files and says why in its
-log.
+different values stop MONSDA at startup. The name `IDR` exists twice:
+`PEAKS.IDR` is the switch, the tool option `IDR` holds arguments. `FINGERPRINT`
+etc. are only used with the QC; profile and annotation of the QC need an
+annotation (`PEAKS.ANNOTATION` or the GTF/GFF of `SETTINGS`), without one they
+are left out. A wrong `CROSSCORR` or `PRESEQ` argument does not fail the run:
+the rule writes empty files and says why in its log.
 
 `PEAKS.<ID>.<CONDITION>.macs3` without an entry skips the condition for the
 tool (see `COMPARABLE` above); its samples can still be controls, and are then
@@ -270,11 +280,14 @@ file) on the consensus peaks and filtered BAMs of the PEAKS run of the same
 config. Needs `PEAKS` before `DE` in `WORKFLOWS`, a MACS tool in `PEAKS.TOOLS`,
 `COUNTTOOL` `featureCounts` and `DE.POSTDE` not enabled (all stop at startup).
 Counted samples are the IPs; the controls of the peak calling are no DE samples,
-and a condition that holds only controls needs no `DE` entry. Any other sample
-without called peaks (e.g. `PEAKS.EXCLUDE`) must be in `DE.EXCLUDE`. Groups are
-the `GROUPS` labels of the counted samples; empty `COMPARABLE` compares all
-against all of them, a comparison naming a group without a counted sample is an
-error. Feature IDs are `consensus_000001` etc. `QUANT` can stay empty.
+and a condition that holds only controls needs no `DE` entry. A condition
+without `DE` entry that holds any other sample stops MONSDA at startup: add the
+entry or put the samples into `DE.EXCLUDE`. A sample of the DE step without
+called peaks (e.g. one in `PEAKS.EXCLUDE`) must be in `DE.EXCLUDE` as well.
+Groups are the `GROUPS` labels of the counted samples; empty `COMPARABLE`
+compares all against all of them, a comparison naming a group without a counted
+sample (e.g. the label of the inputs) is an error. Feature IDs are
+`consensus_000001` etc. `QUANT` can stay empty.
 
 ### Minimal ChIP-seq config
 
@@ -348,12 +361,23 @@ set `VERSION` to the installed version):
 
 `scripts/validate_config.py` checks: `DE.COUNTON` value, `PEAKS` in
 `WORKFLOWS` before `DE` for `peaks`, `DE.PEAKTOOL` is a MACS tool of
-`PEAKS.TOOLS`, `COUNTON`/`PEAKTOOL` below the `DE` top level, `FILTER` and
-`BLACKLIST` at the wrong level, `IDR`/`CHIPQC` values, `FILTER`/`CONSENSUS`
-form, QC option types, a missing `BLACKLIST` file (warning) and IPs without a
-control in `COMPARABLE` (warning). Differences of the "must agree" options
-between conditions, control names that match no sample or several conditions,
-and `COUNTTOOL` are only caught by MONSDA itself at `monsda --save`.
+`PEAKS.TOOLS`, `COUNTON`/`PEAKTOOL` below the `DE` top level, `FILTER` at the
+step or condition level and `BLACKLIST` inside a tool entry, `IDR`/`CHIPQC`
+values, `FILTER`/`CONSENSUS` form, QC and IDR option types, a missing
+`BLACKLIST` file (warning) and IPs without a control in `COMPARABLE` (warning).
+
+Only MONSDA itself stops for, at `monsda --save`: differences of the "must
+agree" options between conditions, control names that match no sample (only a
+warning of the validator) or several conditions, another `COUNTTOOL` than
+featureCounts, a condition without `DE` entry that holds samples to
+count, a comparison of `DE.COMPARABLE` that names a group without a counted
+sample, and samples that get the same label. A validator run without errors is
+therefore no substitute for `monsda --save`.
+
+In one case the validator is stricter than MONSDA: a tool option `IDR` that is
+no string (with `PEAKS.IDR` on) is an error for every condition, MONSDA checks
+it only for the samples of a replicate pair. The placements that are ignored
+without a message (see the tool options above) are reported by neither.
 
 ## Fastest path: samplesheet instead of hand-written SETTINGS
 
