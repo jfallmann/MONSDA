@@ -50,14 +50,20 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 # does not know, fails the rule with the message of the tool in the log.
 # HOMER ends some of its errors (an argument it does not know) with exit status 0 and no
 # output. It is only called for a peak file with peaks, so no annotation line is an error.
-# MultiQC reads QC/PEAKS/{combo} and nothing else: the reports MACS writes next to the peaks
-# (_peaks.xls) and the table of the IDR step are copied there first. It runs inside that
-# directory with -d and "_" as separator, so the path of a sample below it becomes the label
-# that the tables and the fingerprint use, and every module names a sample the same way.
-# That holds for names of letters, digits and "_": a label has "_" for every other character,
-# the modules that name a sample by its path keep them (two names in one report).
-# MultiQC reads the whole directory, also files of a sample that was part of an earlier run
-# in the same directory and is excluded now.
+# MultiQC reads a directory of its own and nothing else, made for each run below TMP and
+# removed afterwards: links to the inputs of the rule that MultiQC has a use for. A file of
+# an earlier run in the same directory (a sample that is excluded now) is no input and so not
+# in the report.
+# Every module names a sample by its label, the name the tables and deepTools use. samtools,
+# preseq and phantompeakqualtools take the name from the file name, the link of a sample is
+# {label}.{what it is}. MultiQC cleans such a name with a list of its own (it cuts a name at
+# "ccs", "_fastqc", "Aligned" and many more), so that list is replaced: a name ends at the
+# first dot, a label has none, and nothing is trimmed. The macs2 module is the exception, it
+# takes the name from the line "# name = ..." inside the report MACS writes next to the peaks
+# (_peaks.xls), which is the file name of the sample without its condition. MultiQC therefore
+# gets a copy of that report with the label in this line, not a link. The report of MACS is
+# no declared output of FindPeaks, it is looked for next to the peak file the rule got.
+# The table of the IDR step is left out if it holds no pair.
 # The names of the report and of its data are set after the tool option MULTI: with a title
 # MultiQC would put it in front of the file name and the report of the rule would be missing.
 if PEAKCHIPQC:
@@ -265,6 +271,12 @@ if PEAKCHIPQC:
 
     rule PeakQC_multiqc:
         input:  qc = PEAKQCFILES,
+                flagstat = expand("QC/PEAKS/{combo}/{file}_{type}.flagstat", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE),
+                idxstats = expand("QC/PEAKS/{combo}/{file}_{type}.idxstats", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE),
+                stats = expand("QC/PEAKS/{combo}/{file}_{type}.stats", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE),
+                spp = expand("QC/PEAKS/{combo}/{file}_{type}.spp.out", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE),
+                lc = expand("QC/PEAKS/{combo}/{file}.lc_extrap.txt", combo=combo, file=PEAKQCSAMPLES),
+                runqc = expand("QC/PEAKS/{combo}/{name}", combo=combo, name=['fingerprint_'+PEAKQCTYPE+'.raw.txt', 'fingerprint_'+PEAKQCTYPE+'.qcmetrics.txt', 'correlation_'+PEAKQCTYPE+'.tab', 'frip_mqc.tsv', 'peakcount_mqc.tsv'] + (['profile_'+PEAKQCTYPE+'.tab', 'annotation_mqc.tsv'] if PEAKQCANNO else [])),
                 peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, type=PEAKQCTYPE),
                 idr = expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=PEAKQCTYPE) if PEAKIDR else []
         output: html = report("QC/Multi/PEAKS/{combo}/multiqc_report.html", category="QC")
@@ -273,11 +285,17 @@ if PEAKCHIPQC:
         container: "oras://jfallmann/monsda:qc"
         threads: 1
         params: mpara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'MULTI'),
-                qctype = PEAKQCTYPE
-        shell:  "export LC_ALL=C.UTF-8; TOP=$(pwd); OUT=$TOP/$(dirname {output.html}); SCAN=QC/PEAKS/{wildcards.combo}; mkdir -p $OUT; : > {log}; "
-                "rm -f $SCAN/idr_*_mqc.tsv; for f in {input.idr}; do if awk '!/^#/{{n++}} END{{exit !(n > 1)}}' $f; then cp -f $f $SCAN/; else echo \"no pair in $f, left out\" >> {log}; fi; done; "
-                "for p in {input.peaks}; do x=${{p%.bed.gz}}_peaks.xls; rm -f QC/$x; if [[ -s $x ]]; then mkdir -p $(dirname QC/$x); cp -f $x QC/$x; else echo \"no report of MACS for $p\" >> {log}; fi; done; "
-                "cd $SCAN && multiqc -f {params.mpara} -d --cl-config \"prepend_dirs_sep: '_'\" --cl-config \"extra_fn_clean_exts: ['_peak_{params.qctype}', '_{params.qctype}', '.lc_extrap']\" -m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o $OUT . >> $TOP/{log} 2>&1"
+                labels = ' '.join(PEAKQCLABELS),
+                iplabels = ' '.join(PEAKLABELS)
+        shell:  "export LC_ALL=C.UTF-8; TOP=$(pwd); OUT=$TOP/$(dirname {output.html}); mkdir -p \"$OUT\"; : > {log}; "
+                "SCAN=$(mktemp -d -p \"$TOP/TMP\" peakqc_multiqc.XXXXXX); trap 'rm -rf \"$SCAN\"' EXIT; lnk() {{ ln -s \"$TOP/$1\" \"$SCAN/$2\"; }}; "
+                "labels=({params.labels}); flagstat=({input.flagstat}); idxstats=({input.idxstats}); stats=({input.stats}); spp=({input.spp}); lc=({input.lc}); "
+                "for i in \"${{!labels[@]}}\"; do l=${{labels[$i]}}; lnk ${{flagstat[$i]}} $l.flagstat; lnk ${{idxstats[$i]}} $l.idxstats; lnk ${{stats[$i]}} $l.stats; lnk ${{spp[$i]}} $l.spp.out; lnk ${{lc[$i]}} $l.lc_extrap.txt; done; "
+                "for f in {input.runqc}; do lnk $f $(basename $f); done; "
+                "for f in {input.idr}; do if awk '!/^#/{{n++}} END{{exit !(n > 1)}}' $f; then lnk $f $(basename $f); else echo \"no pair in $f, left out\" >> {log}; fi; done; "
+                "iplabels=({params.iplabels}); peaks=({input.peaks}); "
+                "for i in \"${{!iplabels[@]}}\"; do l=${{iplabels[$i]}}; x=${{peaks[$i]%.bed.gz}}_peaks.xls; if [[ -s $x ]]; then sed \"s/^# name = .*/# name = $l/\" $x > \"$SCAN/$l.macs_peaks.xls\"; else echo \"no report of MACS for ${{peaks[$i]}}\" >> {log}; fi; done; "
+                "cd \"$SCAN\" && multiqc -f {params.mpara} --cl-config \"fn_clean_exts: ['.']\" --cl-config \"fn_clean_trim: []\" -m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o \"$OUT\" . >> \"$TOP/{log}\" 2>&1"
 
     # what the including template asks for
     PEAKQCTARGETS = PEAKQCFILES + expand("QC/Multi/PEAKS/{combo}/multiqc_report.html", combo=combo)

@@ -1046,24 +1046,28 @@ def test_peakqc_multiqc_scans_the_qc_of_the_run():
     text = _read_template("peakqc.smk")
     rule = _peakqc_rule(text, "PeakQC_multiqc")
     shell = rule.split("shell:")[1]
-    # MultiQC runs inside the directory of the QC files: with -d and "_" as separator the
-    # path of a sample below it gives the label that the tables and the fingerprint use
-    assert "SCAN=QC/PEAKS/{wildcards.combo}" in shell
-    assert 'cd $SCAN && multiqc -f {params.mpara} -d --cl-config \\"prepend_dirs_sep: \'_\'\\" ' in shell
-    assert ("--cl-config \\\"extra_fn_clean_exts: ['_peak_{params.qctype}', '_{params.qctype}', '.lc_extrap']\\\" "
-            in shell)
+    # MultiQC runs inside a directory of its own with links to the inputs of the rule, a file
+    # of a sample named by the label that the tables and the fingerprint use. It read the
+    # directory of the QC files before, with every file an earlier run had left there
+    assert "SCAN=QC/PEAKS/{wildcards.combo}" not in shell
+    assert 'SCAN=$(mktemp -d -p \\"$TOP/TMP\\" peakqc_multiqc.XXXXXX); trap \'rm -rf \\"$SCAN\\"\' EXIT; ' in shell
+    # a name ends at the first dot and nothing else is cut from it, a label has no dot
+    assert ('cd \\"$SCAN\\" && multiqc -f {params.mpara} --cl-config \\"fn_clean_exts: [\'.\']\\" '
+            '--cl-config \\"fn_clean_trim: []\\" ') in shell
+    assert "prepend_dirs" not in shell and "extra_fn_clean_exts" not in shell
     assert "-m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content " in shell
-    assert "-k json -z -o $OUT . " in shell
+    assert '-k json -z -o \\"$OUT\\" . ' in shell
     # the file names are set after the tool option: a --title in MULTI must not rename the output
     assert shell.index("{params.mpara}") < shell.index(' -n multiqc_report.html --cl-config \\"data_dir_name: multiqc_data\\" ')
-    assert "qctype = PEAKQCTYPE" in rule
     assert "peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'MULTI')" in rule
     # linked inputs must not be ignored
     assert not re.search(r"\bmultiqc\b[^\n]*\s-s(?:\s|$)", text)
-    # the report of MACS is a by-product of the peak calling, copied next to the QC files
+    # the report of MACS is a by-product of the peak calling. MultiQC takes the name of the
+    # sample from a line of that report, so it gets a copy with the label in that line
     assert ('peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, type=PEAKQCTYPE)'
             in rule)
-    assert "x=${{p%.bed.gz}}_peaks.xls" in shell and "cp -f $x QC/$x" in shell
+    assert "x=${{peaks[$i]%.bed.gz}}_peaks.xls" in shell and "cp -f $x QC/$x" not in shell
+    assert 'sed \\"s/^# name = .*/# name = $l/\\" $x > \\"$SCAN/$l.macs_peaks.xls\\"' in shell
     # the table of the IDR step is part of the report if IDR is switched on
     assert ('idr = expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=PEAKQCTYPE) if PEAKIDR else []'
             in rule)
