@@ -191,14 +191,20 @@ keep <- rowSums(counts(dds) >= 10) >= smallestGroupSize
 dds <- dds[keep, ]
 
 # run for each pair of conditions
-dds <- DESeq(dds, parallel = TRUE, BPPARAM = BPPARAM, betaPrior = FALSE)
+dds <- deseq_or_genewise(dds, label = "all conditions", parallel = TRUE, BPPARAM = BPPARAM, betaPrior = FALSE)
 
 rld <- rlogTransformation(dds, blind = FALSE)
 vsd <- varianceStabilizingTransformation(dds, blind = FALSE)
 
-png(paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "PCA.png", sep = "_"), width=1900, height=1200, res=75)
-print(DESeq2::plotPCA(vsd, intgroup = c("condition")) + geom_text_repel(aes(label = name), arrow = arrow(length = unit(0.01, "npc")), box.padding = 1, max.overlaps = 100, force = 5) + theme_bw()) # requires ggrepel)
-dev.off()
+## the figures go through figure_or_placeholder(): a plot that cannot be drawn
+## for a very small feature set leaves a placeholder and a WARNING, the
+## tables are written all the same
+figure_or_placeholder(
+    paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "PCA.png", sep = "_"),
+    print(DESeq2::plotPCA(vsd, intgroup = c("condition")) + geom_text_repel(aes(label = name), arrow = arrow(length = unit(0.01, "npc")), box.padding = 1, max.overlaps = 100, force = 5) + theme_bw()), # requires ggrepel
+    "PCA of all conditions",
+    width = 1900, height = 1200, res = 75
+)
 
 # We also write the normalized counts to file
 write.table(add_gene_coordinates(as.data.frame(assay(rld)), rownames(assay(rld)), gtf_gene), gzfile(paste("Tables/DE", "DESEQ2", combi, "DataSet", "table", "rld.tsv.gz", sep = "_")), sep = "\t", col.names = NA)
@@ -213,38 +219,52 @@ ord <- ord[px[ord] < 150]
 ord <- ord[seq(1, length(ord), length = 50)]
 last <- ord[length(ord)]
 vstcol <- c("blue", "black")
-png(paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "VST-and-log2.png", sep = "_"),width=400,height=350,res=45)
-matplot(px[ord], cbind(assay(vsd)[, 1], log2(px))[ord, ], type = "l", lty = 1, col = vstcol, xlab = "n", ylab = "f(n)")
-legend("bottomright", legend = c(expression("variance stabilizing transformation"), expression(log[2](n / s[1]))), fill = vstcol)
-dev.off()
+figure_or_placeholder(
+    paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "VST-and-log2.png", sep = "_"),
+    {
+        matplot(px[ord], cbind(assay(vsd)[, 1], log2(px))[ord, ], type = "l", lty = 1, col = vstcol, xlab = "n", ylab = "f(n)")
+        legend("bottomright", legend = c(expression("variance stabilizing transformation"), expression(log[2](n / s[1]))), fill = vstcol)
+    },
+    "VST and log2 of the first sample",
+    width = 400, height = 350, res = 45
+)
 
 ##############################
 library("RColorBrewer")
 library("gplots")
-select <- order(rowMeans(counts(dds, normalized = TRUE)), decreasing = TRUE)[1:30]
+select <- head(order(rowMeans(counts(dds, normalized = TRUE)), decreasing = TRUE), 30)
 hmcol <- colorRampPalette(brewer.pal(9, "GnBu"))(100)
 hm_geom <- scaled_png_geometry(ncol(counts(dds)))
-png(paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "heatmap1.png", sep = "_"), width=hm_geom$width, height=hm_geom$height, res=hm_geom$res)
-heatmap.2(counts(dds, normalized = TRUE)[select, ],
-    col = hmcol,
-    Rowv = FALSE, Colv = FALSE, scale = "none",
-    dendrogram = "none", trace = "none", margin = c(hm_geom$margin, 8), cexCol = hm_geom$cex
+figure_or_placeholder(
+    paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "heatmap1.png", sep = "_"),
+    heatmap.2(counts(dds, normalized = TRUE)[select, , drop = FALSE],
+        col = hmcol,
+        Rowv = FALSE, Colv = FALSE, scale = "none",
+        dendrogram = "none", trace = "none", margin = c(hm_geom$margin, 8), cexCol = hm_geom$cex
+    ),
+    "Heatmap of the normalized counts of the most highly expressed features",
+    width = hm_geom$width, height = hm_geom$height, res = hm_geom$res
 )
-dev.off()
-png(paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "heatmap2.png", sep = "_"), width=hm_geom$width, height=hm_geom$height, res=hm_geom$res)
-heatmap.2(assay(rld)[select, ],
-    col = hmcol,
-    Rowv = FALSE, Colv = FALSE, scale = "none",
-    dendrogram = "none", trace = "none", margin = c(hm_geom$margin, 8), cexCol = hm_geom$cex
+figure_or_placeholder(
+    paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "heatmap2.png", sep = "_"),
+    heatmap.2(assay(rld)[select, , drop = FALSE],
+        col = hmcol,
+        Rowv = FALSE, Colv = FALSE, scale = "none",
+        dendrogram = "none", trace = "none", margin = c(hm_geom$margin, 8), cexCol = hm_geom$cex
+    ),
+    "Heatmap of the rlog values of the most highly expressed features",
+    width = hm_geom$width, height = hm_geom$height, res = hm_geom$res
 )
-dev.off()
-png(paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "heatmap3.png", sep = "_"), width=hm_geom$width, height=hm_geom$height, res=hm_geom$res)
-heatmap.2(assay(vsd)[select, ],
-    col = hmcol,
-    Rowv = FALSE, Colv = FALSE, scale = "none",
-    dendrogram = "none", trace = "none", margin = c(hm_geom$margin, 8), cexCol = hm_geom$cex
+figure_or_placeholder(
+    paste("Figures/DE", "DESEQ2", combi, "DataSet", "figure", "heatmap3.png", sep = "_"),
+    heatmap.2(assay(vsd)[select, , drop = FALSE],
+        col = hmcol,
+        Rowv = FALSE, Colv = FALSE, scale = "none",
+        dendrogram = "none", trace = "none", margin = c(hm_geom$margin, 8), cexCol = hm_geom$cex
+    ),
+    "Heatmap of the VST values of the most highly expressed features",
+    width = hm_geom$width, height = hm_geom$height, res = hm_geom$res
 )
-dev.off()
 
 # The above shows heatmaps for 30 most highly expressed genes (not necessarily the biggest fold change). The data is of raw counts (left), regularized log transformation (center) and from variance stabilizing transformation (right) and you can clearly see the effect of the transformation has by shrinking the variance so that we don’t get the squish effect shown in the left hand graph.
 ##############################
@@ -290,12 +310,15 @@ for (contrast in comparison) {
         d <- d[rowSums(counts(d) >= 10) >= min_group_size(meta_b$condition), ]
         d$condition <- droplevels(d$condition)
         d$condition <- relevel(d$condition, ref = B[[1]])
-        d <- DESeq(d, parallel = TRUE, BPPARAM = BPPARAM, betaPrior = FALSE)
+        d <- deseq_or_genewise(d, label = paste0(contrast_name, suffix), parallel = TRUE, BPPARAM = BPPARAM, betaPrior = FALSE)
         rld_b <- rlogTransformation(d, blind = FALSE)
         vsd_b <- varianceStabilizingTransformation(d, blind = FALSE)
-        png(paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure", paste0("PCA", suffix, ".png"), sep = "_"), width=1900, height=1200, res=75)
-        print(DESeq2::plotPCA(vsd_b, intgroup = c("condition")) + geom_text_repel(aes(label = name), arrow = arrow(length = unit(0.02, "npc")), box.padding = .5) + theme_bw()) # requires ggrepel)
-        dev.off()
+        figure_or_placeholder(
+            paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure", paste0("PCA", suffix, ".png"), sep = "_"),
+            print(DESeq2::plotPCA(vsd_b, intgroup = c("condition")) + geom_text_repel(aes(label = name), arrow = arrow(length = unit(0.02, "npc")), box.padding = .5) + theme_bw()), # requires ggrepel
+            paste0("PCA of ", contrast_name, suffix),
+            width = 1900, height = 1200, res = 75
+        )
         write.table(add_gene_coordinates(as.data.frame(assay(rld_b)), rownames(assay(rld_b)), gtf_gene), gzfile(paste("Tables/DE", "DESEQ2", combi, contrast_name, "table", paste0("rld", suffix, ".tsv.gz"), sep = "_")), sep = "\t", col.names = NA)
         write.table(add_gene_coordinates(as.data.frame(assay(vsd_b)), rownames(assay(vsd_b)), gtf_gene), gzfile(paste("Tables/DE", "DESEQ2", combi, contrast_name, "table", paste0("vsd", suffix, ".tsv.gz"), sep = "_")), sep = "\t", col.names = NA)
         list(dds = d, vsd = vsd_b)
@@ -315,16 +338,19 @@ for (contrast in comparison) {
         }
 
         resOrdered <- format_deseq2_results(res_shrink[order(res_shrink$log2FoldChange), ], gtf_gene, shrink = TRUE, center = TRUE)
-        pdf(file = paste("Figures/DE", "DESEQ2", combi, contrast_name, paste0("figure_Volcano", suffix, ".pdf"), sep = "_"), width = 15, height = 10)
-        print(EnhancedVolcano(resOrdered,
-            lab = resOrdered$Gene, x = "log2FoldChange", y = "padj",
-            title = paste0(contrast_name, suffix, "_p005_lfc15"),
-            pCutoff = 0.05, FCcutoff = 1.5, pointSize = 3.0, labSize = 5.0, colAlpha = .3,
-            legendLabels = c("Not sig.", "Log (base 2) FC", "p-value", "p-value & Log (base 2) FC"),
-            legendPosition = "right", legendLabSize = 10, legendIconSize = 5.0,
-            drawConnectors = TRUE, widthConnectors = 0.75
-        ))
-        dev.off()
+        figure_or_placeholder(
+            paste("Figures/DE", "DESEQ2", combi, contrast_name, paste0("figure_Volcano", suffix, ".pdf"), sep = "_"),
+            print(EnhancedVolcano(resOrdered,
+                lab = resOrdered$Gene, x = "log2FoldChange", y = "padj",
+                title = paste0(contrast_name, suffix, "_p005_lfc15"),
+                pCutoff = 0.05, FCcutoff = 1.5, pointSize = 3.0, labSize = 5.0, colAlpha = .3,
+                legendLabels = c("Not sig.", "Log (base 2) FC", "p-value", "p-value & Log (base 2) FC"),
+                legendPosition = "right", legendLabSize = 10, legendIconSize = 5.0,
+                drawConnectors = TRUE, widthConnectors = 0.75
+            )),
+            paste0("Volcano plot of ", contrast_name, suffix),
+            device = grDevices::pdf, width = 15, height = 10
+        )
         write.table(as.data.frame(apply(resOrdered, 2, as.character)), gzfile(paste("Tables/DE", "DESEQ2", combi, contrast_name, "table", paste0("results", suffix, ".tsv.gz"), sep = "_")), sep = "\t", row.names = FALSE, quote = F)
 
         res <- resn[order(resn$log2FoldChange), ]
@@ -332,9 +358,12 @@ for (contrast in comparison) {
         res <- format_deseq2_results(res, gtf_gene, shrink = FALSE, center = TRUE)
         write.table(as.data.frame(apply(res, 2, as.character)), gzfile(paste("Tables/DE", "DESEQ2", combi, contrast_name, "table", paste0("results", suffix, "_noshrink.tsv.gz"), sep = "_")), sep = "\t", row.names = FALSE, quote = F)
 
-        png(paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure", paste0("MA", suffix, ".png"), sep = "_"), width=1900, height=1200, res=300)
-        DESeq2::plotMA(res_shrink)
-        dev.off()
+        figure_or_placeholder(
+            paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure", paste0("MA", suffix, ".png"), sep = "_"),
+            DESeq2::plotMA(res_shrink),
+            paste0("MA plot of ", contrast_name, suffix),
+            width = 1900, height = 1200, res = 300
+        )
         resn
     }
 
@@ -414,7 +443,7 @@ for (contrast in comparison) {
     dds$condition <- relevel(dds$condition, ref = B[[1]])
 
     # run for each pair of conditions
-    dds <- DESeq(dds, parallel = TRUE, BPPARAM = BPPARAM, betaPrior = FALSE)
+    dds <- deseq_or_genewise(dds, label = contrast_name, parallel = TRUE, BPPARAM = BPPARAM, betaPrior = FALSE)
     print(resultsNames(dds))
 
     # Now we want to transform the raw discretely distributed counts so that we can do clustering. (Note: when you expect a large treatment effect you should actually set blind=FALSE (see https://bioconductor.org/packages/release/bioc/vignettes/DESeq2/inst/doc/DESeq2.html).
@@ -422,10 +451,12 @@ for (contrast in comparison) {
     rld <- rlogTransformation(dds, blind = FALSE)
     vsd <- varianceStabilizingTransformation(dds, blind = FALSE)
 
-    png(paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure", "PCA.png", sep = "_"), width=1900, height=1200, res=75)
-    print(DESeq2::plotPCA(vsd, intgroup = c("condition")) + geom_text_repel(aes(label = name), arrow = arrow(length = unit(0.02, "npc")), box.padding = .5) + theme_bw()) # requires ggrepel)
-    # DESeq2::plotPCA(rld, intgroup=c('condition')) + geom_text(aes(label = name), position = position_nudge(y = 2))
-    dev.off()
+    figure_or_placeholder(
+        paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure", "PCA.png", sep = "_"),
+        print(DESeq2::plotPCA(vsd, intgroup = c("condition")) + geom_text_repel(aes(label = name), arrow = arrow(length = unit(0.02, "npc")), box.padding = .5) + theme_bw()), # requires ggrepel
+        paste("PCA of", contrast_name),
+        width = 1900, height = 1200, res = 75
+    )
 
     # We also write the normalized counts to file
     write.table(add_gene_coordinates(as.data.frame(assay(rld)), rownames(assay(rld)), gtf_gene), gzfile(paste("Tables/DE", "DESEQ2", combi, contrast_name, "table", "rld.tsv.gz", sep = "_")), sep = "\t", col.names = NA)
@@ -453,30 +484,31 @@ for (contrast in comparison) {
         resOrdered <- format_deseq2_results(resOrdered, gtf_gene, shrink = TRUE)
 
         # plotVolcano
-        pdf(
-            file = paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure_Volcano.pdf", sep = "_"), width = 15, height = 10
+        figure_or_placeholder(
+            paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure_Volcano.pdf", sep = "_"),
+            print(EnhancedVolcano(resOrdered,
+                lab = resOrdered$Gene,
+                x = "log2FoldChange",
+                y = "padj",
+                title = paste0(contrast_name, "_p005_lfc15", sep = ""),
+                pCutoff = 0.05,
+                FCcutoff = 1.5,
+                pointSize = 3.0,
+                labSize = 5.0,
+                colAlpha = .3,
+                legendLabels = c(
+                    "Not sig.", "Log (base 2) FC", "p-value",
+                    "p-value & Log (base 2) FC"
+                ),
+                legendPosition = "right",
+                legendLabSize = 10,
+                legendIconSize = 5.0,
+                drawConnectors = TRUE,
+                widthConnectors = 0.75
+            )),
+            paste("Volcano plot of", contrast_name),
+            device = grDevices::pdf, width = 15, height = 10
         )
-        print(EnhancedVolcano(resOrdered,
-            lab = resOrdered$Gene,
-            x = "log2FoldChange",
-            y = "padj",
-            title = paste0(contrast_name, "_p005_lfc15", sep = ""),
-            pCutoff = 0.05,
-            FCcutoff = 1.5,
-            pointSize = 3.0,
-            labSize = 5.0,
-            colAlpha = .3,
-            legendLabels = c(
-                "Not sig.", "Log (base 2) FC", "p-value",
-                "p-value & Log (base 2) FC"
-            ),
-            legendPosition = "right",
-            legendLabSize = 10,
-            legendIconSize = 5.0,
-            drawConnectors = TRUE,
-            widthConnectors = 0.75
-        ))
-        dev.off()
 
         resOrdered <- as.data.frame(apply(resOrdered, 2, as.character))
 
@@ -496,9 +528,12 @@ for (contrast in comparison) {
         write.table(as.data.frame(res), gzfile(paste("Tables/DE", "DESEQ2", combi, contrast_name, "table", "results_noshrink.tsv.gz", sep = "_")), sep = "\t", row.names = FALSE, quote = F)
 
         # plotMA
-        png(paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure", "MA.png", sep = "_"), width=1900, height=1200, res=75)
-        DESeq2::plotMA(res_shrink)
-        dev.off()
+        figure_or_placeholder(
+            paste("Figures/DE", "DESEQ2", combi, contrast_name, "figure", "MA.png", sep = "_"),
+            DESeq2::plotMA(res_shrink),
+            paste("MA plot of", contrast_name),
+            width = 1900, height = 1200, res = 75
+        )
 
         if (spike != "") { # DE runs for the two spike-in branches
             # _norm: spike-in size factors, plain design  -> absolute (per cell) fold changes

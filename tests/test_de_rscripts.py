@@ -349,3 +349,137 @@ def test_edger_scripts_write_the_dataset_figures_of_the_rule(script):
     assert "AllConditionsCorrelation.png" in figures
     text = (ANALYSIS / script).read_text()
     assert {x for x in figures if f'"{x}"' not in text} == set()
+
+
+# --------------------------------------------------------------------------- #
+# DESeq2 on count tables without a dispersion trend, figures of small tables
+# --------------------------------------------------------------------------- #
+
+needs_deseq2 = pytest.mark.skipif(
+    not _r_has("DESeq2"), reason="no Rscript with DESeq2 (see MONSDA_TEST_RSCRIPT)"
+)
+
+# replicates that agree within the counting noise: every gene-wise dispersion
+# estimate is at the minimum and DESeq2 cannot fit the trend
+NO_TREND = """
+suppressPackageStartupMessages(library(DESeq2))
+set.seed(7)
+n <- 60
+a <- round(runif(n, 20, 600))
+b <- round(a * 2^rnorm(n))
+counts <- cbind(a1 = a, a2 = a + rep(c(0, 1), length.out = n), b1 = b, b2 = b + rep(c(1, 0), length.out = n))
+rownames(counts) <- paste0("peak", seq_len(n))
+storage.mode(counts) <- "integer"
+meta <- data.frame(condition = factor(c("a", "a", "b", "b")), row.names = colnames(counts))
+dds <- DESeqDataSetFromMatrix(counts, meta, ~condition)
+"""
+
+
+@needs_deseq2
+def test_deseq_falls_back_to_the_gene_wise_dispersions(tmp_path):
+    res = _run_r(
+        tmp_path,
+        NO_TREND
+        + """
+plain <- tryCatch(DESeq(dds, quiet = TRUE), error = function(e) conditionMessage(e))
+cat(">> plain", is.character(plain) && grepl(DESEQ_NO_TREND, plain, fixed = TRUE), "\\n")
+fit <- deseq_or_genewise(dds, label = "a-vs-b", quiet = TRUE, betaPrior = FALSE)
+r <- results(fit, contrast = c("condition", "b", "a"))
+cat(">> rows", nrow(r), sum(is.finite(r$log2FoldChange)), sum(is.finite(r$pvalue)), "\\n")
+cat(">> dispersions", isTRUE(all.equal(dispersions(fit), mcols(fit)$dispGeneEst)), "\\n")
+cat(">> lfc", cor(r$log2FoldChange, log2((counts[, "b1"] + 1) / (counts[, "a1"] + 1))) > 0.99, "\\n")
+cat(">> transformations", all(is.finite(assay(rlogTransformation(fit, blind = FALSE)))), all(is.finite(assay(varianceStabilizingTransformation(fit, blind = FALSE)))), "\\n")
+""",
+    )
+    assert res.returncode == 0, res.stderr
+    assert _said(res) == [
+        "plain TRUE",
+        "rows 60 60 60",
+        "dispersions TRUE",
+        "lfc TRUE",
+        "transformations TRUE TRUE",
+    ]
+    warnings = [x for x in res.stderr.splitlines() if x.startswith("WARNING: ")]
+    assert len(warnings) == 1
+    assert "could not fit the dispersion trend of a-vs-b" in warnings[0]
+    assert "gene-wise estimates are taken as the final dispersions" in warnings[0]
+
+
+@needs_deseq2
+def test_deseq_with_a_trend_is_the_plain_call(tmp_path):
+    """a table on which the trend is fitted gets the result it always got"""
+    res = _run_r(
+        tmp_path,
+        """
+suppressPackageStartupMessages(library(DESeq2))
+set.seed(3)
+dds <- makeExampleDESeqDataSet(n = 400, m = 6, betaSD = 1)
+plain <- results(DESeq(dds, quiet = TRUE, betaPrior = FALSE))
+guarded <- results(deseq_or_genewise(dds, label = "A-vs-B", quiet = TRUE, betaPrior = FALSE))
+cat(">> identical", identical(as.data.frame(plain), as.data.frame(guarded)), "\\n")
+""",
+    )
+    assert res.returncode == 0, res.stderr
+    assert _said(res) == ["identical TRUE"]
+    assert "WARNING: " not in res.stderr
+
+
+@needs_deseq2
+def test_other_deseq_errors_are_passed_on(tmp_path):
+    """only the missing trend has a fallback: a design without replicates
+    still stops with the message of DESeq2"""
+    res = _run_r(
+        tmp_path,
+        NO_TREND
+        + """
+one <- dds[, c("a1", "b1")]
+one$condition <- droplevels(one$condition)
+r <- tryCatch(deseq_or_genewise(one, quiet = TRUE), error = function(e) conditionMessage(e))
+cat(">> error", is.character(r) && grepl("same number of samples and coefficients", r), "\\n")
+""",
+    )
+    assert res.returncode == 0, res.stderr
+    assert _said(res) == ["error TRUE"]
+    assert "WARNING: " not in res.stderr
+
+
+@needs_png
+def test_figure_that_cannot_be_drawn_is_a_placeholder_with_a_warning(tmp_path):
+    res = _run_r(
+        tmp_path,
+        """
+good <- file.path(out, "good.png")
+bad <- file.path(out, "bad.png")
+ok <- figure_or_placeholder(good, plot(1:10), "Scatter plot", width = 400, height = 300)
+cat(">> good", ok, file.size(good) > 500, is.null(dev.list()), "\\n")
+ok <- figure_or_placeholder(bad, stop("Viewport has zero dimension(s)"), "PCA of all conditions", width = 400, height = 300)
+cat(">> bad", ok, file.size(bad) > 500, is.null(dev.list()), "\\n")
+ok <- figure_or_placeholder(file.path(out, "bad.pdf"), stop("no points"), "Volcano plot", device = grDevices::pdf, width = 7, height = 5)
+cat(">> pdf", ok, file.size(file.path(out, "bad.pdf")) > 500, is.null(dev.list()), "\\n")
+cat(">> after", "the script goes on", "\\n")
+""",
+    )
+    assert res.returncode == 0, res.stderr
+    assert _said(res) == [
+        "good TRUE TRUE TRUE",
+        "bad FALSE TRUE TRUE",
+        "pdf FALSE TRUE TRUE",
+        "after the script goes on",
+    ]
+    warnings = [x for x in res.stderr.splitlines() if x.startswith("WARNING: ")]
+    assert warnings == [
+        f"WARNING: PCA of all conditions could not be drawn (Viewport has zero dimension(s)), {tmp_path}/bad.png is a placeholder",
+        f"WARNING: Volcano plot could not be drawn (no points), {tmp_path}/bad.pdf is a placeholder",
+    ]
+
+
+def test_deseq2_script_fits_with_the_fallback_and_guards_its_figures():
+    text = (ANALYSIS / "DE" / "DESEQ2.R").read_text()
+    # the fit of all conditions, of a comparison and of a spike-in branch
+    assert text.count("deseq_or_genewise(") == 3
+    assert "DESeq(" not in text.replace("deseq_or_genewise(", "")
+    # every figure the script opens a device for
+    assert "png(" not in text and "pdf(" not in text and "dev.off()" not in text
+    assert text.count("figure_or_placeholder(\n") == 11
+    # fewer than 30 features: no index beyond the table
+    assert "[1:30]" not in text

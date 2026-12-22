@@ -322,6 +322,85 @@ legend_in_margin <- function(labels, col, pch = 16, cex = 0.8) {
         xjust = 0, yjust = 1, bty = "n", xpd = NA)
 }
 
+## DESeq() for a count table without a mean-dispersion trend. DESeq2 stops in
+## estimateDispersionsFit when every gene-wise dispersion estimate is at its
+## minimum, as for a small consensus peak set whose replicates agree within
+## the counting noise, and its message names the way out: take the gene-wise
+## estimates as the final dispersions and test. deseq_or_genewise() does that
+## and writes a WARNING to the log. A table on which the trend is fitted
+## takes the plain DESeq() call, and any other error is passed on.
+DESEQ_NO_TREND <- "all gene-wise dispersion estimates are within 2 orders of magnitude"
+
+deseq_or_genewise <- function(dds, label = "", ...) {
+    tryCatch(
+        DESeq2::DESeq(dds, ...),
+        error = function(e) {
+            if (!grepl(DESEQ_NO_TREND, conditionMessage(e), fixed = TRUE)) {
+                stop(e)
+            }
+            message(
+                "WARNING: DESeq2 could not fit the dispersion trend", if (nzchar(label)) paste0(" of ", label),
+                ": all gene-wise dispersion estimates are at the minimum, the replicates differ by no more than the counting noise.",
+                " The gene-wise estimates are taken as the final dispersions (the fallback DESeq2 names), without shrinkage towards a trend and without replacement of outliers.",
+                " Read the results with care, a table like this is usually very small or holds copies of a sample."
+            )
+            deseq_genewise(dds)
+        }
+    )
+}
+
+## The steps of DESeq() with the gene-wise dispersion estimates as the final
+## ones. The object also gets a dispersion function of type "mean" (the mean
+## of the gene-wise estimates): rlog and VST with blind = FALSE read the
+## fitted values, without them they would run the fit that failed again.
+deseq_genewise <- function(dds) {
+    if (is.null(DESeq2::sizeFactors(dds)) && is.null(DESeq2::normalizationFactors(dds))) {
+        dds <- DESeq2::estimateSizeFactors(dds)
+    }
+    dds <- DESeq2::estimateDispersionsGeneEst(dds)
+    gene_est <- S4Vectors::mcols(dds)$dispGeneEst
+    DESeq2::dispersions(dds) <- gene_est
+    mean_disp <- mean(gene_est, na.rm = TRUE)
+    trend <- function(means) mean_disp
+    attr(trend, "mean") <- mean_disp
+    attr(trend, "fitType") <- "mean"
+    suppressMessages(DESeq2::dispersionFunction(dds) <- trend)
+    dds <- DESeq2::nbinomWaldTest(dds, betaPrior = FALSE)
+    S4Vectors::metadata(dds)[["version"]] <- utils::packageVersion("DESeq2")
+    dds
+}
+
+## A figure that must not stop the analysis: draw is evaluated on a device
+## opened for file, and when it stops, the file becomes a figure that says so
+## and the log gets a WARNING. A handful of features (a small consensus peak
+## set) gives plots without extent, like a PCA whose second component has no
+## variance, and the tables written after the figure are worth more than it.
+figure_or_placeholder <- function(file, draw, what, device = grDevices::png, ...) {
+    before <- grDevices::dev.list()
+    device(file, ...)
+    err <- tryCatch(
+        {
+            force(draw)
+            NULL
+        },
+        error = function(e) e
+    )
+    for (d in setdiff(grDevices::dev.list(), before)) {
+        grDevices::dev.off(d)
+    }
+    if (!is.null(err)) {
+        message("WARNING: ", what, " could not be drawn (", conditionMessage(err), "), ", file, " is a placeholder")
+        device(file, ...)
+        graphics::par(mar = c(0, 0, 0, 0))
+        graphics::plot.new()
+        ## readable on every canvas, they go from a few to 25 inches
+        graphics::text(0.5, 0.5, paste(c(paste(what, "could not be drawn:"), strwrap(conditionMessage(err), 60)), collapse = "\n"),
+            cex = max(1, graphics::par("din")[1] / 6))
+        grDevices::dev.off()
+    }
+    invisible(is.null(err))
+}
+
 ## Base-R (no gplots/pheatmap dependency, so the same function works in every
 ## DE/DAS/DEU/DTU conda env) sample-to-sample Pearson correlation heatmap.
 ## Unlike a Euclidean-distance heatmap.2 plot, the color scale here is a
