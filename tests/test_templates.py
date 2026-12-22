@@ -263,6 +263,58 @@ def test_header_smk_reads_settings_without_annotation(settings, expected):
     assert scope["ANNOTATION"] == expected and not (expected is None and scope["ANNOTATION"])
 
 
+def test_nf_fetch_params_reads_settings_without_annotation():
+    """The Nextflow side of the same lines of header.smk: the parameters of a sub-workflow
+    are computed with the annotation of SETTINGS, a missing key is no annotation."""
+    import inspect
+
+    source = inspect.getsource(MONSDA.Workflows.nf_fetch_params)
+    assert 'ANNO = SETTINGS.get("ANNOTATION") or {}' in source
+    assert 'SETTINGS.get("ANNOTATION")\n' not in source
+    assert "ANNO = SETTINGS.get('ANNOTATION') or {}" in (WORKFLOWS / "header.smk").read_text()
+
+
+def test_bwa_nf_builds_the_index_with_the_first_word_of_the_binary():
+    """The binary of "bwa mem" reaches the template as bwa_mem. MONSDA folds the assignments
+    of a global of a template into one when it writes the workflow, so the index binary,
+    taken from MAPBIN by a split at '_', saw 'bwa mem' and the index was built with
+    'bwa mem index'. bwa.smk builds it with the first word, MAPPERBIN.split(' ')[0]."""
+    text = MONSDA.Workflows.nf_paramize((WORKFLOWS / "bwa.nf").read_text())
+    lines = text.splitlines()
+    mapbin = [x for x in lines if x.startswith("params.gMAPBIN = ")]
+    assert len(mapbin) == 1 and "MAPBIN = MAPBIN.replace('_', ' ')" in mapbin[0], mapbin
+    idxbin = "params.gIDXBIN = params.gMAPBIN.tokenize('_ ')[0]"
+    assert lines.count(idxbin) == 1 and lines.index(mapbin[0]) < lines.index(idxbin)
+    assert "${params.gIDXBIN} index -p " in text
+    assert "indexer = MAPPERBIN.split(' ')[0]" in (WORKFLOWS / "bwa.smk").read_text()
+    # tokenize of Groovy splits at every character of its argument
+    for binary in ("bwa_mem", "bwa mem", "bwa"):
+        assert [x for x in re.split("[_ ]", binary) if x][0] == "bwa"
+    # no other template takes a word of a global at '_' after it was folded
+    checked = 0
+    for path in sorted(WORKFLOWS.glob("*.nf")):
+        template = path.read_text()
+        if not re.search(r"^MAPBIN = ", template, flags=re.M):
+            continue
+        checked += 1
+        generated = MONSDA.Workflows.nf_paramize(template)
+        assert not re.search(r"^params\.g\w+ = params\.g\w+\.split\('_'\)", generated, flags=re.M), path.name
+    assert checked > 10
+
+
+def test_multiqc_report_keeps_its_name_in_both_engines():
+    """MultiQC puts a title (tool option MULTI) in front of the file name of the report and
+    names the data after it. The report is a target of the run, so the name of the report
+    and of the data are set after the tool option, in the rules and in the processes."""
+    named = '-n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o '
+    for name in ("multiqc.smk", "multiqc_rustqc.smk"):
+        calls = re.findall(r"multiqc -f \{params\.qpara\}[^;]*", (WORKFLOWS / name).read_text())
+        assert calls and all(named.replace('"', '\\"') in x for x in calls), name
+    for name in ("multiqc.nf", "multiqc_rustqc.nf", "premultiqc.nf"):
+        calls = [x.strip() for x in (WORKFLOWS / name).read_text().splitlines() if x.strip().startswith("multiqc -f ")]
+        assert len(calls) == 1 and calls[0].startswith("multiqc -f $MQCPARAMS \\$MODS " + named), (name, calls)
+
+
 def test_sra_nextflow_prefetch_uses_unambiguous_groovy_filename():
     text = (WORKFLOWS / "sra.nf").read_text()
     assert "${reads}/${reads}.sra" in text
@@ -312,8 +364,8 @@ def test_macs_templates_support_broad_peaks():
 
 
 def test_macs_nf_input_format_matches_snakemake():
-    """BAMPE for paired data, BAM otherwise; in Snakemake for every BAM type (the Nextflow
-    templates still leave out the unique types here). The old
+    """BAMPE for paired data, BAM otherwise, for every BAM type and in both engines (the
+    unique BAMs of paired-end data hold complete pairs). The old
     test fn.indexOf("unique") == 0 was never true, so Nextflow always used BAM.
     """
     # Nextflow: the answer of MONSDA.Params.peak_bam_format for the sample and the BAM type,
@@ -324,8 +376,8 @@ def test_macs_nf_input_format_matches_snakemake():
         assert 'indexOf("unique")' not in text, name
         assert "PEAKPAIRED" not in text, name
         assert "sample_meta('PEAKBAMS', sample).format[type]" in text, name
-    # Snakemake: the same rule (paired and no unique BAM type), resolved
-    # for the condition of the sample in MONSDA.Params.peak_bam_format, see test_peaks_pairing
+    # Snakemake: the same function, asked in the rule for the sample and the BAM type; it
+    # resolves the layout for the condition of the sample, see test_peaks_pairing
     for name in ["macs2.smk", "macs3.smk"]:
         assert ("mapmode = lambda wildcards: peak_bam_format(wildcards.file, wildcards.type, config, PEAKENV, "
                 "PEAKCONTROLPOOL)") in _read_template(name)

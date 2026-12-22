@@ -7,7 +7,7 @@ fakes of ``test_peak_qc_summary.py`` (samtools, preseq, run_spp.R, deepTools, HO
 MultiQC), ``PeakQCSummary.py`` runs for real. The shells of the Snakemake rules run on the
 same input in a second directory. What both engines write has to be the same: the published
 paths, file contents, logs and the calls of the tools, also what MultiQC finds in the
-directory it reads.
+directory it reads (a directory of its own with a link per input, a sample under its label).
 
 So this checks the scripts and the wiring of the channels, not the real tools.
 """
@@ -55,7 +55,8 @@ PEAKCHIPQC = get_always('PEAKCHIPQC') ?: null
 # FilterPeakBam.out.bam (sample, type, bam, bai) for the samples of QCBAMS, FindPeaks.out.peak
 # (sample, type, peak file) and FindPeaks.out.macs (sample, type, files of MACS; nothing for
 # a BAM without reads, one path for one file) for the samples of QCPEAKS,
-# PeakConsensus.out.consensus, PeakIDRSummary.out.table and UnzipGenome.out.unzipped
+# PeakConsensus.out.consensus, PeakIDRSummary.out.table, PeakSummary.out.tab (the summary of
+# the peak calls of the run, one file) and UnzipGenome.out.unzipped
 CHANNELS = """    top = "${workflow.workDir}/../PEAKS/${SCOMBO}"
     filtered = Channel.fromList(get_always('QCBAMS').split(',') as List).flatMap{ sample ->
         return PEAKTYPES.collect{ type -> tuple(sample, type, file("${top}/FILTERED/${sample}_mapped_${type}.bam"), file("${top}/FILTERED/${sample}_mapped_${type}.bam.bai")) }
@@ -68,6 +69,7 @@ CHANNELS = """    top = "${workflow.workDir}/../PEAKS/${SCOMBO}"
     }
     consensus = Channel.fromList(PEAKTYPES).map{ type -> tuple(type, file("${top}/CONSENSUS/consensus_${type}.bed.gz"), file("${top}/CONSENSUS/consensus_${type}.saf"), file("${top}/CONSENSUS/consensus_${type}.gtf.gz"), file("${top}/CONSENSUS/consensus_${type}.boolean.tsv.gz")) }
     idrtables = Channel.fromList(PEAKTYPES).map{ type -> tuple(type, file("${top}/IDR/idr_${type}_mqc.tsv")) }
+    summary = Channel.fromPath("${top}/peak_summary.tsv")
     genome = Channel.fromPath("${workflow.workDir}/../GENOMES/genome.fa")
 """
 
@@ -75,13 +77,15 @@ CHANNELS = """    top = "${workflow.workDir}/../PEAKS/${SCOMBO}"
 OUTPUTS = [
     ("FilterPeakBam.out.bam", "filtered"), ("FindPeaks.out.peak", "peaks"), ("FindPeaks.out.macs", "macs"),
     ("PeakConsensus.out.consensus", "consensus"), ("PeakIDRSummary.out.table", "idrtables"),
-    ("UnzipGenome.out.unzipped", "genome"),
+    ("PeakSummary.out.tab", "summary"), ("UnzipGenome.out.unzipped", "genome"),
 ]
 
-# MultiQC follows links, the fake has to as well: the task of Nextflow reads a directory of
-# links to the QC files of the other tasks
-FAKE_TOOL = smkqc.FAKE_TOOL.replace("find . -type f | sort", "find -L . -type f | sort")
-assert FAKE_TOOL.count("find -L . -type f") == 1, FAKE_TOOL
+# The fakes of the Snakemake tests as they are. The fake MultiQC lists what it finds in the
+# directory it reads: the name, the file a link points to and its first line. Both engines
+# hand MultiQC a directory of links; a link of a Nextflow task ends in the work directory of
+# the task that wrote the file, at the path of the rule (_calls leaves the work directory out)
+FAKE_TOOL = smkqc.FAKE_TOOL
+assert "readlink -f" in FAKE_TOOL and "found %s" in FAKE_TOOL, FAKE_TOOL
 
 # sample key -> reads of its filtered BAMs, peaks of an IP sample, read layout
 CASES = {
@@ -104,6 +108,9 @@ RUN_OPTIONS = {
 CONSENSUS = {"sorted": [("chr1", 90, 200)], "sorted_unique": [], "sorted_dedup": [("chr1", 90, 200), ("chr2", 10, 50)],
              "sorted_unique_dedup": [("chr1", 95, 200)]}
 IDR_ROWS = ("A_ip1_vs_A_ip2\t10\t4",)
+# what an earlier run left in the directory of the QC files
+STALE = ["idr_sorted_mqc.tsv", f"idr_{QCTYPE}_mqc.tsv", f"A/ip2_peak_{QCTYPE}_peaks.xls", f"A/ip9_{QCTYPE}.flagstat",
+         "A/ip9.lc_extrap.txt"]
 
 
 def _label(sample):
@@ -130,6 +137,25 @@ def _idrtable(tool, bamtype=QCTYPE):
     return f"PEAKS/map/{tool}/IDR/idr_{bamtype}_mqc.tsv"
 
 
+def _summary(tool):
+    return f"PEAKS/map/{tool}/peak_summary.tsv"
+
+
+def _summary_rows(cases, bamtype):
+    """The lines of the summary of the peak calls for a BAM type as PeakSummary.py writes
+    them: an IP of A is called with the control A/in1, one of B has a control without reads."""
+    rows = []
+    for sample in _ips(cases):
+        case = cases[sample]
+        reads = len(case["reads"]) * (1 if bamtype.endswith("dedup") else 2)
+        if sample.startswith("A/"):
+            control, creads, status = "A/in1", str(len(cases["A/in1"]["reads"]) * (1 if bamtype.endswith("dedup") else 2)), "called with control"
+        else:
+            control, creads, status = "B/in1", "0", "WARNING: called without control: the control has no reads"
+        rows.append([sample, bamtype, control, str(reads), creads, str(len(case["peaks"])), status])
+    return rows
+
+
 def _qc(tool, name):
     return f"QC/PEAKS/map/{tool}/{name}"
 
@@ -147,7 +173,7 @@ def _write_peaks(path, intervals):
 def _tree(root, tool, cases, idr_rows=IDR_ROWS):
     """Input of a run below root: filtered BAMs of the fake samtools with their indices for
     every sample and BAM type, peak files and reports of MACS for the IP samples, the
-    consensus sets, the tables of the IDR step and the genome."""
+    consensus sets, the tables of the IDR step, the summary of the peak calls and the genome."""
     for sample, case in cases.items():
         for bamtype in TYPES:
             bam = root / _bam(tool, sample, bamtype)
@@ -173,6 +199,10 @@ def _tree(root, tool, cases, idr_rows=IDR_ROWS):
         table.parent.mkdir(parents=True, exist_ok=True)
         table.write_text(f"# id: 'peak_idr_{bamtype}'\npair\tpeaks_tested\tpeaks_passing_idr_0.05\n"
                          + "".join(x + "\n" for x in idr_rows))
+    # the table of PeakSummary, the lines of all BAM types
+    (root / _summary(tool)).write_text(
+        "sample\tbam_type\tcontrol\treads_ip\treads_control\tpeaks\tstatus\n"
+        + "".join("\t".join(row) + "\n" for bamtype in TYPES for row in _summary_rows(cases, bamtype)))
     (root / "GENOMES").mkdir()
     (root / "GENOMES" / "genome.fa").write_text(">chr1\nACGT\n")
     # the header of the Snakemake workflow creates TMP
@@ -310,17 +340,28 @@ def _smk_jobs(root, bindir, tool, cases, sample_options, run_options, anno=True,
                 log=_log(tool, f"annotate_consensus_{bamtype}"))))
     peaks = " ".join(_peak(tool, x) for x in ips)
     jobs.append(("PeakQC_tables", None, dict(
-        input=Files(bams=" ".join(_bam(tool, x) for x in ips), peaks=peaks, homer=" ".join(homer) if anno else ""),
+        input=Files(bams=" ".join(_bam(tool, x) for x in ips), peaks=peaks, homer=" ".join(homer) if anno else "",
+                    summary=_summary(tool)),
         output=Files(frip=_qc(tool, "frip_mqc.tsv"), peakcount=_qc(tool, "peakcount_mqc.tsv"),
-                     anno=_qc(tool, "annotation_mqc.tsv") if anno else ""),
-        params=Files(bins=str(REPO / "scripts"), labels=" ".join(_label(x) for x in ips)),
+                     summary=_qc(tool, "peak_summary_mqc.tsv"), anno=_qc(tool, "annotation_mqc.tsv") if anno else ""),
+        params=Files(bins=str(REPO / "scripts"), labels=" ".join(_label(x) for x in ips), qctype=QCTYPE),
         log=_log(tool, "tables"))))
+    # the files MultiQC gets a link for, as the rule builds them from the samples of the run
+    persample = {key: " ".join(_qc(tool, x + suffix) for x in samples) for key, suffix, _ in smkqc.MQC_SAMPLE_FILES}
     jobs.append(("PeakQC_multiqc", None, dict(
-        input=Files(qc="", peaks=peaks, idr=_idrtable(tool) if idr else ""),
+        input=Files(qc="", runqc=" ".join(_qc(tool, x) for x in _runqc(anno)), peaks=peaks,
+                    idr=_idrtable(tool) if idr else "", **persample),
         output=Files(html=f"QC/Multi/PEAKS/map/{tool}/multiqc_report.html"),
-        params=Files(mpara=run_options.get("MULTI", ""), qctype=QCTYPE), wildcards=Files(combo=f"map/{tool}"),
+        params=Files(mpara=run_options.get("MULTI", ""), labels=labels, iplabels=" ".join(_label(x) for x in ips)),
         log=_log(tool, "multiqc"))))
     return jobs
+
+
+def _runqc(anno=True):
+    """input.runqc of PeakQC_multiqc: the files of the run MultiQC reads, in the order of the rule."""
+    names = [f"fingerprint_{QCTYPE}.raw.txt", f"fingerprint_{QCTYPE}.qcmetrics.txt", f"correlation_{QCTYPE}.tab",
+             "frip_mqc.tsv", "peakcount_mqc.tsv", "peak_summary_mqc.tsv"]
+    return names + ([f"profile_{QCTYPE}.tab", "annotation_mqc.tsv"] if anno else [])
 
 
 def _smk(root, bindir, rule, fmt, extra=None):
@@ -440,15 +481,28 @@ def _inputs(root):
     return set(_published(root, tops=("PEAKS",)))
 
 
+def _found(root):
+    """What the fake MultiQC found in the directory it read: name -> (the file a link points
+    to or 'copy', number of lines, the line a name is taken from)."""
+    found = {}
+    for line in _calls(root):
+        if line.startswith("found "):
+            # the first line of a table has tabs of its own
+            name, to, lines, first = line[len("found "):].split("\t", 3)
+            found[name] = (to, int(lines), first)
+    return found
+
+
 @pytest.mark.parametrize("tool", TOOLS)
 def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir, tool):
     nf, smk = tmp_path / "nf", tmp_path / "smk"
     for root in (nf, smk):
         _tree(root, tool, CASES)
-        # copies of an earlier run in the directory MultiQC reads: the IDR table of a BAM
-        # type that is not the one of the QC now, the report of MACS of a sample that has
-        # none now. The rule removes them, they are gone in both engines
-        for name in ("idr_sorted_mqc.tsv", f"A/ip2_peak_{QCTYPE}_peaks.xls"):
+        # files of an earlier run in the directory of the QC files: the copy of an IDR table,
+        # the copy of a report of MACS and the files of a sample that is not part of the run
+        # any more. MultiQC read that directory, now it reads its inputs only: the files stay
+        # and are not in the report, in both engines
+        for name in STALE:
             (root / _qc(tool, name)).parent.mkdir(parents=True, exist_ok=True)
             (root / _qc(tool, name)).write_text("old\n")
     inputs = _inputs(nf)
@@ -474,14 +528,13 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir, tool):
         expected.add(_log(tool, name))
     for bamtype in TYPES:
         expected |= {_consensus(tool, bamtype, "annotatePeaks.txt"), _log(tool, f"annotate_consensus_{bamtype}")}
-    expected |= {_qc(tool, f"{x}_mqc.tsv") for x in ("frip", "peakcount", "annotation")}
+    expected |= {_qc(tool, f"{x}_mqc.tsv") for x in ("frip", "peakcount", "peak_summary", "annotation")}
     expected |= {_log(tool, "tables"), _log(tool, "multiqc")}
     expected |= {f"QC/Multi/PEAKS/map/{tool}/multiqc_report.html", f"QC/Multi/PEAKS/map/{tool}/multiqc_data.zip"}
-    # what the rule copies into the directory MultiQC reads: the table of the IDR step and
-    # the reports of MACS, of the BAM type of the QC only
-    copies = {_qc(tool, f"idr_{QCTYPE}_mqc.tsv"), _qc(tool, f"A/ip1_peak_{QCTYPE}_peaks.xls"),
-              _qc(tool, f"B/ip1_peak_{QCTYPE}_peaks.xls")}
-    assert written == expected | copies
+    # nothing is copied into the directory of the QC files any more, what an earlier run left is as it was
+    stale = {_qc(tool, x) for x in STALE}
+    assert written == expected | stale
+    assert all((nf / x).read_text() == "old\n" for x in stale)
     # regular files, nothing links into the work directory
     assert all(published[x] is None for x in written)
     assert _tasks(nf) == 32
@@ -489,14 +542,28 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir, tool):
     # the tools were called as the rules call them, MultiQC found the same files
     calls = _calls(nf)
     assert calls == _calls(smk)
-    found = sorted(x[len("found ./"):] for x in calls if x.startswith("found ./"))
-    scan = _qc(tool, "")
-    assert found == sorted(x[len(scan):] for x in written if x.startswith(scan))
-    assert f"cwd <run>/{scan[:-1]}" in calls
-    assert ("multiqc -f --title ChIP -d --cl-config prepend_dirs_sep: '_' --cl-config "
-            f"extra_fn_clean_exts: ['_peak_{QCTYPE}', '_{QCTYPE}', '.lc_extrap'] -m samtools -m preseq "
+    assert [x for x in calls if x.startswith(("broken ", "directory "))] == []
+    # MultiQC runs in a directory of its own below TMP and reads nothing else
+    assert "cwd <run>/TMP/peakqc_multiqc.XXXXXX" in calls
+    assert ("multiqc -f --title ChIP --cl-config fn_clean_exts: ['.'] --cl-config fn_clean_trim: [] -m samtools -m preseq "
             "-m phantompeakqualtools -m deeptools -m macs2 -m custom_content -n multiqc_report.html "
             f"--cl-config data_dir_name: multiqc_data -k json -z -o <run>/QC/Multi/PEAKS/map/{tool} .") in calls
+    # a link per input of the rule, a file of a sample under the label of the sample; the
+    # reports of MACS are copies that name the run by the label
+    found = _found(nf)
+    assert found == _found(smk)
+    scanned = {}
+    for sample in samples:
+        for key, suffix, name in smkqc.MQC_SAMPLE_FILES:
+            scanned[_label(sample) + name] = "<run>/" + _qc(tool, sample + suffix)
+    scanned.update({x: "<run>/" + _qc(tool, x) for x in _runqc()})
+    scanned[f"idr_{QCTYPE}_mqc.tsv"] = "<run>/" + _idrtable(tool)
+    scanned.update({f"{_label(x)}.macs_peaks.xls": "copy" for x in ips if CASES[x]["peaks"]})
+    assert {name: entry[0] for name, entry in found.items()} == scanned
+    assert {name: entry[2] for name, entry in found.items() if name.endswith(".macs_peaks.xls")} == {
+        "A_ip1.macs_peaks.xls": "# name = A_ip1", "B_ip1.macs_peaks.xls": "# name = B_ip1"}
+    # the reports of MACS themselves are as they were
+    assert (nf / (_peak(tool, "A/ip1")[:-len(".bed.gz")] + "_peaks.xls")).read_text() == f"# name = ip1_peak_{QCTYPE}\n"
     assert (nf / _log(tool, "multiqc")).read_text() == (
         f"no report of MACS for {_peak(tool, 'A/ip2')}\nfake multiqc\n")
 
@@ -557,6 +624,12 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir, tool):
     assert rows[1:] == [["A_ip1", "2"], ["A_ip2", "0"], ["B_ip1", "1"]]
     rows = [x.split("\t") for x in (nf / _qc(tool, "annotation_mqc.tsv")).read_text().splitlines() if not x.startswith("#")]
     assert [x[0] for x in rows[1:]] == ["A_ip1", "A_ip2", "B_ip1"]
+    # the summary of the peak calls: the lines of the BAM type of the QC, samples and controls by their label
+    rows = [x.split("\t") for x in (nf / _qc(tool, "peak_summary_mqc.tsv")).read_text().splitlines() if not x.startswith("#")]
+    assert rows[0] == ["sample", "control", "reads_ip", "reads_control", "peaks", "status"]
+    assert rows[1:] == [["A_ip1", "A_in1", "4", "2", "2", "called with control"],
+                        ["A_ip2", "A_in1", "3", "2", "0", "called with control"],
+                        ["B_ip1", "B_in1", "5", "0", "1", "WARNING: called without control: the control has no reads"]]
     assert (nf / _log(tool, "tables")).read_text() == ""
 
 
@@ -587,7 +660,7 @@ def test_changed_options_take_effect_in_a_resumed_run(tmp_path, bindir):
     calls = _calls(nf)
     assert calls == _calls(smk)
     assert len([x for x in calls if x.endswith(" -tmpdir=TMP -s=-100:10:600")]) == 3
-    assert len([x for x in calls if x.startswith("multiqc -f --title Other -d ")]) == 1
+    assert len([x for x in calls if x.startswith("multiqc -f --title Other --cl-config ")]) == 1
 
     # nothing changed: nothing runs
     result = _nextflow(nf, bindir, tool, CASES, sample_options, run_options, resume=True)
@@ -613,25 +686,31 @@ def test_without_annotation_no_profile_and_no_homer(tmp_path, bindir, idr):
     assert _tasks(nf) == 24
     written = set(published) - inputs
     assert not [x for x in written if "annotat" in x or "profile" in x or "/idr_" in x]
-    assert _qc(tool, "frip_mqc.tsv") in written and _qc(tool, "peakcount_mqc.tsv") in written
+    assert {_qc(tool, f"{x}_mqc.tsv") for x in ("frip", "peakcount", "peak_summary")} <= written
     calls = _calls(nf)
     assert calls == _calls(smk)
     assert not [x for x in calls if x.startswith(("annotatePeaks.pl", "computeMatrix", "plotProfile"))]
+    # MultiQC gets the files of the run the rule names without annotation, the table of the
+    # IDR step only with a pair
+    found = _found(nf)
+    assert found == _found(smk)
+    assert {x for x in found if not x.split(".")[0] in {_label(s) for s in CASES}} == set(_runqc(anno=False))
     log = (nf / _log(tool, "multiqc")).read_text()
     assert (f"no pair in {_idrtable(tool)}, left out\n" in log) == idr
     assert f"QC/Multi/PEAKS/map/{tool}/multiqc_report.html" in written
 
 
-@pytest.mark.parametrize("failing", ["preseq", "run_spp.R"])
-def test_library_a_tool_stops_on_gives_empty_files_in_both_engines(tmp_path, bindir, failing):
-    """preseq and run_spp.R stop on some libraries. The files are written empty, the log
-    says so and the run goes on to the report."""
+@pytest.mark.parametrize("failing,message", [("preseq", smkqc.PRESEQ_DATA_MESSAGES[0]), ("run_spp.R", smkqc.SPP_DATA_MESSAGES[0])])
+def test_library_a_tool_stops_on_gives_empty_files_in_both_engines(tmp_path, bindir, failing, message):
+    """preseq and run_spp.R stop on some libraries, with a message that names the library as
+    the reason. The files are written empty, the log says so and the run goes on to the
+    report."""
     tool = "macs3"
     cases = {x: CASES[x] for x in ("A/ip1", "A/in1")}
     nf, smk = tmp_path / "nf", tmp_path / "smk"
     for root in (nf, smk):
         _tree(root, tool, cases)
-    extra = {"FAKE_FAIL": failing}
+    extra = {"FAKE_FAIL": failing, "FAKE_FAIL_MSG": message}
     _snakemake(smk, bindir, tool, cases, extra=extra)
     result = _nextflow(nf, bindir, tool, cases, extra=extra)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -641,16 +720,54 @@ def test_library_a_tool_stops_on_gives_empty_files_in_both_engines(tmp_path, bin
         if failing == "preseq":
             assert (nf / _qc(tool, f"{sample}.lc_extrap.txt")).read_text() == ""
             assert (nf / _log(tool, "preseq", sample)).read_text() == (
-                f"preseq: boom\npreseq lc_extrap failed for {_bam(tool, sample, 'sorted_unique')}, writing an empty file\n")
+                f"preseq: {message}\npreseq lc_extrap failed for {_bam(tool, sample, 'sorted_unique')}, writing an empty file\n")
         else:
             assert (nf / _qc(tool, f"{sample}_{QCTYPE}.spp.out")).read_text() == ""
             assert (nf / _log(tool, "crosscorr", sample)).read_text() == (
-                f"run_spp.R: boom\nrun_spp.R failed for {_bam(tool, sample)}, writing empty files\n")
+                f"run_spp.R: {message}\nrun_spp.R failed for {_bam(tool, sample)}, writing empty files\n")
+    # the empty files are inputs of the report as any other
+    found = _found(nf)
+    assert found == _found(smk) and {"A_ip1.lc_extrap.txt", "A_ip1.spp.out"} <= set(found)
 
 
 # --------------------------------------------------------------------------- #
 # Errors stop the run
 # --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("failing,rule,name,option,unique", [
+    ("preseq", "PeakQC_preseq", "preseq", "PRESEQ", "sorted_unique"),
+    ("run_spp.R", "PeakQC_crosscorr", "crosscorr", "CROSSCORR", QCTYPE),
+])
+def test_other_failure_of_preseq_or_run_spp_stops_both_engines(tmp_path, bindir, failing, rule, name, option, unique):
+    """Any other failure of preseq or run_spp.R, e.g. a wrong argument in the tool option, is
+    an error: no empty file for every sample and no report without the numbers. The message
+    of the tool and the one of the rule are shown with the error of the Nextflow task."""
+    tool = "macs3"
+    cases = {x: CASES[x] for x in ("A/ip1", "A/in1")}
+    nf, smk = tmp_path / "nf", tmp_path / "smk"
+    for root in (nf, smk):
+        _tree(root, tool, cases)
+    extra = {"FAKE_FAIL": failing, "FAKE_FAIL_MSG": "ERROR: cannot open file: -bogus"}
+    job = [x for x in _smk_jobs(smk, bindir, tool, cases, SAMPLE_OPTIONS, RUN_OPTIONS) if x[:2] == (rule, "A/ip1")]
+    assert len(job) == 1
+    proc = _smk(smk, bindir, job[0][0], job[0][2], extra)
+    tested = "preseq lc_extrap" if failing == "preseq" else "run_spp.R"
+    error = f"ERROR: {tested} failed for {_bam(tool, 'A/ip1', unique)}"
+    assert proc.returncode == 1 and error in proc.stderr and f"tool option {option}" in proc.stderr
+    log = (smk / _log(tool, name, "A/ip1")).read_text()
+    assert log.index(f"{failing}: ERROR: cannot open file: -bogus") < log.index(error)
+
+    result = _nextflow(nf, bindir, tool, cases, extra=extra)
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert rule in output
+    # the task of either sample can be the one that stops the run
+    assert re.search(rf"ERROR: {re.escape(tested)} failed for PEAKS/map/macs3/FILTERED/A/\w+_mapped_{unique}\.bam", output), output
+    assert f"tool option {option}" in output and f"{failing}: ERROR: cannot open file: -bogus" in output
+    # the log of a failed task is not published, and there is no report
+    assert not [x for x in _published(nf, tops=("LOGS",)) if x.endswith(f"peakqc_{name}.log")]
+    assert not (nf / "QC" / "Multi").exists()
 
 
 def test_homer_without_output_stops_both_engines(tmp_path, bindir):

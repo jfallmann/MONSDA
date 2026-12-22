@@ -2104,8 +2104,8 @@ def test_nextflow_generation_hands_filter_and_blacklist_over_per_sample(tmp_path
 
 def test_nextflow_generation_hands_the_layout_over_per_sample(tmp_path, monkeypatch):
     """One PEAKS run covers conditions with different read layouts. BAMPE is for the
-    paired-end samples and the BAM types that are not unique, and a control is read like
-    its IP; with DEDUP the deduplicated BAM types are called as well."""
+    paired-end samples, for every BAM type (the unique BAMs hold complete pairs), and a
+    control is read like its IP; with DEDUP the deduplicated BAM types are called as well."""
     cfg = _skip_cfg(tmp_path, monkeypatch, {"A/ip1": "A/in1", "B/ip1": "B/in1"}, drop=None)
     cfg["SETTINGS"]["B"]["SEQUENCING"] = "paired"
     cfg["WORKFLOWS"] = "MAPPING,DEDUP,PEAKS"
@@ -2121,8 +2121,7 @@ def test_nextflow_generation_hands_the_layout_over_per_sample(tmp_path, monkeypa
     assert bams["A/ip1"] == {"layout": "single", "format": dict.fromkeys(types, "BAM")}
     assert bams["A/in1"] == {"layout": "single"}
     assert bams["B/in1"] == {"layout": "paired"}
-    assert bams["B/ip1"] == {"layout": "paired", "format": {
-        "sorted": "BAMPE", "sorted_unique": "BAM", "sorted_dedup": "BAMPE", "sorted_unique_dedup": "BAM"}}
+    assert bams["B/ip1"] == {"layout": "paired", "format": dict.fromkeys(types, "BAMPE")}
     assert list(bams["B/ip1"]["format"]) == types
 
 

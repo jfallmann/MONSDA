@@ -421,8 +421,8 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir, tool):
     # a control without reads is no control, the log says so
     assert [x for x in _task_calls(nf, f'"File {_filtered(tool, "C/black")} empty"') if x.startswith("callpeak")] == [
         "callpeak -t black_mapped_sorted.bam --outdir . -n black_peak_sorted -f BAM -g 3 --broad"]
-    assert (f"WARNING: control {_filtered(tool, 'D/nothing')} has no reads, calling without control"
-            in (nf / _peaklog(tool, "C/black")).read_text())
+    assert (f"WARNING: control {_filtered(tool, 'D/nothing')} has no reads, calling {_filtered(tool, 'C/black')} "
+            "WITHOUT control\n" in (nf / _peaklog(tool, "C/black")).read_text())
     # an IP without reads gets an empty peak file and no call
     assert not [x for x in _task_calls(nf, f'"File {_filtered(tool, "D/empty")} empty"') if x.startswith("callpeak")]
     assert _content(nf / _peak(tool, "D/empty")) == b""
