@@ -1,13 +1,19 @@
-from MONSDA.Params import peak_filter, peak_blacklist
+from MONSDA.Params import peak_filter, peak_blacklist, peak_sequencing
 
 # Filtered BAMs of the PEAKS step, included by the templates of the MACS tools, which set
-# PEAKENV. One BAM per sample and BAM type: for every IP and for every control, also for the
-# control taken from a condition that is skipped for the tool.
+# PEAKENV and PEAKCONTROLPOOL. One BAM per sample and BAM type: for every IP and for every
+# control, also for the control taken from a condition that is skipped for the tool.
 # FILTER (tool option, arguments of samtools view) and BLACKLIST (BED file, condition level
 # before step level) are read for the condition of the sample, the sub-workflow covers all
 # conditions. Without both the filtered BAM is a relative link to the mapped BAM.
 # A blacklist that shares no chromosome name with the BAM would remove nothing, that stops
-# the rule. A filter that leaves no read gives a BAM with the header only.
+# the rule; chromosomes of the blacklist that the BAM does not have are named in the log.
+# A filter that leaves no read gives a BAM with the header only, samtools and bedtools write
+# it themselves. No valid BAM after filtering is an error: FILTER then holds an argument that
+# changes what samtools view writes (-c, -o ...), not one that selects reads.
+# Paired-end samples (peak_sequencing, the layout of the condition of the sample) keep whole
+# pairs only: FILTER and the blacklist remove single reads, so every read name that is not
+# left with its two primary alignments is removed with all its reads.
 PEAKFILTERDIR = "PEAKS/"+combo+"/FILTERED"
 
 rule FilterPeakBam:
@@ -20,6 +26,7 @@ rule FilterPeakBam:
     container: "oras://jfallmann/monsda:bedtools"
     threads: 1
     params: filter = lambda wildcards: peak_filter(wildcards.file, config, PEAKENV),
+            layout = lambda wildcards: peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL),
             link = lambda wildcards, input, output: os.path.relpath(str(input.bam), os.path.dirname(output.bam))
     shell:  "export LC_ALL=C; pfilter={params.filter:q}; "
             "if [[ -z \"$pfilter\" && -z \"{input.blacklist}\" ]]; then "
@@ -29,10 +36,23 @@ rule FilterPeakBam:
             "else "
             "echo \"filtering {input.bam}, FILTER: $pfilter, BLACKLIST: {input.blacklist}\" > {log}; "
             "if [[ -n \"{input.blacklist}\" ]]; then "
-            "hit=$(gzip -cdf {input.blacklist} | cut -f1 | sort -u | grep -c -x -F -f <(samtools view -H {input.bam} | grep '^@SQ' | tr '\\t' '\\n' | grep '^SN:' | cut -c4-) || true); "
+            "chroms=$(samtools view -H {input.bam} | grep '^@SQ' | tr '\\t' '\\n' | grep '^SN:' | cut -c4- || true); "
+            "blchroms=$(gzip -cdf {input.blacklist} | cut -f1 | sort -u | sed '/^$/d'); "
+            "if [[ -z \"$blchroms\" ]]; then echo \"ERROR: blacklist {input.blacklist} holds no interval\" | tee -a {log} >&2; exit 1; fi; "
+            "hit=$(grep -c -x -F -f <(printf '%s\\n' \"$chroms\") <<< \"$blchroms\" || true); "
             "if [[ \"$hit\" -lt 1 ]]; then echo \"ERROR: no blacklist chromosome found in BAM header\" | tee -a {log} >&2; exit 1; fi; "
+            "miss=$(grep -v -x -F -f <(printf '%s\\n' \"$chroms\") <<< \"$blchroms\" | tr '\\n' ' ' || true); "
+            "if [[ -n \"$miss\" ]]; then echo \"WARNING: blacklist chromosomes that are not in the BAM header, nothing is removed for them: $miss\" >> {log}; fi; "
             "samtools view -b {params.filter} {input.bam} 2>> {log} | bedtools intersect -v -abam stdin -b {input.blacklist} > {output.bam} 2>> {log}; "
             "else samtools view -b {params.filter} {input.bam} > {output.bam} 2>> {log}; fi; "
-            "if ! samtools quickcheck {output.bam} 2>> {log}; then echo \"no valid BAM after filtering, writing the header only\" >> {log}; samtools view -b -H {input.bam} > {output.bam} 2>> {log}; fi; "
+            "if ! samtools quickcheck {output.bam} 2>> {log}; then echo \"ERROR: no valid BAM after filtering {input.bam}, FILTER has to select reads and must not change what samtools view writes (-c, -o, -U ...)\" | tee -a {log} >&2; exit 1; fi; "
+            "if [[ \"{params.layout}\" == paired ]]; then "
+            "tmpd=$(mktemp -d -p TMP filterpeakbam.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
+            "samtools view {output.bam} 2>> {log} | awk -F '\\t' '{{print $1 \"\\t\" ((int($2/256)%2 || int($2/2048)%2) ? 0 : 1)}}' "
+            "| sort -T \"$tmpd\" -t \"$(printf '\\t')\" -k1,1 "
+            "| awk -F '\\t' '$1\"\" != n\"\" {{if (NR > 1 && c != 2) print n; n = $1; c = 0}} {{c += $2}} END {{if (NR > 0 && c != 2) print n}}' > \"$tmpd/drop.txt\"; "
+            "if [[ -s \"$tmpd/drop.txt\" ]]; then samtools view -b -N ^\"$tmpd/drop.txt\" {output.bam} > \"$tmpd/pairs.bam\" 2>> {log}; mv \"$tmpd/pairs.bam\" {output.bam}; fi; "
+            "echo \"paired-end: $(wc -l < \"$tmpd/drop.txt\") read names left without both mates, their reads were removed\" >> {log}; "
+            "fi; "
             "samtools index {output.bam} 2>> {log}; "
             "fi"

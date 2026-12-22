@@ -23,8 +23,29 @@ REPO = Path(__file__).resolve().parents[1]
 ERROR = "ERROR: no blacklist chromosome found in BAM header"
 
 HEADER = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n@SQ\tLN:1000\tSN:chr2\n"
-# r2 fails the read filter of the fake samtools, r3 is removed by the fake bedtools
-BAM = HEADER + "r1\tchr1\tkeep\nr2\tchr1\tlowq\nr3\tchr2\tblack\n"
+# name, flag, chromosome, mark: r2 fails the read filter of the fake samtools (-q), r3 is
+# removed by the fake bedtools
+BAM = HEADER + "r1\t0\tchr1\tkeep\nr2\t0\tchr1\tlowq\nr3\t0\tchr2\tblack\n"
+# paired-end: p1 is a whole pair, p2 loses a mate to the read filter, p3 one to the
+# blacklist, p4 is a pair with a supplementary alignment (2048), of p5 only a secondary
+# alignment (256) passes the read filter
+PAIRED = HEADER + "".join(
+    f"{name}\t{flag}\tchr1\t{mark}\n"
+    for name, flag, mark in (
+        ("p1", 99, "keep"),
+        ("p1", 147, "keep"),
+        ("p2", 99, "keep"),
+        ("p2", 147, "lowq"),
+        ("p3", 99, "black"),
+        ("p3", 147, "keep"),
+        ("p4", 99, "keep"),
+        ("p4", 147, "keep"),
+        ("p4", 2147, "keep"),
+        ("p5", 99, "lowq"),
+        ("p5", 147, "lowq"),
+        ("p5", 355, "keep"),
+    )
+)
 
 FAKE_SAMTOOLS = r"""#!/usr/bin/env bash
 echo "samtools $*" >> "$FAKE_CALLS"
@@ -32,10 +53,25 @@ cmd=$1; shift
 file="${@: -1}"
 case "$cmd" in
     view)
-        if [[ " $* " == *" -H "* ]]; then grep '^@' "$file"
-        elif [[ "${FAKE_FAIL:-}" == samtools ]]; then exit 3
-        elif [[ " $* " == *" -q 30 "* ]]; then grep -v 'lowq$' "$file"
-        else cat "$file"; fi ;;
+        if [[ " $* " == *" -H "* ]]; then grep '^@' "$file"; exit 0; fi
+        if [[ "${FAKE_FAIL:-}" == samtools ]]; then exit 3; fi
+        # an argument that changes what samtools writes: a number, no BAM
+        if [[ " $* " == *" -c "* ]]; then grep -vc '^@' "$file"; exit 0; fi
+        binary=""; names=""; lowq=""
+        while [[ $# -gt 1 ]]; do
+            case "$1" in
+                -b) binary=1; shift ;;
+                -q) lowq=1; shift 2 ;;
+                -N) names=${2#^}; shift 2 ;;
+                *) shift ;;
+            esac
+        done
+        # as samtools: the header only with -b, -q and -N ^FILE select reads
+        awk -F '\t' -v binary="$binary" -v lowq="$lowq" -v names="$names" '
+            BEGIN {if (names != "") while ((getline line < names) > 0) drop[line] = 1}
+            /^@/ {if (binary) print; next}
+            lowq && /lowq$/ {next}
+            !($1 in drop)' "$file" ;;
     index) touch "$file.bai" ;;
     quickcheck) grep -q '^@' "$file" ;;
     *) exit 2 ;;
@@ -60,7 +96,7 @@ def _shell():
     return ast.literal_eval("(" + rule.split("shell:")[1] + ")")
 
 
-def _run(tmp_path, pfilter="", blacklist="", index=True, env=None):
+def _run(tmp_path, pfilter="", blacklist="", index=True, env=None, layout="single", bam=BAM):
     """Run the rule in tmp_path, returns (process, list of the tool calls)."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -69,14 +105,18 @@ def _run(tmp_path, pfilter="", blacklist="", index=True, env=None):
         (bindir / name).chmod(0o755)
     for path in (MAPPED, OUT, LOG):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / MAPPED).write_text(BAM)
+    # the header of every workflow makes TMP
+    (tmp_path / "TMP").mkdir()
+    (tmp_path / MAPPED).write_text(bam)
     if index:
         (tmp_path / (MAPPED + ".bai")).write_text("index")
     cmd = smk_utils.format(
         _shell(),
         input=SimpleNamespace(bam=MAPPED, blacklist=blacklist),
         output=SimpleNamespace(bam=OUT, bai=OUT + ".bai"),
-        params=SimpleNamespace(filter=pfilter, link=os.path.relpath(MAPPED, os.path.dirname(OUT))),
+        params=SimpleNamespace(
+            filter=pfilter, layout=layout, link=os.path.relpath(MAPPED, os.path.dirname(OUT))
+        ),
         log=LOG,
         threads=1,
     )
@@ -187,15 +227,123 @@ def test_peak_filter_shell_blacklist_needs_one_common_chromosome_only(tmp_path):
     assert _records(tmp_path) == ["r1", "r2"]
 
 
-def test_peak_filter_shell_writes_a_header_only_bam_if_the_tools_write_nothing(tmp_path):
-    """No read left: the filtered BAM is still a BAM, the rules after it handle empty BAMs."""
-    blacklist = _blacklist(tmp_path, "chr1")
-    proc, calls = _run(tmp_path, blacklist=blacklist, env={"FAKE_NOTHING": "1"})
+def test_peak_filter_shell_no_read_left_gives_a_bam_with_the_header_only(tmp_path):
+    """No read left: samtools and bedtools write the header themselves, nothing is repaired."""
+    blacklist = _blacklist(tmp_path, "chr2")
+    bam = HEADER + "r3\t0\tchr2\tblack\n"
+    proc, calls = _run(tmp_path, blacklist=blacklist, bam=bam)
     assert proc.returncode == 0, proc.stderr
     assert (tmp_path / OUT).read_text() == HEADER
-    assert calls[-2:] == [f"samtools view -b -H {MAPPED}", f"samtools index {OUT}"]
-    assert "writing the header only" in (tmp_path / LOG).read_text()
+    assert calls[-2:] == [f"samtools quickcheck {OUT}", f"samtools index {OUT}"]
     assert (tmp_path / (OUT + ".bai")).is_file()
+
+
+@pytest.mark.parametrize("blacklist", [False, True])
+def test_peak_filter_shell_no_valid_bam_after_filtering_is_an_error(tmp_path, blacklist):
+    """FILTER "-c" makes samtools view print a number. That was taken for
+    "no read left" and replaced by a header-only BAM, so the sample went on without reads."""
+    bl = _blacklist(tmp_path, "chr2") if blacklist else ""
+    env = {"FAKE_NOTHING": "1"} if blacklist else None
+    proc, calls = _run(tmp_path, pfilter="-c", blacklist=bl, env=env)
+    assert proc.returncode == 1
+    error = f"ERROR: no valid BAM after filtering {MAPPED}"
+    assert error in proc.stderr and "FILTER has to select reads" in proc.stderr
+    assert error in (tmp_path / LOG).read_text()
+    assert calls[-1] == f"samtools quickcheck {OUT}"
+    # neither repaired with the header of the mapped BAM nor indexed
+    assert not [x for x in calls if x.startswith("samtools index") or "view -b -H" in x], calls
+    assert not (tmp_path / (OUT + ".bai")).exists()
+
+
+def test_peak_filter_shell_names_blacklist_chromosomes_the_bam_does_not_have(tmp_path):
+    """A blacklist that fits for some chromosomes only removed nothing for
+    the others, without a word."""
+    blacklist = _blacklist(tmp_path, "chrUn_other")
+    with open(tmp_path / blacklist, "a") as fh:
+        fh.write("chr2\t5\t10\n2\t5\t10\n")
+    proc, _ = _run(tmp_path, blacklist=blacklist)
+    assert proc.returncode == 0, proc.stderr
+    log = (tmp_path / LOG).read_text()
+    start = "WARNING: blacklist chromosomes that are not in the BAM header"
+    warning = [x for x in log.splitlines() if x.startswith(start)]
+    assert len(warning) == 1, log
+    assert warning[0].split(": ")[-1].split() == ["2", "chrUn_other"]
+
+
+def test_peak_filter_shell_no_warning_if_all_blacklist_chromosomes_are_known(tmp_path):
+    blacklist = _blacklist(tmp_path, "chr2")
+    proc, _ = _run(tmp_path, blacklist=blacklist)
+    assert proc.returncode == 0, proc.stderr
+    assert "WARNING" not in (tmp_path / LOG).read_text()
+
+
+@pytest.mark.parametrize("content", ["", "\n\n"])
+def test_peak_filter_shell_blacklist_without_interval_stops(tmp_path, content):
+    """The message named the chromosomes, the file has none."""
+    (tmp_path / "GENOMES").mkdir()
+    (tmp_path / "GENOMES/bl.bed").write_text(content)
+    proc, calls = _run(tmp_path, blacklist="GENOMES/bl.bed")
+    assert proc.returncode == 1
+    error = "ERROR: blacklist GENOMES/bl.bed holds no interval"
+    assert error in proc.stderr and error in (tmp_path / LOG).read_text()
+    assert ERROR not in proc.stderr
+    assert not (tmp_path / OUT).exists()
+
+
+def _flags(tmp_path):
+    return [
+        tuple(x.split("\t")[:2]) for x in (tmp_path / OUT).read_text().splitlines() if not x.startswith("@")
+    ]
+
+
+def test_peak_filter_shell_paired_keeps_whole_pairs_only(tmp_path):
+    """FILTER and the blacklist remove single reads. A paired-end BAM must not
+    keep a read whose mate is gone, preseq -P and MACS BAMPE read pairs."""
+    blacklist = _blacklist(tmp_path, "chr1")
+    proc, calls = _run(tmp_path, pfilter="-q 30", blacklist=blacklist, layout="paired", bam=PAIRED)
+    assert proc.returncode == 0, proc.stderr
+    assert _flags(tmp_path) == [("p1", "99"), ("p1", "147"), ("p4", "99"), ("p4", "147"), ("p4", "2147")]
+    assert (tmp_path / OUT).read_text().startswith(HEADER)
+    drop = [x for x in calls if " -N " in x]
+    assert len(drop) == 1 and drop[0].startswith("samtools view -b -N ^TMP/filterpeakbam.") and drop[0].endswith(OUT)
+    assert calls[-1] == f"samtools index {OUT}"
+    assert "paired-end: 3 read names left without both mates, their reads were removed" in (tmp_path / LOG).read_text()
+    # the scratch directory is gone
+    assert list((tmp_path / "TMP").iterdir()) == []
+
+
+def test_peak_filter_shell_paired_without_orphans_is_not_rewritten(tmp_path):
+    bam = HEADER + "p1\t99\tchr1\tkeep\np1\t147\tchr1\tkeep\n"
+    proc, calls = _run(tmp_path, pfilter="-q 30", layout="paired", bam=bam)
+    assert proc.returncode == 0, proc.stderr
+    assert _flags(tmp_path) == [("p1", "99"), ("p1", "147")]
+    assert not [x for x in calls if " -N " in x], calls
+    assert "paired-end: 0 read names left without both mates" in (tmp_path / LOG).read_text()
+    assert list((tmp_path / "TMP").iterdir()) == []
+
+
+def test_peak_filter_shell_paired_with_no_read_left(tmp_path):
+    bam = HEADER + "p1\t99\tchr1\tlowq\np1\t147\tchr1\tlowq\n"
+    proc, calls = _run(tmp_path, pfilter="-q 30", layout="paired", bam=bam)
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / OUT).read_text() == HEADER
+    assert (tmp_path / (OUT + ".bai")).is_file()
+
+
+def test_peak_filter_shell_single_end_keeps_every_read(tmp_path):
+    """The same reads as single-end data: nothing is removed by read name."""
+    proc, calls = _run(tmp_path, pfilter="-q 30", layout="single", bam=PAIRED)
+    assert proc.returncode == 0, proc.stderr
+    assert len(_flags(tmp_path)) == 9
+    assert not [x for x in calls if " -N " in x], calls
+    assert "paired-end" not in (tmp_path / LOG).read_text()
+
+
+def test_peak_filter_shell_linked_bam_of_paired_data_is_not_touched(tmp_path):
+    proc, calls = _run(tmp_path, layout="paired", bam=PAIRED)
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / OUT).is_symlink()
+    assert calls == []
 
 
 @pytest.mark.parametrize("tool", ["samtools", "bedtools"])
