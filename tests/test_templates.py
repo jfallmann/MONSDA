@@ -8,6 +8,7 @@ already shipped at least once, see the docstrings of the individual tests.
 import re
 from pathlib import Path
 
+import MONSDA.Params
 import MONSDA.Workflows
 
 REPO = Path(__file__).resolve().parents[1]
@@ -1053,9 +1054,16 @@ def test_de_templates_have_peak_mode():
         assert "-F SAF" in text, name
         assert "CONSENSUS/consensus_" in text, name
         assert "/FILTERED/{file}_mapped_" in text, name
-        assert "DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, resolve_peak_env(config)] if x])" in text, name
-        # the empty consensus set stops the rule before featureCounts is called
-        assert "ERROR: consensus peak set is empty, nothing to count" in text, name
+        # the tool is resolved once, the read layout of the filtered BAMs is asked for it too
+        assert "DEPEAKTOOL = resolve_peak_env(config)" in text, name
+        assert "DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, DEPEAKTOOL] if x])" in text, name
+        # the empty consensus set stops the rule before featureCounts is called: the checks of
+        # peak mode are the text of MONSDA.Params.de_peak_guard, passed as a param so that the
+        # command of gene mode stays the one without them
+        assert "de_peak_guard(input.anno, input.reads, " in text, name
+        assert "{params.peakcheck}{params.countb} -T {threads}" in text, name
+        guard = MONSDA.Params.de_peak_guard("c.saf", "a.bam", "a.log", 1)
+        assert "ERROR: consensus peak set is empty, nothing to count" in guard, name
         # peak mode is a branch of the existing rules, no second set of rules
         for rule in ("themall", "prepare_count_table", "filter_significant", "create_summary_snippet"):
             assert text.count(f"rule {rule}:") == 1, (name, rule)
