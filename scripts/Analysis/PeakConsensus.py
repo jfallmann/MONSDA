@@ -167,7 +167,7 @@ def write_outputs(consensus, samples, prefix):
         for p in consensus:
             print(p.chrom, p.start, p.end, p.peak_id, len(p.samples), ".", sep="\t", file=bed)
 
-    with open(prefix + ".saf", "w") as saf:
+    with open(prefix + ".saf", "w", encoding="utf-8", newline="\n") as saf:
         print(*SAF_HEADER, sep="\t", file=saf)
         for p in consensus:
             print(p.peak_id, p.chrom, p.start + 1, p.end, "+", sep="\t", file=saf)
@@ -232,12 +232,15 @@ def main(argv=None):
                 "--peaks, --samples and --groups differ in length: %d, %d, %d"
                 % (len(files), len(samples), len(grouplist))
             )
-        if any(not s for s in samples):
-            raise ValueError("empty sample label in --samples")
-        # the labels are the header of the boolean table
-        broken = [s for s in samples if any(c in s for c in "\t\n\r")]
-        if broken:
-            raise ValueError("tab or line break in sample label: %r" % broken[0])
+        # the labels are the header of the boolean table, each one is one cell of it
+        # (same check as PeakQCSummary.py makes for its tables)
+        for s in samples:
+            if not s or s != s.strip():
+                raise ValueError("empty sample label in --samples or blanks around it: %r" % s)
+            if any(c in s for c in "\t\n\r"):
+                raise ValueError("tab or line break in sample label: %r" % s)
+            if s == "peak_id":
+                raise ValueError("sample label is the name of the first column of the boolean table: %r" % s)
         duplicates = sorted({s for s in samples if samples.count(s) > 1})
         if duplicates:
             raise ValueError("sample labels are not unique: %s" % ", ".join(duplicates))
