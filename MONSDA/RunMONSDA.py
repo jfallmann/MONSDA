@@ -1213,6 +1213,9 @@ def main():
         # DE on consensus peaks ("COUNTON": "peaks") needs the PEAKS run of this config
         try:
             mp.check_de_counton(config, nextflow=knownargs.nextflow)
+            # DE.EXCLUDE: an entry that names no sample is a warning, a
+            # comparison left without samples stops the run here
+            mp.check_de_exclude(config, nextflow=knownargs.nextflow)
         except mu.ConfigError as err:
             sys.exit("DE config invalid: " + str(err))
 

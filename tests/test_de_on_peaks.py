@@ -741,6 +741,7 @@ def test_de_subconfig_in_gene_mode_is_unchanged(tmp_path, monkeypatch):
     for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
         assert "COUNTON" not in sub["DE"] and "PEAKTOOL" not in sub["DE"], tool
         assert "PEAKS_SEQUENCING" not in sub, tool
+        assert "EXCLUDE" not in sub["DE"], tool
         assert sorted(sub["SAMPLES"]) == sorted(f"{c}/{n}" for c in "AB" for n in NAMES), tool
         assert mp.de_counton(sub) == "genes"
 
@@ -838,15 +839,20 @@ def _rule(text, name):
 @pytest.mark.parametrize("name", DE_TEMPLATES)
 def test_templates_read_the_files_of_the_peaks_run(name):
     text = _template(name)
-    assert "from MONSDA.Params import de_counton, resolve_peak_env, peak_sequencing, de_peak_guard\n" in text
+    assert "from MONSDA.Params import de_counton, resolve_peak_env, peak_sequencing, de_peak_guard, without_excluded\n" in text
     head = text.split("rule themall:")[0]
     assert "resolve_peak_env(config)" in head
     assert '"/CONSENSUS/consensus_"+DEPEAKTYPE+".saf"' in head
     assert '"/CONSENSUS/consensus_"+DEPEAKTYPE+".gtf.gz"' in head
     assert '"/FILTERED/{file}_mapped_"+DEPEAKTYPE+".bam"' in head
     assert "DEPEAKTYPE = 'sorted_unique_dedup' if usededup else 'sorted_unique'" in head
-    # the controls are left out through SAMPLES of the sub-config
-    assert "DESAMPLES = samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config)" in head
+    # the controls are left out through SAMPLES of the sub-config, the samples of DE.EXCLUDE
+    # are taken out in both modes
+    assert (
+        "DESAMPLES = without_excluded(samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config), config, 'DE')\n"
+    ) in head
+    # without COMPARABLE the groups of the counted samples are compared
+    assert "comparison = comparable_as_string(config, 'DE', DESAMPLES)\n" in head
     assert "file=DESAMPLES)" in _rule(text, "prepare_count_table")
     # the generator drops everything after two slashes outside of a string
     assert not [x for x in text.splitlines() if x.lstrip().startswith("#") and "//" in x]
@@ -873,7 +879,7 @@ def test_templates_count_on_the_saf_in_one_rule(name):
     # the checks of peak mode run before the call and are no part of the gene mode command
     assert (
         "peakcheck = lambda wildcards, input, threads: de_peak_guard(input.anno, input.reads, "
-        "DECOUNTLOG.format(combo=wildcards.combo, file=wildcards.file), threads) if DEONPEAKS else ''"
+        "DECOUNTLOG.format(combo=wildcards.combo, file=wildcards.file), threads, wildcards.file) if DEONPEAKS else ''"
     ) in fc
     assert f'DECOUNTLOG = "LOGS/{{combo}}/{{file}}/DE/{tool}/featurecounts_{tool}_unique.log"\n' in text
     assert "log:    DECOUNTLOG\n" in fc
@@ -896,7 +902,7 @@ def test_templates_read_the_tool_options_of_a_de_sample(name):
     assert "samplecond(SAMPLES, config)[0]" not in text
     assert text.count('tool_params(DESAMPLES[0], None, config, "DE", DEENV.split(\'_\')[0])') == 3
     head = text.split("rule themall:")[0]
-    assert head.index("DESAMPLES = samplecond(") < head.index("COUNTTOOL = tool_params(DESAMPLES[0]")
+    assert head.index("DESAMPLES = without_excluded(samplecond(") < head.index("COUNTTOOL = tool_params(DESAMPLES[0]")
 
 
 @pytest.mark.parametrize("name,rule", [("deseq2_DE.smk", "run_deseq2"), ("edger_DE.smk", "run_edger")])
@@ -947,7 +953,7 @@ CTS = PREFIX + "_mapped_sorted_unique.counts.gz"
 LOG = "LOGS/map/deseq2/A/ip1/DE/deseq2/featurecounts_unique.log"
 SAF_HEADER = "GeneID\tChr\tStart\tEnd\tStrand\n"
 EMPTY = "ERROR: consensus peak set is empty, nothing to count"
-NOREADS = f"ERROR: no reads in {BAM}, list the sample in DE.EXCLUDE"
+NOREADS = f"ERROR: no reads in {BAM}, list the sample A/ip1 in DE.EXCLUDE"
 
 
 def _shell(name):
@@ -978,7 +984,7 @@ def _count(tmp_path, name, saf, peakmode=True, cpara="-O", paired="", reads="7",
             tmp=PREFIX + "_tmp.counts", tmph=PREFIX + "_tmp.head.gz", tmpc=PREFIX + "_tmp.count.gz", cts=CTS),
         params=SimpleNamespace(
             countb="featureCounts", cpara=cpara, paired=paired, stranded="-s 0 -F SAF" if peakmode else "",
-            peakcheck=mp.de_peak_guard(SAF, BAM, LOG, 2) if peakmode else "", sortmem=1, prefix=PREFIX),
+            peakcheck=mp.de_peak_guard(SAF, BAM, LOG, 2, "A/ip1") if peakmode else "", sortmem=1, prefix=PREFIX),
         log=LOG,
         threads=1,
     )
@@ -1062,6 +1068,11 @@ def test_guard_names_its_files():
     assert "P/c.saf" in guard and "samtools view -c -@ 4 P/F/a_mapped_sorted_unique.bam" in guard
     assert guard.index(EMPTY) < guard.index("samtools view")
     assert guard.count("LOGS/x.log") == 3
+    # the sample is named as DE.EXCLUDE takes it, with its condition path
+    assert "list the sample in DE.EXCLUDE" in guard
+    named = mp.de_peak_guard("P/c.saf", "P/F/X/a_mapped_sorted_unique.bam", "LOGS/x.log", 4, "X/a")
+    assert "no reads in P/F/X/a_mapped_sorted_unique.bam, list the sample X/a in DE.EXCLUDE" in named
+    assert named.replace(" X/a in DE.EXCLUDE", " in DE.EXCLUDE").replace("P/F/X/a_", "P/F/a_") == guard
 
 
 @pytest.mark.parametrize("name", DE_TEMPLATES)
@@ -1077,3 +1088,234 @@ def test_shell_in_gene_mode_has_no_peak_arguments(tmp_path, name):
     # the command is the one of gene mode alone: no check of peak mode, no samtools call
     assert proc.cmd.startswith(f"mkdir -p $(dirname {PREFIX}); featureCounts -T 1 -t exon -g gene_id   -a {SAF} -o ")
     assert "if [[" not in proc.cmd and proc.tools == calls
+
+
+# --------------------------------------------------------------------------- #
+# DE.EXCLUDE: the name of a sample or the name with its condition path, in both modes
+# --------------------------------------------------------------------------- #
+
+ALL = sorted(f"{c}/{n}" for c in "AB" for n in NAMES)
+
+
+def _header_samples(sub):
+    """DESAMPLES as the DE templates build it in gene mode: the samples the header finds
+    for the SETTINGS of the sub-config, without those of DE.EXCLUDE."""
+    return mp.without_excluded(mp.samplecond(mp.sampleslong(sub), sub), sub, "DE")
+
+
+@pytest.mark.parametrize("counton", [None, "peaks"])
+def test_de_exclude_takes_the_condition_path(tmp_path, monkeypatch, counton):
+    """A and B both hold a sample ip2. An entry with the condition path takes out one of
+    them, the bare name both, as before."""
+    _fastq(tmp_path, monkeypatch)
+    counted = [x for x in ALL if counton is None or not x.endswith("in1")]
+    config = cfg(counton=counton)
+    assert sorted(mp.get_samples_postprocess(config, "DE")) == counted
+    config["DE"]["EXCLUDE"] = ["B/ip2"]
+    assert sorted(mp.get_samples_postprocess(config, "DE")) == [x for x in counted if x != "B/ip2"]
+    assert sorted(mp.get_condition_samples(config, [("A",), ("B",)], "DE")) == [x for x in ALL if x != "B/ip2"]
+    assert sorted(mp._de_settings_samples(config)) == [x for x in ALL if x != "B/ip2"]
+    config["DE"]["EXCLUDE"] = ["ip2"]
+    assert sorted(mp.get_samples_postprocess(config, "DE")) == [x for x in counted if not x.endswith("ip2")]
+    # both forms in one list; in1 is the control of ip1 in PEAKS whatever DE excludes
+    config["DE"]["EXCLUDE"] = ["A/ip2", "in1"]
+    assert sorted(mp.get_samples_postprocess(config, "DE")) == ["A/ip1", "B/ip1", "B/ip2"]
+
+
+def test_without_excluded_is_the_one_rule_of_every_step():
+    config = cfg()
+    samples = ["A/ip1", "A/ip2", "B/ip1", "B/ip2"]
+    assert mp.without_excluded(samples, config, "DE") == samples
+    for empty in ([], None, ""):
+        config["DE"]["EXCLUDE"] = empty
+        assert mp.without_excluded(samples, config, "DE") == samples
+    config["DE"]["EXCLUDE"] = ["B/ip2"]
+    assert mp.without_excluded(samples, config, "DE") == ["A/ip1", "A/ip2", "B/ip1"]
+    assert mp.without_excluded(samples, config, "PEAKS") == samples
+    config["DE"]["EXCLUDE"] = ["ip2", "A/ip1"]
+    assert mp.without_excluded(samples, config, "DE") == ["B/ip1"]
+    # neither a part of a name nor a part of a path is an entry
+    config["DE"]["EXCLUDE"] = ["ip", "p2", "/ip2", "ip2/", "B", "A/", "B/ip", "A/ip2/"]
+    assert mp.without_excluded(samples, config, "DE") == samples
+    # PEAKS reads its own list by the same rule
+    config["PEAKS"]["EXCLUDE"] = ["A/ip2", "ip1"]
+    assert mp.without_excluded(samples, config, "PEAKS") == ["B/ip2"]
+    assert mp.without_excluded(samples, config, "MAPPING") == samples
+    assert mp.without_excluded(samples, config, "NOSTEP") == samples
+
+
+def test_de_exclude_follows_a_peaks_exclude_with_the_condition_path(tmp_path, monkeypatch):
+    """PEAKS.EXCLUDE takes B/ip2 out of the peak calling. The message of DE names the sample
+    with its path, and that entry in DE.EXCLUDE takes exactly this sample out of DE: A/ip2 is
+    called and stays a DE sample."""
+    _fastq(tmp_path, monkeypatch)
+    config = cfg()
+    config["PEAKS"]["EXCLUDE"] = ["B/ip2"]
+    with pytest.raises(mu.ConfigError) as err:
+        mp.get_samples_postprocess(config, "DE")
+    assert "DE sample(s) B/ip2 (" in str(err.value) and "Please list them in DE.EXCLUDE" in str(err.value)
+    config["DE"]["EXCLUDE"] = ["B/ip2"]
+    assert mp.check_de_counton(config) == "peaks"
+    assert sorted(mp.check_de_peak_samples(config)) == ["A/ip1", "A/ip2", "B/ip1"]
+    assert sorted(mp.get_samples_postprocess(config, "DE")) == ["A/ip1", "A/ip2", "B/ip1"]
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        assert sorted(sub["SAMPLES"]) == ["A/ip1", "A/ip2", "B/ip1"], tool
+        assert sub["DE"]["EXCLUDE"] == ["B/ip2"], tool
+
+
+def test_condition_without_de_entry_takes_the_named_form(tmp_path, monkeypatch):
+    """The message for a condition without DE entry names its samples with their path, the
+    same entry in DE.EXCLUDE is accepted."""
+    config = cfg_inputs()
+    config["SETTINGS"]["C"]["SAMPLES"] = ["in1", "in2", "x1"]
+    config["SETTINGS"]["C"]["GROUPS"] = ["c_in", "c_in", "x"]
+    with pytest.raises(mu.ConfigError, match="C/x1 .*list the samples in DE.EXCLUDE"):
+        mp.check_de_counton(config)
+    config["DE"]["EXCLUDE"] = ["C/x1"]
+    assert mp.check_de_counton(config) == "peaks"
+
+
+@pytest.mark.parametrize("exclude,gone", [(["B/ip2"], ["B/ip2"]), (["ip2"], ["A/ip2", "B/ip2"]), (["A/in1", "ip2"], ["A/in1", "A/ip2", "B/ip2"])])
+def test_gene_mode_counts_without_the_excluded_samples(tmp_path, monkeypatch, exclude, gone):
+    """Gene mode took SAMPLES of the header, which reads SETTINGS: DE.EXCLUDE changed nothing.
+    The list reaches the sub-config and the templates take its samples out."""
+    config = cfg(counton=None)
+    config["DE"]["EXCLUDE"] = exclude
+    left = [x for x in ALL if x not in gone]
+    for tool, (text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        assert sub["DE"]["EXCLUDE"] == exclude, tool
+        assert sorted(sub["SAMPLES"]) == left, tool
+        # the header still finds every sample of SETTINGS, the template takes the list out
+        assert sorted(mp.samplecond(mp.sampleslong(sub), sub)) == ALL, tool
+        assert sorted(_header_samples(sub)) == left, tool
+        assert "DESAMPLES = without_excluded(samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config), config, 'DE')" in text
+
+
+def test_gene_mode_without_exclude_counts_the_samples_of_the_header(tmp_path, monkeypatch):
+    """No DE.EXCLUDE, or an empty one: same samples in the same order as before."""
+    for exclude in (None, []):
+        config = cfg(counton=None)
+        if exclude is not None:
+            config["DE"]["EXCLUDE"] = exclude
+        for tool, (_text, sub) in _generate(config, tmp_path / str(exclude), monkeypatch).items():
+            assert "EXCLUDE" not in sub["DE"], tool
+            assert _header_samples(sub) == mp.samplecond(mp.sampleslong(sub), sub), tool
+
+
+def test_gene_mode_default_comparison_leaves_out_groups_without_sample(tmp_path, monkeypatch):
+    """No DE.COMPARABLE: all against all. A group whose samples are all excluded has no
+    column in the count table, R stops on it."""
+    config = _nocomp(counton=None)
+    config["SETTINGS"]["A"]["GROUPS"] = ["g", "g2", "g_in"]
+    config["DE"]["EXCLUDE"] = ["A/ip2", "in1"]
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        samples = _header_samples(sub)
+        assert sorted(samples) == ["A/ip1", "B/ip1", "B/ip2"], tool
+        assert mp.comparable_as_string(sub, "DE", samples) == "g-vs-h:g-vs-h,h-vs-g:h-vs-g", tool
+
+
+def test_default_comparison_with_samples_but_without_exclude_is_unchanged(tmp_path, monkeypatch):
+    """The templates always pass their samples. Without DE.EXCLUDE the comparisons are the
+    ones of all groups of SETTINGS, as before, also for a group without sample."""
+    groups = ["g", "g_in", "h", "h_in", "nosample"]
+    expected = sorted(f"{a}-vs-{b}" for a in groups for b in groups if a != b)
+    config = _nocomp(counton=None)
+    config["SETTINGS"]["B"]["GROUPS"] = ["h", "h", "h_in", "nosample"]
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        samples = _header_samples(sub)
+        assert _pairs(mp.comparable_as_string(sub, "DE", samples)) == expected, tool
+        assert _pairs(mp.comparable_as_string(sub, "DE")) == expected, tool
+    # an explicit comparison is not touched by the samples
+    config = cfg(counton=None)
+    config["DE"]["EXCLUDE"] = ["ip2"]
+    assert mp.comparable_as_string(config, "DE", ["A/ip1"]) == "A-vs-B:g-vs-h"
+
+
+def _warned(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "DE.EXCLUDE" in r.getMessage()]
+
+
+@pytest.mark.parametrize("counton", [None, "peaks"])
+def test_exclude_entry_that_matches_no_sample_is_a_warning(caplog, counton):
+    config = cfg(counton=counton)
+    config["DE"]["EXCLUDE"] = ["B/ip2", "ip9", "C/ip1", "A/ip", "in1"]
+    with caplog.at_level("WARNING"):
+        assert mp.check_de_exclude(config) == ["ip9", "C/ip1", "A/ip"]
+    warned = _warned(caplog)
+    assert len(warned) == 3, warned
+    for entry, message in zip(["ip9", "C/ip1", "A/ip"], warned):
+        assert f"'{entry}' matches no sample" in message, message
+        # the forms an entry can have, with a sample of the config as example
+        assert "A/ip1" in message and "condition path" in message, message
+    assert mp.exclude_unmatched(config, "DE") == ["ip9", "C/ip1", "A/ip"]
+    assert mp.exclude_unmatched(config, "PEAKS") == []
+    # nothing to say for a list that names samples, for an empty one and without the key
+    for exclude in (["ip2"], ["A/ip1", "B/in1"], [], None):
+        caplog.clear()
+        config = cfg(counton=counton)
+        if exclude is not None:
+            config["DE"]["EXCLUDE"] = exclude
+        with caplog.at_level("WARNING"):
+            assert mp.check_de_exclude(config) == []
+        assert _warned(caplog) == []
+
+
+def test_exclude_check_is_for_a_snakemake_run_with_de(caplog):
+    """Nextflow does not read DE.EXCLUDE so far, and without DE in WORKFLOWS nothing does."""
+    config = cfg(counton=None)
+    config["DE"]["EXCLUDE"] = ["ip9"]
+    config["DE"]["COMPARABLE"] = {"x": [["g"], ["h"]]}
+    with caplog.at_level("WARNING"):
+        assert mp.check_de_exclude(config, nextflow=True) == []
+        config["WORKFLOWS"] = "MAPPING,PEAKS"
+        assert mp.check_de_exclude(config) == []
+    assert _warned(caplog) == []
+    import inspect
+
+    import MONSDA.RunMONSDA as mr
+
+    main = inspect.getsource(mr.main)
+    assert main.index("mp.check_de_counton(config, nextflow=knownargs.nextflow)") < main.index(
+        "mp.check_de_exclude(config, nextflow=knownargs.nextflow)")
+
+
+def test_gene_mode_comparison_with_a_group_that_is_excluded_is_refused():
+    """Every sample of h2 is in DE.EXCLUDE: the count table has no column of that group and
+    the R step would stop on the comparison, after the mapping and the counting."""
+    config = cfg(counton=None)
+    config["SETTINGS"]["B"]["GROUPS"] = ["h", "h2", "h_in"]
+    config["DE"]["COMPARABLE"] = {"x": [["g"], ["h2"]], "y": [["g"], ["h"]]}
+    assert mp.check_de_exclude(config) == []
+    config["DE"]["EXCLUDE"] = ["A/ip2"]
+    assert mp.check_de_exclude(config) == []
+    for exclude in (["ip2"], ["B/ip2"]):
+        config["DE"]["EXCLUDE"] = exclude
+        with pytest.raises(mu.ConfigError) as err:
+            mp.check_de_exclude(config)
+        assert "comparison x of DE.COMPARABLE names the group h2" in str(err.value)
+        assert "DE.EXCLUDE" in str(err.value) and "comparison y" not in str(err.value)
+    # a group that no sample has at all is not the business of this check, as before
+    config = cfg(counton=None)
+    config["DE"]["COMPARABLE"] = {"x": [["g"], ["nogroup"]]}
+    config["DE"]["EXCLUDE"] = ["B/ip2"]
+    assert mp.check_de_exclude(config) == []
+    # Nextflow counts the excluded samples, nothing to refuse there
+    config = cfg(counton=None)
+    config["SETTINGS"]["B"]["GROUPS"] = ["h", "h2", "h_in"]
+    config["DE"]["COMPARABLE"] = {"x": [["g"], ["h2"]]}
+    config["DE"]["EXCLUDE"] = ["B/ip2"]
+    assert mp.check_de_exclude(config, nextflow=True) == []
+
+
+def test_gene_mode_without_comparable_needs_two_groups_after_exclude():
+    config = _nocomp(counton=None)
+    config["DE"]["EXCLUDE"] = ["in1"]
+    assert mp.check_de_exclude(config) == []
+    config["DE"]["EXCLUDE"] = ["in1", "B/ip1", "B/ip2"]
+    with pytest.raises(mu.ConfigError, match="nothing .*to compare.*group g.*DE.EXCLUDE"):
+        mp.check_de_exclude(config)
+    # without DE.EXCLUDE this check has nothing to say, whatever the groups are
+    config = _nocomp(counton=None)
+    for cond in "AB":
+        config["SETTINGS"][cond]["GROUPS"] = ["g", "g", "g"]
+    assert mp.check_de_exclude(config) == []

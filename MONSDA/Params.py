@@ -838,15 +838,73 @@ def get_samples(config: dict) -> list():
 def _excluded(config: dict, subwork: str, sample: str, qualified: str) -> bool:
     """True if EXCLUDE of the step lists the sample
 
-    An entry is the name of a sample and applies to every condition that holds a
-    sample of that name. For PEAKS an entry with the condition path
-    (``ID/condition/sample``) is taken as well: its sub-workflow covers all
+    The one rule for EXCLUDE of every step that reads it. An entry is the name
+    of a sample and applies to every condition that holds a sample of that
+    name, or the name with its condition path (``ID/condition/sample``), which
+    names one sample: the sub-workflow of a post-processing step covers all
     conditions, and two of them can hold samples of the same name.
     """
-    exclude = (config.get(subwork) or {}).get("EXCLUDE") if subwork else None
+    step = config.get(subwork) if subwork else None
+    exclude = step.get("EXCLUDE") if mu.dict_inst(step) else None
     if not exclude:
         return False
-    return sample in exclude or (subwork == "PEAKS" and qualified in exclude)
+    return sample in exclude or qualified in exclude
+
+
+def without_excluded(samples: list, config: dict, subwork: str) -> list:
+    """the samples that EXCLUDE of the step does not list
+
+    For the templates: the header finds the samples of SETTINGS, a step with
+    an EXCLUDE list takes its samples out with this.
+
+    Parameters
+    ----------
+    samples : list
+        samples in samplecond form (condition path plus name)
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    subwork : str
+        step whose EXCLUDE list is applied
+
+    Returns
+    -------
+    list
+        the samples that are not excluded, order as given. All of them
+        without EXCLUDE in the step
+    """
+    return [
+        x
+        for x in samples
+        if not _excluded(config, subwork, str(x).split(os.sep)[-1], str(x))
+    ]
+
+
+def exclude_unmatched(config: dict, subwork: str) -> list:
+    """entries of EXCLUDE of the step that name no sample of SETTINGS
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    subwork : str
+        step whose EXCLUDE list is read
+
+    Returns
+    -------
+    list
+        the entries that are neither the name of a sample nor a name with its
+        condition path, in the order of the list. Empty without a list
+    """
+    step = config.get(subwork) if subwork else None
+    exclude = step.get("EXCLUDE") if mu.dict_inst(step) else None
+    if not isinstance(exclude, (list, tuple)) or not mu.dict_inst(
+        config.get("SETTINGS")
+    ):
+        return list()
+    known = set()
+    for qualified in _settings_samples(config, sequencing_keysets(config)):
+        known.update((qualified, qualified.split(os.sep)[-1]))
+    return [x for x in exclude if not isinstance(x, str) or x not in known]
 
 
 @check_run
@@ -3784,7 +3842,9 @@ def de_peak_conditions(config: dict, conditions: list) -> list:
     return [x for x in conditions if x not in left]
 
 
-def de_peak_guard(saf: str, bam: str, logfile: str, threads: int = 1) -> str:
+def de_peak_guard(
+    saf: str, bam: str, logfile: str, threads: int = 1, sample: str = None
+) -> str:
     """shell checks of DE on consensus peaks that run before featureCounts
 
     Text for the shell of the count rule, empty in gene mode so that the
@@ -3807,18 +3867,22 @@ def de_peak_guard(saf: str, bam: str, logfile: str, threads: int = 1) -> str:
         log of the rule
     threads : int, optional
         threads of the rule, by default 1
+    sample : str, optional
+        the sample with its condition path, the form DE.EXCLUDE takes for one
+        sample. The message for a BAM without reads names it
 
     Returns
     -------
     str
         the checks, ending with a separator
     """
+    named = f"the sample {sample}" if sample else "the sample"
     return (
         f"if [[ $(tail -n +2 {saf} | grep -c . || true) -lt 1 ]]; then "
         f"echo 'ERROR: consensus peak set is empty, nothing to count' | tee {logfile} >&2; exit 1; fi; "
         f"dereads=$(samtools view -c -@ {threads} {bam} 2> {logfile}); "
         "if [[ $dereads -lt 1 ]]; then "
-        f"echo 'ERROR: no reads in {bam}, list the sample in DE.EXCLUDE' | tee {logfile} >&2; exit 1; fi; "
+        f"echo 'ERROR: no reads in {bam}, list {named} in DE.EXCLUDE' | tee {logfile} >&2; exit 1; fi; "
     )
 
 
@@ -3921,6 +3985,99 @@ def check_de_counton(config: dict, nextflow: bool = False) -> str:
             # a config this check cannot read is left to the DE step, as before
             log.debug(logid + f"samples and comparisons not checked: {err!r}")
     return mode
+
+
+def check_de_exclude(config: dict, nextflow: bool = False) -> list:
+    """DE.EXCLUDE before anything is generated
+
+    An entry that names no sample of SETTINGS is a warning, nothing is
+    excluded by it. In gene mode the comparisons have to work without the
+    excluded samples: a group whose samples are all excluded has no column in
+    the count table and the R step stops on it, after the mapping and the
+    counting. Peak mode checks its comparisons in check_de_counton.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    nextflow : bool, optional
+        True for a Nextflow run, which does not read DE.EXCLUDE: nothing is
+        checked. By default False
+
+    Returns
+    -------
+    list
+        the entries of DE.EXCLUDE that match no sample
+
+    Raises
+    ------
+    ConfigError
+        in gene mode, only for what DE.EXCLUDE takes away: a comparison of
+        DE.COMPARABLE that names a group whose samples are all excluded, and
+        without DE.COMPARABLE fewer than two groups left to compare
+    """
+    logid = scriptname + ".Params_check_de_exclude: "
+    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    de = config.get("DE")
+    if nextflow or "DE" not in workflows or not mu.dict_inst(de):
+        return list()
+    if not de.get("EXCLUDE") or not mu.dict_inst(config.get("SETTINGS")):
+        return list()
+    try:
+        unmatched = exclude_unmatched(config, "DE")
+        conditions = [x for x in sequencing_keysets(config) if _de_has_entry(config, x)]
+        every = _settings_samples(config, sequencing_keysets(config))
+        counted = _settings_samples(config, conditions)
+        kept = _settings_samples(config, conditions, "DE")
+        groups = de_peak_groups(kept, config)
+        lost = [x for x in de_peak_groups(counted, config) if x not in groups]
+    except Exception as err:
+        # a config this check cannot read is left to the DE step, as before
+        log.debug(logid + f"DE.EXCLUDE not checked: {err!r}")
+        return list()
+    for entry in unmatched:
+        log.warning(
+            logid
+            + f"DE.EXCLUDE: {entry!r} matches no sample of SETTINGS, nothing is "
+            + "excluded by it. An entry is the name of a sample, which applies to "
+            + "every condition with a sample of that name, or the name with its "
+            + f"condition path{', like ' + every[0] if every else ''}."
+        )
+    if de_counton(config) == "peaks" or len(kept) == len(counted):
+        return unmatched
+    comparable = de.get("COMPARABLE")
+    msg = None
+    if not comparable:
+        if len(groups) < 2:
+            have = (
+                f"are all of the group {groups[0]}" if groups else "have no group"
+            )
+            msg = (
+                "DE has no COMPARABLE and nothing is left to compare: the samples "
+                + f"that are not listed in DE.EXCLUDE {have}. Please check "
+                + "DE.EXCLUDE and GROUPS in SETTINGS or set DE.COMPARABLE."
+            )
+    elif mu.dict_inst(comparable):
+        problems = list()
+        for name, sides in comparable.items():
+            for side in sides if isinstance(sides, (list, tuple)) else []:
+                for group in side if isinstance(side, (list, tuple)) else [side]:
+                    if str(group) in lost:
+                        problems.append(
+                            f"the comparison {name} of DE.COMPARABLE names the "
+                            + f"group {group}"
+                        )
+        if problems:
+            msg = (
+                "; ".join(dict.fromkeys(problems))
+                + ", whose samples are all listed in DE.EXCLUDE: the count table "
+                + "has no column of it. Groups with samples left: "
+                + f"{', '.join(groups) if groups else 'none'}"
+            )
+    if msg:
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    return unmatched
 
 
 def _de_misplaced_keys(node: dict, path: list) -> list:
@@ -4337,7 +4494,7 @@ def check_tool_params(
 
 
 @check_run
-def comparable_as_string(config: dict, subwork: str) -> str:
+def comparable_as_string(config: dict, subwork: str, samples: list = None) -> str:
     """get comparables as string from config
 
     Parameters
@@ -4346,13 +4503,18 @@ def comparable_as_string(config: dict, subwork: str) -> str:
         config json file parsed by snakemake.common.configfile
     subwork : str
         workflow part
+    samples : list, optional
+        the samples the step counts, in samplecond form. Read only without
+        COMPARABLE and with a non-empty EXCLUDE in the step: the excluded
+        samples have no column in the count table
 
     Returns
     -------
     str
         DE comparables. Without COMPARABLE all groups against all: the
         groups of SETTINGS, for DE on consensus peaks (DE.COUNTON 'peaks') the
-        groups of the counted samples, see de_peak_groups
+        groups of the counted samples, see de_peak_groups, and with samples
+        and an EXCLUDE list in the step the groups of these samples
     """
     logid = scriptname + ".comparable_as_string: "
     log.debug(logid + "this is the config: " + str(config))
@@ -4387,6 +4549,13 @@ def comparable_as_string(config: dict, subwork: str) -> str:
                 )
             flattened = de_peak_groups(samples, config)
             log.debug(logid + "Groups of the counted samples: " + str(flattened))
+            combined = list(itertools.permutations(flattened, 2))
+        elif samples is not None and config[subwork].get("EXCLUDE"):
+            # EXCLUDE of the step took samples out: all against all over the
+            # groups of the samples that are left. A group whose samples are all
+            # excluded has no column in the count table.
+            flattened = de_peak_groups(samples, config)
+            log.debug(logid + "Groups of the samples left: " + str(flattened))
             combined = list(itertools.permutations(flattened, 2))
         else:
             groups_by_condition = list(mu.yield_from_dict("GROUPS", config))

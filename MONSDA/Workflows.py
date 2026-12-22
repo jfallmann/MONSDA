@@ -829,6 +829,11 @@ def create_subworkflow(
                             tempconf[subwork]["COMPARABLE"] = config[subwork][
                                 "COMPARABLE"
                             ]
+                        if subwork == "DE" and config[subwork].get("EXCLUDE"):
+                            # samples that are no DE samples: the Snakemake
+                            # templates take them out of the samples the header
+                            # finds for SETTINGS (mp.without_excluded)
+                            tempconf[subwork]["EXCLUDE"] = config[subwork]["EXCLUDE"]
                         if subwork == "PEAKS" and config[subwork].get("BLACKLIST"):
                             # step level blacklist of the filtered BAMs, the one of
                             # a condition comes with the entry of that condition

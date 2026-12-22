@@ -1,4 +1,4 @@
-from MONSDA.Params import de_counton, resolve_peak_env, peak_sequencing, de_peak_guard
+from MONSDA.Params import de_counton, resolve_peak_env, peak_sequencing, de_peak_guard, without_excluded
 
 DEBIN, DEENV = env_bin_from_config(config, 'DE')
 # DE on the consensus peaks of a PEAKS run, opt-in with "COUNTON": "peaks" at the top level of DE.
@@ -8,8 +8,10 @@ DEBIN, DEENV = env_bin_from_config(config, 'DE')
 # The controls of the peak calling are no DE samples: SAMPLES of the sub-config comes without them.
 # The tool options below are read for the first DE sample: in gene mode that is the first sample of
 # SAMPLES as before, in peak mode SAMPLES can start with a sample that is not counted.
+# The samples in EXCLUDE of DE (a sample name, or the name with its condition path) are no DE samples
+# in both modes: SAMPLES of the header are the samples of SETTINGS, the list is taken out of them here.
 DEONPEAKS = de_counton(config) == 'peaks'
-DESAMPLES = samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config)
+DESAMPLES = without_excluded(samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config), config, 'DE')
 
 COUNTTOOL = tool_params(DESAMPLES[0], None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('COUNTTOOL', 'featureCounts')
 if COUNTTOOL == 'featureCounts':
@@ -17,7 +19,7 @@ if COUNTTOOL == 'featureCounts':
 else:
     COUNTBIN, COUNTENV = [COUNTTOOL, COUNTTOOL]
 
-comparison = comparable_as_string(config,'DE')
+comparison = comparable_as_string(config, 'DE', DESAMPLES)
 compstr = [i.split(":")[0] for i in comparison.split(",")]
 usededup = config.get('RUNDEDUP', False)
 usespike = True if "controlgenes=" in tool_params(DESAMPLES[0], None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('DE', "") else False
@@ -83,7 +85,7 @@ if COUNTTOOL == 'featureCounts':
                 cpara = lambda wildcards: tool_params(wildcards.file, None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('QUANT', ""),
                 paired   = lambda wildcards: '-p --countReadPairs' if (peak_sequencing(wildcards.file, config, DEPEAKTOOL) if DEONPEAKS else DE_PAIRED) == 'paired' else '',
                 stranded = lambda x: '-s 0 -F SAF' if DEONPEAKS else '-s 1' if DE_STRANDED == 'fr' else '-s 2' if DE_STRANDED == 'rf' else '',
-                peakcheck = lambda wildcards, input, threads: de_peak_guard(input.anno, input.reads, DECOUNTLOG.format(combo=wildcards.combo, file=wildcards.file), threads) if DEONPEAKS else '',
+                peakcheck = lambda wildcards, input, threads: de_peak_guard(input.anno, input.reads, DECOUNTLOG.format(combo=wildcards.combo, file=wildcards.file), threads, wildcards.file) if DEONPEAKS else '',
                 sortmem = get_sortmem,
                 prefix = lambda wildcards: "DE/"+combo+"/Featurecounts/"+wildcards.file
         shell:  "mkdir -p $(dirname {params.prefix}); {params.peakcheck}{params.countb} -T {threads} {params.cpara} {params.paired} {params.stranded} -a {input.anno} -o {output.tmp} {input.reads} 2> {log} && head -n2 {output.tmp} |gzip > {output.tmph} && export LC_ALL=C; tail -n+3 {output.tmp}|sort --parallel={threads} -S {params.sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> {output.tmpc} && zcat {output.tmph} {output.tmpc} |gzip > {output.cts} && mv {output.tmp}.summary {output.cts}.summary"
