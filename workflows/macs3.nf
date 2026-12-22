@@ -27,6 +27,7 @@ include { UnzipGenome; UnzipGenome_no_us } from "manipulate_genome.nf"
 include { FilterPeakBam } from "peakfilter.nf"
 include { PeakConsensus } from "peakconsensus.nf"
 include { PeakIDR; PeakIDRSummary } from "peakidr.nf"
+include { PeakSummary } from "peaksummary.nf"
 include { PEAKQC } from "peakqc.nf"
 
 // All per sample processes carry the sample key '<condition path>/<sample>' and the BAM
@@ -35,8 +36,11 @@ include { PEAKQC } from "peakqc.nf"
 
 // Peaks are called on the filtered BAMs of FilterPeakBam, for the IP and its control.
 // The script is the shell of the Snakemake rule: the files MACS published for the sample
-// in an earlier run are removed first (narrowPeak next to broadPeak), a control without
-// reads is like no control and the log says so.
+// in an earlier run are removed first (narrowPeak next to broadPeak). A control without
+// reads is like no control: the IP is called without -c, the log and the error stream of
+// the task say so, and the summary of the run (peaksummary.nf) names the sample.
+// MACS that cannot build its model ends with an error, and so does the task: the log and
+// the error stream get a line that names --nomodel --extsize <n> for FINDPEAKS.
 // The FINDPEAKS options of the condition of the sample (tool_params(wildcards.file, ...) in
 // Snakemake) and BAM or BAMPE for the sample and the BAM type (peak_bam_format() of
 // MONSDA.Params) are inputs: what is only looked up in the script is no part of the task
@@ -326,9 +330,13 @@ workflow PEAKS{
         PeakIDR(peak_idr_inputs(PEAKTYPES, FindPeaks.out.peak))
         PeakIDRSummary(peak_idr_tables(PEAKTYPES, PeakIDR.out.idr))
     }
+    // summary of all peak calls of the run, always; its lines (a call without its control
+    // or without reads) go to the console and the log of the run
+    PeakSummary(peak_summary_inputs(FilterPeakBam.out.bam, FindPeaks.out.peak))
+    peak_summary_lines(PeakSummary.out.log)
     // ChIP QC and its MultiQC report, only if switched on
     if (PEAKCHIPQC){
-        PEAKQC(FilterPeakBam.out.bam, FindPeaks.out.peak, FindPeaks.out.macs, PeakConsensus.out.consensus, PEAKIDR ? PeakIDRSummary.out.table : Channel.empty(), UnzipGenome.out.unzipped)
+        PEAKQC(FilterPeakBam.out.bam, FindPeaks.out.peak, FindPeaks.out.macs, PeakConsensus.out.consensus, PEAKIDR ? PeakIDRSummary.out.table : Channel.empty(), PeakSummary.out.tab, UnzipGenome.out.unzipped)
     }
 
     emit:

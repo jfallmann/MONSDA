@@ -2936,6 +2936,18 @@ def nf_fetch_params(
                     )
                 )
             )
+            # summary of the peak calls, part of every run: the IP samples and
+            # the control of each as peaksummary.smk works them out
+            retconf["PEAKSUMMARY"] = shlex.quote(
+                json.dumps(
+                    nf_peak_summary(
+                        mp.samplecond(PEAKSAMPLES, config),
+                        config,
+                        controlpool,
+                        NF_PEAKTYPES_DEDUP if rundedup else NF_PEAKTYPES,
+                    )
+                )
+            )
             # IDR between the replicates, opt-in as in peakidr.smk: without the
             # switch neither parameter is set and the template runs no IDR
             idrpairs = nf_peak_idr(pairsamples, config, PEAKSENV, controlpool)
@@ -3532,6 +3544,45 @@ def nf_peak_consensus(ips: list, config: dict, toolenv: str) -> dict:
         + str(list(zip(labels, groups)))
     )
     return OrderedDict(samples=samples, labels=labels, groups=groups, minreps=minreps)
+
+
+@check_run
+def nf_peak_summary(ips: list, config: dict, pool: list, types) -> dict:
+    """What the Nextflow process PeakSummary needs to know about the run.
+
+    peaksummary.smk works this out with MONSDA.Params when the Snakemake
+    sub-workflow starts (PEAKIPS, PEAKSUMMARYCONTROLS, PEAKSUMMARYTYPES). The
+    same calls are made here at generation time, the template reads the
+    result as the parameter PEAKSUMMARY and hands it to the process as an
+    input.
+
+    Parameters
+    ----------
+    ips : list
+        samples peaks are called for, in samplecond form
+    config : dict
+        sub-config of the PEAKS run
+    pool : list
+        samples of the run with the samples that are only searched for controls
+    types : iterable
+        BAM types of the run
+
+    Returns
+    -------
+    dict
+        samples (sorted, PEAKIPS), controls (the control FindPeaks gets for
+        each sample in their order, ``-`` without one), controlbams (the
+        controls, each once and sorted: the BAMs the rule waits for) and
+        types
+    """
+    samples = sorted(set(ips))
+    controls = mp.peak_summary_controls(samples, config, pool)
+    return OrderedDict(
+        samples=samples,
+        controls=controls,
+        controlbams=sorted(set(controls) - {"-"}),
+        types=list(types),
+    )
 
 
 @check_run

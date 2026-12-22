@@ -21,11 +21,17 @@
 // the error; where a rule sets a trap on EXIT itself (its temporary directory), that trap
 // does both.
 // The annotation is staged and read from there, a message names it by its path.
-// MultiQC reads QC/PEAKS/<combo> below the work directory of its task, which holds the QC
-// files of this run and nothing else. Snakemake reads the directory of the results, also
-// files of an earlier run in the same directory. The reports of MACS and the table of the
-// IDR step that the rule copies into that directory are published from the task, the copies
-// of an earlier run are removed from the published directory where the rule removes them.
+// A tool that fails gives empty files only if it failed because of the data, which is read
+// from its message (preseq, run_spp.R, plotCorrelation, see peakqc.smk). Every other failure
+// fails the task with the message of the tool in the log.
+// MultiQC reads a directory of its own, made for the task below TMP in its work directory
+// and removed afterwards: links to the QC files the rule names as inputs, a sample under its
+// label, and a copy of the report of MACS with the label as its name (see peakqc.smk for
+// why). The task is inside that directory when it ends, its trap names the log by its
+// absolute path. Nothing but the report, its data and the log is published.
+// The summary of the peak calls (PeakSummary of peaksummary.nf, always part of a PEAKS run)
+// is an input of the QC: PeakQC_tables writes its lines for the BAM type of the QC as a
+// table for MultiQC.
 
 process PeakQC_samtools{
     conda "samtools.yaml"
@@ -91,7 +97,7 @@ process PeakQC_preseq{
     def ol = "LOGS/${SCOMBO}/${sample}/PEAKS/${PEAKSENV}/peakqc_preseq.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${oc}) \$(dirname ${ol}); ${links}if preseq lc_extrap -B ${paired} -o ${oc} ${opts} ${ib} 2> ${ol}; then :; else echo "preseq lc_extrap failed for ${ib}, writing an empty file" >> ${ol}; : > ${oc}; fi
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${oc}) \$(dirname ${ol}); ${links}if preseq lc_extrap -B ${paired} -o ${oc} ${opts} ${ib} 2> ${ol}; then :; elif grep -q -E 'max count before zero is less than min required count|too many defects in the approximation|Saturation expected at double initial sample size' ${ol}; then echo "preseq lc_extrap failed for ${ib}, writing an empty file" >> ${ol}; : > ${oc}; else echo "ERROR: preseq lc_extrap failed for ${ib}, see its message above. Arguments of preseq are set with the tool option PRESEQ, e.g. -seg_len <n> for paired-end reads whose mates are more than 5000 nt apart" | tee -a ${ol} >&2; exit 1; fi
     """
 }
 
@@ -124,7 +130,7 @@ process PeakQC_crosscorr{
     def ol = "LOGS/${SCOMBO}/${sample}/PEAKS/${PEAKSENV}/peakqc_crosscorr.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${os}) \$(dirname ${ol}); ${links}set +o pipefail; if [[ -n "\$(samtools view ${ib} | head -c 1 | tr '\\0\\n' __)" ]]; then if run_spp.R -c=${ib} -savp=${op} -out=${os} -tmpdir=TMP ${opts} > ${ol} 2>&1; then :; else echo "run_spp.R failed for ${ib}, writing empty files" >> ${ol}; : > ${os}; : > ${op}; fi; else echo "File ${ib} empty" > ${ol}; : > ${os}; : > ${op}; fi
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${os}) \$(dirname ${ol}); ${links}set +o pipefail; if [[ -n "\$(samtools view ${ib} | head -c 1 | tr '\\0\\n' __)" ]]; then if run_spp.R -c=${ib} -savp=${op} -out=${os} -tmpdir=TMP ${opts} > ${ol} 2>&1; then :; elif grep -q -F -e 'crosscorr\$rel.phantom.coeff' -e 'no lines available in input' ${ol}; then echo "run_spp.R failed for ${ib}, writing empty files" >> ${ol}; : > ${os}; : > ${op}; else echo "ERROR: run_spp.R failed for ${ib}, see its message above. Arguments of run_spp.R are set with the tool option CROSSCORR" | tee -a ${ol} >&2; exit 1; fi; else echo "File ${ib} empty" > ${ol}; : > ${os}; : > ${op}; fi
     """
 }
 
@@ -351,7 +357,8 @@ process PeakQC_annotate_consensus{
 }
 
 // Tables for MultiQC, a row per IP sample in the order of the labels: filtered BAMs, peak
-// files and, with an annotation, the files of PeakQC_annotate
+// files and, with an annotation, the files of PeakQC_annotate. And the summary of the peak
+// calls (PeakSummary of peaksummary.nf) with its lines for the BAM type of the QC.
 process PeakQC_tables{
     conda "base.yaml"
     container "oras://jfallmann/monsda:"+"base"
@@ -366,10 +373,10 @@ process PeakQC_tables{
     }
 
     input:
-    tuple val(type), val(meta), path(bams, stageAs: 'bams/?/*'), path(peaks, stageAs: 'peaks/?/*'), path(homer, stageAs: 'homer/?/*')
+    tuple val(type), val(meta), path(bams, stageAs: 'bams/?/*'), path(peaks, stageAs: 'peaks/?/*'), path(homer, stageAs: 'homer/?/*'), path(summary, stageAs: 'summary/*')
 
     output:
-    tuple val(type), path("QC/PEAKS/${SCOMBO}/frip_mqc.tsv"), path("QC/PEAKS/${SCOMBO}/peakcount_mqc.tsv"), emit: qc
+    tuple val(type), path("QC/PEAKS/${SCOMBO}/frip_mqc.tsv"), path("QC/PEAKS/${SCOMBO}/peakcount_mqc.tsv"), path("QC/PEAKS/${SCOMBO}/peak_summary_mqc.tsv"), emit: qc
     path "QC/PEAKS/${SCOMBO}/annotation_mqc.tsv", optional: true, emit: anno
     path "LOGS/${SCOMBO}/PEAKS/${PEAKSENV}/peakqc_tables.log", emit: log
 
@@ -378,24 +385,30 @@ process PeakQC_tables{
     def pk = meta.samples.collect{ sample -> "PEAKS/${SCOMBO}/${sample}_peak_${type}.bed.gz" }
     // empty without annotation, as input.homer and output.anno of the rule
     def ih = meta.anno ? meta.samples.collect{ sample -> "QC/PEAKS/${SCOMBO}/${sample}_peak_${type}.annotatePeaks.txt" } : []
-    def links = peak_stage_links(ib, bams)+peak_stage_links(pk, peaks)+peak_stage_links(ih, homer)
+    // the summary of the peak calls as the rule names it
+    def ps = "PEAKS/${SCOMBO}/peak_summary.tsv"
+    def links = peak_stage_links(ib, bams)+peak_stage_links(pk, peaks)+peak_stage_links(ih, homer)+peak_stage_links([ps], summary)
     def bl = ib.join(' ')
     def pl = pk.join(' ')
     def hl = ih.join(' ')
     def labels = meta.labels.join(' ')
     def of = "QC/PEAKS/${SCOMBO}/frip_mqc.tsv"
     def oc = "QC/PEAKS/${SCOMBO}/peakcount_mqc.tsv"
+    def om = "QC/PEAKS/${SCOMBO}/peak_summary_mqc.tsv"
     def oa = meta.anno ? "QC/PEAKS/${SCOMBO}/annotation_mqc.tsv" : ''
-    def outs = [of, oc, oa].findAll{ entry -> entry }.join(' ')
+    def outs = [of, oc, om, oa].findAll{ entry -> entry }.join(' ')
     def ol = "LOGS/${SCOMBO}/PEAKS/${PEAKSENV}/peakqc_tables.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${of}) \$(dirname ${ol}); ${links}export LC_ALL=C; rm -f ${outs}; : > ${ol}; tmpd=\$(mktemp -d -p TMP peakqc_tables.XXXXXX); trap 'rc=\$?; rm -rf "\$tmpd"; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; labels=(${labels}); bams=(${bl}); peaks=(${pl}); homer=(${hl}); for i in "\${!labels[@]}"; do gzip -cdf \${peaks[\$i]} | cut -f1-3 > "\$tmpd/peaks.bed"; if [[ -s "\$tmpd/peaks.bed" ]]; then inpeaks=\$(samtools view -c -L "\$tmpd/peaks.bed" \${bams[\$i]} 2>> ${ol}); else inpeaks=0; fi; total=\$(samtools view -c \${bams[\$i]} 2>> ${ol}); python3 ${BINS}/Analysis/PeakQCSummary.py frip --sample \${labels[\$i]} --reads-in-peaks \$inpeaks --reads-total \$total --out ${of} 2>> ${ol}; python3 ${BINS}/Analysis/PeakQCSummary.py peakcount --sample \${labels[\$i]} --peaks \${peaks[\$i]} --out ${oc} 2>> ${ol}; if [[ \${#homer[@]} -gt 0 ]]; then python3 ${BINS}/Analysis/PeakQCSummary.py annotation --sample \${labels[\$i]} --homer \${homer[\$i]} --out ${oa} 2>> ${ol}; fi; done
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${of}) \$(dirname ${ol}); ${links}export LC_ALL=C; rm -f ${outs}; : > ${ol}; tmpd=\$(mktemp -d -p TMP peakqc_tables.XXXXXX); trap 'rc=\$?; rm -rf "\$tmpd"; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; labels=(${labels}); bams=(${bl}); peaks=(${pl}); homer=(${hl}); for i in "\${!labels[@]}"; do gzip -cdf \${peaks[\$i]} | cut -f1-3 > "\$tmpd/peaks.bed"; if [[ -s "\$tmpd/peaks.bed" ]]; then inpeaks=\$(samtools view -c -L "\$tmpd/peaks.bed" \${bams[\$i]} 2>> ${ol}); else inpeaks=0; fi; total=\$(samtools view -c \${bams[\$i]} 2>> ${ol}); python3 ${BINS}/Analysis/PeakQCSummary.py frip --sample \${labels[\$i]} --reads-in-peaks \$inpeaks --reads-total \$total --out ${of} 2>> ${ol}; python3 ${BINS}/Analysis/PeakQCSummary.py peakcount --sample \${labels[\$i]} --peaks \${peaks[\$i]} --out ${oc} 2>> ${ol}; if [[ \${#homer[@]} -gt 0 ]]; then python3 ${BINS}/Analysis/PeakQCSummary.py annotation --sample \${labels[\$i]} --homer \${homer[\$i]} --out ${oa} 2>> ${ol}; fi; done; python3 ${BINS}/Analysis/PeakSummary.py mqc --summary ${ps} --type ${type} --out ${om} 2>> ${ol}
     """
 }
 
-// One report for the run from the QC files of all its tasks, the table of the IDR step and
-// the reports of MACS
+// One report for the run from the QC files of its tasks, the table of the IDR step and the
+// reports of MACS. The QC files of the run are staged at the paths of the rules; the script
+// links those the rule names as inputs for MultiQC, a sample under its label, into the
+// directory MultiQC reads. A file the rule names that no task wrote is an error and not a
+// report without it.
 process PeakQC_multiqc{
     conda "qc.yaml"
     container "oras://jfallmann/monsda:"+"qc"
@@ -406,7 +419,6 @@ process PeakQC_multiqc{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.startsWith("QC/Multi/PEAKS/${SCOMBO}/"))      filename
-        else if (filename.startsWith("QC/PEAKS/${SCOMBO}/"))      filename
         else if (filename.startsWith("LOGS/${SCOMBO}/"))        filename
     }
 
@@ -416,27 +428,44 @@ process PeakQC_multiqc{
     output:
     path "QC/Multi/PEAKS/${SCOMBO}/multiqc_report.html", emit: html
     path "QC/Multi/PEAKS/${SCOMBO}/multiqc_data.zip", optional: true, emit: data
-    path "QC/PEAKS/${SCOMBO}/idr_*_mqc.tsv", optional: true, emit: idr
-    path "QC/PEAKS/${SCOMBO}/**_peaks.xls", optional: true, emit: macs
     path "LOGS/${SCOMBO}/PEAKS/${PEAKSENV}/peakqc_multiqc.log", emit: log
 
     script:
+    // the files of the samples of the QC in the order of their labels (input.flagstat,
+    // idxstats, stats, spp and lc of the rule) and the files of the run (input.runqc)
+    def fs = meta.qcsamples.collect{ sample -> "QC/PEAKS/${SCOMBO}/${sample}_${type}.flagstat" }
+    def xs = meta.qcsamples.collect{ sample -> "QC/PEAKS/${SCOMBO}/${sample}_${type}.idxstats" }
+    def ss = meta.qcsamples.collect{ sample -> "QC/PEAKS/${SCOMBO}/${sample}_${type}.stats" }
+    def cs = meta.qcsamples.collect{ sample -> "QC/PEAKS/${SCOMBO}/${sample}_${type}.spp.out" }
+    def ls = meta.qcsamples.collect{ sample -> "QC/PEAKS/${SCOMBO}/${sample}.lc_extrap.txt" }
+    def rs = (["fingerprint_${type}.raw.txt", "fingerprint_${type}.qcmetrics.txt", "correlation_${type}.tab", 'frip_mqc.tsv', 'peakcount_mqc.tsv', 'peak_summary_mqc.tsv'] + (meta.anno ? ["profile_${type}.tab", 'annotation_mqc.tsv'] : [])).collect{ name -> "QC/PEAKS/${SCOMBO}/${name}".toString() }
+    def missing = (fs+xs+ss+cs+ls+rs).collect{ entry -> entry.toString() }.findAll{ entry -> !meta.files.contains(entry) }
+    if (missing){
+        throw new Exception("PeakQC_multiqc: no QC file "+missing)
+    }
     // the table of the IDR step if IDR is switched on, the peak files of the IP samples and
     // the reports MACS wrote next to them, all as the rule names them
     def idrs = meta.idr ? ["PEAKS/${SCOMBO}/IDR/idr_${type}_mqc.tsv"] : []
     def pk = meta.samples.collect{ sample -> "PEAKS/${SCOMBO}/${sample}_peak_${type}.bed.gz" }
     def xls = meta.reports.collect{ sample -> "PEAKS/${SCOMBO}/${sample}_peak_${type}_peaks.xls" }
     def links = peak_stage_links(meta.files, qc)+peak_stage_links(idrs, idr)+peak_stage_links(xls, macs)
+    def fl = fs.join(' ')
+    def xl = xs.join(' ')
+    def sl = ss.join(' ')
+    def cl = cs.join(' ')
+    def ll = ls.join(' ')
+    def rl = rs.join(' ')
     def il = idrs.join(' ')
     def pl = pk.join(' ')
+    // PEAKQCLABELS and PEAKLABELS of the Snakemake templates
+    def labels = meta.labels.join(' ')
+    def iplabels = meta.iplabels.join(' ')
     def opts = meta.opts ?: ''
-    // the copies an earlier run published are dropped as by the rule
-    def top = "${workflow.workDir}/.."
     def oh = "QC/Multi/PEAKS/${SCOMBO}/multiqc_report.html"
     def ol = "LOGS/${SCOMBO}/PEAKS/${PEAKSENV}/peakqc_multiqc.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${oh}) \$(dirname ${ol}); ${links}export LC_ALL=C.UTF-8; TOP=\$(pwd); OUT=\$TOP/\$(dirname ${oh}); SCAN=QC/PEAKS/${SCOMBO}; mkdir -p \$OUT; : > ${ol}; rm -f \$SCAN/idr_*_mqc.tsv "${top}"/\$SCAN/idr_*_mqc.tsv; for f in ${il}; do if awk '!/^#/{n++} END{exit !(n > 1)}' \$f; then cp -f \$f \$SCAN/; else echo "no pair in \$f, left out" >> ${ol}; fi; done; for p in ${pl}; do x=\${p%.bed.gz}_peaks.xls; rm -f QC/\$x "${top}"/QC/\$x; if [[ -s \$x ]]; then mkdir -p \$(dirname QC/\$x); cp -f \$x QC/\$x; else echo "no report of MACS for \$p" >> ${ol}; fi; done; cd \$SCAN && multiqc -f ${opts} -d --cl-config "prepend_dirs_sep: '_'" --cl-config "extra_fn_clean_exts: ['_peak_${type}', '_${type}', '.lc_extrap']" -m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o \$OUT . >> \$TOP/${ol} 2>&1
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${oh}) \$(dirname ${ol}); ${links}export LC_ALL=C.UTF-8; TOP=\$(pwd); OUT=\$TOP/\$(dirname ${oh}); mkdir -p "\$OUT"; : > ${ol}; SCAN=\$(mktemp -d -p "\$TOP/TMP" peakqc_multiqc.XXXXXX); trap 'rc=\$?; rm -rf "\$SCAN"; if [[ \$rc -ne 0 && -s "\$TOP/${ol}" ]]; then cat "\$TOP/${ol}" >&2; fi' EXIT; lnk() { ln -s "\$TOP/\$1" "\$SCAN/\$2"; }; labels=(${labels}); flagstat=(${fl}); idxstats=(${xl}); stats=(${sl}); spp=(${cl}); lc=(${ll}); for i in "\${!labels[@]}"; do l=\${labels[\$i]}; lnk \${flagstat[\$i]} \$l.flagstat; lnk \${idxstats[\$i]} \$l.idxstats; lnk \${stats[\$i]} \$l.stats; lnk \${spp[\$i]} \$l.spp.out; lnk \${lc[\$i]} \$l.lc_extrap.txt; done; for f in ${rl}; do lnk \$f \$(basename \$f); done; for f in ${il}; do if awk '!/^#/{n++} END{exit !(n > 1)}' \$f; then lnk \$f \$(basename \$f); else echo "no pair in \$f, left out" >> ${ol}; fi; done; iplabels=(${iplabels}); peaks=(${pl}); for i in "\${!iplabels[@]}"; do l=\${iplabels[\$i]}; x=\${peaks[\$i]%.bed.gz}_peaks.xls; if [[ -s \$x ]]; then sed "s/^# name = .*/# name = \$l/" \$x > "\$SCAN/\$l.macs_peaks.xls"; else echo "no report of MACS for \${peaks[\$i]}" >> ${ol}; fi; done; cd "\$SCAN" && multiqc -f ${opts} --cl-config "fn_clean_exts: ['.']" --cl-config "fn_clean_trim: []" -m samtools -m preseq -m phantompeakqualtools -m deeptools -m macs2 -m custom_content -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o "\$OUT" . >> "\$TOP/${ol}" 2>&1
     """
 }
 
@@ -487,8 +516,10 @@ def peak_qc_task_path(found){
 // step or nothing, reports of MACS). qcfiles holds the outputs of the QC tasks, tuples with
 // sample or type in front; idrtables (type, table) of PeakIDRSummary or nothing; macs
 // (sample, type, files MACS wrote) of FindPeaks. The QC files are sorted by their path, the
-// reports by their sample, so the task does not depend on the order of arrival.
-def peak_qc_report_inputs(qc, ips, qcfiles, idrtables, macs){
+// reports by their sample, so the task does not depend on the order of arrival. The script
+// needs the samples of the QC and their labels, the IP samples and theirs, and whether
+// there is an annotation (the files of the run the rule names as inputs).
+def peak_qc_report_inputs(qc, ips, iplabels, qcfiles, idrtables, macs){
     def found = qcfiles.flatMap{ row -> (row instanceof Collection ? row : [row]).flatten().findAll{ entry -> entry instanceof java.nio.file.Path } }.toList().map{ rows ->
         return [rows.collect{ entry -> [peak_qc_task_path(entry), entry] }.toSorted{ a, b -> a[0] <=> b[0] }]
     }
@@ -497,14 +528,15 @@ def peak_qc_report_inputs(qc, ips, qcfiles, idrtables, macs){
         return (written instanceof Collection ? written : [written]).findAll{ entry -> entry.getName().endsWith('_peaks.xls') }.collect{ entry -> [sample.toString(), entry] }
     }.toList().map{ rows -> [rows.toSorted{ a, b -> a[0] <=> b[0] }] }
     return found.combine(tables).combine(reports).map{ files, idr, xls ->
-        def meta = [files: files.collect{ entry -> entry[0] }, samples: ips, reports: xls.collect{ entry -> entry[0] }, idr: idr ? true : false, opts: qc.run.MULTI ?: '']
+        def meta = [files: files.collect{ entry -> entry[0] }, qcsamples: qc.samples, labels: qc.labels, samples: ips, iplabels: iplabels, reports: xls.collect{ entry -> entry[0] }, idr: idr ? true : false, anno: qc.anno ? true : false, opts: qc.run.MULTI ?: '']
         return tuple(qc.type, meta, files.collect{ entry -> entry[1] }, idr, xls.collect{ entry -> entry[1] })
     }
 }
 
 // The QC of a PEAKS run. filtered: FilterPeakBam.out.bam, peaks: FindPeaks.out.peak, macs:
 // FindPeaks.out.macs, consensus: PeakConsensus.out.consensus, idrtables:
-// PeakIDRSummary.out.table or an empty channel without IDR, genome: UnzipGenome.out.unzipped
+// PeakIDRSummary.out.table or an empty channel without IDR, summary: PeakSummary.out.tab,
+// genome: UnzipGenome.out.unzipped
 workflow PEAKQC{
     take:
     filtered
@@ -512,6 +544,7 @@ workflow PEAKQC{
     macs
     consensus
     idrtables
+    summary
     genome
 
     main:
@@ -552,12 +585,13 @@ workflow PEAKQC{
         homer = Channel.fromList(qctype).map{ type -> tuple(type, []) }
         annofiles = Channel.empty()
     }
-    PeakQC_tables(ipbams.join(ippeaks).join(homer).map{ type, found, called, annotated ->
-        tuple(type, [samples: ips, labels: iplabels, anno: qc.anno ? true : false], found, called, annotated)
+    // with the summary of the peak calls of the run, one file
+    PeakQC_tables(ipbams.join(ippeaks).join(homer).combine(summary.map{ table -> [table] }).map{ type, found, called, annotated, table ->
+        tuple(type, [samples: ips, labels: iplabels, anno: qc.anno ? true : false], found, called, annotated, table)
     })
-    // every file the QC writes below QC/PEAKS/<combo>, the directory MultiQC reads
+    // every file the QC writes below QC/PEAKS/<combo>, PEAKQCFILES of peakqc.smk
     qcfiles = PeakQC_samtools.out.qc.mix(PeakQC_preseq.out.qc, PeakQC_crosscorr.out.qc, PeakQC_bigwig.out.qc, PeakQC_fingerprint.out.qc, PeakQC_correlation.out.qc, annofiles, PeakQC_tables.out.qc, PeakQC_tables.out.anno)
-    PeakQC_multiqc(peak_qc_report_inputs(qc, ips, qcfiles, idrtables, macs))
+    PeakQC_multiqc(peak_qc_report_inputs(qc, ips, iplabels, qcfiles, idrtables, macs))
 
     emit:
     report = PeakQC_multiqc.out.html
