@@ -1,4 +1,4 @@
-from MONSDA.Params import peak_hub_id, peak_track_calls, peak_control_bam, peak_idr, peak_chipqc
+from MONSDA.Params import peak_hub_id, peak_track_calls, peak_control_bam, peak_idr, peak_chipqc, peak_bam_format
 
 PEAKBIN, PEAKENV = env_bin_from_config(config, 'PEAKS')
 # one sample pool decides who is a control and which control an IP gets
@@ -70,7 +70,11 @@ include: "peakconsensus.smk"
 include: "peakidr.smk"
 include: "peakqc.smk"
 
-# peaks are called on the filtered BAMs; the control is an input, so that it is filtered as well
+# peaks are called on the filtered BAMs; the control is an input, so that it is filtered as well.
+# The format (BAMPE for paired-end reads) is that of the sample, a run covers all conditions.
+# The files MACS wrote in an earlier run are removed first, they are no declared outputs and
+# would stop gzip or stay next to the new ones (narrowPeak next to broadPeak).
+# A control without reads is like no control: the IP is called without -c, the log says so.
 rule FindPeaks:
     input:  bam = expand("PEAKS/{combo}/FILTERED/{{file}}_mapped_{{type}}.bam", combo=combo),
             control = lambda wildcards: peak_control_bam(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, bamdir=PEAKFILTERDIR) or []
@@ -85,8 +89,17 @@ rule FindPeaks:
             outdir = lambda wildcards, output: os.path.dirname(output.peak),
             outname = lambda wildcards: os.path.basename(wildcards.file)+'_peak_'+wildcards.type,
             peakext = lambda wildcards: 'broadPeak' if '--broad' in str(tool_params(wildcards.file, None, config, "PEAKS", PEAKENV).get('OPTIONS', {}).get('FINDPEAKS', "")).split() else 'narrowPeak',
-            mapmode = lambda wildcards: 'BAMPE' if PEAKS_PAIRED == 'paired' and 'unique' not in wildcards.type else 'BAM'
-    shell:  "set +o pipefail; export LC_ALL=C; if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then {params.peak} callpeak -t {input.bam} {params.pairing} --outdir {params.outdir} -n {params.outname} -f {params.mapmode} {params.ppara} 2> {log} && gzip {params.outdir}/{params.outname}_peaks.{params.peakext} 2>> {log} && ln -s {params.outname}_peaks.{params.peakext}.gz {output.peak} 2>> {log}; else gzip < /dev/null > {output.peak}; echo \"File {input.bam} empty\" >> {log}; fi"
+            mapmode = lambda wildcards: peak_bam_format(wildcards.file, wildcards.type, config, PEAKENV, PEAKCONTROLPOOL)
+    shell:  "set +o pipefail; export LC_ALL=C; : > {log}; "
+            "rm -f {params.outdir}/{params.outname}_peaks.* {params.outdir}/{params.outname}_summits.bed 2>> {log}; "
+            "if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+            "control=\"{params.pairing}\"; "
+            "if [[ -n \"{input.control}\" && -z \"$(samtools view {input.control} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+            "echo \"WARNING: control {input.control} has no reads, calling without control\" >> {log}; control=\"\"; fi; "
+            "{params.peak} callpeak -t {input.bam} $control --outdir {params.outdir} -n {params.outname} -f {params.mapmode} {params.ppara} 2>> {log} "
+            "&& gzip -f {params.outdir}/{params.outname}_peaks.{params.peakext} 2>> {log} "
+            "&& ln -sfn {params.outname}_peaks.{params.peakext}.gz {output.peak} 2>> {log}; "
+            "else gzip < /dev/null > {output.peak}; echo \"File {input.bam} empty\" >> {log}; fi"
 
 
 rule AddSequenceToPeak:
