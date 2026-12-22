@@ -1,0 +1,199 @@
+{
+    "WORKFLOWS": "MAPPING, DEDUP, PEAKS, DE",
+    "BINS": "",
+    "MAXTHREADS": "8",
+    "VERSION": "1.6.3",
+    "SETTINGS": {
+        "Ecoli": {
+            "Fnr": {
+                "SET": "Ecoli-Fnr",
+                "SAMPLES": ["fnr_aer_ip1", "fnr_aer_ip2", "fnr_ana_ip1", "fnr_ana_ip2"],
+                "GROUPS": ["aerobic", "aerobic", "anaerobic", "anaerobic"],
+                "SEQUENCING": "single",
+                "REFERENCE": "GENOMES/Ecoli/ecoli.fa.gz",
+                "INDEX": "",
+                "PREFIX": "",
+                "ANNOTATION": {
+                    "GTF": "GENOMES/Ecoli/ecoli.gtf.gz",
+                    "GFF": "GENOMES/Ecoli/ecoli.gff.gz"
+                }
+            },
+            "ArcA": {
+                "SET": "Ecoli-ArcA",
+                "SAMPLES": ["arca_aer_ip1", "arca_aer_ip2", "arca_ana_ip1", "arca_ana_ip2"],
+                "GROUPS": ["aerobic", "aerobic", "anaerobic", "anaerobic"],
+                "SEQUENCING": "single",
+                "REFERENCE": "GENOMES/Ecoli/ecoli.fa.gz",
+                "INDEX": "",
+                "PREFIX": "",
+                "ANNOTATION": {
+                    "GTF": "GENOMES/Ecoli/ecoli.gtf.gz",
+                    "GFF": "GENOMES/Ecoli/ecoli.gff.gz"
+                }
+            },
+            "input": {
+                "SAMPLES": ["aer_input1", "ana_input1"],
+                "GROUPS": ["aerobic_input", "anaerobic_input"],
+                "SEQUENCING": "single",
+                "REFERENCE": "GENOMES/Ecoli/ecoli.fa.gz",
+                "INDEX": "",
+                "PREFIX": "",
+                "ANNOTATION": {
+                    "GTF": "GENOMES/Ecoli/ecoli.gtf.gz",
+                    "GFF": "GENOMES/Ecoli/ecoli.gff.gz"
+                }
+            }
+        },
+        "Bsub": {
+            "SET": "Bsub-Fnr",
+            "aerobic": {
+                "SAMPLES": ["bs_aer_ip1", "bs_aer_ip2", "bs_aer_input1"],
+                "GROUPS": ["aerobic", "aerobic", "aerobic_input"],
+                "SEQUENCING": "single",
+                "REFERENCE": "GENOMES/Bsub/bsub.fa.gz",
+                "INDEX": "",
+                "PREFIX": "",
+                "ANNOTATION": {
+                    "GTF": "GENOMES/Bsub/bsub.gtf.gz",
+                    "GFF": "GENOMES/Bsub/bsub.gff.gz"
+                }
+            },
+            "anaerobic": {
+                "SAMPLES": ["bs_ana_ip1", "bs_ana_ip2", "bs_ana_input1"],
+                "GROUPS": ["anaerobic", "anaerobic", "anaerobic_input"],
+                "SEQUENCING": "single",
+                "REFERENCE": "GENOMES/Bsub/bsub.fa.gz",
+                "INDEX": "",
+                "PREFIX": "",
+                "ANNOTATION": {
+                    "GTF": "GENOMES/Bsub/bsub.gtf.gz",
+                    "GFF": "GENOMES/Bsub/bsub.gff.gz"
+                }
+            }
+        }
+    },
+    "MAPPING": {
+        "TOOLS": {
+            "bwa": "bwa mem"
+        },
+        "Ecoli": {
+            "Fnr": {"bwa": {"OPTIONS": {"INDEX": "-a bwtsw", "MAP": ""}}},
+            "ArcA": {"bwa": {"OPTIONS": {"INDEX": "-a bwtsw", "MAP": ""}}},
+            "input": {"bwa": {"OPTIONS": {"INDEX": "-a bwtsw", "MAP": ""}}}
+        },
+        "Bsub": {
+            "aerobic": {"bwa": {"OPTIONS": {"INDEX": "-a bwtsw", "MAP": ""}}},
+            "anaerobic": {"bwa": {"OPTIONS": {"INDEX": "-a bwtsw", "MAP": ""}}}
+        }
+    },
+    "DEDUP": {
+        "TOOLS": {
+            "picard": "picard"
+        },
+        "Ecoli": {
+            "Fnr": {"picard": {"OPTIONS": {"JAVA": "", "DEDUP": "--VALIDATION_STRINGENCY SILENT"}}},
+            "ArcA": {"picard": {"OPTIONS": {"JAVA": "", "DEDUP": "--VALIDATION_STRINGENCY SILENT"}}},
+            "input": {"picard": {"OPTIONS": {"JAVA": "", "DEDUP": "--VALIDATION_STRINGENCY SILENT"}}}
+        },
+        "Bsub": {
+            "aerobic": {"picard": {"OPTIONS": {"JAVA": "", "DEDUP": "--VALIDATION_STRINGENCY SILENT"}}},
+            "anaerobic": {"picard": {"OPTIONS": {"JAVA": "", "DEDUP": "--VALIDATION_STRINGENCY SILENT"}}}
+        }
+    },
+    "PEAKS": {
+        "TOOLS": {
+            "macs3": "macs3"
+        },
+        "COMPARABLE": {
+            "fnr_aer_ip1": "aer_input1",
+            "fnr_aer_ip2": "aer_input1",
+            "fnr_ana_ip1": "ana_input1",
+            "fnr_ana_ip2": "ana_input1",
+            "arca_aer_ip1": "aer_input1",
+            "arca_aer_ip2": "aer_input1",
+            "arca_ana_ip1": "ana_input1",
+            "arca_ana_ip2": "ana_input1",
+            "bs_aer_ip1": "bs_aer_input1",
+            "bs_aer_ip2": "bs_aer_input1",
+            "bs_ana_ip1": "bs_ana_input1",
+            "bs_ana_ip2": "bs_ana_input1"
+        },
+        "IDR": true,
+        "CHIPQC": true,
+        "Ecoli": {
+            "BLACKLIST": "GENOMES/Ecoli/blacklist.bed",
+            "Fnr": {
+                "macs3": {
+                    "OPTIONS": {
+                        "FINDPEAKS": "-g 4.6e6 --nomodel --extsize 200 -p 1e-3",
+                        "FILTER": "-q 30 -F 1804",
+                        "CONSENSUS": "minreps=2",
+                        "FINGERPRINT": "--skipZeros --numberOfSamples 9000",
+                        "CORRELATION": "--binSize 500",
+                        "MULTI": "--title ChIP_QC"
+                    }
+                }
+            },
+            "ArcA": {
+                "macs3": {
+                    "OPTIONS": {
+                        "FINDPEAKS": "-g 4.6e6 --nomodel --extsize 200 -p 1e-3",
+                        "FILTER": "-q 30 -F 1804",
+                        "CONSENSUS": "minreps=2",
+                        "FINGERPRINT": "--skipZeros --numberOfSamples 9000",
+                        "CORRELATION": "--binSize 500",
+                        "MULTI": "--title ChIP_QC"
+                    }
+                }
+            }
+        },
+        "Bsub": {
+            "aerobic": {
+                "macs3": {
+                    "OPTIONS": {
+                        "FINDPEAKS": "-g 4.2e6 --nomodel --extsize 200 -p 1e-3",
+                        "FILTER": "-q 30 -F 1804",
+                        "CONSENSUS": "minreps=2",
+                        "FINGERPRINT": "--skipZeros --numberOfSamples 8000",
+                        "CORRELATION": "--binSize 500",
+                        "MULTI": "--title ChIP_QC"
+                    }
+                }
+            },
+            "anaerobic": {
+                "macs3": {
+                    "OPTIONS": {
+                        "FINDPEAKS": "-g 4.2e6 --nomodel --extsize 200 -p 1e-3",
+                        "FILTER": "-q 30 -F 1804",
+                        "CONSENSUS": "minreps=2",
+                        "FINGERPRINT": "--skipZeros --numberOfSamples 8000",
+                        "CORRELATION": "--binSize 500",
+                        "MULTI": "--title ChIP_QC"
+                    }
+                }
+            }
+        }
+    },
+    "DE": {
+        "TOOLS": {
+            "deseq2": "Analysis/DE/DESEQ2.R"
+        },
+        "COUNTON": "peaks",
+        "COMPARABLE": {
+            "anaerobic-vs-aerobic": [["anaerobic"], ["aerobic"]]
+        },
+        "CUTOFFS": {
+            "padj": "0.05",
+            "lfc": "1"
+        },
+        "EXCLUDE": [],
+        "Ecoli": {
+            "Fnr": {"deseq2": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "", "DE": ""}}},
+            "ArcA": {"deseq2": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "", "DE": ""}}}
+        },
+        "Bsub": {
+            "aerobic": {"deseq2": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "", "DE": ""}}},
+            "anaerobic": {"deseq2": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "", "DE": ""}}}
+        }
+    }
+}
