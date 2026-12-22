@@ -2,9 +2,10 @@
 
 The command is read from the template and formatted with the formatter of Snakemake.
 ``samtools`` and the peak caller are replaced by small scripts, a text file stands for a
-BAM (lines starting with ``@`` are the header). So this checks the logic of the shell:
-the second run in the same directory, the control without reads, the IP without reads.
-It does not check MACS.
+BAM (lines starting with ``@`` are the header, the second column of a read is its flag).
+So this checks the logic of the shell: the second run in the same directory, the control
+without reads, the IP without reads, and for the format BAMPE the control and the IP
+without a fragment MACS counts. It does not check MACS.
 """
 
 import ast
@@ -12,6 +13,7 @@ import gzip
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,10 +27,47 @@ TOOLS = ["macs2", "macs3"]
 HEADER = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n"
 READS = HEADER + "r1\t0\tchr1\n"
 
-FAKE_SAMTOOLS = r"""#!/usr/bin/env bash
-[[ "$1" == view ]] || exit 2
-grep -v '^@' "$2" || true
+# samtools view [-f INT] [-F INT] FILE: the reads of the text file whose flag (second column)
+# has all bits of -f and none of -F
+FAKE_SAMTOOLS = "#!" + sys.executable + r"""
+import sys
+args = sys.argv[1:]
+if not args or args[0] != "view":
+    sys.exit(2)
+need = skip = 0
+files = []
+rest = args[1:]
+while rest:
+    arg = rest.pop(0)
+    if arg == "-f":
+        need = int(rest.pop(0))
+    elif arg == "-F":
+        skip = int(rest.pop(0))
+    elif arg.startswith("-"):
+        sys.exit(2)
+    else:
+        files.append(arg)
+if len(files) != 1:
+    sys.exit(2)
+try:
+    for line in open(files[0]):
+        if line.startswith("@"):
+            continue
+        flag = int(line.split("\t")[1])
+        if flag & need == need and not flag & skip:
+            sys.stdout.write(line)
+    sys.stdout.flush()
+except BrokenPipeError:
+    sys.stderr.close()
 """
+
+# paired-end reads: a proper pair (first mate 99, second mate 147), and alignments MACS builds
+# no fragment from in the format BAMPE: second mates, a first mate that is no proper pair
+# (65), whose mate is unmapped (73), secondary (355), QC-failed (611), supplementary (2147),
+# and an unmapped read (77)
+PAIR = HEADER + "p1\t99\tchr1\np1\t147\tchr1\n"
+NO_FRAGMENT = HEADER + "".join(f"q{i}\t{flag}\tchr1\n" for i, flag in enumerate((147, 65, 73, 355, 611, 2147, 77)))
+NOTE = " of fragments (first mates of proper pairs, the format is BAMPE)"
 
 # writes what MACS writes: the peak file of the kind asked for, the table and the summits
 FAKE_MACS = r"""#!/usr/bin/env bash
@@ -66,7 +105,7 @@ def _shell(tool):
     return ast.literal_eval("(" + rule.split("shell:")[1] + ")")
 
 
-def _run(tmp_path, tool, ip=READS, control=READS, ppara="-g 1", env=None, threads=1):
+def _run(tmp_path, tool, ip=READS, control=READS, ppara="-g 1", env=None, threads=1, mapmode="BAM"):
     """Run the rule in tmp_path as Snakemake does: the declared output is removed first.
     control None: a sample without control. Returns (process, calls of the peak caller)."""
     bindir = tmp_path / "bin"
@@ -92,7 +131,7 @@ def _run(tmp_path, tool, ip=READS, control=READS, ppara="-g 1", env=None, thread
             outdir=OUTDIR,
             outname=NAME,
             peakext="broadPeak" if "--broad" in ppara.split() else "narrowPeak",
-            mapmode="BAM",
+            mapmode=mapmode,
         ),
         log=LOG,
         threads=threads,
@@ -201,6 +240,64 @@ def test_findpeaks_shell_ip_without_reads_gives_an_empty_peak_file(tmp_path, too
     assert _peaks(tmp_path) == ""
     assert f"File {IP} empty" in (tmp_path / LOG).read_text()
     assert _macs_files(tmp_path) == ["ip1_peak_sorted.bed.gz"]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_findpeaks_shell_bampe_calls_with_the_control(tmp_path, tool):
+    """Paired-end sample: IP and control hold a fragment, so MACS gets both."""
+    proc, calls = _run(tmp_path, tool, ip=PAIR, control=PAIR + NO_FRAGMENT.replace(HEADER, ""), mapmode="BAMPE")
+    assert proc.returncode == 0, proc.stderr
+    assert calls[0] == f"callpeak -t {IP} -c {CONTROL} --outdir {OUTDIR} -n {NAME} -f BAMPE -g 1"
+    assert "WARNING" not in (tmp_path / LOG).read_text() and proc.stderr == ""
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_findpeaks_shell_bampe_control_without_fragments_is_no_control(tmp_path, tool):
+    """MACS 3.1.0 and 2.2.9.1 end with a ZeroDivisionError on a BAMPE file they read no
+    fragment from, also if it holds alignments. Such a control is left out like one without
+    reads, and the summary of the run (which counts the same alignments) says so."""
+    proc, calls = _run(tmp_path, tool, ip=PAIR, control=NO_FRAGMENT, mapmode="BAMPE")
+    assert proc.returncode == 0, proc.stderr
+    assert calls[0] == f"callpeak -t {IP} --outdir {OUTDIR} -n {NAME} -f BAMPE -g 1"
+    warning = f"WARNING: control {CONTROL} has no fragments, calling {IP} WITHOUT control"
+    assert warning in (tmp_path / LOG).read_text() and proc.stderr.splitlines() == [warning]
+    assert _peaks(tmp_path) == "chr1\t1\t10\tpeak\n"
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("control", [PAIR, NO_FRAGMENT])
+def test_findpeaks_shell_bampe_ip_without_fragments_gives_an_empty_peak_file(tmp_path, tool, control):
+    proc, calls = _run(tmp_path, tool, ip=NO_FRAGMENT, control=control, mapmode="BAMPE")
+    assert proc.returncode == 0, proc.stderr
+    assert calls == []
+    assert _peaks(tmp_path) == "" and not (tmp_path / OUT).is_symlink()
+    assert (tmp_path / LOG).read_text() == f"File {IP} empty{NOTE}\n"
+    assert _macs_files(tmp_path) == ["ip1_peak_sorted.bed.gz"]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_findpeaks_shell_format_bam_looks_at_every_alignment(tmp_path, tool):
+    """The same files read as BAM (a single-end sample): every alignment is a read, as before."""
+    proc, calls = _run(tmp_path, tool, ip=NO_FRAGMENT, control=NO_FRAGMENT)
+    assert proc.returncode == 0, proc.stderr
+    assert calls[0] == f"callpeak -t {IP} -c {CONTROL} --outdir {OUTDIR} -n {NAME} -f BAM -g 1"
+    assert "WARNING" not in (tmp_path / LOG).read_text() and proc.stderr == ""
+    # and the log line of an IP without reads is the one it was
+    proc, calls = _run(tmp_path, tool, ip=HEADER)
+    assert proc.returncode == 0 and calls == []
+    assert (tmp_path / LOG).read_text() == f"File {IP} empty\n"
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_findpeaks_shell_counts_fragments_as_the_summary_does(tool):
+    """FindPeaks and the rule PeakSummary decide with the same samtools filter whether a
+    BAMPE file has fragments: the status of the summary is what FindPeaks did."""
+    find = _shell(tool)
+    assert ('what=reads; counted=""; note=""; if [[ "{params.mapmode}" == BAMPE ]]; then what=fragments; '
+            'counted="-f 3 -F 2956"; ') in find
+    assert find.count("samtools view $counted {input.") == 2 and find.count("samtools view") == 2
+    summary = (REPO / "workflows" / "peaksummary.smk").read_text()
+    assert "samtools view -c -f 3 -F 2956 " in summary
 
 
 @pytest.mark.parametrize("tool", TOOLS)

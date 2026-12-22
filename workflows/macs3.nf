@@ -38,7 +38,9 @@ include { PEAKQC } from "peakqc.nf"
 // The script is the shell of the Snakemake rule: the files MACS published for the sample
 // in an earlier run are removed first (narrowPeak next to broadPeak). A control without
 // reads is like no control: the IP is called without -c, the log and the error stream of
-// the task say so, and the summary of the run (peaksummary.nf) names the sample.
+// the task say so, and the summary of the run (peaksummary.nf) names the sample. With the
+// format BAMPE "without reads" means without a fragment MACS counts (first mates of proper
+// pairs, samtools view -f 3 -F 2956), see the Snakemake template.
 // MACS that cannot build its model ends with an error, and so does the task: the log and
 // the error stream get a line that names --nomodel --extsize <n> for FINDPEAKS.
 // The FINDPEAKS options of the condition of the sample (tool_params(wildcards.file, ...) in
@@ -84,7 +86,7 @@ process FindPeaks{
     def pe = peakparams.tokenize().contains('--broad') ? 'broadPeak' : 'narrowPeak'
 
     """
-    set +o pipefail; export LC_ALL=C; export MACS3_NUM_THREADS=${task.cpus}; : > $ol; rm -f ${stale}_peaks.* ${stale}_summits.bed 2>> $ol; if [[ -n "\$(samtools view $bam | head -c 1 | tr '\\0\\n' __)" ]]; then control="$bc"; if [[ -n "$ctlbam" && -z "\$(samtools view $cb | head -c 1 | tr '\\0\\n' __)" ]]; then echo "WARNING: control $ctlbam has no reads, calling $ipbam WITHOUT control" | tee -a $ol >&2; control=""; fi; if $PEAKSBIN callpeak -t $bam \$control --outdir . -n $on -f $mapmode $peakparams 2>> $ol; then gzip -f ${on}_peaks.$pe 2>> $ol && ln -sfn ${on}_peaks.${pe}.gz $oz 2>> $ol || exit 1; else if grep -q 'Process for pairing-model is terminated' $ol; then echo "ERROR: $PEAKSBIN could not build its model for $ipbam, too few paired peaks (see above). Set the fragment size with --nomodel --extsize <n> in the tool option FINDPEAKS" | tee -a $ol >&2; fi; exit 1; fi; else gzip < /dev/null > $oz; echo "File $ipbam empty" >> $ol; fi
+    set +o pipefail; export LC_ALL=C; export MACS3_NUM_THREADS=${task.cpus}; : > $ol; rm -f ${stale}_peaks.* ${stale}_summits.bed 2>> $ol; what=reads; counted=""; note=""; if [[ "$mapmode" == BAMPE ]]; then what=fragments; counted="-f 3 -F 2956"; note=" of fragments (first mates of proper pairs, the format is BAMPE)"; fi; if [[ -n "\$(samtools view \$counted $bam | head -c 1 | tr '\\0\\n' __)" ]]; then control="$bc"; if [[ -n "$ctlbam" && -z "\$(samtools view \$counted $cb | head -c 1 | tr '\\0\\n' __)" ]]; then echo "WARNING: control $ctlbam has no \$what, calling $ipbam WITHOUT control" | tee -a $ol >&2; control=""; fi; if $PEAKSBIN callpeak -t $bam \$control --outdir . -n $on -f $mapmode $peakparams 2>> $ol; then gzip -f ${on}_peaks.$pe 2>> $ol && ln -sfn ${on}_peaks.${pe}.gz $oz 2>> $ol || exit 1; else if grep -q 'Process for pairing-model is terminated' $ol; then echo "ERROR: $PEAKSBIN could not build its model for $ipbam, too few paired peaks (see above). Set the fragment size with --nomodel --extsize <n> in the tool option FINDPEAKS" | tee -a $ol >&2; fi; exit 1; fi; else gzip < /dev/null > $oz; echo "File $ipbam empty""\$note" >> $ol; fi
     """
 }
 
@@ -331,7 +333,7 @@ workflow PEAKS{
         PeakIDRSummary(peak_idr_tables(PEAKTYPES, PeakIDR.out.idr))
     }
     // summary of all peak calls of the run, always; its lines (a call without its control
-    // or without reads) go to the console and the log of the run
+    // or without fragments) go to the console and the log of the run
     PeakSummary(peak_summary_inputs(FilterPeakBam.out.bam, FindPeaks.out.peak))
     peak_summary_lines(PeakSummary.out.log)
     // ChIP QC and its MultiQC report, only if switched on

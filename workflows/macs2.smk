@@ -81,6 +81,11 @@ include: "peakqc.smk"
 # would stop gzip or stay next to the new ones (narrowPeak next to broadPeak).
 # A control without reads is like no control: the IP is called without -c. The log and the
 # error stream of the job say so, and the summary of the run (peaksummary.smk) names the sample.
+# What counts as "without reads" is what MACS counts for the format: with BAM any alignment
+# of the file, with BAMPE the fragments, the first mates of proper pairs (samtools view -f 3
+# -F 2956, see peaksummary.smk). MACS ends with an error on a BAMPE file without fragments
+# (ZeroDivisionError), also if the file holds alignments; such an IP is not called and such a
+# control is left out, as for a file without alignments, and the summary says the same.
 # MACS that cannot build its model (too few paired peaks, a weak IP) ends with an error, and so
 # does the rule: an empty peak file would hide that FINDPEAKS needs --nomodel --extsize <n>.
 # The log and the error stream get a line that says so.
@@ -101,17 +106,18 @@ rule FindPeaks:
             mapmode = lambda wildcards: peak_bam_format(wildcards.file, wildcards.type, config, PEAKENV, PEAKCONTROLPOOL)
     shell:  "set +o pipefail; export LC_ALL=C; : > {log}; "
             "rm -f {params.outdir}/{params.outname}_peaks.* {params.outdir}/{params.outname}_summits.bed 2>> {log}; "
-            "if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+            "what=reads; counted=\"\"; note=\"\"; if [[ \"{params.mapmode}\" == BAMPE ]]; then what=fragments; counted=\"-f 3 -F 2956\"; note=\" of fragments (first mates of proper pairs, the format is BAMPE)\"; fi; "
+            "if [[ -n \"$(samtools view $counted {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
             "control=\"{params.pairing}\"; "
-            "if [[ -n \"{input.control}\" && -z \"$(samtools view {input.control} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
-            "echo \"WARNING: control {input.control} has no reads, calling {input.bam} WITHOUT control\" | tee -a {log} >&2; control=\"\"; fi; "
+            "if [[ -n \"{input.control}\" && -z \"$(samtools view $counted {input.control} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+            "echo \"WARNING: control {input.control} has no $what, calling {input.bam} WITHOUT control\" | tee -a {log} >&2; control=\"\"; fi; "
             "if {params.peak} callpeak -t {input.bam} $control --outdir {params.outdir} -n {params.outname} -f {params.mapmode} {params.ppara} 2>> {log}; then "
             "gzip -f {params.outdir}/{params.outname}_peaks.{params.peakext} 2>> {log} "
             "&& ln -sfn {params.outname}_peaks.{params.peakext}.gz {output.peak} 2>> {log} || exit 1; "
             "else if grep -q 'Process for pairing-model is terminated' {log}; then "
             "echo \"ERROR: {params.peak} could not build its model for {input.bam}, too few paired peaks (see above). Set the fragment size with --nomodel --extsize <n> in the tool option FINDPEAKS\" | tee -a {log} >&2; fi; "
             "exit 1; fi; "
-            "else gzip < /dev/null > {output.peak}; echo \"File {input.bam} empty\" >> {log}; fi"
+            "else gzip < /dev/null > {output.peak}; echo \"File {input.bam} empty\"\"$note\" >> {log}; fi"
 
 
 rule AddSequenceToPeak:

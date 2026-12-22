@@ -850,11 +850,11 @@ def _tables(tmp_path, with_annotation=True):
     # the summary of the peak calls of the run (rule PeakSummary), all BAM types in one table
     summary = tmp_path / f"PEAKS/{COMBO}/peak_summary.tsv"
     summary.write_text(
-        "sample\tbam_type\tcontrol\treads_ip\treads_control\tpeaks\tstatus\n"
+        "sample\tbam_type\tcontrol\tfragments_ip\tfragments_control\tpeaks\tstatus\n"
         f"A/ip1\tsorted\tA/in1\t9\t5\t4\tcalled with control\n"
         f"A/ip1\t{QCTYPE}\tA/in1\t4\t3\t2\tcalled with control\n"
-        f"A/ip2\t{QCTYPE}\tA/in.2\t3\t0\t0\tWARNING: called without control: the control has no reads\n"
-        f"B/ip1\t{QCTYPE}\tNA\t0\tNA\t0\tWARNING: not called: the IP has no reads\n")
+        f"A/ip2\t{QCTYPE}\tA/in.2\t3\t0\t0\tWARNING: called without control: the control has no fragments\n"
+        f"B/ip1\t{QCTYPE}\tNA\t0\tNA\t0\tWARNING: not called: the IP has no fragments\n")
     out = Files(frip=f"QC/PEAKS/{COMBO}/frip_mqc.tsv", peakcount=f"QC/PEAKS/{COMBO}/peakcount_mqc.tsv",
                 summary=f"QC/PEAKS/{COMBO}/peak_summary_mqc.tsv",
                 anno=f"QC/PEAKS/{COMBO}/annotation_mqc.tsv" if with_annotation else "")
@@ -887,10 +887,10 @@ def test_rule_tables(tmp_path):
     assert counts[0]["promoter-TSS"] == "1" and counts[0]["Intergenic"] == "1"
     # the summary of the peak calls: the lines of the BAM type of the QC, samples by their label
     header, columns, rows = table(tmp_path / out.summary)
-    assert header[0] == "# id: 'peak_summary'" and columns == ["sample", "control", "reads_ip", "reads_control", "peaks", "status"]
+    assert header[0] == "# id: 'peak_summary'" and columns == ["sample", "control", "fragments_ip", "fragments_control", "peaks", "status"]
     assert rows == [["A_ip1", "A_in1", "4", "3", "2", "called with control"],
-                    ["A_ip2", "A_in_2", "3", "0", "0", "WARNING: called without control: the control has no reads"],
-                    ["B_ip1", "NA", "0", "NA", "0", "WARNING: not called: the IP has no reads"]]
+                    ["A_ip2", "A_in_2", "3", "0", "0", "WARNING: called without control: the control has no fragments"],
+                    ["B_ip1", "NA", "0", "NA", "0", "WARNING: not called: the IP has no fragments"]]
     assert _leftovers(tmp_path) == []
 
 

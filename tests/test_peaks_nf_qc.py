@@ -151,7 +151,7 @@ def _summary_rows(cases, bamtype):
         if sample.startswith("A/"):
             control, creads, status = "A/in1", str(len(cases["A/in1"]["reads"]) * (1 if bamtype.endswith("dedup") else 2)), "called with control"
         else:
-            control, creads, status = "B/in1", "0", "WARNING: called without control: the control has no reads"
+            control, creads, status = "B/in1", "0", "WARNING: called without control: the control has no fragments"
         rows.append([sample, bamtype, control, str(reads), creads, str(len(case["peaks"])), status])
     return rows
 
@@ -201,7 +201,7 @@ def _tree(root, tool, cases, idr_rows=IDR_ROWS):
                          + "".join(x + "\n" for x in idr_rows))
     # the table of PeakSummary, the lines of all BAM types
     (root / _summary(tool)).write_text(
-        "sample\tbam_type\tcontrol\treads_ip\treads_control\tpeaks\tstatus\n"
+        "sample\tbam_type\tcontrol\tfragments_ip\tfragments_control\tpeaks\tstatus\n"
         + "".join("\t".join(row) + "\n" for bamtype in TYPES for row in _summary_rows(cases, bamtype)))
     (root / "GENOMES").mkdir()
     (root / "GENOMES" / "genome.fa").write_text(">chr1\nACGT\n")
@@ -626,10 +626,10 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir, tool):
     assert [x[0] for x in rows[1:]] == ["A_ip1", "A_ip2", "B_ip1"]
     # the summary of the peak calls: the lines of the BAM type of the QC, samples and controls by their label
     rows = [x.split("\t") for x in (nf / _qc(tool, "peak_summary_mqc.tsv")).read_text().splitlines() if not x.startswith("#")]
-    assert rows[0] == ["sample", "control", "reads_ip", "reads_control", "peaks", "status"]
+    assert rows[0] == ["sample", "control", "fragments_ip", "fragments_control", "peaks", "status"]
     assert rows[1:] == [["A_ip1", "A_in1", "4", "2", "2", "called with control"],
                         ["A_ip2", "A_in1", "3", "2", "0", "called with control"],
-                        ["B_ip1", "B_in1", "5", "0", "1", "WARNING: called without control: the control has no reads"]]
+                        ["B_ip1", "B_in1", "5", "0", "1", "WARNING: called without control: the control has no fragments"]]
     assert (nf / _log(tool, "tables")).read_text() == ""
 
 

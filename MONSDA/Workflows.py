@@ -2942,13 +2942,15 @@ def nf_fetch_params(
                     )
                 )
             )
-            # summary of the peak calls, part of every run: the IP samples and
-            # the control of each as peaksummary.smk works them out
+            # summary of the peak calls, part of every run: the IP samples, the
+            # control of each and the MACS format of each call as peaksummary.smk
+            # works them out
             retconf["PEAKSUMMARY"] = shlex.quote(
                 json.dumps(
                     nf_peak_summary(
                         mp.samplecond(PEAKSAMPLES, config),
                         config,
+                        PEAKSENV,
                         controlpool,
                         NF_PEAKTYPES_DEDUP if rundedup else NF_PEAKTYPES,
                     )
@@ -3575,14 +3577,14 @@ def nf_peak_consensus(ips: list, config: dict, toolenv: str) -> dict:
 
 
 @check_run
-def nf_peak_summary(ips: list, config: dict, pool: list, types) -> dict:
+def nf_peak_summary(ips: list, config: dict, toolenv: str, pool: list, types) -> dict:
     """What the Nextflow process PeakSummary needs to know about the run.
 
     peaksummary.smk works this out with MONSDA.Params when the Snakemake
-    sub-workflow starts (PEAKIPS, PEAKSUMMARYCONTROLS, PEAKSUMMARYTYPES). The
-    same calls are made here at generation time, the template reads the
-    result as the parameter PEAKSUMMARY and hands it to the process as an
-    input.
+    sub-workflow starts (PEAKIPS, PEAKSUMMARYCONTROLS, PEAKSUMMARYTYPES,
+    PEAKSUMMARYFORMATS). The same calls are made here at generation time, the
+    template reads the result as the parameter PEAKSUMMARY and hands it to the
+    process as an input.
 
     Parameters
     ----------
@@ -3590,6 +3592,8 @@ def nf_peak_summary(ips: list, config: dict, pool: list, types) -> dict:
         samples peaks are called for, in samplecond form
     config : dict
         sub-config of the PEAKS run
+    toolenv : str
+        peak caller the options are read for
     pool : list
         samples of the run with the samples that are only searched for controls
     types : iterable
@@ -3600,8 +3604,10 @@ def nf_peak_summary(ips: list, config: dict, pool: list, types) -> dict:
     dict
         samples (sorted, PEAKIPS), controls (the control FindPeaks gets for
         each sample in their order, ``-`` without one), controlbams (the
-        controls, each once and sorted: the BAMs the rule waits for) and
-        types
+        controls, each once and sorted: the BAMs the rule waits for), types
+        and formats (BAM or BAMPE, the format FindPeaks gives MACS for each
+        call, sample by sample and type by type: reads are counted for BAM,
+        fragments for BAMPE)
     """
     samples = sorted(set(ips))
     controls = mp.peak_summary_controls(samples, config, pool)
@@ -3610,6 +3616,7 @@ def nf_peak_summary(ips: list, config: dict, pool: list, types) -> dict:
         controls=controls,
         controlbams=sorted(set(controls) - {"-"}),
         types=list(types),
+        formats=mp.peak_summary_formats(samples, list(types), config, toolenv, pool),
     )
 
 

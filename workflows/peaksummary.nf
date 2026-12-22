@@ -4,7 +4,8 @@
 // Always part of a PEAKS run, with or without CHIPQC.
 // One table for the run, PEAKS/<combo>/peak_summary.tsv, one line per IP sample and BAM
 // type, see peaksummary.smk for its columns and for what the status says.
-// The IP samples, the control FindPeaks gets for each of them and the BAM types are resolved
+// The IP samples, the control FindPeaks gets for each of them, the BAM types and the format
+// MACS reads each call in (BAM: the reads are counted, BAMPE: the fragments) are resolved
 // by MONSDA.Params when the workflow is generated (PEAKSUMMARY, see nf_peak_summary in
 // Workflows.py), as peaksummary.smk resolves them when the Snakemake sub-workflow starts.
 // They reach the process as the input meta and not through a lookup in its script: a value
@@ -15,7 +16,7 @@
 // Nextflow does not, hence the set -o pipefail. The log of a failed task is not published,
 // it is written to stderr instead, which Nextflow shows with the error; the trap of the
 // rule on EXIT (its temporary directory) does both.
-// The rule prints a line for every peak call without its control or without reads on its
+// The rule prints a line for every peak call without its control or without fragments on its
 // error stream and runs where Snakemake runs (localrules), so the lines are in the output
 // of the run. The error stream of a Nextflow task is a file in its work directory: the
 // including template hands the lines of the published log to log.warn (peak_summary_lines),
@@ -57,20 +58,23 @@ process PeakSummary{
     // the control of each IP sample in the order of the samples, '-' without one
     def controllist = meta.controls.join(' ')
     def types = meta.types.join(' ')
+    // BAM or BAMPE of each peak call, in the order of the BAMs (sample by sample, type by type)
+    def formats = meta.formats.join(' ')
     def ot = "PEAKS/${SCOMBO}/peak_summary.tsv"
     def ol = "LOGS/${SCOMBO}/PEAKS/${PEAKSENV}/peaksummary.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${ot}) \$(dirname ${ol}); ${links}export LC_ALL=C; rm -f ${ot}; : > ${ol}; tmpd=\$(mktemp -d -p TMP peaksummary.XXXXXX); trap 'rc=\$?; rm -rf "\$tmpd"; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; nreads() { samtools idxstats "\$1" 2>> ${ol} | awk -F '\\t' '{n += \$3 + \$4} END {print n + 0}'; }; samples=(${samples}); controls=(${controllist}); types=(${types}); bams=(${bl}); peaks=(${pl}); k=0; for i in "\${!samples[@]}"; do for t in "\${types[@]}"; do c=\${controls[\$i]}; nc=-; if [[ "\$c" != - ]]; then nc=\$(nreads "${bamdir}/\${c}_mapped_\$t.bam"); fi; ni=\$(nreads "\${bams[\$k]}"); printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "\${samples[\$i]}" "\$t" "\$c" "\$ni" "\$nc" "\${peaks[\$k]}" >> "\$tmpd/rows.tsv"; k=\$((k+1)); done; done; python3 ${BINS}/Analysis/PeakSummary.py table --rows "\$tmpd/rows.tsv" --out ${ot} 2>&1 | tee -a ${ol} >&2
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${ot}) \$(dirname ${ol}); ${links}export LC_ALL=C; rm -f ${ot}; : > ${ol}; tmpd=\$(mktemp -d -p TMP peaksummary.XXXXXX); trap 'rc=\$?; rm -rf "\$tmpd"; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; nreads() { samtools idxstats "\$1" 2>> ${ol} | awk -F '\\t' '{n += \$3 + \$4} END {print n + 0}'; }; nfragments() { samtools view -c -f 3 -F 2956 "\$1" 2>> ${ol}; }; samples=(${samples}); controls=(${controllist}); types=(${types}); formats=(${formats}); bams=(${bl}); peaks=(${pl}); k=0; for i in "\${!samples[@]}"; do for t in "\${types[@]}"; do count=nreads; if [[ "\${formats[\$k]}" == BAMPE ]]; then count=nfragments; fi; c=\${controls[\$i]}; nc=-; if [[ "\$c" != - ]]; then nc=\$(\$count "${bamdir}/\${c}_mapped_\$t.bam"); fi; ni=\$(\$count "\${bams[\$k]}"); printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "\${samples[\$i]}" "\$t" "\$c" "\$ni" "\$nc" "\${peaks[\$k]}" >> "\$tmpd/rows.tsv"; k=\$((k+1)); done; done; python3 ${BINS}/Analysis/PeakSummary.py table --rows "\$tmpd/rows.tsv" --out ${ot} 2>&1 | tee -a ${ol} >&2
     """
 }
 
 // What MONSDA resolved for the summary of the run when the workflow was generated, the
 // parameter PEAKSUMMARY (nf_peak_summary in Workflows.py): the IP samples, the control of
-// each of them ('-' without one), the controls once and the BAM types
+// each of them ('-' without one), the controls once, the BAM types and the MACS format of
+// each call (BAM or BAMPE, one per sample and BAM type)
 def peak_summary_meta(){
     def known = peak_run_meta('PEAKSUMMARY')
-    return [samples: known.samples as List, controls: known.controls as List, controlbams: known.controlbams as List, types: known.types as List]
+    return [samples: known.samples as List, controls: known.controls as List, controlbams: known.controlbams as List, types: known.types as List, formats: known.formats as List]
 }
 
 // The files of 'names' out of found (name -> file), in the order of names. A name without
@@ -102,7 +106,7 @@ def peak_summary_inputs(filtered, peaks){
 }
 
 // The lines the rule prints on its error stream, from the published log of the task: one
-// for every peak call without its control or without reads, and what samtools said
+// for every peak call without its control or without fragments, and what samtools said
 def peak_summary_lines(logs){
     return logs.subscribe{ found -> found.readLines().findAll{ line -> line.trim() }.each{ line -> log.warn(line) } }
 }

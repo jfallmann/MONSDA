@@ -1,12 +1,14 @@
 """Summary table of the peak calls of a PEAKS run: PeakSummary.py and the rule PeakSummary.
 
-A control without reads is like no control (the IP is called without it), an IP without
-reads is not called. Both must be easy to see: a table below ``PEAKS/{combo}/`` that is
+A control without fragments is like no control (the IP is called without it), an IP without
+fragments is not called. Both must be easy to see: a table below ``PEAKS/{combo}/`` that is
 always written, lines for the console, and with CHIPQC a table in the MultiQC report.
+Fragments are what MACS counts for the call: the reads of a call in the format BAM
+(single-end sample), the read pairs of a call in the format BAMPE (paired-end sample).
 
 The shell of the rule is read from ``workflows/peaksummary.smk`` and formatted with the
 formatter of Snakemake. ``samtools`` is replaced by a script (a text file stands for a BAM,
-one read per line), ``PeakSummary.py`` is run for real.
+one alignment per line, its second column is the flag), ``PeakSummary.py`` is run for real.
 """
 import ast
 import gzip
@@ -28,11 +30,11 @@ spec = importlib.util.spec_from_file_location("PeakSummary", SCRIPT)
 ps = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ps)
 
-COLUMNS = ["sample", "bam_type", "control", "reads_ip", "reads_control", "peaks", "status"]
+COLUMNS = ["sample", "bam_type", "control", "fragments_ip", "fragments_control", "peaks", "status"]
 WITH_CONTROL = "called with control"
 NO_CONTROL = "called without control: none assigned"
-EMPTY_CONTROL = "WARNING: called without control: the control has no reads"
-EMPTY_IP = "WARNING: not called: the IP has no reads"
+EMPTY_CONTROL = "WARNING: called without control: the control has no fragments"
+EMPTY_IP = "WARNING: not called: the IP has no fragments"
 
 
 def run_cli(*args):
@@ -61,7 +63,7 @@ def read_table(path):
 # PeakSummary.py
 # --------------------------------------------------------------------------- #
 
-@pytest.mark.parametrize("control,reads_ip,reads_control,expected", [
+@pytest.mark.parametrize("control,fragments_ip,fragments_control,expected", [
     ("A/in1", 10, 5, WITH_CONTROL),
     (None, 10, None, NO_CONTROL),
     ("A/in1", 10, 0, EMPTY_CONTROL),
@@ -69,8 +71,8 @@ def read_table(path):
     ("A/in1", 0, 0, EMPTY_IP),
     (None, 0, None, EMPTY_IP),
 ])
-def test_status_says_what_the_peak_caller_was_given(control, reads_ip, reads_control, expected):
-    assert ps.status(control, reads_ip, reads_control) == expected
+def test_status_says_what_the_peak_caller_was_given(control, fragments_ip, fragments_control, expected):
+    assert ps.status(control, fragments_ip, fragments_control) == expected
 
 
 def test_status_has_no_comma():
@@ -80,7 +82,7 @@ def test_status_has_no_comma():
 
 
 def _rows(tmp_path):
-    """Four peak calls: with control, control without reads, no control, IP without reads."""
+    """Four peak calls: with control, control without fragments, no control, IP without fragments."""
     pk = [peakfile(tmp_path / f"p{i}.bed.gz", n) for i, n in enumerate((3, 2, 1, 0))]
     rows = tmp_path / "rows.tsv"
     rows.write_text(
@@ -106,14 +108,14 @@ def test_table_has_one_line_per_peak_call(tmp_path):
     assert sorted(x.name for x in tmp_path.iterdir() if x.name.startswith("peak_summary")) == ["peak_summary.tsv"]
 
 
-def test_table_prints_a_line_for_every_call_without_its_control_or_without_reads(tmp_path):
+def test_table_prints_a_line_for_every_call_without_its_control_or_without_fragments(tmp_path):
     out = tmp_path / "peak_summary.tsv"
     proc = run_cli("table", "--rows", _rows(tmp_path), "--out", out)
     assert proc.returncode == 0 and proc.stderr == ""
     assert proc.stdout.splitlines() == [
-        "WARNING: PEAKS: ID/A/ip2 (sorted) was called WITHOUT control, its control ID/B/in.2 has no reads",
-        "WARNING: PEAKS: ID/B/ip4 (sorted_unique) was not called, it has no reads",
-        f"WARNING: PEAKS: 2 of 4 peak calls without their control or without reads, see {out}",
+        "WARNING: PEAKS: ID/A/ip2 (sorted) was called WITHOUT control, its control ID/B/in.2 has no fragments",
+        "WARNING: PEAKS: ID/B/ip4 (sorted_unique) was not called, it has no fragments",
+        f"WARNING: PEAKS: 2 of 4 peak calls without their control or without fragments, see {out}",
     ]
     # a run needs none of these words to end: MONSDA stops on them in the output of a workflow
     assert not re.search(r"error|exception", proc.stdout, flags=re.IGNORECASE)
@@ -131,8 +133,8 @@ def test_table_of_a_run_without_such_a_call_prints_nothing(tmp_path):
 @pytest.mark.parametrize("rows,reason", [
     ("", "no line"),
     ("A/ip1\tsorted\tA/in1\t5\t5\n", "six fields expected"),
-    ("A/ip1\tsorted\tA/in1\tx\t5\t{pk}\n", "reads of the IP is not a number of reads"),
-    ("A/ip1\tsorted\tA/in1\t5\t-3\t{pk}\n", "reads of the control is not a number of reads"),
+    ("A/ip1\tsorted\tA/in1\tx\t5\t{pk}\n", "fragments of the IP are not a count"),
+    ("A/ip1\tsorted\tA/in1\t5\t-3\t{pk}\n", "fragments of the control are not a count"),
     ("A/ip1\tsorted\tA/in1\t5\t-\t{pk}\n", "given together or not at all"),
     ("A/ip1\tsorted\t-\t5\t7\t{pk}\n", "given together or not at all"),
     ("A/ip1\tsorted\tA/in1\t5\t5\t{pk}\nA/ip1\tsorted\tA/in1\t5\t5\t{pk}\n", "second line for A/ip1 (sorted)"),
@@ -156,8 +158,11 @@ def test_mqc_table_holds_one_bam_type_and_labels(tmp_path):
     header, columns, rows = read_table(out)
     assert header[0] == "# id: 'peak_summary'" and header[1] == "# section_name: 'Peak calling'"
     assert header[2].startswith("# description: '") and "(sorted)" in header[2] and header[3] == "# plot_type: 'table'"
+    # the section says what a fragment is, and holds no quote that would end the description
+    assert "the reads of a single-end sample and the read pairs of a paired-end sample" in header[2]
+    assert header[2].count("'") == 2 and header[2].endswith("'") and "reads_" not in header[2]
     assert len(header) == 4
-    assert columns == ["sample", "control", "reads_ip", "reads_control", "peaks", "status"]
+    assert columns == ["sample", "control", "fragments_ip", "fragments_control", "peaks", "status"]
     assert rows == [
         ["ID_A_ip1", "ID_A_in1", "100", "80", "3", WITH_CONTROL],
         ["ID_A_ip2", "ID_B_in_2", "90", "0", "2", EMPTY_CONTROL],
@@ -193,14 +198,30 @@ def test_mqc_table_needs_a_summary_table(tmp_path):
 
 smk_utils = pytest.importorskip("snakemake.utils")
 
-# a BAM of the fake samtools is a text file with one read per line; idxstats gives the reads
-# as samtools does, mapped and unmapped per chromosome and the reads without one in the last line
-FAKE_SAMTOOLS = r"""#!/usr/bin/env bash
-echo "samtools $*" >> "$FAKE_CALLS"
-[[ "$1" == idxstats ]] || exit 2
-if [[ "${FAKE_FAIL:-}" == "$2" ]]; then echo "samtools idxstats: failed to open $2" >&2; exit 1; fi
-n=$(wc -l < "$2")
-printf 'chr1\t1000\t%s\t0\nchr2\t500\t0\t0\n*\t0\t0\t%s\n' $((n - n / 2)) $((n / 2))
+# a BAM of the fake samtools is a text file with one alignment per line, its second column is
+# the flag. idxstats gives the alignments as samtools does, mapped and unmapped per chromosome
+# and those without one in the last line; view -c -f INT -F INT counts the alignments whose
+# flag has all bits of -f and none of -F
+FAKE_SAMTOOLS = "#!" + sys.executable + r"""
+import os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_CALLS"], "a") as fh:
+    fh.write("samtools " + " ".join(args) + "\n")
+if args[:1] == ["idxstats"] and len(args) == 2:
+    path, need, skip = args[1], None, None
+elif args[:2] == ["view", "-c"] and len(args) == 7 and args[2] == "-f" and args[4] == "-F":
+    path, need, skip = args[6], int(args[3]), int(args[5])
+else:
+    sys.exit(2)
+if os.environ.get("FAKE_FAIL") == path:
+    sys.stderr.write("samtools %s: failed to open %s\n" % (args[0], path))
+    sys.exit(1)
+flags = [int(line.split("\t")[1]) for line in open(path)]
+if need is None:
+    n = len(flags)
+    print("chr1\t1000\t%d\t0\nchr2\t500\t0\t0\n*\t0\t0\t%d" % (n - n // 2, n // 2))
+else:
+    print(sum(1 for flag in flags if flag & need == need and not flag & skip))
 """
 
 COMBO = "map/macs3"
@@ -220,16 +241,31 @@ def _shell(rule="PeakSummary", template="peaksummary.smk"):
     return ast.literal_eval("(" + " ".join(lines) + ")")
 
 
+# flags of the alignments of a paired-end BAM that are no fragment for MACS (format BAMPE):
+# second mate of a proper pair, first mate that is no proper pair, whose mate is unmapped,
+# secondary, QC-failed, supplementary, unmapped
+NO_FRAGMENT = (147, 65, 73, 355, 611, 2147, 77)
+
+
 def _bam(tmp_path, sample, bamtype, reads):
+    """reads: a number of single-end reads (flag 0), or (pairs, others) for a paired-end BAM:
+    pairs proper pairs (first mate 99, second mate 147) and others alignments that are no
+    fragment, taken in turn from NO_FRAGMENT."""
     path = tmp_path / f"PEAKS/{COMBO}/FILTERED/{sample}_mapped_{bamtype}.bam"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("read\n" * reads)
+    if isinstance(reads, tuple):
+        pairs, others = reads
+        flags = [99, 147] * pairs + [NO_FRAGMENT[i % len(NO_FRAGMENT)] for i in range(others)]
+    else:
+        flags = [0] * reads
+    path.write_text("".join(f"read\t{flag}\n" for flag in flags))
     return str(path.relative_to(tmp_path))
 
 
-def _run(tmp_path, ips, controls, reads, peaks, env=None, damaged=None):
-    """ips: samples; controls: control of each or '-'; reads: {(sample, type): n}; peaks: {(sample, type): n};
-    damaged: (sample, type) of a peak file that cannot be read."""
+def _run(tmp_path, ips, controls, reads, peaks, env=None, damaged=None, formats=None):
+    """ips: samples; controls: control of each or '-'; reads: {(sample, type): n}, see _bam;
+    peaks: {(sample, type): n}; damaged: (sample, type) of a peak file that cannot be read;
+    formats: BAM or BAMPE of each sample and type in the order of the BAMs, all BAM if not given."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     (bindir / "samtools").write_text(FAKE_SAMTOOLS)
@@ -251,7 +287,8 @@ def _run(tmp_path, ips, controls, reads, peaks, env=None, damaged=None):
         _shell(), input=SimpleNamespace(bams=" ".join(bams), peaks=" ".join(pks), controls=" ".join(cbams)),
         output=SimpleNamespace(tab=OUT), log=LOG, threads=1, wildcards=SimpleNamespace(combo=COMBO),
         params=SimpleNamespace(bins=str(ROOT / "scripts"), samples=" ".join(ips), controls=" ".join(controls),
-                               types=" ".join(TYPES), bamdir=f"PEAKS/{COMBO}/FILTERED"))
+                               types=" ".join(TYPES), bamdir=f"PEAKS/{COMBO}/FILTERED",
+                               formats=" ".join(formats if formats is not None else ["BAM"] * len(bams))))
     calls = tmp_path / "calls.txt"
     runenv = dict(os.environ, FAKE_CALLS=str(calls), **(env or {}))
     runenv["PATH"] = str(bindir) + os.pathsep + os.path.dirname(sys.executable) + os.pathsep + runenv["PATH"]
@@ -284,8 +321,85 @@ def test_rule_writes_the_table_of_all_samples_and_types(tmp_path):
         ["B/ip1", "sorted", "NA", "3", "NA", "1", NO_CONTROL],
         ["B/ip1", "sorted_unique", "NA", "3", "NA", "1", NO_CONTROL],
     ]
-    # reads are taken from the index, the BAM of an IP and that of its control
+    # the reads of a call in the format BAM are taken from the index, the BAM of an IP and
+    # that of its control
     assert all(x.startswith("samtools idxstats ") for x in calls) and len(calls) == 10
+    assert sorted(x.name for x in (tmp_path / "TMP").iterdir()) == []
+
+
+# A/ip1 and its control are paired-end (format BAMPE), B/ip1 is single-end (format BAM).
+# (pairs, others): the BAM holds 2 * pairs + others alignments and pairs fragments
+PE_IPS = ["A/ip1", "A/ip2", "B/ip1"]
+PE_CONTROLS = ["A/in1", "A/in2", "B/in1"]
+PE_FORMATS = ["BAMPE", "BAMPE", "BAMPE", "BAMPE", "BAM", "BAM"]
+PE_READS = {("A/ip1", "sorted"): (5, 3), ("A/ip1", "sorted_unique"): (4, 0),
+            ("A/ip2", "sorted"): (3, 2), ("A/ip2", "sorted_unique"): (0, 6),
+            ("A/in1", "sorted"): (6, 7), ("A/in1", "sorted_unique"): (6, 0),
+            ("A/in2", "sorted"): (0, 9), ("A/in2", "sorted_unique"): (2, 1),
+            ("B/ip1", "sorted"): 8, ("B/ip1", "sorted_unique"): 7, ("B/in1", "sorted"): 9, ("B/in1", "sorted_unique"): 9}
+PE_PEAKS = {("A/ip1", "sorted"): 3, ("A/ip1", "sorted_unique"): 2, ("A/ip2", "sorted"): 1, ("B/ip1", "sorted"): 1,
+            ("B/ip1", "sorted_unique"): 1}
+
+
+def test_rule_counts_the_fragments_of_a_paired_end_call(tmp_path):
+    """Format BAMPE: the table holds what MACS prints as total fragments, the first mates of
+    proper pairs, not the alignment records (twice as many and more). Format BAM: the reads."""
+    proc, calls = _run(tmp_path, PE_IPS, PE_CONTROLS, PE_READS, PE_PEAKS, formats=PE_FORMATS)
+    assert proc.returncode == 0, proc.stderr + (tmp_path / LOG).read_text()
+    _, columns, rows = read_table(tmp_path / OUT)
+    assert columns == COLUMNS
+    assert rows == [
+        ["A/ip1", "sorted", "A/in1", "5", "6", "3", WITH_CONTROL],
+        ["A/ip1", "sorted_unique", "A/in1", "4", "6", "2", WITH_CONTROL],
+        # 9 alignments of the control, none of them a fragment: FindPeaks leaves the control out
+        ["A/ip2", "sorted", "A/in2", "3", "0", "1", EMPTY_CONTROL],
+        # 6 alignments of the IP, none of them a fragment: FindPeaks does not call it
+        ["A/ip2", "sorted_unique", "A/in2", "0", "2", "0", EMPTY_IP],
+        ["B/ip1", "sorted", "B/in1", "8", "9", "1", WITH_CONTROL],
+        ["B/ip1", "sorted_unique", "B/in1", "7", "9", "1", WITH_CONTROL],
+    ]
+    bamdir = f"PEAKS/{COMBO}/FILTERED"
+    fragments = "samtools view -c -f 3 -F 2956 "
+    assert calls == [
+        f"{fragments}{bamdir}/A/in1_mapped_sorted.bam", f"{fragments}{bamdir}/A/ip1_mapped_sorted.bam",
+        f"{fragments}{bamdir}/A/in1_mapped_sorted_unique.bam", f"{fragments}{bamdir}/A/ip1_mapped_sorted_unique.bam",
+        f"{fragments}{bamdir}/A/in2_mapped_sorted.bam", f"{fragments}{bamdir}/A/ip2_mapped_sorted.bam",
+        f"{fragments}{bamdir}/A/in2_mapped_sorted_unique.bam", f"{fragments}{bamdir}/A/ip2_mapped_sorted_unique.bam",
+        f"samtools idxstats {bamdir}/B/in1_mapped_sorted.bam", f"samtools idxstats {bamdir}/B/ip1_mapped_sorted.bam",
+        f"samtools idxstats {bamdir}/B/in1_mapped_sorted_unique.bam",
+        f"samtools idxstats {bamdir}/B/ip1_mapped_sorted_unique.bam",
+    ]
+    assert proc.stderr.splitlines() == [
+        "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control A/in2 has no fragments",
+        "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no fragments",
+        f"WARNING: PEAKS: 2 of 6 peak calls without their control or without fragments, see {OUT}",
+    ]
+
+
+def test_rule_counts_the_alignments_of_a_paired_end_bam_that_is_read_as_bam(tmp_path):
+    """The format of the call decides, not the BAM: a paired-end IP whose control is
+    single-end is read as BAM by MACS (peak_bam_format), its alignments are counted."""
+    proc, calls = _run(tmp_path, PE_IPS, PE_CONTROLS, PE_READS, PE_PEAKS, formats=["BAM"] * 6)
+    assert proc.returncode == 0, proc.stderr
+    rows = read_table(tmp_path / OUT)[2]
+    assert [x[3:5] for x in rows[:4]] == [["13", "19"], ["8", "12"], ["8", "9"], ["6", "5"]]
+    assert {x[-1] for x in rows} == {WITH_CONTROL}
+    assert all(x.startswith("samtools idxstats ") for x in calls) and len(calls) == 12
+
+
+def test_rule_fails_without_the_format_of_a_call(tmp_path):
+    """No guess in the shell: a call without its format is an error, not a count of reads."""
+    proc, _ = _run(tmp_path, PE_IPS, PE_CONTROLS, PE_READS, PE_PEAKS, formats=PE_FORMATS[:5])
+    assert proc.returncode != 0 and not (tmp_path / OUT).exists()
+    assert "formats[$k]" in proc.stderr or "unbound variable" in proc.stderr
+
+
+@pytest.mark.parametrize("bam", ["A/ip1_mapped_sorted_unique.bam", "A/in1_mapped_sorted.bam"])
+def test_rule_fails_if_the_fragments_cannot_be_counted(tmp_path, bam):
+    proc, _ = _run(tmp_path, PE_IPS, PE_CONTROLS, PE_READS, PE_PEAKS, formats=PE_FORMATS,
+                   env={"FAKE_FAIL": f"PEAKS/{COMBO}/FILTERED/{bam}"})
+    assert proc.returncode != 0 and not (tmp_path / OUT).exists()
+    assert "samtools view: failed to open" in (tmp_path / LOG).read_text()
     assert sorted(x.name for x in (tmp_path / "TMP").iterdir()) == []
 
 
@@ -293,9 +407,9 @@ def test_rule_puts_the_warnings_on_the_error_stream_and_in_the_log(tmp_path):
     proc, _ = _run(tmp_path, IPS, CONTROLS, READS, PEAKS)
     assert proc.returncode == 0, proc.stderr
     expected = [
-        "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control B/in1 has no reads",
-        "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no reads",
-        f"WARNING: PEAKS: 2 of 6 peak calls without their control or without reads, see {OUT}",
+        "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control B/in1 has no fragments",
+        "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no fragments",
+        f"WARNING: PEAKS: 2 of 6 peak calls without their control or without fragments, see {OUT}",
     ]
     assert proc.stderr.splitlines() == expected
     assert (tmp_path / LOG).read_text().splitlines() == expected
@@ -357,18 +471,26 @@ def test_summary_rule_is_always_part_of_a_peaks_run():
     assert 'peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, type=PEAKSUMMARYTYPES)' in rule
     assert "controls = " in rule and "PEAKSUMMARYCONTROLS" in rule
     assert "PEAKSUMMARYCONTROLS = peak_summary_controls(PEAKIPS, config, PEAKCONTROLPOOL)" in text
+    # the format MACS reads a call in is the one FindPeaks gives it, asked from MONSDA.Params
+    assert ("PEAKSUMMARYFORMATS = peak_summary_formats(PEAKIPS, PEAKSUMMARYTYPES, config, PEAKENV, PEAKCONTROLPOOL)"
+            in text)
+    assert "formats = ' '.join(PEAKSUMMARYFORMATS)," in rule
     assert ("PEAKSUMMARYTYPES = ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if rundedup "
             "else ['sorted', 'sorted_unique']") in text
 
 
 def test_summary_rule_runs_where_snakemake_runs():
-    """On a cluster the error stream of a job is a file of the scheduler. The rule is light
-    (reads from the index, one small script) and runs in the process of Snakemake, so its
-    warnings are in the output of the run."""
+    """On a cluster the error stream of a job is a file of the scheduler. The rule runs in
+    the process of Snakemake, so its warnings are in the output of the run. Reads come from
+    the index, fragments from one pass of samtools over the BAM, the rest is one small script."""
     text = (WORKFLOWS / "peaksummary.smk").read_text()
     assert re.search(r"^localrules: PeakSummary$", text, flags=re.M)
     shell = _shell()
-    assert "samtools idxstats" in shell and "samtools view" not in shell
+    assert "nreads() {{ samtools idxstats " in shell
+    # the one other samtools call: what MACS counts as a fragment of a BAMPE file
+    assert 'nfragments() {{ samtools view -c -f 3 -F 2956 "$1" 2>> {log}; }}; ' in shell
+    assert shell.count("samtools ") == 2
+    assert 'count=nreads; if [[ "${{formats[$k]}}" == BAMPE ]]; then count=nfragments; fi; ' in shell
     assert shell.rstrip().endswith("2>&1 | tee -a {log} >&2")
 
 
@@ -391,7 +513,7 @@ def test_macs_templates_ask_for_the_summary(name):
 def test_findpeaks_warning_goes_to_the_log_and_the_error_stream(name):
     text = (WORKFLOWS / name).read_text()
     rule = text.split("rule FindPeaks:")[1].split("\nrule ")[0]
-    assert ('echo \\"WARNING: control {input.control} has no reads, calling {input.bam} WITHOUT control\\" '
+    assert ('echo \\"WARNING: control {input.control} has no $what, calling {input.bam} WITHOUT control\\" '
             "| tee -a {log} >&2; control=\\\"\\\"; fi; ") in rule
 
 
@@ -434,3 +556,28 @@ def test_peak_summary_controls():
     assert mp.peak_summary_controls(ips, config, pool) == ["A/in1", "-", "A/in1"]
     # the control is looked for in the samples that are given
     assert mp.peak_summary_controls(["A/ip1", "A/ip2"], config, ["A/ip1", "A/ip2", "A/in1"]) == ["A/in1", "-"]
+
+
+def test_peak_summary_formats():
+    """One format per peak call, sample by sample and BAM type by BAM type: the answer of
+    peak_bam_format, the function FindPeaks asks."""
+    mp = pytest.importorskip("MONSDA.Params")
+    config = {
+        "SETTINGS": {
+            "A": {"SAMPLES": ["ip1", "in1"], "SEQUENCING": "paired"},
+            "B": {"SAMPLES": ["ip1", "ip2", "in1"], "SEQUENCING": "single"},
+            "C": {"SAMPLES": ["ip1"], "SEQUENCING": "paired"},
+        },
+        "PEAKS": {
+            "COMPARABLE": {"A/ip1": "A/in1", "B/ip1": "B/in1", "C/ip1": "B/in1"},
+            "A": {"macs3": {"OPTIONS": {}}}, "B": {"macs3": {"OPTIONS": {}}}, "C": {"macs3": {"OPTIONS": {}}},
+        },
+    }
+    pool = ["A/ip1", "A/in1", "B/ip1", "B/ip2", "B/in1", "C/ip1"]
+    ips = ["A/ip1", "B/ip1", "B/ip2", "C/ip1"]
+    types = ["sorted", "sorted_unique"]
+    formats = mp.peak_summary_formats(ips, types, config, "macs3", pool)
+    # paired-end with a paired-end control, single-end, single-end without control, and a
+    # paired-end IP with a single-end control, which MACS reads as BAM
+    assert formats == ["BAMPE", "BAMPE", "BAM", "BAM", "BAM", "BAM", "BAM", "BAM"]
+    assert formats == [mp.peak_bam_format(x, t, config, "macs3", pool) for x in ips for t in types]

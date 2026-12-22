@@ -313,8 +313,9 @@ FIND_MAP = [
     ("rm -f {params.outdir}/{params.outname}_peaks.* {params.outdir}/{params.outname}_summits.bed",
      "rm -f ${stale}_peaks.* ${stale}_summits.bed"),
     # the control: its staged file is read, the log names the filtered BAM as Snakemake does
-    ('[[ -n "{input.control}" && -z "$(samtools view {input.control} ', '[[ -n "$ctlbam" && -z "\\$(samtools view $cb '),
-    ("control {input.control} has no reads", "control $ctlbam has no reads"),
+    ('[[ -n "{input.control}" && -z "$(samtools view $counted {input.control} ',
+     '[[ -n "$ctlbam" && -z "\\$(samtools view \\$counted $cb '),
+    ("control {input.control} has no $what", "control $ctlbam has no \\$what"),
     # the messages name the filtered BAM of the IP, the path of the rule
     ("calling {input.bam} WITHOUT control", "calling $ipbam WITHOUT control"),
     ("could not build its model for {input.bam},", "could not build its model for $ipbam,"),
@@ -1416,6 +1417,7 @@ SUMMARY_MAP = [
     ("{params.samples}", "${samples}"),
     ("{params.controls}", "${controllist}"),
     ("{params.types}", "${types}"),
+    ("{params.formats}", "${formats}"),
     ("{params.bamdir}", "${bamdir}"),
     ("{input.bams}", "${bl}"),
     ("{input.peaks}", "${pl}"),
@@ -1472,10 +1474,12 @@ def test_peaksummary_paths_are_the_ones_of_the_rule():
     # params of the rule
     for name, value, groovy in (("samples", "' '.join(PEAKIPS)", "def samples = meta.samples.join(' ')"),
                                 ("controls", "' '.join(PEAKSUMMARYCONTROLS)", "def controllist = meta.controls.join(' ')"),
-                                ("types", "' '.join(PEAKSUMMARYTYPES)", "def types = meta.types.join(' ')")):
+                                ("types", "' '.join(PEAKSUMMARYTYPES)", "def types = meta.types.join(' ')"),
+                                ("formats", "' '.join(PEAKSUMMARYFORMATS)", "def formats = meta.formats.join(' ')")):
         assert f"{name} = {value}" in rule, name
         assert groovy in process, name
-    assert sorted(set(re.findall(r"\bmeta\.(\w+)", process))) == ["controlbams", "controls", "samples", "types"]
+    assert sorted(set(re.findall(r"\bmeta\.(\w+)", process))) == ["controlbams", "controls", "formats", "samples",
+                                                                  "types"]
     # table and log
     assert _qc_entries(rule, "output") == [("tab", '"PEAKS/{combo}/peak_summary.tsv"')]
     table = "PEAKS/${SCOMBO}/peak_summary.tsv"
@@ -1492,7 +1496,8 @@ def test_peaksummary_paths_are_the_ones_of_the_rule():
 
 
 def test_peaksummary_settings_come_from_params_py():
-    """The IP samples, the control FindPeaks gets for each of them and the BAM types:
+    """The IP samples, the control FindPeaks gets for each of them, the BAM types and the
+    format MACS reads each call in (reads are counted for BAM, fragments for BAMPE):
     Snakemake asks MONSDA.Params when the sub-workflow starts, Nextflow gets the answers of
     the same functions as the parameter PEAKSUMMARY (nf_peak_summary). They are an input
     of the task."""
@@ -1500,6 +1505,8 @@ def test_peaksummary_settings_come_from_params_py():
     assert ("PEAKSUMMARYTYPES = ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if rundedup else "
             "['sorted', 'sorted_unique']") in smk
     assert "PEAKSUMMARYCONTROLS = peak_summary_controls(PEAKIPS, config, PEAKCONTROLPOOL)" in smk
+    assert ("PEAKSUMMARYFORMATS = peak_summary_formats(PEAKIPS, PEAKSUMMARYTYPES, config, PEAKENV, PEAKCONTROLPOOL)"
+            in smk)
     assert "PEAKIPS = sorted(set(samplecond(PEAKSAMPLES, config)))" in _read("peakconsensus.smk")
     assert mw.NF_PEAKTYPES == ("sorted", "sorted_unique")
     assert mw.NF_PEAKTYPES_DEDUP == ("sorted", "sorted_unique", "sorted_dedup", "sorted_unique_dedup")
@@ -1507,9 +1514,12 @@ def test_peaksummary_settings_come_from_params_py():
     assert "samples = sorted(set(ips))" in source
     assert "controls = mp.peak_summary_controls(samples, config, pool)" in source
     assert 'controlbams=sorted(set(controls) - {"-"}),' in source and "types=list(types)," in source
+    assert "formats=mp.peak_summary_formats(samples,list(types),config,toolenv,pool)," in "".join(source.split())
+    # the function FindPeaks asks for the format of a call, in both engines
+    assert "peak_bam_format(x, bamtype, config, tool, pool)" in inspect.getsource(mw.mp.peak_summary_formats)
     fetch = "".join(inspect.getsource(mw.nf_fetch_params).split())
     assert ('retconf["PEAKSUMMARY"]=shlex.quote(json.dumps(nf_peak_summary(mp.samplecond(PEAKSAMPLES,config),config,'
-            "controlpool,NF_PEAKTYPES_DEDUPifrundedupelseNF_PEAKTYPES,)))") in fetch
+            "PEAKSENV,controlpool,NF_PEAKTYPES_DEDUPifrundedupelseNF_PEAKTYPES,)))") in fetch
     assert fetch.count('"PEAKSUMMARY"') == 1
     # nothing of it is worked out again in Groovy: no option or config key is read
     text = "\n".join(comment_remover(_read("peaksummary.nf").splitlines()))
@@ -1518,7 +1528,7 @@ def test_peaksummary_settings_come_from_params_py():
     assert set(re.findall(r"peak_run_meta\('(\w+)'\)", text)) == {"PEAKSUMMARY"}
     known = text.split("def peak_summary_meta(){")[1].split("\n}")[0]
     assert ("return [samples: known.samples as List, controls: known.controls as List, "
-            "controlbams: known.controlbams as List, types: known.types as List]") in known
+            "controlbams: known.controlbams as List, types: known.types as List, formats: known.formats as List]") in known
     # the files of the task in the order of the rule, and no task on fewer files
     inputs = text.split("def peak_summary_inputs(filtered, peaks){")[1].split("\n}")[0]
     assert "def ipkeys = meta.samples.collectMany{ sample -> meta.types.collect{ type -> sample+' '+type } }" in inputs
@@ -1530,18 +1540,26 @@ def test_peaksummary_settings_come_from_params_py():
 
 def test_peak_summary_parameter_of_a_run(monkeypatch):
     """nf_peak_summary: every IP once and sorted, its control at the same position ('-'
-    without one) as MONSDA.Params names it, every control BAM once."""
+    without one) as MONSDA.Params names it, every control BAM once, and the MACS format of
+    every call (sample by sample, BAM type by BAM type) as peak_bam_format gives it."""
     calls = []
 
     def controls(samples, config, pool):
         calls.append((list(samples), pool))
         return ["A/in1", "-", "A/in1", "B/in2"]
 
+    def bam_format(sample, bamtype, config, tool, pool=None):
+        calls.append((sample, bamtype, tool, pool))
+        return "BAMPE" if sample.startswith("A/") else "BAM"
+
     monkeypatch.setattr(mw.mp, "peak_summary_controls", controls)
-    meta = mw.nf_peak_summary(["B/ip2", "A/ip1", "A/ip2", "B/ip1", "A/ip1"], {}, ["pool"], mw.NF_PEAKTYPES)
-    assert calls == [(["A/ip1", "A/ip2", "B/ip1", "B/ip2"], ["pool"])]
-    assert dict(meta) == {"samples": ["A/ip1", "A/ip2", "B/ip1", "B/ip2"], "controls": ["A/in1", "-", "A/in1", "B/in2"],
-                          "controlbams": ["A/in1", "B/in2"], "types": ["sorted", "sorted_unique"]}
+    monkeypatch.setattr(mw.mp, "peak_bam_format", bam_format)
+    meta = mw.nf_peak_summary(["B/ip2", "A/ip1", "A/ip2", "B/ip1", "A/ip1"], {}, "macs3", ["pool"], mw.NF_PEAKTYPES)
+    samples = ["A/ip1", "A/ip2", "B/ip1", "B/ip2"]
+    assert calls == [(samples, ["pool"])] + [(x, t, "macs3", ["pool"]) for x in samples for t in mw.NF_PEAKTYPES]
+    assert dict(meta) == {"samples": samples, "controls": ["A/in1", "-", "A/in1", "B/in2"],
+                          "controlbams": ["A/in1", "B/in2"], "types": ["sorted", "sorted_unique"],
+                          "formats": ["BAMPE", "BAMPE", "BAMPE", "BAMPE", "BAM", "BAM", "BAM", "BAM"]}
 
 
 def test_peaksummary_is_part_of_every_peaks_run():

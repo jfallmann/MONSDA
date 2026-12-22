@@ -3224,6 +3224,41 @@ def peak_summary_controls(samples: list, config: dict, pool: list = None) -> lis
     return [resolve_peak_control(x, config, pool or samples) or "-" for x in samples]
 
 
+def peak_summary_formats(
+    samples: list, types: list, config: dict, tool: str, pool: list = None
+) -> list:
+    """format MACS reads the BAMs of each peak call in, for the summary of the peak calls
+
+    The format FindPeaks gives MACS for the sample and the BAM type
+    (peak_bam_format). The summary counts what MACS counts for the call: the
+    reads of a call in the format BAM, the fragments of one in the format BAMPE.
+
+    Parameters
+    ----------
+    samples : list
+        IP samples in samplecond form
+    types : list
+        BAM types of the run
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the options are read for
+    pool : list, optional
+        samples of the run with the samples that are only searched for controls
+
+    Returns
+    -------
+    list
+        BAM or BAMPE, one entry per sample and BAM type: sample by sample, the
+        BAM types of a sample in their order, as the summary lists its BAMs
+    """
+    return [
+        peak_bam_format(x, bamtype, config, tool, pool)
+        for x in samples
+        for bamtype in types
+    ]
+
+
 def _check_comparable_keys(samples: list, config: dict):
     """every key of a COMPARABLE has to match a sample it applies to"""
     groups = dict()

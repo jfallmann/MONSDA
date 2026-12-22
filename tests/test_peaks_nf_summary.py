@@ -6,7 +6,7 @@ of FilterPeakBam and FindPeaks. samtools is the fake of ``test_peak_summary.py``
 ``PeakSummary.py`` runs for real. The shell of the Snakemake rule runs on the same input in
 a second directory. What both engines write has to be the same: the table, the log and the
 calls of samtools, and the lines the rule prints for a peak call without its control or
-without reads have to be in the output of the Nextflow run.
+without fragments have to be in the output of the Nextflow run.
 
 So this checks the script and the wiring of the channels, not the real samtools.
 """
@@ -58,9 +58,9 @@ CHANNELS = """    top = "${workflow.workDir}/../PEAKS/${SCOMBO}"
 OUTPUTS = [("FilterPeakBam.out.bam", "filtered"), ("FindPeaks.out.peak", "peaks")]
 
 WARNINGS = [
-    "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control B/in1 has no reads",
-    "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no reads",
-    f"WARNING: PEAKS: 2 of 6 peak calls without their control or without reads, see {smksum.OUT}",
+    "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control B/in1 has no fragments",
+    "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no fragments",
+    f"WARNING: PEAKS: 2 of 6 peak calls without their control or without fragments, see {smksum.OUT}",
 ]
 
 
@@ -111,9 +111,11 @@ def bindir(tmp_path):
     return path
 
 
-def _nextflow(root, bindir, ips=IPS, controls=CONTROLS, extra=None, bams=None, files=None, meta=True, tool="macs3"):
+def _nextflow(root, bindir, ips=IPS, controls=CONTROLS, extra=None, bams=None, files=None, meta=True, tool="macs3",
+              formats=None):
     """bams are the samples FilterPeakBam has BAMs for, files the ones FindPeaks has a peak
-    file for; meta: with the parameter PEAKSUMMARY, as nf_peak_summary writes it."""
+    file for; meta: with the parameter PEAKSUMMARY, as nf_peak_summary writes it; formats:
+    BAM or BAMPE of every sample and BAM type, all BAM if not given."""
     workflow = root / "peaks.nf"
     workflow.write_text(nf_paramize(_source(tool)))
     args = ["--BINS", str(REPO / "scripts"),
@@ -121,7 +123,9 @@ def _nextflow(root, bindir, ips=IPS, controls=CONTROLS, extra=None, bams=None, f
             "--SUMPEAKS", ",".join(ips if files is None else files)]
     if meta:
         args += ["--PEAKSUMMARY", json.dumps({"samples": list(ips), "controls": list(controls),
-                                              "controlbams": _controlbams(controls), "types": TYPES})]
+                                              "controlbams": _controlbams(controls), "types": TYPES,
+                                              "formats": (formats if formats is not None
+                                                          else ["BAM"] * (len(ips) * len(TYPES)))})]
     env = dict(os.environ, FAKE_CALLS=str(root / "calls.txt"), JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport", **(extra or {}))
     if "FAKE_FAIL" not in (extra or {}):
         env.pop("FAKE_FAIL", None)
@@ -171,6 +175,38 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir):
     published = sorted(str(p.relative_to(nf)) for top in ("PEAKS", "LOGS") for p in (nf / top).rglob("*")
                        if p.is_file() and "/FILTERED/" not in str(p) and not p.name.endswith(".bed.gz"))
     assert published == sorted([smksum.LOG, smksum.OUT])
+
+
+def test_nextflow_counts_the_fragments_of_a_paired_end_call_as_snakemake_does(tmp_path, bindir):
+    """Format BAMPE: fragments (samtools view -c -f 3 -F 2956), format BAM: reads from the
+    index. The format of each call is part of PEAKSUMMARY; table, log and the calls of
+    samtools are those of the rule."""
+    ips, controls, reads, peaks = smksum.PE_IPS, smksum.PE_CONTROLS, smksum.PE_READS, smksum.PE_PEAKS
+    nf, smk = tmp_path / "nf", tmp_path / "smk"
+    smk.mkdir()
+    proc, calls = smksum._run(smk, ips, controls, reads, peaks, formats=smksum.PE_FORMATS)
+    assert proc.returncode == 0, proc.stderr
+    _tree(nf, ips, controls, reads, peaks)
+    result = _nextflow(nf, bindir, ips, controls, formats=smksum.PE_FORMATS)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert (nf / smksum.OUT).read_bytes() == (smk / smksum.OUT).read_bytes()
+    rows = smksum.read_table(nf / smksum.OUT)[2]
+    assert [x[3:5] for x in rows] == [["5", "6"], ["4", "6"], ["3", "0"], ["0", "2"], ["8", "9"], ["7", "9"]]
+    assert [x[-1] for x in rows[2:4]] == [smksum.EMPTY_CONTROL, smksum.EMPTY_IP]
+    assert (nf / smksum.LOG).read_text() == (smk / smksum.LOG).read_text()
+    assert (nf / "calls.txt").read_text().splitlines() == calls
+    assert len([x for x in calls if x.startswith("samtools view -c -f 3 -F 2956 ")]) == 8
+    assert "WARN: WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no fragments" in output
+
+
+def test_run_without_the_format_of_a_call_stops(tmp_path, bindir):
+    """A PEAKSUMMARY of an older MONSDA has no formats: the task is not run on a guess."""
+    nf = tmp_path / "nf"
+    _tree(nf)
+    result = _nextflow(nf, bindir, formats=[])
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert not (nf / smksum.OUT).exists()
 
 
 def test_run_as_planned_prints_no_line(tmp_path, bindir):
