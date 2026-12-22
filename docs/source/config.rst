@@ -18,7 +18,7 @@ The next part defines 'SETTINGS', which is where you define which samples to pro
 
 .. literalinclude:: ../../configs/template.json
     :language: json
-    :lines: 6-23
+    :lines: 6-24
 
 For paired-end data the canonical and only required naming is a matching pair of files per
 sample, ``<id>_R1.fastq.gz`` and ``<id>_R2.fastq.gz``, and the *SAMPLES* list of a condition
@@ -78,12 +78,13 @@ The next key-level is the *OPTIONS* key which is where you can define additional
   * **DTU quantifier**: any DTU tool accepts a ``COUNTTOOL`` option (analogous to the top-level ``TOOLS`` key, but for the quantifier used to generate its transcript-level counts), defaulting to ``salmon``. Set it to ``oarfish`` to run DTU on long-read data, quantifying directly from the already-mapped genome BAM instead of indexing/quantifying with salmon from FASTQ. ``TERMINUS`` pre-grouping is only supported when ``COUNTTOOL`` is ``salmon`` and is ignored otherwise.
   * **DE gene-level counting**: any DE tool (deseq2/edger) accepts a ``COUNTTOOL`` option (analogous to the top-level ``TOOLS`` key, but for the counting step), defaulting to ``featureCounts``. Set it to ``oarfish`` to run DE on long-read data: oarfish quantifies transcripts from the already-mapped genome BAM and the transcript counts are aggregated to gene level (summing transcripts per gene, analogous to tximport), producing a featureCounts-compatible count table so downstream DE steps are unchanged. Tool options are read from the ``QUANT`` option key for whichever ``COUNTTOOL`` is selected; a legacy ``COUNT`` key is still accepted as a fallback, a non-blank ``QUANT`` wins over a non-blank ``COUNT``, and a warning names the key that was used.
   * **DEU/DAS counting tool**: DEU (dexseq/edger) and DAS (diego/edger) tools also accept a ``COUNTTOOL`` option for consistency. Only the default ``featureCounts`` is currently supported; the option exists so a future counting backend can be added without config changes.
+  * **unique reads of paired-end data**: the BAM of uniquely mapped reads holds complete pairs only. ``"UNIQUEPAIRS": "off"`` in ``MAPPING``, at the level of the step or of a condition, decides every mate on its own as MONSDA did up to 1.6.3. The values are ``"on"`` (default) and ``"off"``, see :ref:`mapping-unique`.
   * **featureCounts count units**: for paired-end data the featureCounts calls in COUNTING, DE, DEU and DAS run with ``-p --countReadPairs``, so counts are fragments (read pairs) and not reads. Single-end data is counted per read. No config key is needed, the flag follows the resolved pairedness of the step.
 
 
 .. literalinclude:: ../../configs/template.json
     :language: json
-    :lines: 25-222
+    :lines: 26-224
 
 .. _config-samplesheet-demux:
 
@@ -92,13 +93,15 @@ Demultiplexing barcodes in the samplesheet
 
 For pooled data (see the DEMUX step in :ref:`WFoverview`) the samplesheet given with ``--samplesheet`` can carry two optional columns, ``POOL`` and ``BARCODE``. A row with a ``POOL`` assigns the sample of that row to the pool of that name in ``DEMUX.POOLS`` and needs a ``BARCODE`` (segments in read order joined by ``-``, e.g. ``ACGTACGT-TTGACCAA``); rows without ``POOL`` are not demultiplexed. The barcodes are merged into the ``BARCODES`` of the pool, a sample with different barcodes in config and samplesheet is an error. The existing ``INDEX`` column is the mapper index and can not be used for this. Pool level keys (``TOOL``, ``INPUT``, ``READ_STRUCTURE``, ``OPTIONS``) stay in the config, see ``configs/samplesheet_template.csv`` for the columns.
 
-MONSDA further supports postprocessing steps like DE/DEU/DAS/DTU-Analysis for a defined (sub)-set of samples. These workflows act on 'GROUPS', which have to be defined in the 'SETTINGS'. This allows users to compare samples across the condition tree. In case samples have been collected in batches or users want to define types for samples which will be considered in the respective design matrix of all provided R scripts, the settings for these steps may look as follows:
+MONSDA further supports postprocessing steps like DE/DEU/DAS/DTU-Analysis for a defined (sub)-set of samples. These workflows act on 'GROUPS', which have to be defined in the 'SETTINGS'. A postprocessing step analyses the samples of all conditions that have an entry for it together, in one run. The labels of 'GROUPS' are not bound to a condition: samples of two conditions with the same label are one group, and groups of different conditions can be compared with each other. This is how samples are compared across the condition tree. It also means that the conditions of one run have to fit together: they need the same 'REFERENCE' and 'ANNOTATION', **MONSDA** stops at startup if they differ. Conditions that must not be analysed together, for example the samples of two genomes or of two experiments in one config, are kept apart with analysis sets, see :ref:`config-sets`. The settings for these steps may look as follows:
 
-.. literalinclude:: ../../configs/tutorial_de.json
+.. literalinclude:: ../../configs/tutorial_postprocess.json
     :language: json
-    :lines: 6-45
+    :lines: 6-49
 
-And can be extended for example to
+In case samples have been collected in batches or users want to define types for samples which will be considered in the respective design matrix of all provided R scripts, add the keys 'BATCHES' and 'TYPES'.
+
+The 'SETTINGS' can be extended for example to
 
 .. code-block:: json
 
@@ -131,7 +134,7 @@ And can be extended for example to
 
 Where 'BATCHES' and 'TYPES' can take on arbitrary values, but 'BATCHES' is intended to allow correction for batch effects and 'TYPES' allows to take e.g. single-end, paired-end information into account. Be aware that this is only making sense if you indeed have batches and/or types to compare and that those are not confounded, otherwise just skip those keys and **MONSDA** will take care of this.
 
-Another extra-key for these analysis steps is 'EXCLUDE'. It can be used to exclude samples from postprocessing, for example if the first round of analysis shows an outlier. The most important key is 'COMPARABLE', which, if left empty, will generate all-vs-all comparisons from all 'GROUPS' available. In case you want to only compare certain groups, you can edit the config to look like this:
+Another extra-key for these analysis steps is 'EXCLUDE'. It can be used to exclude samples from postprocessing, for example if the first round of analysis shows an outlier. 'EXCLUDE' is a list at the top level of the step. An entry is the name of a sample, which applies to every condition that holds a sample of that name, or the name with its condition path (``Ecoli/WT/SRR16324019``), which names exactly one sample. For DE an entry that matches no sample is reported with a warning at startup, and a comparison of 'COMPARABLE' that is left without samples of one of its groups stops **MONSDA** there. The most important key is 'COMPARABLE', which, if left empty, will generate all-vs-all comparisons from all 'GROUPS' available. In case you want to only compare certain groups, you can edit the config to look like this:
 
 .. code-block:: json
     
@@ -163,13 +166,239 @@ Another special case is 'MACS', a peak caller for ChIP-Seq data, which needs to 
 
 Here ``WT_ip1`` is called with ``WT_input1`` as control and ``WT_ip2`` with ``WT_input2``. Every sample that is a value of 'COMPARABLE' is a control and is not called itself, all other samples are called as IP. IPs without an entry are called without control, so a run without input controls is possible, but peak calls then lack background correction. The control of an IP is looked up in this order: a name qualified with its condition path (e.g. 'Ecoli/WT/sample') is taken as given, a bare name resolves to the sample of that name in the condition of the IP, otherwise to the only sample of that name in another condition. If the IP's own condition has no such sample and several other conditions do, **MONSDA** stops with an error and asks for the qualified name. Keys can be qualified in the same way. A 'COMPARABLE' on a condition level replaces the one on step level for the samples of that condition. Only one control per IP is supported, list values are rejected. A control or key that matches no sample of the step (samples listed in 'EXCLUDE' are not part of it) is an error.
 
-The bigWig tracks of all conditions of a 'MACS' run are collected in one UCSC track hub per tool combination, written to 'TRACKS/PEAKS/<combo>/hub.txt', 'genomes.txt' and 'trackdb.txt'. Name and labels of the hub are the conditions of the run, path separators replaced by '_', sorted and joined with '-' (e.g. 'Ecoli_KO-Ecoli_WT'). Track names and short labels start with the condition of the sample (e.g. 'Ecoli_KO_sample_peak_sorted'), so samples of the same name in several conditions stay distinct.
+The bigWig tracks of all conditions of a 'MACS' run are collected in one UCSC track hub per tool combination, written to 'TRACKS/PEAKS/<combo>/hub.txt', 'genomes.txt' and 'trackdb.txt'. Name and labels of the hub are the conditions of the run, path separators replaced by '_', sorted and joined with '-' (e.g. 'Ecoli_KO-Ecoli_WT'). Track names and short labels start with the condition of the sample (e.g. 'Ecoli_KO_sample_peak_sorted'), so samples of the same name in several conditions stay distinct. With analysis sets (:ref:`config-sets`) every set has its own hub, named after the set, below 'TRACKS/PEAKS/<combo>/' of the set.
 
 A condition without an entry for 'macs2' or 'macs3' under 'PEAKS' is skipped for that tool: the tool calls no peaks for its samples and the condition is not part of the hub of that tool, **MONSDA** logs the skipped condition and tool when the workflows are generated. This is decided per tool, a condition that is configured for 'macs2' only runs with 'macs2' and is skipped for 'macs3'. An entry that exists but is empty is not a skip, the tool then runs without options. The samples of a skipped condition can still be named as control of an IP of another condition in 'COMPARABLE'. This applies to 'macs2' and 'macs3' only, every other tool needs an entry for each condition. A condition without any entry under 'PEAKS' is only skipped if all 'PEAKS' tools are 'macs2' or 'macs3'. The hub is written by one job after the tracks of all samples exist, so a failed sample leaves no hub.
 
 For everything else please refer to the :ref:`tutorials`, the :ref:`condition-tree<condition-tree>` and the :ref:`Workflow Overview<WFoverview>`.
 
 Keep in mind that every workflow step needs a corresponding entry in the config file or **MONSDA.py** will throw an error.
+
+.. _config-sets:
+
+Analysis sets
+-------------
+
+A postprocessing step analyses all conditions that have an entry for it together: PEAKS builds
+one consensus peak set from them, DE one count table. That is wrong as soon as one config holds
+conditions that do not belong together, for example ChIP-seq of several targets, or samples of
+two genomes. The key ``SET`` in ``SETTINGS`` groups the conditions that are analysed together.
+A step then runs once per set, and no result of one set contains a sample of another.
+
+.. code-block:: json
+
+    "SETTINGS": {
+        "Ecoli": {
+            "Fnr":   {"SET": "Ecoli-Fnr",  "SAMPLES": ["fnr_aer_ip1", "fnr_ana_ip1"], "...": "..."},
+            "ArcA":  {"SET": "Ecoli-ArcA", "SAMPLES": ["arca_aer_ip1", "arca_ana_ip1"], "...": "..."},
+            "input": {"SAMPLES": ["aer_input1", "ana_input1"], "...": "..."}
+        },
+        "Bsub": {
+            "SET": "Bsub-Fnr",
+            "aerobic":   {"SAMPLES": ["bs_aer_ip1", "bs_aer_input1"], "...": "..."},
+            "anaerobic": {"SAMPLES": ["bs_ana_ip1", "bs_ana_input1"], "...": "..."}
+        }
+    }
+
+**Where the key goes.** ``SET`` is a key of an ID or of a condition, at any level of the
+condition path (``SETTINGS.<ID>.SET``, ``SETTINGS.<ID>.<condition>.SET``). A ``SET`` at an upper
+level holds for all conditions below it, the deepest level wins. In the example ``Bsub/aerobic``
+and ``Bsub/anaerobic`` are both in the set ``Bsub-Fnr``. ``SET`` directly in ``SETTINGS`` is not
+read and is an error.
+
+**Names.** The name of a set is a string of letters, digits and ``-`` that starts with a letter
+or a digit, for example ``Ecoli-Fnr`` or ``H3K27ac``. It becomes part of directory and file names,
+where ``_`` and ``/`` separate other fields, so these and all other characters are refused. A
+number is not converted (``"SET": 1`` is an error, ``"SET": "1"`` is the set ``1``). Two names
+that differ only in upper and lower case are refused as well.
+
+**Which steps.** The steps before the postprocessing (FETCH, QC, TRIMMING, MAPPING, DEDUP) run
+per condition and do not read ``SET``. Of the postprocessing steps PEAKS, TRACKS and DE on
+consensus peaks (``"COUNTON": "peaks"``) are adapted to sets and were run with them, with
+Snakemake and with Nextflow. COUNTING, DE on genes, DEU, DAS, DTU, CIRCS and FUSIONS are generated once per
+set as well, but they are not adapted to sets and were not run with them. MONSDA says so at
+startup: ``analysis sets are not yet verified for <STEP>: the step is generated once per set
+(<sets>), but it is not adapted to sets and was not run with them``.
+
+**All or none.** Of the conditions that take part in a step (those with an entry in its section)
+either all have a ``SET`` or none has. A mix stops MONSDA at startup: the conditions without a
+set would silently be one more run. A condition without an entry for the step needs no ``SET``
+for it. In the example ``Ecoli/input`` has no entry in ``PEAKS`` and ``DE``: it holds only the
+inputs of the two targets and is in no set.
+
+.. rubric:: What a set scopes
+
+Each set gets its own run of a step, with its own results:
+
+* PEAKS: the filtered BAMs, the peaks, one consensus peak set, the IDR between the replicates of
+  the set, the ChIP QC, one MultiQC report (the name of the set is added to its title), the
+  summary of the peak calls and one track hub named after the set.
+* DE on consensus peaks: one count table and one analysis per set, on the consensus peaks and the
+  filtered BAMs of the PEAKS run of the same set.
+* TRACKS: one hub per set.
+
+Groups (``GROUPS``) only meet within a set. Two sets can use the same group labels, as
+``aerobic`` and ``anaerobic`` in the example, without becoming one group.
+
+Where the results are written: the name of the set is appended to the directory of the tool.
+``<combination>`` stands for the tools of the steps before, e.g. ``bwa-picard``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
+
+   * - Without ``SET``
+     - With ``"SET": "Ecoli-Fnr"``
+   * - ``PEAKS/<combination>/macs3/``
+     - ``PEAKS/<combination>/macs3-Ecoli-Fnr/``, below it ``FILTERED/``, ``CONSENSUS/``,
+       ``IDR/``, ``peak_summary.tsv`` and the peaks in ``<condition>/`` as without sets
+   * - ``QC/PEAKS/<combination>/macs3/``
+     - ``QC/PEAKS/<combination>/macs3-Ecoli-Fnr/``
+   * - ``QC/Multi/PEAKS/<combination>/macs3/multiqc_report.html``
+     - ``QC/Multi/PEAKS/<combination>/macs3-Ecoli-Fnr/multiqc_report.html``
+   * - ``TRACKS/PEAKS/<combination>/macs3/hub.txt``
+     - ``TRACKS/PEAKS/<combination>/macs3-Ecoli-Fnr/hub.txt``
+   * - ``DE/<combination>/deseq2_DE/``
+     - ``DE/<combination>/deseq2_DE-Ecoli-Fnr/``
+   * - ``LOGS/<combination>/macs3/``
+     - ``LOGS/<combination>/macs3-Ecoli-Fnr/``
+   * - hub files of TRACKS named after the first condition
+     - ``TRACKS/set-Ecoli-Fnr_hub.txt``, ``TRACKS/set-Ecoli-Fnr_genomes.txt``,
+       ``TRACKS/set-Ecoli-Fnr_trackdb.txt``
+
+The generated workflow of a set is ``set-<set>_<combination>_<STEP>_<tool>_subsnake.smk`` in
+``SubSnakes`` (``..._subflow.nf`` in ``SubFlows`` with Nextflow), with its sub-config next to it.
+
+.. rubric:: Controls shared between sets
+
+Inputs are often shared: one input per growth condition serves the IPs of several targets. There
+are two layouts, both are used in the example below.
+
+* **Inputs in a condition of their own, without entry in PEAKS** (``Ecoli/input``). The condition
+  is mapped like every other one. It has no entry for the peak caller, so no peaks are called for
+  its samples, it needs no ``SET`` and its samples can be the control of IPs of every set (of the
+  same genome). Each set that uses such a control filters its own copy of it, with the ``FILTER``
+  of the IPs it belongs to in that set, and runs its QC on that copy. The copies are below
+  ``PEAKS/<combination>/<tool>-<set>/FILTERED/<condition of the control>/``. Two sets may filter
+  differently. Within one set the IPs of one control need the same ``FILTER``.
+* **Inputs in the condition of their IPs** (``Bsub/aerobic``). Nothing is shared, the inputs
+  belong to the set of their condition.
+
+A control has to be mapped to the genome of its IP. A control from a condition with another
+``REFERENCE`` stops MONSDA at startup.
+
+.. rubric:: A complete example
+
+``configs/tutorial_chipseq_sets.json`` holds two targets in *E. coli* (Fnr and ArcA, each with
+aerobic and anaerobic replicates) that share their inputs, and one target in a second genome
+(*B. subtilis*) with the inputs in the conditions of the IPs. It gives three sets, ``Ecoli-Fnr``,
+``Ecoli-ArcA`` and ``Bsub-Fnr``: three PEAKS runs and three DE runs on the consensus peaks of
+their own set. Only the samples and the genome files have to be adapted.
+
+.. literalinclude:: ../../configs/tutorial_chipseq_sets.json
+    :language: json
+
+Things to note in it:
+
+* ``BLACKLIST`` stands at the level of the ID ``Ecoli`` in ``PEAKS``, not at the top level of the
+  step. A file of the step level would be used for both genomes, which MONSDA refuses (see
+  below). The same holds for ``ANNOTATION`` of a step.
+* ``PEAKS.COMPARABLE`` at the level of the step lists the controls of all sets. Bare sample names
+  work as long as they are unique; otherwise write them with the condition path.
+* ``DE.COMPARABLE`` holds one comparison, ``anaerobic-vs-aerobic``, which every set runs.
+
+.. rubric:: COMPARABLE holds for every set
+
+``COMPARABLE`` of DE, DEU, DAS and DTU is one for the whole step: every set that runs the step
+gets all its comparisons, unchanged. So every set needs samples of every group that a comparison
+names, and the group labels have to be chosen accordingly (the same labels in every set, as
+``aerobic`` and ``anaerobic`` above). A set that lacks a group stops MONSDA at startup. With an
+empty ``COMPARABLE`` each set compares all its own groups with each other. Experiments that need
+different comparisons belong into different configs.
+
+.. rubric:: Startup checks
+
+MONSDA checks the sets when it starts, with Snakemake and with Nextflow, and stops with
+``SETTINGS invalid: <message>``. The checks of what the conditions of one run have to share also
+apply to a config without any ``SET``: there all conditions with an entry for a step are one run.
+A config that only maps (no postprocessing step in ``WORKFLOWS``) is not affected.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Cause
+     - Message
+   * - ``SET`` is no string, or holds other characters than letters, digits and ``-``
+     - ``SETTINGS.<path>.SET is <value>: the name of an analysis set has to be a string of
+       letters, digits and '-' that starts with a letter or a digit``
+   * - ``SET`` directly in ``SETTINGS``
+     - ``SETTINGS.SET is not read: the analysis set is a key of an ID or of a condition
+       (SETTINGS.<ID>.SET, SETTINGS.<ID>.<condition>.SET)``
+   * - two names differ only in case
+     - ``SETTINGS: the analysis sets <a> and <A> differ only in case, please give them one
+       spelling or different names``
+   * - conditions with and without ``SET`` take part in one step
+     - ``<STEP>: the condition(s) <conditions> have no SET in SETTINGS, the condition(s)
+       <conditions> have one. The conditions that take part in a step (have an entry for it)
+       need a SET either all or none: conditions without one would be analysed as one more run
+       of <STEP>``
+   * - the conditions of one run differ in ``REFERENCE``, or in ``ANNOTATION`` for a step that
+       reads it (not for DE on consensus peaks). Also without ``SET``
+     - ``<STEP>: the analysis set '<set>' mixes conditions that differ in REFERENCE or ANNOTATION
+       (<values>). A post-processing step reads both from one condition for all of them.
+       Conditions that must not be analysed together need their own SET in SETTINGS.`` Without
+       sets the message starts ``<STEP>: the conditions without SET (they are analysed together)
+       differ in ...``
+   * - the conditions of one run differ in ``SEQUENCING`` and the step takes the read layout
+       from one condition for all. Not checked for PEAKS with ``macs2`` and ``macs3`` and for DE
+       on consensus peaks, which resolve the layout per sample; TRACKS only compares single-end
+       against paired-end. Also without ``SET``
+     - ``<STEP>: the analysis set '<set>' mixes conditions that differ in SEQUENCING (<values>).
+       <STEP> reads read layout and strandedness from one condition for all of them. Conditions
+       that must not be analysed together need their own SET in SETTINGS.``
+   * - ``ANNOTATION`` of a step or ``PEAKS.BLACKLIST`` at the level of the step is used by sets
+       of different genomes
+     - ``<STEP>.<KEY> at the level of the step is used by the analysis sets <sets>, which differ
+       in REFERENCE: one file cannot fit two genomes. Please set <KEY> at the level of the
+       conditions (<STEP>.<condition>.<KEY>).``
+   * - ``DE.POSTDE`` is enabled and the sets of DE are of different genomes
+     - ``DE.POSTDE is enabled and the analysis sets <sets> differ in REFERENCE: POSTDE works with
+       one organism for all sets. Please run the sets of one genome in a config of their own or
+       set DE.POSTDE.enabled to false.``
+   * - the control of an IP is of a condition with another ``REFERENCE`` (PEAKS with ``macs2``
+       or ``macs3``). Also without ``SET``
+     - ``PEAKS: the control <control> of the IP sample <sample> is of a condition with another
+       REFERENCE (<file>, the IP: <file>). A control has to be mapped to the genome of its IP.``
+   * - a set has no sample of a group that a comparison names (DE on genes, DEU, DAS, DTU)
+     - ``<STEP>: the analysis set '<set>' has no sample of the group <group> that the comparison
+       <name> of <STEP>.COMPARABLE names (groups of the set: <groups>). COMPARABLE holds for
+       every analysis set: the groups of its comparisons have to exist in each set that runs
+       <STEP>.``
+
+For DE on consensus peaks the last case is reported as ``DE config invalid: DE.COUNTON is 'peaks'
+but in the analysis set '<set>' the comparison <name> of DE.COMPARABLE names the group <group>,
+which has no counted sample: ...``, see :ref:`de-on-peaks`. The checks of the options of PEAKS are
+made per set, see :ref:`chipseq-peaks`.
+
+.. note::
+
+    The checks of ``REFERENCE``, ``ANNOTATION`` and ``SEQUENCING`` also stop configs that ran
+    before and have no ``SET``: one that runs a postprocessing step over conditions of two
+    genomes, or over single-end and paired-end conditions where the step reads the layout from
+    one of them. Such a run used the genome, the annotation or the layout of its first condition
+    for all of them. Give the conditions that do not belong together their own ``SET``.
+
+.. rubric:: Adding sets to an existing run directory
+
+Results of a run without sets are in ``<STEP>/<combination>/<tool>/``. When ``SET`` is added to
+the config, MONSDA does not touch, move or reuse them: the sets write next to them into
+``<tool>-<set>/``, and filtering, peak calling, QC and counting run again for every set. The
+mapped and deduplicated BAMs are reused, the steps before the postprocessing do not depend on
+sets. The old directories stay until they are removed by hand, and so do the snippets of the old
+run in ``REPORTS/SUMMARY/RmdSnippets/``, which the summary report would show next to those of the
+sets. Remove the results of the run without sets, or use a new run directory. The same holds the
+other way round, when ``SET`` is removed again.
 
 .. _config-chipseq:
 
@@ -180,24 +409,20 @@ For ``macs2`` and ``macs3`` the PEAKS step can filter the reads before the call,
 peak set from the replicates and, on request, adds the IDR between replicates and a ChIP QC. DE can
 count on the consensus peaks instead of on genes. What these parts do and which files they write
 is described in :ref:`chipseq-peaks` and :ref:`de-on-peaks`, this section lists the keys and the
-level each of them is read at. A key at another level is not read. MONSDA stops at startup and
-names the key for ``FILTER`` at the level of the step or of a condition, for ``BLACKLIST`` inside
-the entry of a tool and for ``COUNTON`` and ``PEAKTOOL`` below the top level of ``DE``. The other
-keys of this section are ignored without a message at a level where they are not read:
-``FILTER`` directly in the entry of a tool instead of its ``OPTIONS``, ``CONSENSUS`` and the
-options of the QC anywhere outside ``OPTIONS``, ``IDR`` and ``CHIPQC`` at the level of a condition
-or directly in the entry of a tool.
+level each of them is read at. A key at another level would not be read, so MONSDA stops at
+startup and names the key and the place it belongs to: a tool option (``FILTER``, ``CONSENSUS``,
+the options of the QC) anywhere outside the ``OPTIONS`` of the tool, ``IDR`` and ``CHIPQC`` at the
+level of a condition or inside the entry of a tool, ``BLACKLIST`` inside the entry of a tool, and
+``COUNTON`` and ``PEAKTOOL`` below the top level of ``DE``. The messages are listed in
+:ref:`chipseq-peaks` and :ref:`de-on-peaks`.
 
-.. note::
-
-    These keys are read by the Snakemake workflows. With ``--nextflow`` the keys of ``PEAKS``
-    listed here are ignored without a message in this version, and ``"COUNTON": "peaks"`` in
-    ``DE`` stops MONSDA at startup.
+The keys are the same for Snakemake and for Nextflow (``--nextflow``), and so are the checks.
 
 The Configurator and the web Configurator write the tool options (``FILTER``, ``CONSENSUS`` and
 the others below) into the ``OPTIONS`` of ``macs2`` and ``macs3``. They do not set the keys of the
 step level, ``BLACKLIST``, ``IDR`` and ``CHIPQC`` of ``PEAKS`` and ``COUNTON`` and ``PEAKTOOL`` of
-``DE``: add these keys to the written config by hand.
+``DE``, and not ``SET`` in ``SETTINGS`` and ``UNIQUEPAIRS`` of ``MAPPING``: add these keys to the
+written config by hand.
 
 Keys of the ``PEAKS`` section:
 
@@ -281,7 +506,9 @@ arguments:
 
 The options from ``PRESEQ`` to ``MULTI`` are read with ``PEAKS.CHIPQC`` only. "Has to agree" marks
 options of a call that covers all conditions of the run: a condition that does not set the option
-follows the others, two different values are an error at startup. Note that the name ``IDR``
+follows the others, two different values are an error at startup. A run is the PEAKS run of one
+analysis set, or of all conditions in a config without ``SET``; two sets can use different
+options. Note that the name ``IDR``
 exists twice: at the top level of ``PEAKS`` it switches the analysis on, among the ``OPTIONS`` of
 a tool it holds arguments for idr.
 
@@ -308,8 +535,9 @@ Keys of the ``DE`` section:
        ``PEAKS.TOOLS`` lists both. Empty or missing: the only MACS tool of ``PEAKS.TOOLS``
    * - ``EXCLUDE``
      - ``DE``
-     - list of bare sample names. In contrast to ``PEAKS.EXCLUDE`` a name with the condition
-       path is ignored there without a message, the sample stays a DE sample
+     - list of samples to leave out, as bare name (every condition with a sample of that name)
+       or with the condition path, as in ``PEAKS.EXCLUDE``. An entry that matches no sample is a
+       warning at startup
 
 A minimal example of both sections, the tool options shortened to those of this part. ``SETTINGS``
 holds the two conditions ``Ecoli/WT`` and ``Ecoli/KO``, each with two IP samples and their inputs;
@@ -369,6 +597,8 @@ name groups with a counted sample (the controls of the peak calling and the samp
 ``DE.EXCLUDE`` are not counted). Otherwise MONSDA stops at startup, see :ref:`de-on-peaks`.
 
 ``configs/tutorial_chipseq.json`` is a complete config, see the :ref:`tutorial <tutorial-chipseq>`.
+``configs/tutorial_chipseq_sets.json`` is one for several targets and two genomes, see
+:ref:`config-sets`.
 
 PostDE (GO/GSEA/GSVA/decoupleR/dream)
 =====================================
