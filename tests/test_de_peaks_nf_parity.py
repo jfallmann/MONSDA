@@ -149,7 +149,8 @@ def test_gene_mode_templates_are_not_the_ones_of_peak_mode():
     # a condition that holds only controls of the peak calling needs no entry in DE
     assert source.count("all_conditions = mp.de_peak_conditions(config, all_conditions)") == 1
     assert source.count(" conditions = mp.de_peak_conditions(config, conditions)") == 1
-    smkpost = inspect.getsource(mw.make_post)
+    # make_post is one run of _make_post_set per analysis set
+    smkpost = inspect.getsource(mw._make_post_set)
     assert smkpost.count("all_conditions = mp.de_peak_conditions(config, all_conditions)") == 1
     assert smkpost.count(" conditions = mp.de_peak_conditions(config, conditions)") == 1
     for tool in TOOLS:
@@ -578,7 +579,7 @@ def test_settings_come_from_params_py(tool):
          'samples = mp.samplecond(config["SAMPLES"], config)')
     same("usededup = config.get('RUNDEDUP', False)", 'usededup = config.get("RUNDEDUP", False)')
     same("DEPEAKTOOL = resolve_peak_env(config)", "peaktool = mp.resolve_peak_env(config)")
-    same("DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, DEPEAKTOOL] if x])",
+    same("DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, resolve_peak_env(config, rundir=True)] if x])",
          'peakdir = os.sep.join([x for x in ["PEAKS", scombo, peaktool] if x])')
     same("DEPEAKTYPE = 'sorted_unique_dedup' if usededup else 'sorted_unique'",
          'peaktype = "sorted_unique_dedup" if usededup else "sorted_unique"')

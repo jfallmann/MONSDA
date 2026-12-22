@@ -1,0 +1,778 @@
+"""Analysis sets: ``SET`` in SETTINGS groups the conditions that are analysed together.
+
+One key for all post-processing steps, at the level of an ID or of a condition (inherited,
+the innermost one wins). Every set gets its own sub-workflow per step and tool and its own
+directory ``<STEP>/<combination>/<tool>-<set>``. Covers the lookup and the names, the
+grouping per step, the startup checks (references, read layout, comparisons, controls), the
+FILTER of a control taken from another condition, the sub-configs and file names of the
+Snakemake generation, and that a config without SET is generated as before.
+"""
+
+import copy
+import inspect
+import json
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("snakemake.utils")
+
+import MONSDA.Params as mp  # noqa: E402
+import MONSDA.RunMONSDA as mr  # noqa: E402
+import MONSDA.Utils as mu  # noqa: E402
+import MONSDA.Workflows as mw  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[1]
+ID = "E"
+NAMES = {"wt": ["ip1", "ip2", "in1"], "ko": ["ip1", "ip2", "in1"], "fnr": ["ip1", "ip2"], "inp": ["in1", "in2"]}
+GROUPS = {"wt": ["wt", "wt", "wt_in"], "ko": ["ko", "ko", "ko_in"], "fnr": ["fnr", "fnr"], "inp": ["inp", "inp"]}
+FILTER = "-q 30 -F 1804"
+
+
+def cfg(conds=("wt", "ko"), sets=None, workflows="MAPPING,PEAKS", idset=None):
+    """MAPPING and PEAKS (macs3) for the conditions of one ID, in1 is the control of the IPs.
+
+    sets: {condition: SET}, idset: SET at the level of the ID.
+    """
+    config = {
+        "WORKFLOWS": workflows, "BINS": "", "MAXTHREADS": "2",
+        "SETTINGS": {ID: {}},
+        "MAPPING": {"TOOLS": {"star": "STAR"}, ID: {}},
+        "PEAKS": {"TOOLS": {"macs3": "macs3"}, "COMPARABLE": {"ip1": "in1", "ip2": "in1"}, ID: {}},
+    }
+    if idset is not None:
+        config["SETTINGS"][ID]["SET"] = idset
+    for cond in conds:
+        config["SETTINGS"][ID][cond] = {
+            "SAMPLES": list(NAMES[cond]), "GROUPS": list(GROUPS[cond]), "SEQUENCING": "single",
+            "REFERENCE": "GENOMES/ref.fa.gz", "ANNOTATION": {"GTF": "GENOMES/ref.gtf.gz", "GFF": ""},
+            "TYPES": "", "BATCHES": "", "INDEX": "", "PREFIX": "",
+        }
+        if sets and cond in sets:
+            config["SETTINGS"][ID][cond]["SET"] = sets[cond]
+        config["MAPPING"][ID][cond] = {"star": {"OPTIONS": {"INDEX": "", "MAP": "", "EXTENSION": ""}}}
+        config["PEAKS"][ID][cond] = {"macs3": {"OPTIONS": {"FINDPEAKS": "-g 1", "FILTER": FILTER}}}
+    return config
+
+
+def with_inputs(config, peaks_entry=False):
+    """The condition inp holds the inputs of all IPs: no SET, no PEAKS entry (by default)."""
+    config["PEAKS"]["COMPARABLE"] = {"ip1": f"{ID}/inp/in1", "ip2": f"{ID}/inp/in2"}
+    if not peaks_entry:
+        del config["PEAKS"][ID]["inp"]
+    return config
+
+
+def with_step(config, step, conds=None, tool="ucsc", options=None):
+    """Add a post-processing step with one tool for the given (default: all) conditions."""
+    config["WORKFLOWS"] += "," + step
+    config[step] = {"TOOLS": {tool: tool}, ID: {}}
+    for cond in conds or [x for x in config["SETTINGS"][ID] if x != "SET"]:
+        config[step][ID][cond] = {tool: {"OPTIONS": dict(options or {})}}
+    return config
+
+
+def with_de(config, conds=None, comparable=None, counton="peaks"):
+    conds = conds or [x for x in config["SETTINGS"][ID] if x != "SET"]
+    config["WORKFLOWS"] += ",DE"
+    config["DE"] = {
+        "TOOLS": {"deseq2": "Analysis/DE/DESEQ2.R", "edger": "Analysis/DE/EDGER.R"},
+        "COMPARABLE": {"wt-vs-ko": [["wt"], ["ko"]]} if comparable is None else comparable,
+        "CUTOFFS": {"padj": "0.05", "lfc": "1.5"}, ID: {},
+    }
+    if counton:
+        config["DE"]["COUNTON"] = counton
+    for cond in conds:
+        config["DE"][ID][cond] = {t: {"OPTIONS": {"QUANT": "-O", "DE": ""}} for t in ("deseq2", "edger")}
+    return config
+
+
+def conditions(config):
+    return [list(x) for x in mp.sequencing_keysets(config)]
+
+
+def _fastq(tmp_path, monkeypatch, config):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path)
+    for cond in conditions(config):
+        d = tmp_path.joinpath("FASTQ", *cond)
+        d.mkdir(parents=True, exist_ok=True)
+        for name in mu.sub_dict(config["SETTINGS"], cond)["SAMPLES"]:
+            (d / f"{name}.fastq.gz").touch()
+
+
+def _generate(config, step, tmp_path, monkeypatch):
+    """Generate the Snakemake sub-workflows of a step: {file name: (text, sub-config)}."""
+    _fastq(tmp_path, monkeypatch, config)
+    monkeypatch.setattr(mw, "workflowpath", str(REPO / "workflows"))
+    monkeypatch.setattr(mw, "envpath", str(REPO / "envs") + os.sep)
+    conds = mp.get_conditions(config)
+    _pre, sub, _post = mw.get_processes(config)
+    combos = mw.get_combo(sub, config, conds)
+    samples = mp.get_samples_postprocess(config, step)
+    mp.create_skeleton("SubSnakes", None)
+    jobs = mw.make_post(step, config, samples, conds, "SubSnakes", "INFO", combinations=combos)
+    assert jobs is not None
+    return {
+        os.path.basename(smko): (Path(smko).read_text(), json.loads(Path(confo).read_text()))
+        for smko, confo in jobs
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Lookup, inheritance and names
+# --------------------------------------------------------------------------- #
+
+
+def test_a_config_without_set_has_none():
+    config = cfg()
+    assert mp.condition_set(config, [ID, "wt"]) is None
+    assert not mp.has_sets(config)
+    assert mp.check_set_names(config) == {(ID, "wt"): None, (ID, "ko"): None}
+
+
+def test_set_of_a_condition():
+    config = cfg(sets={"wt": "sigma", "ko": "sigma-2"})
+    assert mp.condition_set(config, [ID, "wt"]) == "sigma"
+    assert mp.condition_set(config, (ID, "ko")) == "sigma-2"
+    assert mp.has_sets(config)
+
+
+def test_set_is_inherited_and_the_innermost_wins():
+    config = cfg(conds=("wt", "ko", "fnr"), sets={"fnr": "fnr"}, idset="sigma")
+    assert mp.check_set_names(config) == {(ID, "wt"): "sigma", (ID, "ko"): "sigma", (ID, "fnr"): "fnr"}
+    # the conditions are still the leaves that hold SAMPLES
+    assert conditions(config) == [[ID, "wt"], [ID, "ko"], [ID, "fnr"]]
+
+
+@pytest.mark.parametrize("name", ["a_b", "a/b", "", " x", "-a", "a b", "ä", "a.b"])
+def test_set_name_takes_letters_digits_and_minus(name):
+    with pytest.raises(mu.ConfigError, match=r"SETTINGS\.E\.wt\.SET"):
+        mp.condition_set(cfg(sets={"wt": name}), [ID, "wt"])
+
+
+@pytest.mark.parametrize("name", [1, True, None, ["a"], {"a": 1}, 1.5])
+def test_set_name_has_to_be_a_string(name):
+    """No conversion: SET: 1 is not the set '1'."""
+    with pytest.raises(mu.ConfigError, match="string"):
+        mp.check_set_names(cfg(sets={"wt": name}))
+
+
+def test_set_names_are_unique_without_regard_to_case():
+    with pytest.raises(mu.ConfigError, match="differ only in case"):
+        mp.check_set_names(cfg(sets={"wt": "Sigma", "ko": "sigma"}))
+    assert mp.check_set_names(cfg(sets={"wt": "a", "ko": "a"}))[(ID, "ko")] == "a"
+
+
+def test_set_belongs_below_settings_not_into_it():
+    config = cfg()
+    config["SETTINGS"]["SET"] = "x"
+    with pytest.raises(mu.ConfigError, match="SETTINGS.SET"):
+        mp.check_set_names(config)
+
+
+def test_directory_and_file_prefix_of_a_set():
+    assert mp.set_tool_dir("macs3", None) == "macs3"
+    assert mp.set_tool_dir("macs3", "sigma") == "macs3-sigma"
+    assert mp.set_tool_dir("deseq2_DE", "h3k27ac-1") == "deseq2_DE-h3k27ac-1"
+    assert mp.set_file_prefix(None) == "allconditions"
+    assert mp.set_file_prefix("sigma") == "set-sigma"
+
+
+# --------------------------------------------------------------------------- #
+# Grouping per step and mixed configs
+# --------------------------------------------------------------------------- #
+
+
+def test_step_sets_groups_the_conditions_in_their_order():
+    config = cfg(conds=("wt", "ko", "fnr"), sets={"wt": "sigma", "ko": "sigma", "fnr": "fnr"})
+    assert mp.step_sets(config, "PEAKS") == {"sigma": [[ID, "wt"], [ID, "ko"]], "fnr": [[ID, "fnr"]]}
+    assert mp.analysis_sets(config, "PEAKS", conditions(config)) == [
+        ("sigma", [[ID, "wt"], [ID, "ko"]]), ("fnr", [[ID, "fnr"]]),
+    ]
+
+
+def test_without_set_the_step_is_not_restricted():
+    config = cfg()
+    assert mp.step_sets(config, "PEAKS") == {None: [[ID, "wt"], [ID, "ko"]]}
+    assert mp.analysis_sets(config, "PEAKS", conditions(config)) == [(None, None)]
+
+
+def test_condition_without_an_entry_takes_no_part():
+    """The inputs in a condition of their own: no SET, no PEAKS entry, in no set."""
+    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))
+    assert mp.step_sets(config, "PEAKS") == {"a": [[ID, "wt"]], "b": [[ID, "ko"]]}
+    # and with a SET of its own it still is no sub-workflow of PEAKS
+    config["SETTINGS"][ID]["inp"]["SET"] = "inputs"
+    assert mp.step_sets(config, "PEAKS") == {"a": [[ID, "wt"]], "b": [[ID, "ko"]]}
+
+
+def test_mixed_config_is_refused_per_step():
+    config = cfg(sets={"wt": "a"})
+    with pytest.raises(mu.ConfigError, match=r"PEAKS.*E/ko.*no SET") as err:
+        mp.step_sets(config, "PEAKS")
+    assert "E/wt" in str(err.value)
+    with pytest.raises(mu.ConfigError, match="PEAKS"):
+        mp.check_analysis_sets(config)
+
+
+def test_mixed_is_decided_per_step():
+    """inp has no SET and no PEAKS entry: fine for PEAKS, not for TRACKS where it takes part."""
+    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))
+    mp.check_analysis_sets(config)
+    with_step(config, "TRACKS")
+    with pytest.raises(mu.ConfigError, match=r"TRACKS.*E/inp"):
+        mp.check_analysis_sets(config)
+    del config["TRACKS"][ID]["inp"]
+    mp.check_analysis_sets(config)
+
+
+def test_step_where_no_condition_with_a_set_takes_part_is_unnamed():
+    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))
+    with_step(config, "TRACKS", conds=["inp"])
+    assert mp.step_sets(config, "TRACKS") == {None: [[ID, "inp"]]}
+    assert mp.analysis_sets(config, "TRACKS", conditions(config)) == [(None, None)]
+
+
+# --------------------------------------------------------------------------- #
+# References, annotations, read layout
+# --------------------------------------------------------------------------- #
+
+
+def test_step_reference_follows_the_header():
+    """PEAKS reads the condition level before the tool level, TRACKS the tool level first."""
+    config = with_step(cfg(), "TRACKS")
+    cond = [ID, "wt"]
+    assert mp.step_reference(config, "PEAKS", cond, "macs3") == ("GENOMES/ref.fa.gz", "GENOMES/ref.gtf.gz")
+    config["PEAKS"]["REFERENCE"] = "GENOMES/step.fa.gz"
+    config["PEAKS"]["ANNOTATION"] = "GENOMES/step.gtf.gz"
+    assert mp.step_reference(config, "PEAKS", cond, "macs3") == ("GENOMES/step.fa.gz", "GENOMES/step.gtf.gz")
+    config["PEAKS"][ID]["wt"]["macs3"]["REFERENCE"] = "GENOMES/tool.fa.gz"
+    assert mp.step_reference(config, "PEAKS", cond, "macs3")[0] == "GENOMES/tool.fa.gz"
+    config["PEAKS"][ID]["wt"]["REFERENCE"] = "GENOMES/cond.fa.gz"
+    assert mp.step_reference(config, "PEAKS", cond, "macs3")[0] == "GENOMES/cond.fa.gz"
+    assert mp.step_reference(config, "PEAKS", [ID, "ko"], "macs3")[0] == "GENOMES/step.fa.gz"
+    config["TRACKS"][ID]["wt"]["REFERENCE"] = "GENOMES/cond.fa.gz"
+    config["TRACKS"][ID]["wt"]["ucsc"]["REFERENCE"] = "GENOMES/tool.fa.gz"
+    assert mp.step_reference(config, "TRACKS", cond, "ucsc")[0] == "GENOMES/tool.fa.gz"
+    # GFF is the fallback of an empty GTF
+    config["SETTINGS"][ID]["ko"]["ANNOTATION"] = {"GTF": "", "GFF": "GENOMES/ref.gff.gz"}
+    assert mp.step_reference(config, "TRACKS", [ID, "ko"], "ucsc")[1] == "GENOMES/ref.gff.gz"
+
+
+def test_the_header_still_reads_the_levels_in_that_order():
+    """step_reference repeats the lookups of header.smk, which is not generated from it."""
+    header = (REPO / "workflows" / "header.smk").read_text()
+    assert "REF = PEAKCONF.get('REFERENCE', PEAKCONF[PEAKENV].get('REFERENCE', config['PEAKS'].get('REFERENCE')))" in header
+    assert "ANNOPEAK = PEAKCONF.get('ANNOTATION', PEAKCONF[PEAKENV].get('ANNOTATION', config['PEAKS'].get('ANNOTATION')))" in header
+    assert header.count("REF = XCONF[XENV].get('REFERENCE', XCONF.get('REFERENCE', config[x].get('REFERENCE')))") == 1
+    assert header.count('REF = XCONF[XENV].get("REFERENCE", XCONF.get("REFERENCE", config[x].get("REFERENCE")))') == 1
+    assert "ANNOTATION = ANNO.get('GTF') if 'GTF' in ANNO and ANNO.get('GTF') != '' else ANNO.get('GFF')" in header
+
+
+def test_two_genomes_without_set_stop():
+    config = cfg()
+    config["SETTINGS"][ID]["ko"]["REFERENCE"] = "GENOMES/other.fa.gz"
+    with pytest.raises(mu.ConfigError, match=r"PEAKS.*REFERENCE.*SET") as err:
+        mp.check_analysis_sets(config)
+    assert "GENOMES/other.fa.gz" in str(err.value) and "E/ko" in str(err.value)
+
+
+def test_two_genomes_in_two_sets_are_fine():
+    config = cfg(sets={"wt": "a", "ko": "b"})
+    config["SETTINGS"][ID]["ko"]["REFERENCE"] = "GENOMES/other.fa.gz"
+    config["SETTINGS"][ID]["ko"]["ANNOTATION"]["GTF"] = "GENOMES/other.gtf.gz"
+    mp.check_analysis_sets(config)
+
+
+def test_a_named_set_that_mixes_genomes_stops():
+    config = cfg(sets={"wt": "a", "ko": "a"})
+    config["SETTINGS"][ID]["ko"]["REFERENCE"] = "GENOMES/other.fa.gz"
+    with pytest.raises(mu.ConfigError, match=r"PEAKS.*analysis set 'a'.*REFERENCE"):
+        mp.check_analysis_sets(config)
+
+
+def test_tool_level_reference_is_part_of_the_check():
+    config = cfg(sets={"wt": "a", "ko": "a"})
+    config["PEAKS"][ID]["ko"]["macs3"]["REFERENCE"] = "GENOMES/other.fa.gz"
+    with pytest.raises(mu.ConfigError, match="REFERENCE"):
+        mp.check_analysis_sets(config)
+    # and it can make two conditions agree
+    config["SETTINGS"][ID]["ko"]["REFERENCE"] = "GENOMES/other.fa.gz"
+    config["PEAKS"][ID]["ko"]["macs3"]["REFERENCE"] = "GENOMES/ref.fa.gz"
+    mp.check_analysis_sets(config)
+
+
+def test_mapping_only_config_with_two_genomes_keeps_working():
+    config = cfg(workflows="MAPPING")
+    config["SETTINGS"][ID]["ko"]["REFERENCE"] = "GENOMES/other.fa.gz"
+    mp.check_analysis_sets(config)
+
+
+def test_annotation_is_compared_only_where_the_step_reads_it():
+    config = with_step(cfg(workflows="MAPPING"), "TRACKS")
+    del config["PEAKS"]
+    config["SETTINGS"][ID]["ko"]["ANNOTATION"]["GTF"] = "GENOMES/other.gtf.gz"
+    mp.check_analysis_sets(config)  # ucsc reads no annotation
+    with_step(config, "COUNTING", tool="countreads")
+    with pytest.raises(mu.ConfigError, match=r"COUNTING.*ANNOTATION"):
+        mp.check_analysis_sets(config)
+
+
+def test_control_from_another_genome_stops():
+    config = cfg(conds=("wt", "ko"), sets={"wt": "a", "ko": "b"})
+    config["SETTINGS"][ID]["ko"]["REFERENCE"] = "GENOMES/other.fa.gz"
+    config["SETTINGS"][ID]["ko"]["SAMPLES"] = ["ip1", "ip2"]
+    config["SETTINGS"][ID]["ko"]["GROUPS"] = ["ko", "ko"]
+    config["PEAKS"][ID]["ko"]["COMPARABLE"] = {"ip1": f"{ID}/wt/in1"}
+    with pytest.raises(mu.ConfigError, match=r"control E/wt/in1.*E/ko/ip1.*REFERENCE"):
+        mp.check_analysis_sets(config)
+
+
+@pytest.mark.parametrize("key", ["ANNOTATION", "BLACKLIST"])
+def test_step_level_key_shared_by_sets_of_two_genomes_stops(key):
+    config = cfg(sets={"wt": "a", "ko": "b"})
+    config["SETTINGS"][ID]["ko"]["REFERENCE"] = "GENOMES/other.fa.gz"
+    config["PEAKS"][key] = "GENOMES/shared.x"
+    with pytest.raises(mu.ConfigError, match=rf"PEAKS\.{key}.*'a'.*'b'"):
+        mp.check_analysis_sets(config)
+    # a condition with its own value does not use the one of the step
+    config["PEAKS"][ID]["ko"][key] = "GENOMES/other.x"
+    mp.check_analysis_sets(config)
+    # sets of one genome share it
+    config = cfg(sets={"wt": "a", "ko": "b"})
+    config["PEAKS"][key] = "GENOMES/shared.x"
+    mp.check_analysis_sets(config)
+
+
+def test_postde_with_sets_of_two_genomes_stops():
+    config = with_de(cfg(conds=("wt", "ko", "fnr", "inp"), sets={"wt": "a", "ko": "a", "fnr": "b", "inp": "b"}),
+                     counton=None, comparable={})
+    for cond in ("fnr", "inp"):
+        config["SETTINGS"][ID][cond]["REFERENCE"] = "GENOMES/other.fa.gz"
+        config["SETTINGS"][ID][cond]["ANNOTATION"]["GTF"] = "GENOMES/other.gtf.gz"
+    config["PEAKS"]["COMPARABLE"] = {}
+    mp.check_analysis_sets(config)
+    config["DE"]["POSTDE"] = {"enabled": True}
+    with pytest.raises(mu.ConfigError, match=r"DE\.POSTDE.*'a'.*'b'"):
+        mp.check_analysis_sets(config)
+
+
+def test_read_layout_has_to_agree_inside_a_set():
+    config = with_step(cfg(sets={"wt": "a", "ko": "a"}), "TRACKS")
+    config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "paired"
+    with pytest.raises(mu.ConfigError, match=r"TRACKS.*analysis set 'a'.*paired.*single|TRACKS.*analysis set 'a'.*single.*paired"):
+        mp.check_analysis_sets(config)
+    # the MACS tools read the layout per sample
+    del config["TRACKS"]
+    config["WORKFLOWS"] = "MAPPING,PEAKS"
+    mp.check_analysis_sets(config)
+    # two sets may differ
+    config = with_step(cfg(sets={"wt": "a", "ko": "b"}), "TRACKS")
+    config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "paired"
+    mp.check_analysis_sets(config)
+
+
+def test_read_layout_of_the_step_counts_not_the_one_of_settings():
+    config = with_step(cfg(sets={"wt": "a", "ko": "a"}), "TRACKS")
+    config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "paired"
+    config["TRACKS"][ID]["ko"]["SEQUENCING"] = "single"
+    mp.check_analysis_sets(config)
+
+
+def test_strandedness_is_compared_where_the_step_reads_it():
+    config = with_step(cfg(), "TRACKS")
+    config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "single,rf"
+    mp.check_analysis_sets(config)  # ucsc.smk reads the pairedness only
+    with_step(config, "COUNTING", tool="countreads")
+    with pytest.raises(mu.ConfigError, match=r"COUNTING.*without SET.*rf"):
+        mp.check_analysis_sets(config)
+
+
+# --------------------------------------------------------------------------- #
+# Startup: Nextflow, steps outside the ChIP path, comparisons
+# --------------------------------------------------------------------------- #
+
+
+def test_nextflow_with_set_stops():
+    """Until the Nextflow generation knows analysis sets it must not ignore them."""
+    config = cfg(sets={"wt": "a", "ko": "b"})
+    with pytest.raises(mu.ConfigError, match="--nextflow"):
+        mp.check_analysis_sets(config, nextflow=True)
+    mp.check_analysis_sets(config, nextflow=False)
+    mp.check_analysis_sets(cfg(), nextflow=True)
+
+
+def test_startup_calls_the_check_before_the_checks_that_group_by_set():
+    source = inspect.getsource(mr.main)
+    call = "mp.check_analysis_sets(config, nextflow=knownargs.nextflow)"
+    assert call in source
+    assert source.index(call) < source.index("mp.check_de_counton(config)")
+    assert source.index(call) < source.index("mp.check_peak_options(config)")
+    assert 'sys.exit("SETTINGS invalid: " + str(err))' in source
+
+
+def test_steps_outside_the_chip_path_get_a_warning(caplog):
+    config = with_step(with_step(cfg(sets={"wt": "a", "ko": "b"}), "TRACKS"), "COUNTING", tool="countreads")
+    with caplog.at_level(logging.WARNING):
+        mp.check_analysis_sets(config)
+    hits = [x.getMessage() for x in caplog.records if "not yet verified" in x.getMessage()]
+    assert len(hits) == 1 and "COUNTING" in hits[0], hits
+    caplog.clear()
+    # gene mode DE is outside, DE on consensus peaks is not
+    config = with_de(cfg(sets={"wt": "a", "ko": "a"}), counton=None)
+    with caplog.at_level(logging.WARNING):
+        mp.check_analysis_sets(config)
+    assert ["DE" in x.getMessage() for x in caplog.records if "not yet verified" in x.getMessage()] == [True]
+    caplog.clear()
+    config = with_de(cfg(sets={"wt": "a", "ko": "a"}))
+    with caplog.at_level(logging.WARNING):
+        mp.check_analysis_sets(config)
+        # no warning without sets
+        mp.check_analysis_sets(with_step(cfg(), "COUNTING", tool="countreads"))
+    assert not [x for x in caplog.records if "not yet verified" in x.getMessage()]
+
+
+def test_comparison_is_checked_per_set_in_peak_mode():
+    """COMPARABLE stays global: every set that runs DE needs the groups of every comparison."""
+    def three():
+        config = cfg(conds=("wt", "ko", "fnr"), sets={"wt": "sigma", "ko": "sigma", "fnr": "fnr"})
+        config["PEAKS"][ID]["fnr"]["COMPARABLE"] = {}  # no input in this condition
+        return config
+
+    # a set that does not run DE needs no group of the comparisons
+    assert mp.check_de_counton(with_de(three(), conds=["wt", "ko"])) == "peaks"
+    with_de_fnr = with_de(three())
+    with pytest.raises(mu.ConfigError, match=r"analysis set 'fnr'.*wt-vs-ko.*group wt"):
+        mp.check_de_counton(with_de_fnr)
+    # the groups in two sets do not make a comparison
+    split = with_de(cfg(sets={"wt": "a", "ko": "b"}))
+    with pytest.raises(mu.ConfigError, match=r"analysis set 'a'.*wt-vs-ko.*group ko"):
+        mp.check_de_counton(split)
+
+
+def test_comparison_is_checked_per_set_in_gene_mode():
+    config = with_de(cfg(sets={"wt": "a", "ko": "b"}), counton=None)
+    with pytest.raises(mu.ConfigError, match=r"DE: the analysis set 'a'.*group ko.*wt-vs-ko"):
+        mp.check_analysis_sets(config)
+    mp.check_analysis_sets(with_de(cfg(sets={"wt": "a", "ko": "a"}), counton=None))
+    # without sets nothing changes here
+    mp.check_analysis_sets(with_de(cfg(), counton=None, comparable={"x": [["wt"], ["nogroup"]]}))
+
+
+# --------------------------------------------------------------------------- #
+# PEAKS: options per set, controls and their FILTER
+# --------------------------------------------------------------------------- #
+
+
+def test_run_options_are_compared_inside_a_set_only():
+    config = cfg(sets={"wt": "a", "ko": "b"})
+    config["PEAKS"]["CHIPQC"] = True
+    config["PEAKS"][ID]["wt"]["macs3"]["OPTIONS"]["MULTI"] = "--title A"
+    config["PEAKS"][ID]["ko"]["macs3"]["OPTIONS"]["MULTI"] = "--title B"
+    mp.check_peak_options(config)
+    for cond in ("wt", "ko"):
+        config["SETTINGS"][ID][cond]["SET"] = "a"
+    with pytest.raises(mu.ConfigError, match=r"MULTI of macs3 differs between conditions.*analysis set 'a'"):
+        mp.check_peak_options(config)
+    del config["SETTINGS"][ID]["wt"]["SET"], config["SETTINGS"][ID]["ko"]["SET"]
+    with pytest.raises(mu.ConfigError, match="MULTI of macs3 differs between conditions") as err:
+        mp.check_peak_options(config)
+    assert "analysis set" not in str(err.value)
+
+
+def test_control_takes_the_filter_of_its_own_entry():
+    config = cfg(sets={"wt": "a", "ko": "b"})
+    config["PEAKS"][ID]["ko"]["COMPARABLE"] = {"ip1": f"{ID}/wt/in1", "ip2": f"{ID}/wt/in1"}
+    config["PEAKS"][ID]["wt"]["macs3"]["OPTIONS"]["FILTER"] = "-q 10"
+    called = [f"{ID}/ko/{x}" for x in NAMES["ko"]]
+    pool = called + [f"{ID}/wt/{x}" for x in NAMES["wt"]]
+    assert mp.peak_control_filters(config, "macs3", called, pool) == {f"{ID}/wt/in1": "-q 10"}
+
+
+def test_control_without_an_entry_takes_the_filter_of_its_ip():
+    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))
+    config["PEAKS"][ID]["ko"]["macs3"]["OPTIONS"]["FILTER"] = "-q 10"
+    pool = [f"{ID}/{c}/{x}" for c in ("wt", "ko", "inp") for x in NAMES[c]]
+    wt = [f"{ID}/wt/{x}" for x in NAMES["wt"]]
+    ko = [f"{ID}/ko/{x}" for x in NAMES["ko"]]
+    assert mp.peak_control_filters(config, "macs3", wt, pool) == {f"{ID}/inp/in1": FILTER, f"{ID}/inp/in2": FILTER}
+    assert mp.peak_control_filters(config, "macs3", ko, pool) == {f"{ID}/inp/in1": "-q 10", f"{ID}/inp/in2": "-q 10"}
+    # controls of the called conditions themselves are not listed, they have their SETTINGS
+    assert mp.peak_control_filters(cfg(), "macs3", wt, wt + ko) == {}
+
+
+def test_one_control_with_two_filters_inside_a_set_stops():
+    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "a"}))
+    config["PEAKS"][ID]["ko"]["macs3"]["OPTIONS"]["FILTER"] = "-q 10"
+    with pytest.raises(mu.ConfigError, match=r"control E/inp/in1.*analysis set 'a'.*-q 10") as err:
+        mp.check_peak_options(config)
+    assert FILTER in str(err.value)
+    # in two sets each one filters its own copy
+    config["SETTINGS"][ID]["ko"]["SET"] = "b"
+    mp.check_peak_options(config)
+    # and without any SET the conditions are one run
+    for cond in ("wt", "ko"):
+        del config["SETTINGS"][ID][cond]["SET"]
+    with pytest.raises(mu.ConfigError, match=r"control E/inp/in1.*-q 10"):
+        mp.check_peak_options(config)
+
+
+def test_peak_filter_reads_the_carried_filter():
+    """In the sub-config a control of another condition has no SETTINGS, its FILTER is carried."""
+    sub = cfg(conds=("wt",))
+    sample = f"{ID}/inp/in1"
+    assert mp.peak_filter(sample, sub, "macs3") == ""
+    sub["CONTROLFILTER"] = {"macs3": {sample: FILTER}}
+    assert mp.peak_filter(sample, sub, "macs3") == FILTER
+    assert mp.peak_filter(sample, sub, "macs3_PEAKS") == FILTER
+    assert mp.peak_filter(f"{ID}/inp/in2", sub, "macs3") == ""
+    assert mp.peak_filter(f"{ID}/wt/ip1", sub, "macs3") == FILTER
+
+
+def test_hub_and_report_name_the_set():
+    sub = cfg(conds=("wt", "ko"))
+    samples = [f"{ID}/{c}/{x}" for c in ("wt", "ko") for x in NAMES[c]]
+    assert mp.peak_hub_id(samples, sub) == "E_ko-E_wt"
+    sub["PEAKS"]["CHIPQC"] = True
+    sub["PEAKS"][ID]["wt"]["macs3"]["OPTIONS"]["MULTI"] = "--title 'ChIP QC' -c x.yaml"
+    assert mp.peak_qc_run_option(samples, sub, "macs3", "MULTI") == "--title 'ChIP QC' -c x.yaml"
+    sub["ANALYSISSET"] = "sigma"
+    assert mp.peak_hub_id(samples, sub) == "sigma"
+    assert mp.peak_qc_run_option(samples, sub, "macs3", "MULTI") == "--title 'ChIP QC sigma' -c x.yaml"
+    sub["PEAKS"][ID]["wt"]["macs3"]["OPTIONS"]["MULTI"] = "-i QC"
+    assert mp.peak_qc_run_option(samples, sub, "macs3", "MULTI") == "-i 'QC sigma'"
+    sub["PEAKS"][ID]["wt"]["macs3"]["OPTIONS"]["MULTI"] = "--title=QC"
+    assert mp.peak_qc_run_option(samples, sub, "macs3", "MULTI") == "'--title=QC sigma'"
+    del sub["PEAKS"][ID]["wt"]["macs3"]["OPTIONS"]["MULTI"]
+    assert mp.peak_qc_run_option(samples, sub, "macs3", "MULTI") == "--title sigma"
+    # only the title of the report, no other option
+    assert mp.peak_qc_run_option(samples, sub, "macs3", "FINGERPRINT") == ""
+
+
+def test_track_hub_of_a_set():
+    sub = {"SETTINGS": {}}
+    assert mp.track_hub_uid(sub, "E/wt") == "TRACKS/E_wt"
+    assert mp.track_hub_options(sub, "-n x") == "-n x"
+    sub["ANALYSISSET"] = "sigma"
+    assert mp.track_hub_uid(sub, "E/wt") == "TRACKS/set-sigma_"
+    assert mp.track_hub_options(sub, "-n x") == "-b 'sigma' --hubshortlabel 'sigma' --hublonglabel 'TRACKS sigma' -n x"
+    text = (REPO / "workflows" / "ucsc.smk").read_text()
+    assert "uid = lambda wildcards: track_hub_uid(config, SETS)" in text
+    assert "options = lambda wildcards: track_hub_options(config, track_options(wildcards))," in text
+
+
+# --------------------------------------------------------------------------- #
+# DE on consensus peaks
+# --------------------------------------------------------------------------- #
+
+
+def test_de_reads_the_peaks_run_of_its_set():
+    sub = with_de(cfg())
+    assert mp.de_peak_dir(sub, "star") == "PEAKS/star/macs3"
+    assert mp.de_peak_dir(sub, "") == "PEAKS/macs3"
+    assert mp.resolve_peak_env(sub) == mp.resolve_peak_env(sub, rundir=True) == "macs3"
+    sub["ANALYSISSET"] = "sigma"
+    assert mp.resolve_peak_env(sub) == "macs3"
+    assert mp.resolve_peak_env(sub, rundir=True) == "macs3-sigma"
+    assert mp.de_peak_dir(sub, "star") == "PEAKS/star/macs3-sigma"
+    for name in ("deseq2_DE.smk", "edger_DE.smk"):
+        text = (REPO / "workflows" / name).read_text()
+        assert "DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, resolve_peak_env(config, rundir=True)] if x])\n" in text, name
+
+
+def test_ip_of_one_set_that_is_control_in_another_stays_a_de_sample(tmp_path, monkeypatch):
+    """Controls are resolved per set: in its own set the sample is called and counted."""
+    config = cfg(conds=("wt", "ko", "fnr"), sets={"wt": "sigma", "ko": "sigma", "fnr": "fnr"})
+    for cond in ("wt", "ko"):
+        config["SETTINGS"][ID][cond]["SAMPLES"] = ["ip1", "ip2"]
+        config["SETTINGS"][ID][cond]["GROUPS"] = [cond, cond]
+    config["PEAKS"]["COMPARABLE"] = {}
+    config["PEAKS"][ID]["fnr"]["COMPARABLE"] = {"ip1": f"{ID}/wt/ip2", "ip2": f"{ID}/wt/ip2"}
+    with_de(config, conds=["wt", "ko"])
+    _fastq(tmp_path, monkeypatch, config)
+    samples = mp.get_samples_postprocess(config, "DE")
+    assert f"{ID}/wt/ip2" in samples and len(samples) == 4
+    # without sets it is the control of the run and not counted
+    for cond in ("wt", "ko", "fnr"):
+        del config["SETTINGS"][ID][cond]["SET"]
+    config["DE"][ID]["fnr"] = copy.deepcopy(config["DE"][ID]["wt"])
+    with_de_all = mp.get_samples_postprocess(config, "DE")
+    assert f"{ID}/wt/ip2" not in with_de_all
+
+
+# --------------------------------------------------------------------------- #
+# Generation
+# --------------------------------------------------------------------------- #
+
+
+def test_peaks_is_generated_once_per_set(tmp_path, monkeypatch):
+    config = with_inputs(cfg(conds=("wt", "ko", "fnr", "inp"), sets={"wt": "sigma", "ko": "sigma", "fnr": "fnr"}))
+    files = _generate(config, "PEAKS", tmp_path, monkeypatch)
+    assert sorted(files) == ["set-fnr_star_PEAKS_macs3_subsnake.smk", "set-sigma_star_PEAKS_macs3_subsnake.smk"]
+    text, sub = files["set-sigma_star_PEAKS_macs3_subsnake.smk"]
+    assert "\ncombo = 'star/macs3-sigma'\n" in text and "\nscombo = 'star'\n" in text
+    assert sub["ANALYSISSET"] == "sigma"
+    assert sorted(sub["SETTINGS"][ID]) == ["ko", "wt"]
+    assert sorted(sub["PEAKS"][ID]) == ["ko", "wt"]
+    assert sub["SAMPLES"] == [f"{ID}/{c}/{x}" for c in ("wt", "ko") for x in sorted(NAMES[c])]
+    assert sorted(sub["CONTROLSAMPLES"]) == sorted(f"{ID}/{c}/{x}" for c in ("fnr", "inp") for x in NAMES[c])
+    assert sub["CONTROLFILTER"] == {"macs3": {f"{ID}/inp/in1": FILTER, f"{ID}/inp/in2": FILTER}}
+    assert sub["PEAKSENV"] == "macs3"
+    text, sub = files["set-fnr_star_PEAKS_macs3_subsnake.smk"]
+    assert "\ncombo = 'star/macs3-fnr'\n" in text
+    assert sub["ANALYSISSET"] == "fnr" and sorted(sub["SETTINGS"][ID]) == ["fnr"]
+    assert sub["SAMPLES"] == [f"{ID}/fnr/ip1", f"{ID}/fnr/ip2"]
+    assert Path("SubSnakes/set-fnr_star_PEAKS_macs3_subconfig.json").is_file()
+
+
+def test_set_at_the_id_level_generates_one_set(tmp_path, monkeypatch):
+    config = cfg(idset="all")
+    files = _generate(config, "PEAKS", tmp_path, monkeypatch)
+    assert list(files) == ["set-all_star_PEAKS_macs3_subsnake.smk"]
+    sub = files["set-all_star_PEAKS_macs3_subsnake.smk"][1]
+    assert sub["ANALYSISSET"] == "all" and "CONTROLFILTER" not in sub
+    assert sub.get("CONTROLSAMPLES", []) == []
+
+
+def test_ip_in_one_set_and_control_in_another(tmp_path, monkeypatch):
+    """The control is filtered in the set that uses it, with the FILTER of its own entry."""
+    config = cfg(conds=("wt", "fnr"), sets={"wt": "sigma", "fnr": "fnr"})
+    config["PEAKS"][ID]["wt"]["macs3"]["OPTIONS"]["FILTER"] = "-q 10"
+    config["PEAKS"][ID]["fnr"]["COMPARABLE"] = {"ip1": f"{ID}/wt/in1", "ip2": f"{ID}/wt/in1"}
+    files = _generate(config, "PEAKS", tmp_path, monkeypatch)
+    sub = files["set-fnr_star_PEAKS_macs3_subsnake.smk"][1]
+    assert sub["CONTROLFILTER"] == {"macs3": {f"{ID}/wt/in1": "-q 10"}}
+    assert "CONTROLFILTER" not in files["set-sigma_star_PEAKS_macs3_subsnake.smk"][1]
+
+
+def test_without_set_peaks_is_generated_as_before(tmp_path, monkeypatch):
+    files = _generate(cfg(), "PEAKS", tmp_path, monkeypatch)
+    assert list(files) == ["allconditions_star_PEAKS_macs3_subsnake.smk"]
+    text, sub = files["allconditions_star_PEAKS_macs3_subsnake.smk"]
+    assert "\ncombo = 'star/macs3'\n" in text
+    assert "ANALYSISSET" not in sub and "CONTROLFILTER" not in sub and "CONTROLSAMPLES" not in sub
+    assert sorted(sub["SETTINGS"][ID]) == ["ko", "wt"]
+    assert Path("SubSnakes/allconditions_star_PEAKS_macs3_subconfig.json").is_file()
+
+
+def test_without_set_nextflow_generates_as_before(tmp_path, monkeypatch):
+    """Nextflow does not know analysis sets yet (a SET stops it at startup): a config
+    without SET keeps its one run over all conditions."""
+    config = cfg()
+    _fastq(tmp_path, monkeypatch, config)
+    monkeypatch.setattr(mw, "workflowpath", str(REPO / "workflows"))
+    monkeypatch.setattr(mw, "envpath", str(REPO / "envs") + os.sep)
+    conds = mp.get_conditions(config)
+    _pre, sub, _post = mw.get_processes(config)
+    combos = mw.get_combo(sub, config, conds)
+    mp.create_skeleton("SubFlows", None)
+    jobs = mw.nf_make_post(
+        "PEAKS", config, mp.get_samples_postprocess(config, "PEAKS"), conds, "SubFlows", "INFO", combinations=combos
+    )
+    assert jobs and len(jobs) == 1, jobs
+    assert os.path.basename(jobs[0][1]) == "allconditions_star_PEAKS_macs3_subconfig.json"
+    subconf = json.loads(Path(jobs[0][1]).read_text())
+    assert "ANALYSISSET" not in subconf and "CONTROLFILTER" not in subconf
+    assert sorted(subconf["SETTINGS"][ID]) == ["ko", "wt"]
+
+
+def test_without_set_a_control_only_condition_gets_the_filter_of_its_ip(tmp_path, monkeypatch):
+    """The one change for configs without SET: such a control was filtered without FILTER."""
+    config = with_inputs(cfg(conds=("wt", "ko", "inp")))
+    files = _generate(config, "PEAKS", tmp_path, monkeypatch)
+    sub = files["allconditions_star_PEAKS_macs3_subsnake.smk"][1]
+    assert "ANALYSISSET" not in sub
+    assert sub["CONTROLFILTER"] == {"macs3": {f"{ID}/inp/in1": FILTER, f"{ID}/inp/in2": FILTER}}
+
+
+def test_de_on_peaks_is_generated_per_set(tmp_path, monkeypatch):
+    config = cfg(conds=("wt", "ko", "fnr", "inp"), sets={"wt": "sigma", "ko": "sigma", "fnr": "b", "inp": "b"})
+    config["SETTINGS"][ID]["inp"]["SAMPLES"] = ["ip1", "ip2"]
+    config["SETTINGS"][ID]["inp"]["GROUPS"] = ["ko", "ko"]
+    config["SETTINGS"][ID]["fnr"]["GROUPS"] = ["wt", "wt"]
+    for cond in ("wt", "ko"):
+        config["SETTINGS"][ID][cond]["SAMPLES"] = ["ip1", "ip2"]
+        config["SETTINGS"][ID][cond]["GROUPS"] = [cond, cond]
+    config["PEAKS"]["COMPARABLE"] = {}
+    with_de(config)
+    files = _generate(config, "DE", tmp_path, monkeypatch)
+    assert sorted(files) == [
+        "set-b_star_DE_deseq2_subsnake.smk", "set-b_star_DE_edger_subsnake.smk",
+        "set-sigma_star_DE_deseq2_subsnake.smk", "set-sigma_star_DE_edger_subsnake.smk",
+    ]
+    text, sub = files["set-b_star_DE_edger_subsnake.smk"]
+    assert "\ncombo = 'star/edger_DE-b'\n" in text
+    assert sub["ANALYSISSET"] == "b" and sub["DE"]["PEAKTOOL"] == "macs3"
+    assert sub["SAMPLES"] == [f"{ID}/{c}/{x}" for c in ("fnr", "inp") for x in ("ip1", "ip2")]
+    assert sub["DE"]["COMPARABLE"] == {"wt-vs-ko": [["wt"], ["ko"]]}
+    assert mp.de_peak_dir(sub, "star") == "PEAKS/star/macs3-b"
+    sub = files["set-sigma_star_DE_deseq2_subsnake.smk"][1]
+    assert sub["SAMPLES"] == [f"{ID}/{c}/{x}" for c in ("wt", "ko") for x in ("ip1", "ip2")]
+    assert sorted(sub["SETTINGS"][ID]) == ["ko", "wt"]
+
+
+def test_without_set_de_is_generated_as_before(tmp_path, monkeypatch):
+    files = _generate(with_de(cfg()), "DE", tmp_path, monkeypatch)
+    assert sorted(files) == ["allconditions_star_DE_deseq2_subsnake.smk", "allconditions_star_DE_edger_subsnake.smk"]
+    text, sub = files["allconditions_star_DE_deseq2_subsnake.smk"]
+    assert "\ncombo = 'star/deseq2_DE'\n" in text and "ANALYSISSET" not in sub
+    assert mp.de_peak_dir(sub, "star") == "PEAKS/star/macs3"
+
+
+def test_tracks_is_generated_per_set(tmp_path, monkeypatch):
+    config = with_step(cfg(sets={"wt": "a", "ko": "b"}), "TRACKS")
+    files = _generate(config, "TRACKS", tmp_path, monkeypatch)
+    assert sorted(files) == ["set-a_star_TRACKS_ucsc_subsnake.smk", "set-b_star_TRACKS_ucsc_subsnake.smk"]
+    sub = files["set-b_star_TRACKS_ucsc_subsnake.smk"][1]
+    assert sub["ANALYSISSET"] == "b" and sorted(sub["SETTINGS"][ID]) == ["ko"]
+    assert mp.track_hub_uid(sub, "E/ko") == "TRACKS/set-b_"
+    config = with_step(cfg(), "TRACKS")
+    files = _generate(config, "TRACKS", tmp_path / "noset", monkeypatch)
+    assert list(files) == ["allconditions_star_TRACKS_ucsc_subsnake.smk"]
+    assert "ANALYSISSET" not in files["allconditions_star_TRACKS_ucsc_subsnake.smk"][1]
+
+
+def test_sets_do_not_leak_between_the_sub_configs_of_a_step(tmp_path, monkeypatch):
+    """A set without a control from outside must not inherit CONTROLFILTER of the one before."""
+    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))
+    config["PEAKS"][ID]["ko"]["COMPARABLE"] = {"ip1": "in1", "ip2": "in1"}
+    files = _generate(config, "PEAKS", tmp_path, monkeypatch)
+    assert "CONTROLFILTER" in files["set-a_star_PEAKS_macs3_subsnake.smk"][1]
+    assert "CONTROLFILTER" not in files["set-b_star_PEAKS_macs3_subsnake.smk"][1]
+
+
+def test_skipped_condition_is_named_once(tmp_path, monkeypatch, caplog):
+    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))
+    with caplog.at_level(logging.WARNING):
+        _generate(config, "PEAKS", tmp_path, monkeypatch)
+    hits = [x.getMessage() for x in caplog.records if "has no entry for PEAKS" in x.getMessage() and "E/inp" in x.getMessage()]
+    assert len(hits) == 1, hits
+
+
+# --------------------------------------------------------------------------- #
+# Summary
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("name,heading", [("deseq2_DE-sigma", "## DESEQ2 sigma  {.tabset}"), ("deseq2_DE", "## DESEQ2  {.tabset}")])
+def test_summary_snippet_names_the_set(tmp_path, name, heading):
+    """The set is a heading of its own next to the tool: one report, a tab per set."""
+    files = [
+        f"/x/DE/star/{name}/Tables/DE_DESEQ2_star_wt-vs-ko_table_results.tsv.gz",
+        f"/x/DE/star/{name}/Figures/DE_DESEQ2_star_wt-vs-ko_figure_MA.png",
+    ]
+    out = tmp_path / "RmdSnippets" / "star" / f"{name}.Rmd"
+    script = REPO / "scripts" / "Analysis" / "RmdCreator.py"
+    done = subprocess.run(
+        [sys.executable, str(script), "--files", *files, "--output", str(out), "--env", "deseq2_DE"],
+        cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert done.returncode == 0 and out.is_file(), done.stderr
+    lines = out.read_text().splitlines()
+    assert heading in [x.rstrip() for x in lines], lines[:6]
+    assert lines[0].startswith("# Differential Gene Expression")

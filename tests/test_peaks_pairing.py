@@ -812,19 +812,29 @@ def test_peak_filter_is_read_per_sample(tmp_path, monkeypatch, caplog):
 
 
 def test_peak_filter_of_a_control_from_a_skipped_condition(tmp_path, monkeypatch, caplog):
-    """B has no entry for the tool: its sample is filtered with the BLACKLIST only."""
+    """B has no entry for the tool: its sample that is a control takes the FILTER of its IP.
+
+    The generator carries it in CONTROLFILTER of the sub-config (mp.peak_control_filters).
+    Without that key, a sub-config of an older version, the control has no FILTER and a
+    warning names it once.
+    """
     def tweak(cfg):
         cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FILTER"] = "-q 30"
         cfg["PEAKS"]["BLACKLIST"] = "GENOMES/bl.bed.gz"
 
     sub = _filter_sub(tmp_path, monkeypatch, tweak, {"A/ip1": "B/in1", "ip2": "in1"})
     assert sorted(sub["CONTROLSAMPLES"]) == ["B/in1", "B/ip1", "B/ip2"]
+    assert sub["CONTROLFILTER"] == {"macs3": {"B/in1": "-q 30"}}
     pool = sub["SAMPLES"] + sub["CONTROLSAMPLES"]
     assert mp.peak_control_bam("A/ip1", "sorted", sub, pool, bamdir=FILTERED) == f"{FILTERED}/B/in1_mapped_sorted.bam"
     # the warning is given once per process, other tests ask for the sample as well
     monkeypatch.setattr(mp, "_PEAK_FILTER_WARNED", set())
     with caplog.at_level("WARNING"):
-        assert mp.peak_filter("B/in1", sub, "macs3") == ""
+        assert mp.peak_filter("B/in1", sub, "macs3") == "-q 30"
+    assert not [r for r in caplog.records if r.levelname == "WARNING" and "B/in1" in r.getMessage()]
+    old = {k: v for k, v in sub.items() if k != "CONTROLFILTER"}
+    with caplog.at_level("WARNING"):
+        assert mp.peak_filter("B/in1", old, "macs3") == ""
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "B/in1" in r.getMessage()]
     assert len(warnings) == 1 and "FILTER" in warnings[0], warnings
     assert mp.peak_filter("A/ip1", sub, "macs3") == "-q 30"
@@ -1397,6 +1407,18 @@ def test_nextflow_generation_leaves_out_the_samples_of_a_skipped_condition(tmp_p
         "samples": ["A/ip1", "A/ip2"], "labels": ["A_ip1", "A_ip2"], "groups": ["g", "g"], "minreps": 3}
     assert _assert_idr_is_what_snakemake_resolves(jobs[0]) == [
         {"name": "g/A_ip1_vs_A_ip2", "a": "A/ip1", "b": "A/ip2", "ptype": "narrowPeak", "opts": ""}]
+
+
+def test_nextflow_generation_gives_a_control_of_a_skipped_condition_the_filter_of_its_ip(tmp_path, monkeypatch):
+    """As Snakemake: B has no entry for the tool, its sample is filtered like the IP it is
+    the control of. Both generators carry that FILTER in the sub-config."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"A/ip1": "B/in1", "ip2": "in1"})
+    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FILTER"] = "-q 30"
+    jobs = _skip_generate("nf", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    assert json.loads(Path(jobs[0][1]).read_text())["CONTROLFILTER"] == {"macs3": {"B/in1": "-q 30"}}
+    bams = _nf_json(jobs[0], "PEAKBAMS")
+    assert bams["B/in1"]["filter"] == "-q 30" and bams["A/ip1"]["filter"] == "-q 30"
 
 
 def test_nextflow_generation_idr_without_pairs(tmp_path, monkeypatch, caplog):
@@ -2030,7 +2052,8 @@ def test_nextflow_generation_hands_filter_and_blacklist_over_per_sample(tmp_path
     """FilterPeakBam of Nextflow gets FILTER, BLACKLIST and the read layout of a sample
     with the parameter PEAKBAMS: what the Snakemake rule gets from MONSDA.Params for
     wildcards.file, for every IP and every control. The control of a skipped condition
-    has the BLACKLIST of its condition and no FILTER, it has no options of the tool.
+    has the BLACKLIST of its condition and the FILTER of its IP, it has no options of the
+    tool (CONTROLFILTER of the sub-config, written by both generators).
     The keys do not change the samples and controls of the run, and an option with
     quotes arrives as it was written."""
     quoted = "-e 'mapq >= 30 && !flag.dup'"
@@ -2040,14 +2063,12 @@ def test_nextflow_generation_hands_filter_and_blacklist_over_per_sample(tmp_path
     cfg["PEAKS"]["BLACKLIST"] = "GENOMES/step.bed.gz"
     cfg["PEAKS"]["B"] = {"BLACKLIST": "GENOMES/b.bed"}
     cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FILTER"] = quoted
-    # generating the workflow names the control that gets no FILTER, as Snakemake does
-    # when it reads the rule
+    # the control gets the FILTER of its IP, no warning about a control without FILTER
     monkeypatch.setattr(mp, "_PEAK_FILTER_WARNED", set())
     caplog.clear()
     with caplog.at_level("WARNING"):
         jobs = _skip_generate("nf", cfg, tmp_path / "keys")
-    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "B/in1" in r.getMessage()]
-    assert len(warnings) == 1 and "no FILTER is applied to it" in warnings[0], warnings
+    assert not [r for r in caplog.records if r.levelname == "WARNING" and "B/in1" in r.getMessage()]
     assert plain and len(plain) == 1 and jobs and len(jobs) == 1, (plain, jobs)
 
     def args(job):
@@ -2069,7 +2090,7 @@ def test_nextflow_generation_hands_filter_and_blacklist_over_per_sample(tmp_path
     ip = {"filter": quoted, "blacklist": "GENOMES/step.bed.gz", "layout": "single", "format": formats}
     assert _assert_peakbams_are_what_snakemake_asks(jobs[0]) == {
         "A/ip1": ip,
-        "B/in1": {"blacklist": "GENOMES/b.bed", "layout": "single"},
+        "B/in1": {"filter": quoted, "blacklist": "GENOMES/b.bed", "layout": "single"},
         "A/ip2": ip,
         "A/in1": {"filter": quoted, "blacklist": "GENOMES/step.bed.gz", "layout": "single"},
     }

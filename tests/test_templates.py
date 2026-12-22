@@ -1095,7 +1095,8 @@ def test_de_templates_have_peak_mode():
         assert "/FILTERED/{file}_mapped_" in text, name
         # the tool is resolved once, the read layout of the filtered BAMs is asked for it too
         assert "DEPEAKTOOL = resolve_peak_env(config)" in text, name
-        assert "DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, DEPEAKTOOL] if x])" in text, name
+        # the directory of the PEAKS run, with the analysis set of the DE run (mp.de_peak_dir)
+        assert "DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, resolve_peak_env(config, rundir=True)] if x])" in text, name
         # the empty consensus set stops the rule before featureCounts is called: the checks of
         # peak mode are the text of MONSDA.Params.de_peak_guard, passed as a param so that the
         # command of gene mode stays the one without them
