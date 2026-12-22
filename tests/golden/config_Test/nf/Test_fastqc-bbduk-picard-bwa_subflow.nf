@@ -158,6 +158,20 @@ def sample_params(tool, key, sample){
     }
     return bycond[cond][key] ?: ''
 }
+def sample_meta(name, sample){
+    def packed = get_always(name)
+    if (packed == null){
+        throw new Exception("sample_meta: parameter '"+name+"' is not set, needed for sample '"+sample+"'")
+    }
+    def bysample = (packed instanceof Map) ? packed : new groovy.json.JsonSlurperClassic().parseText(packed.toString())
+    if (!bysample.containsKey(sample.toString())){
+        throw new Exception("sample_meta: no entry for sample '"+sample+"' in "+name+", known: "+bysample.keySet())
+    }
+    return bysample[sample.toString()]
+}
+def shell_quote(text){
+    return "'"+text.toString().replace("'", "'\"'\"'")+"'"
+}
 
 process qc_raw{
     conda "<REPO>/envs/${params.gQCENV}"+".yaml"
@@ -539,13 +553,9 @@ process uniqsam{
     script:
     fn = file(sam[0]).getSimpleName()
     uniq = fn+'_unique.sam.gz'
-    if (params.gCOMBO.indexOf('-bwa') > 0){
-        bwa = 'bwa'
-    } else{
-        bwa = ''
-    }
+    def mapper = get_always('MAPPINGENV') ?: ''
     """
-    ${params.gBINS}/Shells/UniqueSam_woPicard.sh $sam $uniq ${task.cpus} $bwa 2> uniq.log
+    ${params.gBINS}/Shells/UniqueSam_woPicard.sh $sam $uniq ${task.cpus} $mapper 2> uniq.log
     """
 }
 process sam2bamuniq{

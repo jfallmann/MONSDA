@@ -316,10 +316,14 @@ def test_macs_nf_input_format_matches_snakemake():
     templates still leave out the unique types here). The old
     test fn.indexOf("unique") == 0 was never true, so Nextflow always used BAM.
     """
+    # Nextflow: the answer of MONSDA.Params.peak_bam_format for the sample and the BAM type,
+    # worked out when the workflow is generated (PEAKBAMS). One PEAKPAIRED for the whole
+    # run gave every condition the layout of the first one.
     for name in ["macs2.nf", "macs3.nf"]:
         text = _read_template(name)
         assert 'indexOf("unique")' not in text, name
-        assert "PEAKPAIRED == 'paired' && !maptype.contains('unique')" in text, name
+        assert "PEAKPAIRED" not in text, name
+        assert "sample_meta('PEAKBAMS', sample).format[type]" in text, name
     # Snakemake: the same rule (paired and no unique BAM type), resolved
     # for the condition of the sample in MONSDA.Params.peak_bam_format, see test_peaks_pairing
     for name in ["macs2.smk", "macs3.smk"]:
@@ -365,7 +369,7 @@ def test_macs_nf_options_follow_the_condition_of_the_sample():
             # no global option string left that a process could use instead
             assert f"get_always('{tool}_params_{key}')" not in text, (nf, key)
         assert "PEAKSPARAMS" not in text, nf
-        assert "-f $mapmode $peakparams 2> $ol" in text, nf
+        assert "-f $mapmode $peakparams 2>> $ol" in text, nf
     assert set(MONSDA.Workflows.NF_CONDPARAMS_TOOLS) >= {"macs2", "macs3"}
     header = _read_template("header.nf")
     assert "def sample_params(tool, key, sample){" in header

@@ -87,13 +87,12 @@ process uniqsam{
     script:
     fn = file(sam[0]).getSimpleName()
     uniq = fn+'_unique.sam.gz'
-    if (COMBO.indexOf('-bwa') > 0){
-        bwa = 'bwa'
-    } else{
-        bwa = ''
-    }
+    // The script picks the filter for unique reads by mapper (bwa, minimap, bowtie2, NH:i:1
+    // for all others). Snakemake hands it MAPPED/<combo>/..., which holds the mapper; the
+    // staged file here does not, so the mapper is named.
+    def mapper = get_always('MAPPINGENV') ?: ''
     """
-    $BINS/Shells/UniqueSam_woPicard.sh $sam $uniq ${task.cpus} $bwa 2> uniq.log
+    $BINS/Shells/UniqueSam_woPicard.sh $sam $uniq ${task.cpus} $mapper 2> uniq.log
     """
 }
 

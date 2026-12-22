@@ -736,6 +736,34 @@ def test_entry_without_options_is_tolerated_for_macs_only(tmp_path, monkeypatch)
     assert isinstance(mw.nf_tool_params("B/ip1", None, cfg, "PEAKS", "piranha", "Piranha", None, None), str)
 
 
+@pytest.mark.parametrize("value", [
+    "-q 30 -F 1804",
+    "-e 'mapq >= 30 && !flag.dup'",
+    '-e "mapq >= 30"',
+    "--name 'a b' --other $HOME `id`; echo x",
+    "it's",
+])
+def test_nextflow_tool_options_are_one_word_for_the_shell(tmp_path, monkeypatch, value):
+    """The options of a tool are written into the command line of the sub-workflow, which
+    MONSDA hands to a shell. Between plain single quotes an option that holds a single
+    quote itself was cut there: FILTER -e 'mapq >= 30 && !flag.dup' reached Nextflow as
+    several words. Values without a single quote are written as before."""
+    cfg = _tools_cfg(tmp_path, monkeypatch, {"macs3": "macs3"},
+                     {"A": {"macs3": {"OPTIONS": {"FINDPEAKS": "-g 1", "FILTER": value}}}, "B": {"macs3": OPT}})
+    text = mw.nf_tool_params("A/ip1", None, cfg, "PEAKS", "macs3", "macs3", None, None)
+    words = shlex.split(text)
+    assert words == ["--PEAKSENV", "macs3", "--PEAKSBIN", "macs3",
+                     "--macs3_params_FINDPEAKS", "-g 1 ", "--macs3_params_FILTER", value + " "]
+    assert "--macs3_params_FINDPEAKS '-g 1 '" in text
+    if "'" not in value:
+        assert f"--macs3_params_FILTER '{value} '" in text
+    # the shell gives Nextflow the same words
+    import subprocess
+
+    out = subprocess.run("printf '%s\\n' " + text, shell=True, capture_output=True, text=True, env={"HOME": "/x"})
+    assert out.stdout.splitlines() == words and out.stderr == ""
+
+
 # --------------------------------------------------------------------------- #
 # Filtered BAMs: directory of the control, FILTER and BLACKLIST per sample
 # --------------------------------------------------------------------------- #
@@ -792,6 +820,8 @@ def test_peak_filter_of_a_control_from_a_skipped_condition(tmp_path, monkeypatch
     assert sorted(sub["CONTROLSAMPLES"]) == ["B/in1", "B/ip1", "B/ip2"]
     pool = sub["SAMPLES"] + sub["CONTROLSAMPLES"]
     assert mp.peak_control_bam("A/ip1", "sorted", sub, pool, bamdir=FILTERED) == f"{FILTERED}/B/in1_mapped_sorted.bam"
+    # the warning is given once per process, other tests ask for the sample as well
+    monkeypatch.setattr(mp, "_PEAK_FILTER_WARNED", set())
     with caplog.at_level("WARNING"):
         assert mp.peak_filter("B/in1", sub, "macs3") == ""
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "B/in1" in r.getMessage()]
@@ -1567,27 +1597,115 @@ def test_peaks_exclude_takes_the_condition_path(tmp_path, monkeypatch):
     assert sorted(mp.get_condition_samples(cfg, [("A",), ("B",)], "PEAKS")) == ["A/in1", "A/ip1", "B/in1", "B/ip1"]
 
 
-def test_nextflow_generation_ignores_blacklist_and_filter(tmp_path, monkeypatch):
-    """Nextflow has no read filter yet. BLACKLIST at the step level and at a skipped
-    condition and the tool option FILTER must not break its generation or change the
-    samples and controls of the run."""
+def _peakbams(job):
+    """The parameter PEAKBAMS of a generated Nextflow PEAKS job as the process gets it:
+    the values of the parameters are joined into one command line for the shell."""
+    words = shlex.split(str(job[3]["PEAKBAMS"]))
+    assert len(words) == 1, words
+    return json.loads(words[0])
+
+
+def _assert_peakbams_are_what_snakemake_asks(job, tool="macs3"):
+    """FilterPeakBam and FindPeaks of Snakemake ask MONSDA.Params for wildcards.file on
+    the sub-config. PEAKBAMS has to hold these answers, for every IP and every control."""
+    sub = json.loads(Path(job[1]).read_text())
+    pool = sub["SAMPLES"] + sub.get("CONTROLSAMPLES", [])
+    bams = _peakbams(job)
+    entries = [x.split(":") for x in job[3]["PEAKSAMPLES"].split(",")]
+    ips = [x[0] for x in entries]
+    controls = {x[1] for x in entries if len(x) > 1}
+    assert sorted(bams) == sorted(set(ips) | controls)
+    for sample, entry in bams.items():
+        assert set(entry) <= {"filter", "blacklist", "layout", "format"}, entry
+        assert entry.get("filter", "") == mp.peak_filter(sample, sub, tool), sample
+        assert entry.get("blacklist") == (mp.peak_blacklist(sample, sub) or None), sample
+        assert entry.get("layout", "") == mp.peak_sequencing(sample, sub, tool, pool), sample
+        # the format is asked for the IP only, with the BAM types of the run
+        assert ("format" in entry) == (sample in ips), sample
+        for bamtype, bamformat in entry.get("format", {}).items():
+            assert bamformat == mp.peak_bam_format(sample, bamtype, sub, tool, pool), (sample, bamtype)
+    for entry in entries:
+        assert mp.resolve_peak_control(entry[0], sub, pool) == (entry[1] if len(entry) > 1 else None), entry
+    return bams
+
+
+def test_nextflow_generation_hands_filter_and_blacklist_over_per_sample(tmp_path, monkeypatch, caplog):
+    """FilterPeakBam of Nextflow gets FILTER, BLACKLIST and the read layout of a sample
+    with the parameter PEAKBAMS: what the Snakemake rule gets from MONSDA.Params for
+    wildcards.file, for every IP and every control. The control of a skipped condition
+    has the BLACKLIST of its condition and no FILTER, it has no options of the tool.
+    The keys do not change the samples and controls of the run, and an option with
+    quotes arrives as it was written."""
+    quoted = "-e 'mapq >= 30 && !flag.dup'"
     comparable = {"A/ip1": "B/in1", "ip2": "in1"}
     plain = _skip_generate("nf", _skip_cfg(tmp_path / "plain", monkeypatch, comparable), tmp_path / "plain")
     cfg = _skip_cfg(tmp_path / "keys", monkeypatch, comparable)
     cfg["PEAKS"]["BLACKLIST"] = "GENOMES/step.bed.gz"
     cfg["PEAKS"]["B"] = {"BLACKLIST": "GENOMES/b.bed"}
-    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FILTER"] = "-q 30"
-    jobs = _skip_generate("nf", cfg, tmp_path / "keys")
+    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FILTER"] = quoted
+    # generating the workflow names the control that gets no FILTER, as Snakemake does
+    # when it reads the rule
+    monkeypatch.setattr(mp, "_PEAK_FILTER_WARNED", set())
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        jobs = _skip_generate("nf", cfg, tmp_path / "keys")
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "B/in1" in r.getMessage()]
+    assert len(warnings) == 1 and "no FILTER is applied to it" in warnings[0], warnings
     assert plain and len(plain) == 1 and jobs and len(jobs) == 1, (plain, jobs)
 
+    def args(job):
+        return shlex.split(job[2])
+
     def condparams(job):
-        args = shlex.split(job[2])
-        return json.loads(args[args.index("--macs3_condparams") + 1])
+        return json.loads(args(job)[args(job).index("--macs3_condparams") + 1])
 
     assert jobs[0][3]["PEAKSAMPLES"] == plain[0][3]["PEAKSAMPLES"] == "A/ip1:B/in1,A/ip2:A/in1"
     with_keys, without = condparams(jobs[0]), condparams(plain[0])
-    assert with_keys["A"].pop("FILTER") == "-q 30"
+    assert with_keys["A"].pop("FILTER") == quoted
     assert with_keys == without
+    # the option of the first condition as one word, it was cut at its quotes before
+    assert args(jobs[0])[args(jobs[0]).index("--macs3_params_FILTER") + 1] == quoted + " "
+    assert args(jobs[0])[args(jobs[0]).index("--macs3_params_FINDPEAKS") + 1] == "-g 1 "
+    assert "--macs3_params_FINDPEAKS '-g 1 '" in jobs[0][2]
+
+    formats = {"sorted": "BAM", "sorted_unique": "BAM"}
+    ip = {"filter": quoted, "blacklist": "GENOMES/step.bed.gz", "layout": "single", "format": formats}
+    assert _assert_peakbams_are_what_snakemake_asks(jobs[0]) == {
+        "A/ip1": ip,
+        "B/in1": {"blacklist": "GENOMES/b.bed", "layout": "single"},
+        "A/ip2": ip,
+        "A/in1": {"filter": quoted, "blacklist": "GENOMES/step.bed.gz", "layout": "single"},
+    }
+    assert _assert_peakbams_are_what_snakemake_asks(plain[0]) == {
+        "A/ip1": {"layout": "single", "format": formats},
+        "B/in1": {"layout": "single"},
+        "A/ip2": {"layout": "single", "format": formats},
+        "A/in1": {"layout": "single"},
+    }
+
+
+def test_nextflow_generation_hands_the_layout_over_per_sample(tmp_path, monkeypatch):
+    """One PEAKS run covers conditions with different read layouts. BAMPE is for the
+    paired-end samples and the BAM types that are not unique, and a control is read like
+    its IP; with DEDUP the deduplicated BAM types are called as well."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"A/ip1": "A/in1", "B/ip1": "B/in1"}, drop=None)
+    cfg["SETTINGS"]["B"]["SEQUENCING"] = "paired"
+    cfg["WORKFLOWS"] = "MAPPING,DEDUP,PEAKS"
+    cfg["DEDUP"] = {"TOOLS": {"picard": "picard"}, "A": {"picard": {"OPTIONS": {}}}, "B": {"picard": {"OPTIONS": {}}}}
+    for name in ("ip1", "ip2", "in1"):
+        (tmp_path / "FASTQ" / "B" / f"{name}.fastq.gz").unlink()
+        for mate in ("R1", "R2"):
+            (tmp_path / "FASTQ" / "B" / f"{name}_{mate}.fastq.gz").touch()
+    jobs = _skip_generate("nf", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    bams = _assert_peakbams_are_what_snakemake_asks(jobs[0])
+    types = ["sorted", "sorted_unique", "sorted_dedup", "sorted_unique_dedup"]
+    assert bams["A/ip1"] == {"layout": "single", "format": dict.fromkeys(types, "BAM")}
+    assert bams["A/in1"] == {"layout": "single"}
+    assert bams["B/in1"] == {"layout": "paired"}
+    assert bams["B/ip1"] == {"layout": "paired", "format": {
+        "sorted": "BAMPE", "sorted_unique": "BAM", "sorted_dedup": "BAMPE", "sorted_unique_dedup": "BAM"}}
+    assert list(bams["B/ip1"]["format"]) == types
 
 
 # --------------------------------------------------------------------------- #
@@ -1876,12 +1994,21 @@ def test_check_peak_options_warns_for_tools_without_the_chip_part(tmp_path, monk
     assert len(warnings) == 1 and "CHIPQC only applies to macs2, macs3" in warnings[0] and "piranha" in warnings[0]
 
 
-def test_check_peak_options_leaves_nextflow_and_other_runs_alone(tmp_path, monkeypatch):
+def test_check_peak_options_leaves_other_runs_alone(tmp_path, monkeypatch):
     cfg = _startup_cfg(tmp_path, monkeypatch, lambda cfg: cfg["PEAKS"].update({"IDR": "maybe", "FILTER": "-q 30"}))
-    # Nextflow does not read the keys
-    assert mp.check_peak_options(cfg, nextflow=True) is None
+    with pytest.raises(mu.ConfigError):
+        mp.check_peak_options(cfg)
     cfg["WORKFLOWS"] = "MAPPING"
     assert mp.check_peak_options(cfg) is None
+
+
+def test_check_peak_options_is_the_same_for_both_engines():
+    """Nextflow reads FILTER and BLACKLIST as well now, a wrong key has to stop its run
+    at startup like a Snakemake run: the check does not ask for the engine."""
+    import inspect
+
+    assert list(inspect.signature(mp.check_peak_options).parameters) == ["config"]
+    assert "nextflow" not in inspect.getsource(mp.check_peak_options).split('"""')[2]
 
 
 def test_check_peak_options_leaves_unresolved_controls_to_the_workflow(tmp_path, monkeypatch):
@@ -1899,5 +2026,6 @@ def test_startup_calls_the_peak_check():
     import MONSDA.RunMONSDA as mr
 
     text = inspect.getsource(mr.main)
-    assert "mp.check_peak_options(config, nextflow=knownargs.nextflow)" in text
+    # for Snakemake and Nextflow runs
+    assert "mp.check_peak_options(config)\n" in text
     assert 'sys.exit("PEAKS config invalid: " + str(err))' in text

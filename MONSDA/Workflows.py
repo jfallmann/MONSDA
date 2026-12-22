@@ -2756,6 +2756,19 @@ def nf_fetch_params(
             retconf["PEAKSAMPLES"] = ",".join(pairing)
             # one track hub for all conditions, same ID as in the Snakemake template
             retconf["PEAKHUB"] = mp.peak_hub_id(pairsamples, config)
+            # FILTER, BLACKLIST, read layout and MACS format of the BAMs of the
+            # run, resolved per sample as in the rules of the Snakemake templates
+            retconf["PEAKBAMS"] = shlex.quote(
+                json.dumps(
+                    nf_peak_bams(
+                        mp.samplecond(PEAKSAMPLES, config),
+                        config,
+                        PEAKSENV,
+                        controlpool,
+                        NF_PEAKTYPES_DEDUP if rundedup else NF_PEAKTYPES,
+                    )
+                )
+            )
 
     # TRACKS/COUNTING Variables
     for x in ["TRACKS", "COUNTING"]:
@@ -3138,7 +3151,11 @@ def nf_tool_params(
         for key, val in np.items():
             pars = val if val and val != "" else None
             if pars:
-                tp.append("--" + toolenv + "_params_" + str(key) + " '" + pars + " '")
+                # quoted for the shell that runs the call, an option value can
+                # hold quotes itself (-e 'mapq >= 30')
+                tp.append(
+                    "--" + toolenv + "_params_" + str(key) + " " + shlex.quote(pars + " ")
+                )
     else:
         for subwork in workflows:
             sd = mu.sub_dict(config[subwork], condition)
@@ -3180,7 +3197,12 @@ def nf_tool_params(
                 pars = val if val and val != "" else None
                 if pars:
                     tp.append(
-                        "--" + toolenv + "_params_" + str(key) + " '" + pars + " '"
+                        "--"
+                        + toolenv
+                        + "_params_"
+                        + str(key)
+                        + " "
+                        + shlex.quote(pars + " ")
                     )
 
     log.debug(logid + "DONE: " + str(tp))
@@ -3212,6 +3234,62 @@ def nf_cond_tool_params(samples: list, config: dict, subwork: str, toolenv: str)
         options = mp.tool_params(sample, None, config, subwork, toolenv).get("OPTIONS")
         bycond[cond] = {str(k): str(v) for k, v in (options or {}).items() if v}
     return "--" + toolenv + "_condparams " + shlex.quote(json.dumps(bycond))
+
+
+# BAM types the MACS templates call peaks on, PEAKTYPES of both engines
+NF_PEAKTYPES = ("sorted", "sorted_unique")
+NF_PEAKTYPES_DEDUP = NF_PEAKTYPES + ("sorted_dedup", "sorted_unique_dedup")
+
+
+@check_run
+def nf_peak_bams(ips: list, config: dict, toolenv: str, pool: list, types) -> dict:
+    """What the Nextflow MACS templates need to know about the BAMs of a PEAKS run.
+
+    The rules FilterPeakBam and FindPeaks of the Snakemake templates ask
+    MONSDA.Params per sample (wildcards.file), a run covers all conditions.
+    The same functions are called here at generation time, the templates read
+    the result with sample_meta('PEAKBAMS', sample) of header.nf when they
+    build the input channels, so the values are inputs of the tasks and a
+    changed value runs them again with -resume.
+
+    Parameters
+    ----------
+    ips : list
+        samples peaks are called for, in samplecond form
+    config : dict
+        sub-config of the PEAKS run
+    toolenv : str
+        peak caller the options are read for
+    pool : list
+        samples of the run with the samples that are only searched for controls
+    types : iterable
+        BAM types of the run
+
+    Returns
+    -------
+    dict
+        sample key -> filter (FILTER, arguments of samtools view), blacklist
+        (BLACKLIST, path of a BED file), layout (paired, single, ...), for
+        every IP and every control; IPs also get format (BAM type -> BAM or
+        BAMPE). Empty values are left out.
+    """
+    bams = OrderedDict()
+    for ip in ips:
+        control = mp.resolve_peak_control(ip, config, pool)
+        for sample in (ip, control):
+            if not sample or sample in bams:
+                continue
+            entry = OrderedDict(
+                filter=mp.peak_filter(sample, config, toolenv),
+                blacklist=mp.peak_blacklist(sample, config),
+                layout=mp.peak_sequencing(sample, config, toolenv, pool),
+            )
+            bams[sample] = OrderedDict((k, v) for k, v in entry.items() if v)
+        bams[ip]["format"] = OrderedDict(
+            (bamtype, mp.peak_bam_format(ip, bamtype, config, toolenv, pool))
+            for bamtype in types
+        )
+    return bams
 
 
 @check_run

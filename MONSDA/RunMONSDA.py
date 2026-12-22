@@ -1225,10 +1225,10 @@ def main():
         except mu.ConfigError as err:
             sys.exit("DE config invalid: " + str(err))
 
-        # filter, consensus, IDR and QC keys of PEAKS, read by the Snakemake
-        # templates of the MACS tools only when the PEAKS sub-workflow starts
+        # filter, consensus, IDR and QC keys of PEAKS, read by the templates of
+        # the MACS tools only when the PEAKS sub-workflow starts
         try:
-            mp.check_peak_options(config, nextflow=knownargs.nextflow)
+            mp.check_peak_options(config)
         except mu.ConfigError as err:
             sys.exit("PEAKS config invalid: " + str(err))
 

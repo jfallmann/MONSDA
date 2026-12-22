@@ -18,11 +18,20 @@ PEAKHUB = get_always('PEAKHUB')
 PEAKTYPES = RUNDEDUP == 'enabled' ? ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] : ['sorted', 'sorted_unique']
 
 include { UnzipGenome; UnzipGenome_no_us } from "manipulate_genome.nf"
+include { FilterPeakBam } from "peakfilter.nf"
 
 // All per sample processes carry the sample key '<condition path>/<sample>' and the BAM
 // type, the publish paths are the ones of the Snakemake template with
 // {combo} = ${SCOMBO}, {file} = ${sample} and {type} = ${type}.
 
+// Peaks are called on the filtered BAMs of FilterPeakBam, for the IP and its control.
+// The script is the shell of the Snakemake rule: the files MACS published for the sample
+// in an earlier run are removed first (narrowPeak next to broadPeak), a control without
+// reads is like no control and the log says so.
+// The FINDPEAKS options of the condition of the sample (tool_params(wildcards.file, ...) in
+// Snakemake) and BAM or BAMPE for the sample and the BAM type (peak_bam_format() of
+// MONSDA.Params) are inputs: what is only looked up in the script is no part of the task
+// hash, and a run with -resume would keep the peaks of the old options.
 process FindPeaks{
     conda "$PEAKSENV"+".yaml"
     container "oras://jfallmann/monsda:"+"$PEAKSENV"
@@ -38,7 +47,7 @@ process FindPeaks{
     }
 
     input:
-    tuple val(sample), val(type), path(bam), path(control, stageAs: 'control/*')
+    tuple val(sample), val(type), val(peakparams), val(mapmode), path(bam), val(ctl), path(control, stageAs: 'control/*')
 
     output:
     tuple val(sample), val(type), path("*_peak_${type}.bed.gz"), emit: peak
@@ -46,24 +55,23 @@ process FindPeaks{
     path "*.log", emit: log
 
     script:
-    // control is the BAM of the input control or empty, staged below control/ as it can
-    // have the name of the sample BAM when it comes from another condition
-    def bc = control ? '-c '+control : ''
+    // control is the filtered BAM of the input control or empty, staged below control/ as it
+    // can have the name of the sample BAM when it comes from another condition; ctl is its
+    // sample key
+    def cb = control ? control.toString() : ''
+    def bc = cb ? '-c '+cb : ''
     def on = name_of(sample)+'_peak_'+type
     def oz = on+'.bed.gz'
     def ol = 'findpeaks_macs_'+type+'.log'
-    // FINDPEAKS options of the condition of the sample, as tool_params(wildcards.file, ...) in Snakemake
-    def peakparams = sample_params('macs2', 'FINDPEAKS', sample)
+    // the BAMs as the log of the Snakemake rule names them
+    def ipbam = "PEAKS/${SCOMBO}/FILTERED/${sample}_mapped_${type}.bam"
+    def ctlbam = ctl ? "PEAKS/${SCOMBO}/FILTERED/${ctl}_mapped_${type}.bam" : ''
+    // what MACS wrote for the sample in an earlier run, published next to the peak file
+    def stale = "${workflow.workDir}/../PEAKS/${SCOMBO}/${sample}_peak_${type}"
     def pe = peakparams.tokenize().contains('--broad') ? 'broadPeak' : 'narrowPeak'
-    // same rule as the Snakemake template: BAMPE for paired data and BAM types that are not unique
-    def maptype = type
-    def mapmode = 'BAM'
-    if (PEAKPAIRED == 'paired' && !maptype.contains('unique')){
-        mapmode = 'BAMPE'
-    }
 
     """
-    set +o pipefail; export LC_ALL=C; if [[ -n \"\$(samtools view $bam | head -c 1 | tr '\\0\\n' __)\" ]] ;then $PEAKSBIN callpeak -t $bam $bc --outdir . -n $on -f $mapmode $peakparams 2> $ol && gzip ${on}_peaks.$pe 2>> $ol && ln ${on}_peaks.${pe}.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo \"File $bam empty\" >> $ol; fi
+    set +o pipefail; export LC_ALL=C; : > $ol; rm -f ${stale}_peaks.* ${stale}_summits.bed 2>> $ol; if [[ -n "\$(samtools view $bam | head -c 1 | tr '\\0\\n' __)" ]]; then control="$bc"; if [[ -n "$ctlbam" && -z "\$(samtools view $cb | head -c 1 | tr '\\0\\n' __)" ]]; then echo "WARNING: control $ctlbam has no reads, calling without control" >> $ol; control=""; fi; $PEAKSBIN callpeak -t $bam \$control --outdir . -n $on -f $mapmode $peakparams 2>> $ol && gzip -f ${on}_peaks.$pe 2>> $ol && ln -sfn ${on}_peaks.${pe}.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo "File $ipbam empty" >> $ol; fi
     """
 }
 
@@ -284,21 +292,15 @@ workflow PEAKS{
 
     main:
 
-    // PEAKSAMPLES entries are "ip" or "ip:control" sample keys, one item per BAM type:
-    // (sample key, type, ip bam, control bam or nothing)
-    def mapdir = "MAPPED/${COMBO}"
-    peaksamples_ch = Channel.fromList(PEAKSAMPLES.toList()).flatMap{ entry ->
-        def parts = entry.tokenize(':')
-        return PEAKTYPES.collect{ type ->
-            def suffix = "_mapped_"+type+".bam"
-            def control = parts.size() > 1 ? sample_files(mapdir, parts[1], suffix)[0] : []
-            return tuple(parts[0], type, sample_files(mapdir, parts[0], suffix)[0], control)
-        }
-    }
+    // PEAKSAMPLES entries are "ip" or "ip:control" sample keys. The mapped BAMs of every IP
+    // and every control are filtered first, peaks are called on the filtered BAMs
     genomefile = Channel.fromPath(REF)
 
     UnzipGenome(genomefile)
-    FindPeaks(peaksamples_ch)
+    FilterPeakBam(peak_filter_inputs(PEAKSAMPLES.toList(), PEAKTYPES))
+    FindPeaks(peak_call_inputs(PEAKSAMPLES.toList(), PEAKTYPES, FilterPeakBam.out.bam).map{ sample, type, bam, ctl, control ->
+        tuple(sample, type, sample_params('macs2', 'FINDPEAKS', sample), sample_meta('PEAKBAMS', sample).format[type], bam, ctl, control)
+    })
     AddSequenceToPeak(FindPeaks.out.peak.combine(UnzipGenome.out.unzipped).combine(UnzipGenome.out.index))
     if (ANNOPEAK){
         AnnotatePeak(AddSequenceToPeak.out.peak)

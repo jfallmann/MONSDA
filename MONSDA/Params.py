@@ -4395,22 +4395,21 @@ def _check_peak_key_levels(config: dict, tools: list, conditions: list):
     raise mu.ConfigError(msg)
 
 
-def check_peak_options(config: dict, nextflow: bool = False) -> None:
+def check_peak_options(config: dict) -> None:
     """validate the keys of the filter, consensus, IDR and QC part of PEAKS at startup
 
     The Snakemake templates of the MACS tools read these keys when the PEAKS
-    sub-workflow is parsed, in a full run that is after the mapping. The same
-    functions are called here on the whole config, with the samples SETTINGS
-    lists, so that a wrong value stops MONSDA before any step runs. What cannot
-    be decided without the samples found in FASTQ (a control that does not
-    resolve) is left to the sub-workflow.
+    sub-workflow is parsed, the Nextflow ones get them when it is generated, in
+    a full run that is after the mapping. The same functions are called here on
+    the whole config, with the samples SETTINGS lists, so that a wrong value
+    stops MONSDA before any step runs, for both engines. What cannot be decided
+    without the samples found in FASTQ (a control that does not resolve) is
+    left to the sub-workflow.
 
     Parameters
     ----------
     config : dict
         the whole config
-    nextflow : bool, optional
-        True for a Nextflow run, which does not read these keys: nothing is checked
 
     Raises
     ------
@@ -4430,7 +4429,7 @@ def check_peak_options(config: dict, nextflow: bool = False) -> None:
     logid = scriptname + ".Params_check_peak_options: "
     workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
     peaks = config.get("PEAKS")
-    if nextflow or "PEAKS" not in workflows or not mu.dict_inst(peaks):
+    if "PEAKS" not in workflows or not mu.dict_inst(peaks):
         return
     tools = [str(x) for x in (peaks.get("TOOLS") or [])]
     macs = [x for x in tools if x in DE_PEAK_TOOLS]

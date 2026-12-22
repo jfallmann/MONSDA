@@ -124,6 +124,27 @@ def sample_params(tool, key, sample){
     return bycond[cond][key] ?: ''
 }
 
+//What MONSDA resolved for a sample when the workflow was generated, with the functions of
+//MONSDA.Params that the Snakemake rules call per sample (wildcards.file). The parameter
+//'name' is a JSON map of sample key to values, e.g. PEAKBAMS (nf_peak_bams in Workflows.py).
+//A sample without an entry is an error, not a sample without values.
+def sample_meta(name, sample){
+    def packed = get_always(name)
+    if (packed == null){
+        throw new Exception("sample_meta: parameter '"+name+"' is not set, needed for sample '"+sample+"'")
+    }
+    def bysample = (packed instanceof Map) ? packed : new groovy.json.JsonSlurperClassic().parseText(packed.toString())
+    if (!bysample.containsKey(sample.toString())){
+        throw new Exception("sample_meta: no entry for sample '"+sample+"' in "+name+", known: "+bysample.keySet())
+    }
+    return bysample[sample.toString()]
+}
+
+//A string as one word for the shell, as {params.x:q} in a Snakemake shell
+def shell_quote(text){
+    return "'"+text.toString().replace("'", "'\"'\"'")+"'"
+}
+
 //Params from CL
 REFERENCE = "${workflow.workDir}/../"+get_always('REFERENCE')
 REFDIR = "${workflow.workDir}/../"+get_always('REFDIR')

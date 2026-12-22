@@ -161,6 +161,20 @@ def sample_params(tool, key, sample){
     }
     return bycond[cond][key] ?: ''
 }
+def sample_meta(name, sample){
+    def packed = get_always(name)
+    if (packed == null){
+        throw new Exception("sample_meta: parameter '"+name+"' is not set, needed for sample '"+sample+"'")
+    }
+    def bysample = (packed instanceof Map) ? packed : new groovy.json.JsonSlurperClassic().parseText(packed.toString())
+    if (!bysample.containsKey(sample.toString())){
+        throw new Exception("sample_meta: no entry for sample '"+sample+"' in "+name+", known: "+bysample.keySet())
+    }
+    return bysample[sample.toString()]
+}
+def shell_quote(text){
+    return "'"+text.toString().replace("'", "'\"'\"'")+"'"
+}
 
 process salmon_quant{
     conda "<REPO>/envs/${params.gCOUNTENV}"+".yaml"
