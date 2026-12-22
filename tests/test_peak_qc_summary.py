@@ -435,18 +435,55 @@ def test_rule_preseq(tmp_path, paired, ppara):
     assert (tmp_path / out.lc).read_text().startswith("TOTAL_READS\tEXPECTED_DISTINCT")
 
 
-def test_rule_preseq_failure_gives_an_empty_file(tmp_path):
-    """preseq stops on a library that is not deep enough or has no duplicates left."""
-    bam = _bam(tmp_path, "A/ip1", [], stype="sorted_unique")
+# what preseq 3.2.0 prints when it has read the library and cannot extrapolate from its duplicate
+# counts: a library of 0 to 5000 reads, one whose approximation has defects, one in which most
+# positions are seen twice
+PRESEQ_DATA_MESSAGES = [
+    "ERROR:\tmax count before zero is less than min required count (4) duplicates removed",
+    "ERROR:\ttoo many defects in the approximation, consider running in defect mode",
+    "ERROR:\tSaturation expected at double initial sample size. Unable to extrapolate",
+]
+# and when it does not get that far: arguments it cannot read, mates of a pair further apart
+# than -seg_len
+PRESEQ_OTHER_MESSAGES = [
+    "boom",
+    "ERROR:\tcannot open file: -bogus",
+    "ERROR:\tInvalid argument [x] to option [-l, -seg_len]",
+    "ERROR:\treads unsorted in: x.bam\nprev = \tchr1\t288916\t289029\tFRAG:r1\t0\t+\nIncrease seg_len if in paired end mode",
+]
+
+
+def _preseq_failure(tmp_path, message):
+    bam = _bam(tmp_path, "A/ip1", [("chr1", 5)] * 3, stype="sorted_unique")
     out = Files(lc=f"QC/PEAKS/{COMBO}/A/ip1.lc_extrap.txt")
     log = f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_preseq.log"
-    proc, calls = _run(tmp_path, "PeakQC_preseq", env={"FAKE_FAIL": "preseq"}, input=Files(bam=bam), output=out,
-                       params=Files(paired="", ppara=""), log=log)
-    assert proc.returncode == 0, proc.stderr
+    proc, calls = _run(tmp_path, "PeakQC_preseq", env={"FAKE_FAIL": "preseq", "FAKE_FAIL_MSG": message},
+                       input=Files(bam=bam), output=out, params=Files(paired="", ppara=""), log=log)
     assert len(calls) == 1
-    assert (tmp_path / out.lc).read_text() == ""
-    text = (tmp_path / log).read_text()
-    assert "preseq: boom" in text and f"preseq lc_extrap failed for {bam}, writing an empty file" in text
+    return proc, bam, tmp_path / out.lc, (tmp_path / log).read_text()
+
+
+@pytest.mark.parametrize("message", PRESEQ_DATA_MESSAGES)
+def test_rule_preseq_failure_for_the_data_gives_an_empty_file(tmp_path, message):
+    """preseq stops on a library it cannot extrapolate from. That says something about the
+    library, not about the run: an empty file and a line in the log."""
+    proc, bam, lc, text = _preseq_failure(tmp_path, message)
+    assert proc.returncode == 0, proc.stderr
+    assert lc.read_text() == ""
+    assert message in text and f"preseq lc_extrap failed for {bam}, writing an empty file" in text
+
+
+@pytest.mark.parametrize("message", PRESEQ_OTHER_MESSAGES)
+def test_rule_preseq_other_failure_fails_the_rule(tmp_path, message):
+    """Any other failure, e.g. a wrong argument in the tool option PRESEQ, gave an empty file
+    for every sample and a run without error."""
+    proc, bam, lc, text = _preseq_failure(tmp_path, message)
+    assert proc.returncode == 1
+    error = f"ERROR: preseq lc_extrap failed for {bam}"
+    assert error in proc.stderr and "tool option PRESEQ" in proc.stderr
+    # the message of the tool and the error are in the log
+    assert message in text and error in text and "writing an empty file" not in text
+    assert not lc.exists() or lc.read_text() != ""
 
 
 def test_rule_crosscorr(tmp_path):
@@ -462,10 +499,26 @@ def test_rule_crosscorr(tmp_path):
     assert len(lines) == 1 and len(lines[0].split("\t")) == 11
 
 
-def test_rule_crosscorr_failure_gives_empty_files(tmp_path):
-    """Run_spp.R stops on a library of a few hundred reads
-    ("missing value where TRUE/FALSE needed"). As for preseq the files are written empty
-    and the log says so, the run goes on to the report."""
+# what run_spp.R of phantompeakqualtools 1.2.2 ends with on a library it cannot work with: 17 to
+# 500 reads, one or two reads or reads of one strand only, no read it accepts
+SPP_DATA_MESSAGES = [
+    "Error in if ((crosscorr$rel.phantom.coeff >= 0) & (crosscorr$rel.phantom.coeff <  : \n"
+    "  missing value where TRUE/FALSE needed\nExecution halted",
+    "Error in if ((crosscorr$rel.phantom.coeff >= 0) & (crosscorr$rel.phantom.coeff <  : \n"
+    "  argument is of length zero\nExecution halted",
+    "Error in read.table(bam2align.filename, nrows = 500) : \n  no lines available in input\n"
+    "Calls: read.align -> read.table\nExecution halted",
+]
+# and on arguments it cannot read
+SPP_OTHER_MESSAGES = [
+    "boom",
+    "Error in parse.arguments(args) : Illegal argument -bogus=1\nExecution halted",
+    "Error in parse.arguments(args) : \n  Strand shift limits must be specified as -s=sepmin:sepbin:sepmax\n"
+    "Execution halted",
+]
+
+
+def _crosscorr_failure(tmp_path, message):
     bam = _bam(tmp_path, "A/ip1", [("chr1", 5)] * 3)
     out = Files(spp=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.spp.out", pdf=f"QC/PEAKS/{COMBO}/A/ip1_{QCTYPE}.spp.pdf")
     log = f"LOGS/{COMBO}/A/ip1/PEAKS/macs3/peakqc_crosscorr.log"
@@ -473,14 +526,32 @@ def test_rule_crosscorr_failure_gives_empty_files(tmp_path):
     for path in vars(out).values():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text("half written")
-    proc, calls = _run(tmp_path, "PeakQC_crosscorr", env={"FAKE_FAIL": "run_spp.R"}, input=Files(bam=bam), output=out,
-                       params=Files(cpara=""), log=log)
-    assert proc.returncode == 0, proc.stderr
+    proc, calls = _run(tmp_path, "PeakQC_crosscorr", env={"FAKE_FAIL": "run_spp.R", "FAKE_FAIL_MSG": message},
+                       input=Files(bam=bam), output=out, params=Files(cpara=""), log=log)
     assert len([x for x in calls if x.startswith("run_spp.R")]) == 1
-    for path in vars(out).values():
-        assert (tmp_path / path).read_text() == ""
-    text = (tmp_path / log).read_text()
-    assert "run_spp.R: boom" in text and f"run_spp.R failed for {bam}, writing empty files" in text
+    return proc, bam, [tmp_path / x for x in vars(out).values()], (tmp_path / log).read_text()
+
+
+@pytest.mark.parametrize("message", SPP_DATA_MESSAGES)
+def test_rule_crosscorr_failure_for_the_data_gives_empty_files(tmp_path, message):
+    """Run_spp.R stops on a library of a few hundred reads. As for preseq the files are
+    written empty and the log says so, the run goes on to the report."""
+    proc, bam, outputs, text = _crosscorr_failure(tmp_path, message)
+    assert proc.returncode == 0, proc.stderr
+    assert [x.read_text() for x in outputs] == ["", ""]
+    assert message in text and f"run_spp.R failed for {bam}, writing empty files" in text
+
+
+@pytest.mark.parametrize("message", SPP_OTHER_MESSAGES)
+def test_rule_crosscorr_other_failure_fails_the_rule(tmp_path, message):
+    """A wrong argument in the tool option CROSSCORR gave empty files for every sample, a run
+    without error and a report without cross-correlation."""
+    proc, bam, outputs, text = _crosscorr_failure(tmp_path, message)
+    assert proc.returncode == 1
+    error = f"ERROR: run_spp.R failed for {bam}"
+    assert error in proc.stderr and "tool option CROSSCORR" in proc.stderr
+    assert message in text and error in text and "writing empty files" not in text
+    assert "" not in [x.read_text() for x in outputs]
 
 
 @pytest.mark.parametrize("rule,outputs,tool", [

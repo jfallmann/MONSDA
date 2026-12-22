@@ -796,8 +796,11 @@ def test_peakqc_preseq_reads_non_dedup_bam():
     assert "ppara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'PRESEQ')" in rule
     shell = rule.split("shell:")[1]
     assert "if preseq lc_extrap -B {params.paired} -o {output.lc} {params.ppara} {input.bam} 2> {log}; then" in shell
-    # a library preseq cannot extrapolate does not stop the run
-    assert ": > {output.lc}" in shell and "exit" not in shell
+    # a library preseq cannot extrapolate does not stop the run, any other failure does
+    data, other = shell.split("else echo")
+    assert "elif grep -q -E 'max count before zero is less than min required count|" in data
+    assert ": > {output.lc}" in data and "exit" not in data
+    assert "exit 1" in other and "tool option PRESEQ" in other and "{output.lc}" not in other
 
 
 def test_peakqc_smk_runs_on_the_filtered_bams_of_one_type():

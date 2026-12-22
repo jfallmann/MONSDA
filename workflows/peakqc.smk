@@ -14,7 +14,8 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 # consensus peak set.
 #   PeakQC_samtools      flagstat, idxstats and stats
 #   PeakQC_preseq        preseq lc_extrap, tool option PRESEQ (e.g. "-seg_len 1000000000" for
-#                        paired-end reads whose mates are more than 5000 nt apart); a library
+#                        paired-end reads whose mates are more than 5000 nt apart, without it
+#                        preseq stops for such a library and so does the rule); a library
 #                        preseq cannot extrapolate gives an empty file
 #   PeakQC_crosscorr     run_spp.R of phantompeakqualtools (NSC, RSC), tool option CROSSCORR; a
 #                        library run_spp.R fails for (a few hundred reads) gives empty files
@@ -39,6 +40,14 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 # bamCoverage --extendReads for a paired-end sample. plotFingerprint reads all BAMs in one
 # call and gets --extendReads only if every sample is paired-end.
 # A BAM without reads and a sample without peaks give empty files, they stop no rule.
+# A tool that fails gives empty files only if it failed because of the data, which is read
+# from its message: preseq that has read the library and cannot extrapolate (too few reads or
+# no duplicates: "max count before zero is less than min required count"; "too many defects in
+# the approximation"; "Saturation expected at double initial sample size"), run_spp.R that
+# gets no cross-correlation from the reads (the error of its test on
+# crosscorr$rel.phantom.coeff; "no lines available in input"), plotCorrelation on counts
+# without variation. Every other failure, e.g. an argument in PRESEQ or CROSSCORR that the tool
+# does not know, fails the rule with the message of the tool in the log.
 # HOMER ends some of its errors (an argument it does not know) with exit status 0 and no
 # output. It is only called for a peak file with peaks, so no annotation line is an error.
 # MultiQC reads QC/PEAKS/{combo} and nothing else: the reports MACS writes next to the peaks
@@ -83,7 +92,10 @@ if PEAKCHIPQC:
         threads: 1
         params: paired = lambda wildcards: '-P' if peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL) == 'paired' else '',
                 ppara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'PRESEQ')
-        shell:  "if preseq lc_extrap -B {params.paired} -o {output.lc} {params.ppara} {input.bam} 2> {log}; then :; else echo \"preseq lc_extrap failed for {input.bam}, writing an empty file\" >> {log}; : > {output.lc}; fi"
+        shell:  "if preseq lc_extrap -B {params.paired} -o {output.lc} {params.ppara} {input.bam} 2> {log}; then :; "
+                "elif grep -q -E 'max count before zero is less than min required count|too many defects in the approximation|Saturation expected at double initial sample size' {log}; then "
+                "echo \"preseq lc_extrap failed for {input.bam}, writing an empty file\" >> {log}; : > {output.lc}; "
+                "else echo \"ERROR: preseq lc_extrap failed for {input.bam}, see its message above. Arguments of preseq are set with the tool option PRESEQ, e.g. -seg_len <n> for paired-end reads whose mates are more than 5000 nt apart\" | tee -a {log} >&2; exit 1; fi"
 
     rule PeakQC_crosscorr:
         input:  bam = "PEAKS/{combo}/FILTERED/{file}_mapped_"+PEAKQCTYPE+".bam"
@@ -96,7 +108,9 @@ if PEAKCHIPQC:
         params: cpara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'CROSSCORR')
         shell:  "set +o pipefail; if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
                 "if run_spp.R -c={input.bam} -savp={output.pdf} -out={output.spp} -tmpdir=TMP {params.cpara} > {log} 2>&1; then :; "
-                "else echo \"run_spp.R failed for {input.bam}, writing empty files\" >> {log}; : > {output.spp}; : > {output.pdf}; fi; "
+                "elif grep -q -F -e 'crosscorr$rel.phantom.coeff' -e 'no lines available in input' {log}; then "
+                "echo \"run_spp.R failed for {input.bam}, writing empty files\" >> {log}; : > {output.spp}; : > {output.pdf}; "
+                "else echo \"ERROR: run_spp.R failed for {input.bam}, see its message above. Arguments of run_spp.R are set with the tool option CROSSCORR\" | tee -a {log} >&2; exit 1; fi; "
                 "else echo \"File {input.bam} empty\" > {log}; : > {output.spp}; : > {output.pdf}; fi"
 
     rule PeakQC_bigwig:
