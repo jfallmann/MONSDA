@@ -20,7 +20,7 @@ if QC_PAIRED == 'paired':
         container: "oras://jfallmann/monsda:"+QCENV+""
         threads: 1
         params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('MULTI', "")
-        shell:  "OUT=$(dirname {output.html}); SCAN=QC/{wildcards.combo}/{wildcards.condition}; mkdir -p $OUT; export LC_ALL=C.UTF-8; multiqc -f {params.qpara} --exclude picard --exclude gatk -k json -z -s -o $OUT $SCAN 2> {log}"
+        shell:  "OUT=$(dirname {output.html}); SCAN=QC/{wildcards.combo}/{wildcards.condition}; mkdir -p $OUT; export LC_ALL=C.UTF-8; multiqc -f {params.qpara} --exclude picard --exclude gatk -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -s -o $OUT $SCAN 2> {log}"
 
 else:
     rule qc_raw:
@@ -41,4 +41,4 @@ else:
         container: "oras://jfallmann/monsda:"+QCENV+""
         threads: 1
         params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('MULTI', "")
-        shell:  "OUT=$(dirname {output.html}); SCAN=QC/{wildcards.combo}/{wildcards.condition}; mkdir -p $OUT; export LC_ALL=C.UTF-8; multiqc -f {params.qpara} --exclude picard --exclude gatk -k json -z -s -o $OUT $SCAN 2> {log}"
+        shell:  "OUT=$(dirname {output.html}); SCAN=QC/{wildcards.combo}/{wildcards.condition}; mkdir -p $OUT; export LC_ALL=C.UTF-8; multiqc -f {params.qpara} --exclude picard --exclude gatk -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -s -o $OUT $SCAN 2> {log}"
