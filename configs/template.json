@@ -19,7 +19,8 @@
                     "DECOY": {
                         "salmon": "GENOMES/Ecoli/salmon_decoy"
                     }, # OPTIONAL if tool for mapping/counting needs decoys, like e.g. salmon
-                    "IP": "iCLIP" # OPTIONAL if PEAKS is run and files need specific processing, eg. for iCLIP protocol, options are CLIP, iCLIP, revCLIP
+                    "IP": "iCLIP", # OPTIONAL if PEAKS is run and files need specific processing, eg. for iCLIP protocol, options are CLIP, iCLIP, revCLIP
+                    "SET": "experiment-1" # OPTIONAL analysis set: conditions with the same SET are analysed together by the postprocessing steps (one consensus peak set, one DE per set), conditions of different sets never. Letters, digits and '-'. Can also be set one or more levels up, for an ID or a condition, and then holds for everything below
                 }
             }
         }
@@ -194,6 +195,7 @@
                      "bowtie2": "bowtie2",
                      "minimap": "minimap2"
                  },
+                 "UNIQUEPAIRS": "on", # OPTIONAL, paired-end data: "on" (default) keeps only complete pairs in the BAM of uniquely mapped reads, a pair is unique if both mates are; "off" decides every mate on its own as up to 1.6.3. Can also be set on the level of a condition, the deepest level wins. Not a tool option
                  "id": {
                      "condition": {
                          "setting": {
@@ -325,9 +327,9 @@
         {
             "Condition": "Control"
         },
-        "BLACKLIST": "", # macs2/macs3 with Snakemake: BED file (gzipped or not) with regions to exclude, alignments that overlap one of them are removed before peak calling. Can also be set on the level of a condition, the deepest level wins. Not a tool option
-        "IDR": false, # macs2/macs3 with Snakemake: true runs idr for every pair of replicates (IP samples with the same label in GROUPS of SETTINGS). Only read at the top level of PEAKS
-        "CHIPQC": false, # macs2/macs3 with Snakemake: true runs the ChIP QC of IP samples and controls and writes a MultiQC report to QC/Multi/PEAKS. Only read at the top level of PEAKS
+        "BLACKLIST": "", # macs2/macs3: BED file (gzipped or not) with regions to exclude, alignments that overlap one of them are removed before peak calling. Can also be set on the level of a condition, the deepest level wins. Not a tool option
+        "IDR": false, # macs2/macs3: true runs idr for every pair of replicates (IP samples with the same label in GROUPS of SETTINGS). Only read at the top level of PEAKS
+        "CHIPQC": false, # macs2/macs3: true runs the ChIP QC of IP samples and controls and writes a MultiQC report to QC/Multi/PEAKS. Only read at the top level of PEAKS
         "id": {
             "condition": {
                 "setting": {  # See above
@@ -377,7 +379,7 @@
             "deseq2" : "Analysis/DE/DESEQ2.R",
             "edger"  : "Analysis/DE/EDGER.R"
         },
-        "COUNTON": "genes", # Features the reads are counted on: "genes" (default) or "peaks", the consensus peaks of the PEAKS run with macs2/macs3 of this config. "peaks" needs PEAKS before DE in WORKFLOWS and runs with Snakemake only so far. Only read at the top level of DE
+        "COUNTON": "genes", # Features the reads are counted on: "genes" (default) or "peaks", the consensus peaks of the PEAKS run with macs2/macs3 of this config. "peaks" needs PEAKS before DE in WORKFLOWS. Only read at the top level of DE
         "PEAKTOOL": "", # With COUNTON "peaks": macs2 or macs3, only needed if PEAKS runs both. Only read at the top level of DE
         "COMPARABLE" :
         {

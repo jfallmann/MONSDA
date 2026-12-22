@@ -249,6 +249,10 @@
     },
     "ENV" : "",
     "BIN" : "",
+    "comment": {
+        "UNIQUEPAIRS": "Paired-end data: 'on' (default) keeps only complete pairs in the BAM of uniquely mapped reads, a pair is unique only if both mates are. 'off' decides every mate on its own, as up to version 1.6.3. Set here for all conditions or on the level of a condition, the deepest level wins. Not a tool option. Single-end data is not affected"
+    },
+    "UNIQUEPAIRS": "on",
     "rustar": {
       "comment": {
         "INDEX": "Rust STAR reimplementation, STAR option names, but only a subset is implemented, --outSAMprimaryFlag and --outTmpDir are not",
@@ -513,9 +517,9 @@
     "BIN" : "",
     "IP": "",
     "comment": {
-        "BLACKLIST": "macs2/macs3 with Snakemake: BED file (gzipped or not) with regions to exclude, alignments that overlap one of them are removed before peak calling. Set here for all conditions or on the level of a condition, the deepest level wins. Not a tool option. Leave blank for no blacklist",
-        "IDR": "macs2/macs3 with Snakemake: true runs idr for every pair of replicates (IP samples with the same label in GROUPS of SETTINGS), default false. Only read here at the top level of PEAKS",
-        "CHIPQC": "macs2/macs3 with Snakemake: true runs the ChIP QC (samtools, preseq, phantompeakqualtools, deepTools, HOMER, FRiP) of IP samples and controls and writes a MultiQC report to QC/Multi/PEAKS, default false. Only read here at the top level of PEAKS"
+        "BLACKLIST": "macs2/macs3: BED file (gzipped or not) with regions to exclude, alignments that overlap one of them are removed before peak calling. Set here for all conditions or on the level of a condition, the deepest level wins. Not a tool option. Leave blank for no blacklist",
+        "IDR": "macs2/macs3: true runs idr for every pair of replicates (IP samples with the same label in GROUPS of SETTINGS), default false. Only read here at the top level of PEAKS",
+        "CHIPQC": "macs2/macs3: true runs the ChIP QC (samtools, preseq, phantompeakqualtools, deepTools, HOMER, FRiP) of IP samples and controls and writes a MultiQC report to QC/Multi/PEAKS, default false. Only read here at the top level of PEAKS"
     },
     "BLACKLIST": "",
     "IDR": false,
@@ -626,7 +630,7 @@
     "ENV" : "",
     "BIN" : "",
     "comment": {
-        "COUNTON": "Features the reads are counted on: 'genes' (default) are the genes of the annotation, 'peaks' the consensus peaks of the PEAKS run with macs2/macs3 of this config. 'peaks' needs PEAKS before DE in WORKFLOWS, COUNTTOOL featureCounts, POSTDE disabled, and runs with Snakemake only so far. Only read here at the top level of DE",
+        "COUNTON": "Features the reads are counted on: 'genes' (default) are the genes of the annotation, 'peaks' the consensus peaks of the PEAKS run with macs2/macs3 of this config. 'peaks' needs PEAKS before DE in WORKFLOWS, COUNTTOOL featureCounts and POSTDE disabled. Only read here at the top level of DE",
         "PEAKTOOL": "With COUNTON 'peaks': macs2 or macs3, the peak caller whose consensus peaks are counted on. Only needed if PEAKS runs both, leave blank otherwise. Only read here at the top level of DE"
     },
     "COUNTON": "genes",
