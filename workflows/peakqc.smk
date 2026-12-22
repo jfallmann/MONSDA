@@ -29,8 +29,11 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 #                        plotProfile, tool option PROFILE (arguments of computeMatrix)
 #   PeakQC_annotate      HOMER annotatePeaks.pl for the peaks of every IP sample,
 #   PeakQC_annotate_consensus  and for the consensus peak set of every BAM type, tool option ANNOTATE
-#   PeakQC_tables        tables for MultiQC: FRiP, number of peaks, peaks per annotation category
-#   PeakQC_multiqc       one report for the run, QC/Multi/PEAKS/{combo}/multiqc_report.html,
+#   PeakQC_tables        tables for MultiQC: FRiP, number of peaks, peaks per annotation category,
+#                        and the summary of the peak calls (peaksummary.smk: control and reads
+#                        of every IP, which IP was called without its control) for the BAM type
+#                        of the QC
+#   PeakQC_multiqc      one report for the run, QC/Multi/PEAKS/{combo}/multiqc_report.html,
 #                        tool option MULTI
 # Profile and annotation need an annotation and are left out without one.
 # CROSSCORR, PRESEQ and ANNOTATE are read for the condition of the sample. FINGERPRINT,
@@ -231,16 +234,19 @@ if PEAKCHIPQC:
     rule PeakQC_tables:
         input:  bams = expand("PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam", combo=combo, file=PEAKIPS, type=PEAKQCTYPE),
                 peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, type=PEAKQCTYPE),
-                homer = expand("QC/PEAKS/{combo}/{file}_peak_{type}.annotatePeaks.txt", combo=combo, file=PEAKIPS, type=PEAKQCTYPE) if PEAKQCANNO else []
+                homer = expand("QC/PEAKS/{combo}/{file}_peak_{type}.annotatePeaks.txt", combo=combo, file=PEAKIPS, type=PEAKQCTYPE) if PEAKQCANNO else [],
+                summary = "PEAKS/{combo}/peak_summary.tsv"
         output: frip = "QC/PEAKS/{combo}/frip_mqc.tsv",
                 peakcount = "QC/PEAKS/{combo}/peakcount_mqc.tsv",
+                summary = "QC/PEAKS/{combo}/peak_summary_mqc.tsv",
                 anno = ["QC/PEAKS/{combo}/annotation_mqc.tsv"] if PEAKQCANNO else []
         log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peakqc_tables.log"
         conda:  "base.yaml"
         container: "oras://jfallmann/monsda:base"
         threads: 1
         params: bins = BINS,
-                labels = ' '.join(PEAKLABELS)
+                labels = ' '.join(PEAKLABELS),
+                qctype = PEAKQCTYPE
         shell:  "export LC_ALL=C; rm -f {output}; : > {log}; tmpd=$(mktemp -d -p TMP peakqc_tables.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
                 "labels=({params.labels}); bams=({input.bams}); peaks=({input.peaks}); homer=({input.homer}); "
                 "for i in \"${{!labels[@]}}\"; do "
@@ -250,14 +256,15 @@ if PEAKCHIPQC:
                 "python3 {params.bins}/Analysis/PeakQCSummary.py frip --sample ${{labels[$i]}} --reads-in-peaks $inpeaks --reads-total $total --out {output.frip} 2>> {log}; "
                 "python3 {params.bins}/Analysis/PeakQCSummary.py peakcount --sample ${{labels[$i]}} --peaks ${{peaks[$i]}} --out {output.peakcount} 2>> {log}; "
                 "if [[ ${{#homer[@]}} -gt 0 ]]; then python3 {params.bins}/Analysis/PeakQCSummary.py annotation --sample ${{labels[$i]}} --homer ${{homer[$i]}} --out {output.anno} 2>> {log}; fi; "
-                "done"
+                "done; "
+                "python3 {params.bins}/Analysis/PeakSummary.py mqc --summary {input.summary} --type {params.qctype} --out {output.summary} 2>> {log}"
 
     PEAKQCFILES = (
         expand("QC/PEAKS/{combo}/{file}_{type}.{ext}", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE, ext=['flagstat', 'idxstats', 'stats', 'spp.out', 'bw'])
         + expand("QC/PEAKS/{combo}/{file}.lc_extrap.txt", combo=combo, file=PEAKQCSAMPLES)
         + expand("QC/PEAKS/{combo}/fingerprint_{type}.{ext}", combo=combo, type=PEAKQCTYPE, ext=['raw.txt', 'qcmetrics.txt', 'pdf'])
         + expand("QC/PEAKS/{combo}/correlation_{type}.{ext}", combo=combo, type=PEAKQCTYPE, ext=['npz', 'tab', 'pdf'])
-        + expand("QC/PEAKS/{combo}/{table}_mqc.tsv", combo=combo, table=['frip', 'peakcount'])
+        + expand("QC/PEAKS/{combo}/{table}_mqc.tsv", combo=combo, table=['frip', 'peakcount', 'peak_summary'])
     )
     if PEAKQCANNO:
         PEAKQCFILES += (
@@ -276,7 +283,7 @@ if PEAKCHIPQC:
                 stats = expand("QC/PEAKS/{combo}/{file}_{type}.stats", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE),
                 spp = expand("QC/PEAKS/{combo}/{file}_{type}.spp.out", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE),
                 lc = expand("QC/PEAKS/{combo}/{file}.lc_extrap.txt", combo=combo, file=PEAKQCSAMPLES),
-                runqc = expand("QC/PEAKS/{combo}/{name}", combo=combo, name=['fingerprint_'+PEAKQCTYPE+'.raw.txt', 'fingerprint_'+PEAKQCTYPE+'.qcmetrics.txt', 'correlation_'+PEAKQCTYPE+'.tab', 'frip_mqc.tsv', 'peakcount_mqc.tsv'] + (['profile_'+PEAKQCTYPE+'.tab', 'annotation_mqc.tsv'] if PEAKQCANNO else [])),
+                runqc = expand("QC/PEAKS/{combo}/{name}", combo=combo, name=['fingerprint_'+PEAKQCTYPE+'.raw.txt', 'fingerprint_'+PEAKQCTYPE+'.qcmetrics.txt', 'correlation_'+PEAKQCTYPE+'.tab', 'frip_mqc.tsv', 'peakcount_mqc.tsv', 'peak_summary_mqc.tsv'] + (['profile_'+PEAKQCTYPE+'.tab', 'annotation_mqc.tsv'] if PEAKQCANNO else [])),
                 peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, type=PEAKQCTYPE),
                 idr = expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=PEAKQCTYPE) if PEAKIDR else []
         output: html = report("QC/Multi/PEAKS/{combo}/multiqc_report.html", category="QC")

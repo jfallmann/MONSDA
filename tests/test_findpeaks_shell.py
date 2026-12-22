@@ -170,7 +170,10 @@ def test_findpeaks_shell_control_without_reads_is_no_control(tmp_path, tool):
     assert proc.returncode == 0, proc.stderr
     assert calls[0] == f"callpeak -t {IP} --outdir {OUTDIR} -n {NAME} -f BAM -g 1"
     log = (tmp_path / LOG).read_text()
-    assert f"WARNING: control {CONTROL} has no reads, calling without control" in log
+    warning = f"WARNING: control {CONTROL} has no reads, calling {IP} WITHOUT control"
+    assert warning in log
+    # also on the error stream of the job: the log of one job of many is easy to miss
+    assert proc.stderr.splitlines() == [warning]
     # the messages of MACS are still in the log
     assert "INFO fake macs" in log
     assert _peaks(tmp_path) == "chr1\t1\t10\tpeak\n"
@@ -181,7 +184,7 @@ def test_findpeaks_shell_sample_without_control(tmp_path, tool):
     proc, calls = _run(tmp_path, tool, control=None)
     assert proc.returncode == 0, proc.stderr
     assert calls[0] == f"callpeak -t {IP} --outdir {OUTDIR} -n {NAME} -f BAM -g 1"
-    assert "WARNING" not in (tmp_path / LOG).read_text()
+    assert "WARNING" not in (tmp_path / LOG).read_text() and proc.stderr == ""
 
 
 @pytest.mark.parametrize("tool", TOOLS)

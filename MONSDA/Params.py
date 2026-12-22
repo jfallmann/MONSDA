@@ -2581,6 +2581,29 @@ def get_peak_controls(config: dict, samples: list, pool: list = None) -> set:
     return controls
 
 
+def peak_summary_controls(samples: list, config: dict, pool: list = None) -> list:
+    """control of each IP sample of a PEAKS run, for the summary of the peak calls
+
+    The control FindPeaks gets for the sample (resolve_peak_control), one entry
+    per sample in the order of samples, so that a shell can index both lists.
+
+    Parameters
+    ----------
+    samples : list
+        IP samples in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    pool : list, optional
+        samples to search the controls in, by default samples
+
+    Returns
+    -------
+    list
+        control in samplecond form, ``-`` for a sample without control
+    """
+    return [resolve_peak_control(x, config, pool or samples) or "-" for x in samples]
+
+
 def _check_comparable_keys(samples: list, config: dict):
     """every key of a COMPARABLE has to match a sample it applies to"""
     groups = dict()

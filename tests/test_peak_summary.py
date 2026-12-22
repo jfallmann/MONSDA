@@ -1,0 +1,436 @@
+"""Summary table of the peak calls of a PEAKS run: PeakSummary.py and the rule PeakSummary.
+
+A control without reads is like no control (the IP is called without it), an IP without
+reads is not called. Both must be easy to see: a table below ``PEAKS/{combo}/`` that is
+always written, lines for the console, and with CHIPQC a table in the MultiQC report.
+
+The shell of the rule is read from ``workflows/peaksummary.smk`` and formatted with the
+formatter of Snakemake. ``samtools`` is replaced by a script (a text file stands for a BAM,
+one read per line), ``PeakSummary.py`` is run for real.
+"""
+import ast
+import gzip
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOWS = ROOT / "workflows"
+SCRIPT = ROOT / "scripts/Analysis/PeakSummary.py"
+
+spec = importlib.util.spec_from_file_location("PeakSummary", SCRIPT)
+ps = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ps)
+
+COLUMNS = ["sample", "bam_type", "control", "reads_ip", "reads_control", "peaks", "status"]
+WITH_CONTROL = "called with control"
+NO_CONTROL = "called without control: none assigned"
+EMPTY_CONTROL = "WARNING: called without control: the control has no reads"
+EMPTY_IP = "WARNING: not called: the IP has no reads"
+
+
+def run_cli(*args):
+    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, text=True, timeout=60)
+
+
+def write_gz(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt") as fh:
+        fh.write(text)
+    return path
+
+
+def peakfile(path, n):
+    return write_gz(path, "".join(f"chr1\t{i * 100}\t{i * 100 + 50}\tp{i}\t250\t.\t8.1\t30.2\t27.5\t4\n" for i in range(n)))
+
+
+def read_table(path):
+    lines = Path(path).read_text().splitlines()
+    header = [x for x in lines if x.startswith("#")]
+    body = [x.split("\t") for x in lines[len(header):]]
+    return header, body[0], body[1:]
+
+
+# --------------------------------------------------------------------------- #
+# PeakSummary.py
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("control,reads_ip,reads_control,expected", [
+    ("A/in1", 10, 5, WITH_CONTROL),
+    (None, 10, None, NO_CONTROL),
+    ("A/in1", 10, 0, EMPTY_CONTROL),
+    ("A/in1", 0, 5, EMPTY_IP),
+    ("A/in1", 0, 0, EMPTY_IP),
+    (None, 0, None, EMPTY_IP),
+])
+def test_status_says_what_the_peak_caller_was_given(control, reads_ip, reads_control, expected):
+    assert ps.status(control, reads_ip, reads_control) == expected
+
+
+def test_status_has_no_comma():
+    """MultiQC 1.35 breaks a table cell at a comma."""
+    for text in (ps.WITH_CONTROL, ps.NO_CONTROL, ps.EMPTY_CONTROL, ps.EMPTY_IP):
+        assert "," not in text and "\t" not in text
+
+
+def _rows(tmp_path):
+    """Four peak calls: with control, control without reads, no control, IP without reads."""
+    pk = [peakfile(tmp_path / f"p{i}.bed.gz", n) for i, n in enumerate((3, 2, 1, 0))]
+    rows = tmp_path / "rows.tsv"
+    rows.write_text(
+        f"ID/A/ip1\tsorted\tID/A/in1\t100\t80\t{pk[0]}\n"
+        f"ID/A/ip2\tsorted\tID/B/in.2\t90\t0\t{pk[1]}\n"
+        f"ID/B/ip-3\tsorted\t-\t70\t-\t{pk[2]}\n"
+        f"ID/B/ip4\tsorted_unique\tID/A/in1\t0\t80\t{pk[3]}\n")
+    return rows
+
+
+def test_table_has_one_line_per_peak_call(tmp_path):
+    out = tmp_path / "peak_summary.tsv"
+    proc = run_cli("table", "--rows", _rows(tmp_path), "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    header, columns, rows = read_table(out)
+    assert header == [] and columns == COLUMNS
+    assert rows == [
+        ["ID/A/ip1", "sorted", "ID/A/in1", "100", "80", "3", WITH_CONTROL],
+        ["ID/A/ip2", "sorted", "ID/B/in.2", "90", "0", "2", EMPTY_CONTROL],
+        ["ID/B/ip-3", "sorted", "NA", "70", "NA", "1", NO_CONTROL],
+        ["ID/B/ip4", "sorted_unique", "ID/A/in1", "0", "80", "0", EMPTY_IP],
+    ]
+    assert sorted(x.name for x in tmp_path.iterdir() if x.name.startswith("peak_summary")) == ["peak_summary.tsv"]
+
+
+def test_table_prints_a_line_for_every_call_without_its_control_or_without_reads(tmp_path):
+    out = tmp_path / "peak_summary.tsv"
+    proc = run_cli("table", "--rows", _rows(tmp_path), "--out", out)
+    assert proc.returncode == 0 and proc.stderr == ""
+    assert proc.stdout.splitlines() == [
+        "WARNING: PEAKS: ID/A/ip2 (sorted) was called WITHOUT control, its control ID/B/in.2 has no reads",
+        "WARNING: PEAKS: ID/B/ip4 (sorted_unique) was not called, it has no reads",
+        f"WARNING: PEAKS: 2 of 4 peak calls without their control or without reads, see {out}",
+    ]
+    # a run needs none of these words to end: MONSDA stops on them in the output of a workflow
+    assert not re.search(r"error|exception", proc.stdout, flags=re.IGNORECASE)
+
+
+def test_table_of_a_run_without_such_a_call_prints_nothing(tmp_path):
+    pk = peakfile(tmp_path / "p.bed.gz", 2)
+    rows = tmp_path / "rows.tsv"
+    rows.write_text(f"A/ip1\tsorted\tA/in1\t5\t5\t{pk}\nA/ip2\tsorted\t-\t5\t-\t{pk}\n")
+    proc = run_cli("table", "--rows", rows, "--out", tmp_path / "t.tsv")
+    assert proc.returncode == 0 and proc.stdout == "" and proc.stderr == ""
+    assert [x[-1] for x in read_table(tmp_path / "t.tsv")[2]] == [WITH_CONTROL, NO_CONTROL]
+
+
+@pytest.mark.parametrize("rows,reason", [
+    ("", "no line"),
+    ("A/ip1\tsorted\tA/in1\t5\t5\n", "six fields expected"),
+    ("A/ip1\tsorted\tA/in1\tx\t5\t{pk}\n", "reads of the IP is not a number of reads"),
+    ("A/ip1\tsorted\tA/in1\t5\t-3\t{pk}\n", "reads of the control is not a number of reads"),
+    ("A/ip1\tsorted\tA/in1\t5\t-\t{pk}\n", "given together or not at all"),
+    ("A/ip1\tsorted\t-\t5\t7\t{pk}\n", "given together or not at all"),
+    ("A/ip1\tsorted\tA/in1\t5\t5\t{pk}\nA/ip1\tsorted\tA/in1\t5\t5\t{pk}\n", "second line for A/ip1 (sorted)"),
+    ("A/ip1\tsorted\tA/in1\t5\t5\tmissing.bed.gz\n", "missing.bed.gz: No such file or directory"),
+])
+def test_table_is_not_written_from_bad_rows(tmp_path, rows, reason):
+    pk = peakfile(tmp_path / "p.bed.gz", 1)
+    (tmp_path / "rows.tsv").write_text(rows.format(pk=pk))
+    out = tmp_path / "t.tsv"
+    proc = run_cli("table", "--rows", tmp_path / "rows.tsv", "--out", out)
+    assert proc.returncode == 1 and proc.stderr.startswith("ERROR: ") and reason in proc.stderr
+    assert not out.exists()
+
+
+def test_mqc_table_holds_one_bam_type_and_labels(tmp_path):
+    summary = tmp_path / "peak_summary.tsv"
+    assert run_cli("table", "--rows", _rows(tmp_path), "--out", summary).returncode == 0
+    out = tmp_path / "peak_summary_mqc.tsv"
+    proc = run_cli("mqc", "--summary", summary, "--type", "sorted", "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    header, columns, rows = read_table(out)
+    assert header[0] == "# id: 'peak_summary'" and header[1] == "# section_name: 'Peak calling'"
+    assert header[2].startswith("# description: '") and "(sorted)" in header[2] and header[3] == "# plot_type: 'table'"
+    assert len(header) == 4
+    assert columns == ["sample", "control", "reads_ip", "reads_control", "peaks", "status"]
+    assert rows == [
+        ["ID_A_ip1", "ID_A_in1", "100", "80", "3", WITH_CONTROL],
+        ["ID_A_ip2", "ID_B_in_2", "90", "0", "2", EMPTY_CONTROL],
+        ["ID_B_ip_3", "NA", "70", "NA", "1", NO_CONTROL],
+    ]
+
+
+def test_mqc_label_is_the_label_of_the_other_tables():
+    mp = pytest.importorskip("MONSDA.Params")
+    for sample in ("ID/A/ip1", "ID/B/in.2", "x-y z/ä"):
+        assert ps.label(sample) == mp.peak_label(sample)
+
+
+@pytest.mark.parametrize("bamtype,reason", [("sorted_dedup", "no line of BAM type sorted_dedup"), ("so'rted", "--type")])
+def test_mqc_table_needs_lines_of_the_type(tmp_path, bamtype, reason):
+    summary = tmp_path / "peak_summary.tsv"
+    assert run_cli("table", "--rows", _rows(tmp_path), "--out", summary).returncode == 0
+    out = tmp_path / "peak_summary_mqc.tsv"
+    proc = run_cli("mqc", "--summary", summary, "--type", bamtype, "--out", out)
+    assert proc.returncode == 1 and reason in proc.stderr and not out.exists()
+
+
+def test_mqc_table_needs_a_summary_table(tmp_path):
+    other = tmp_path / "other.tsv"
+    other.write_text("sample\tpeaks\nA\t1\n")
+    proc = run_cli("mqc", "--summary", other, "--type", "sorted", "--out", tmp_path / "x.tsv")
+    assert proc.returncode == 1 and "not a summary table of this script" in proc.stderr
+
+
+# --------------------------------------------------------------------------- #
+# the shell of the rule PeakSummary
+# --------------------------------------------------------------------------- #
+
+smk_utils = pytest.importorskip("snakemake.utils")
+
+# a BAM of the fake samtools is a text file with one read per line; idxstats gives the reads
+# as samtools does, mapped and unmapped per chromosome and the reads without one in the last line
+FAKE_SAMTOOLS = r"""#!/usr/bin/env bash
+echo "samtools $*" >> "$FAKE_CALLS"
+[[ "$1" == idxstats ]] || exit 2
+if [[ "${FAKE_FAIL:-}" == "$2" ]]; then echo "samtools idxstats: failed to open $2" >&2; exit 1; fi
+n=$(wc -l < "$2")
+printf 'chr1\t1000\t%s\t0\nchr2\t500\t0\t0\n*\t0\t0\t%s\n' $((n - n / 2)) $((n / 2))
+"""
+
+COMBO = "map/macs3"
+TYPES = ["sorted", "sorted_unique"]
+LOG = f"LOGS/{COMBO}/PEAKS/macs3/peaksummary.log"
+OUT = f"PEAKS/{COMBO}/peak_summary.tsv"
+
+
+def _shell(rule="PeakSummary", template="peaksummary.smk"):
+    """The shell of a rule: the string literals that follow its 'shell:'."""
+    text = (WORKFLOWS / template).read_text()
+    lines = []
+    for line in text.split(f"rule {rule}:")[1].split("shell:")[1].splitlines():
+        if not line.strip().startswith('"'):
+            break
+        lines.append(line.strip())
+    return ast.literal_eval("(" + " ".join(lines) + ")")
+
+
+def _bam(tmp_path, sample, bamtype, reads):
+    path = tmp_path / f"PEAKS/{COMBO}/FILTERED/{sample}_mapped_{bamtype}.bam"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("read\n" * reads)
+    return str(path.relative_to(tmp_path))
+
+
+def _run(tmp_path, ips, controls, reads, peaks, env=None, damaged=None):
+    """ips: samples; controls: control of each or '-'; reads: {(sample, type): n}; peaks: {(sample, type): n};
+    damaged: (sample, type) of a peak file that cannot be read."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    (bindir / "samtools").write_text(FAKE_SAMTOOLS)
+    (bindir / "samtools").chmod(0o755)
+    (tmp_path / "TMP").mkdir(exist_ok=True)
+    for path in (LOG, OUT):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    bams, pks = [], []
+    for sample in ips:
+        for t in TYPES:
+            bams.append(_bam(tmp_path, sample, t, reads[(sample, t)]))
+            pk = tmp_path / f"PEAKS/{COMBO}/{sample}_peak_{t}.bed.gz"
+            peakfile(pk, peaks.get((sample, t), 0))
+            if (sample, t) == damaged:
+                pk.write_bytes(b"\x1f\x8bnot gzip")
+            pks.append(str(pk.relative_to(tmp_path)))
+    cbams = [_bam(tmp_path, c, t, reads[(c, t)]) for c in sorted(set(controls) - {"-"}) for t in TYPES]
+    cmd = smk_utils.format(
+        _shell(), input=SimpleNamespace(bams=" ".join(bams), peaks=" ".join(pks), controls=" ".join(cbams)),
+        output=SimpleNamespace(tab=OUT), log=LOG, threads=1, wildcards=SimpleNamespace(combo=COMBO),
+        params=SimpleNamespace(bins=str(ROOT / "scripts"), samples=" ".join(ips), controls=" ".join(controls),
+                               types=" ".join(TYPES), bamdir=f"PEAKS/{COMBO}/FILTERED"))
+    calls = tmp_path / "calls.txt"
+    runenv = dict(os.environ, FAKE_CALLS=str(calls), **(env or {}))
+    runenv["PATH"] = str(bindir) + os.pathsep + os.path.dirname(sys.executable) + os.pathsep + runenv["PATH"]
+    # Snakemake runs the shell of a rule in bash strict mode
+    proc = subprocess.run(["bash", "-c", "set -euo pipefail; " + cmd], cwd=tmp_path, env=runenv,
+                          capture_output=True, text=True, timeout=120)
+    return proc, (calls.read_text().splitlines() if calls.exists() else [])
+
+
+IPS = ["A/ip1", "A/ip2", "B/ip1"]
+CONTROLS = ["A/in1", "B/in1", "-"]
+READS = {("A/ip1", "sorted"): 7, ("A/ip1", "sorted_unique"): 5, ("A/ip2", "sorted"): 4, ("A/ip2", "sorted_unique"): 0,
+         ("B/ip1", "sorted"): 3, ("B/ip1", "sorted_unique"): 3, ("A/in1", "sorted"): 6, ("A/in1", "sorted_unique"): 6,
+         ("B/in1", "sorted"): 0, ("B/in1", "sorted_unique"): 0}
+PEAKS = {("A/ip1", "sorted"): 3, ("A/ip1", "sorted_unique"): 2, ("A/ip2", "sorted"): 1, ("B/ip1", "sorted"): 1,
+         ("B/ip1", "sorted_unique"): 1}
+
+
+def test_rule_writes_the_table_of_all_samples_and_types(tmp_path):
+    proc, calls = _run(tmp_path, IPS, CONTROLS, READS, PEAKS)
+    log = (tmp_path / LOG).read_text()
+    assert proc.returncode == 0, proc.stderr + log
+    header, columns, rows = read_table(tmp_path / OUT)
+    assert header == [] and columns == COLUMNS
+    assert rows == [
+        ["A/ip1", "sorted", "A/in1", "7", "6", "3", WITH_CONTROL],
+        ["A/ip1", "sorted_unique", "A/in1", "5", "6", "2", WITH_CONTROL],
+        ["A/ip2", "sorted", "B/in1", "4", "0", "1", EMPTY_CONTROL],
+        ["A/ip2", "sorted_unique", "B/in1", "0", "0", "0", EMPTY_IP],
+        ["B/ip1", "sorted", "NA", "3", "NA", "1", NO_CONTROL],
+        ["B/ip1", "sorted_unique", "NA", "3", "NA", "1", NO_CONTROL],
+    ]
+    # reads are taken from the index, the BAM of an IP and that of its control
+    assert all(x.startswith("samtools idxstats ") for x in calls) and len(calls) == 10
+    assert sorted(x.name for x in (tmp_path / "TMP").iterdir()) == []
+
+
+def test_rule_puts_the_warnings_on_the_error_stream_and_in_the_log(tmp_path):
+    proc, _ = _run(tmp_path, IPS, CONTROLS, READS, PEAKS)
+    assert proc.returncode == 0, proc.stderr
+    expected = [
+        "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control B/in1 has no reads",
+        "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no reads",
+        f"WARNING: PEAKS: 2 of 6 peak calls without their control or without reads, see {OUT}",
+    ]
+    assert proc.stderr.splitlines() == expected
+    assert (tmp_path / LOG).read_text().splitlines() == expected
+
+
+def test_rule_is_silent_if_every_sample_was_called_as_planned(tmp_path):
+    reads = dict(READS)
+    reads[("B/in1", "sorted")] = reads[("B/in1", "sorted_unique")] = 2
+    reads[("A/ip2", "sorted_unique")] = 1
+    proc, _ = _run(tmp_path, IPS, CONTROLS, reads, PEAKS)
+    assert proc.returncode == 0 and proc.stderr == "" and (tmp_path / LOG).read_text() == ""
+    assert {x[-1] for x in read_table(tmp_path / OUT)[2]} == {WITH_CONTROL, NO_CONTROL}
+
+
+def test_rule_overwrites_the_table_of_an_earlier_run(tmp_path):
+    (tmp_path / OUT).parent.mkdir(parents=True)
+    (tmp_path / OUT).write_text("\t".join(COLUMNS) + "\nold/ip\tsorted\tNA\t1\tNA\t1\t" + NO_CONTROL + "\n")
+    proc, _ = _run(tmp_path, IPS, CONTROLS, READS, PEAKS)
+    assert proc.returncode == 0, proc.stderr
+    assert "old/ip" not in (tmp_path / OUT).read_text()
+
+
+@pytest.mark.parametrize("bam", ["A/ip1_mapped_sorted_unique.bam", "A/in1_mapped_sorted.bam"])
+def test_rule_fails_if_the_reads_cannot_be_counted(tmp_path, bam):
+    """A BAM samtools cannot read must not become a sample without reads."""
+    proc, _ = _run(tmp_path, IPS, CONTROLS, READS, PEAKS, env={"FAKE_FAIL": f"PEAKS/{COMBO}/FILTERED/{bam}"})
+    assert proc.returncode != 0
+    assert not (tmp_path / OUT).exists()
+    assert "failed to open" in (tmp_path / LOG).read_text()
+    assert sorted(x.name for x in (tmp_path / "TMP").iterdir()) == []
+
+
+def test_rule_fails_if_the_table_cannot_be_written(tmp_path):
+    proc, _ = _run(tmp_path, IPS, CONTROLS, READS, PEAKS, damaged=("A/ip1", "sorted"))
+    assert proc.returncode != 0 and not (tmp_path / OUT).exists()
+    assert "ERROR: " in proc.stderr and "ERROR: " in (tmp_path / LOG).read_text()
+    assert sorted(x.name for x in (tmp_path / "TMP").iterdir()) == []
+
+
+# --------------------------------------------------------------------------- #
+# the templates
+# --------------------------------------------------------------------------- #
+
+def _rule(text, name):
+    rest = text.split(f"rule {name}:")[1]
+    return re.split(r"\n\s*rule \w+:|\nlocalrules:|\n\s*#", rest, maxsplit=1)[0]
+
+
+def test_summary_rule_is_always_part_of_a_peaks_run():
+    text = (WORKFLOWS / "peaksummary.smk").read_text()
+    # not below a condition like the ChIP QC: the rule is at the top level of the include
+    assert "\nrule PeakSummary:" in text and "PEAKCHIPQC" not in text
+    rule = _rule(text, "PeakSummary")
+    assert 'output: tab = "PEAKS/{combo}/peak_summary.tsv"' in rule
+    assert 'log:    "LOGS/{combo}/PEAKS/"+PEAKENV+"/peaksummary.log"' in rule
+    assert 'conda:  "base.yaml"' in rule and 'container: "oras://jfallmann/monsda:base"' in rule
+    # computed from the filtered BAMs and the peak files, FindPeaks keeps its outputs
+    assert 'bams = expand("PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam", combo=combo, file=PEAKIPS, type=PEAKSUMMARYTYPES)' in rule
+    assert 'peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, type=PEAKSUMMARYTYPES)' in rule
+    assert "controls = " in rule and "PEAKSUMMARYCONTROLS" in rule
+    assert "PEAKSUMMARYCONTROLS = peak_summary_controls(PEAKIPS, config, PEAKCONTROLPOOL)" in text
+    assert ("PEAKSUMMARYTYPES = ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if rundedup "
+            "else ['sorted', 'sorted_unique']") in text
+
+
+def test_summary_rule_runs_where_snakemake_runs():
+    """On a cluster the error stream of a job is a file of the scheduler. The rule is light
+    (reads from the index, one small script) and runs in the process of Snakemake, so its
+    warnings are in the output of the run."""
+    text = (WORKFLOWS / "peaksummary.smk").read_text()
+    assert re.search(r"^localrules: PeakSummary$", text, flags=re.M)
+    shell = _shell()
+    assert "samtools idxstats" in shell and "samtools view" not in shell
+    assert shell.rstrip().endswith("2>&1 | tee -a {log} >&2")
+
+
+@pytest.mark.parametrize("name", ["macs2.smk", "macs3.smk"])
+def test_macs_templates_ask_for_the_summary(name):
+    text = (WORKFLOWS / name).read_text()
+    assert text.count('include: "peaksummary.smk"') == 1
+    # the include reads PEAKIPS of peakconsensus.smk and PEAKFILTERDIR of peakfilter.smk
+    assert (text.index('include: "peakfilter.smk"') < text.index('include: "peakconsensus.smk"')
+            < text.index('include: "peaksummary.smk"'))
+    assert "rule PeakSummary" not in text
+    targets = re.split(r"^\s*rule themall:", text, flags=re.M)[1:]
+    assert len(targets) == 4
+    for target in targets:
+        target = target.split("\ninclude:")[0]
+        assert target.count('expand("PEAKS/{combo}/peak_summary.tsv", combo=combo),') == 1
+
+
+@pytest.mark.parametrize("name", ["macs2.smk", "macs3.smk"])
+def test_findpeaks_warning_goes_to_the_log_and_the_error_stream(name):
+    text = (WORKFLOWS / name).read_text()
+    rule = text.split("rule FindPeaks:")[1].split("\nrule ")[0]
+    assert ('echo \\"WARNING: control {input.control} has no reads, calling {input.bam} WITHOUT control\\" '
+            "| tee -a {log} >&2; control=\\\"\\\"; fi; ") in rule
+
+
+def test_chipqc_shows_the_summary_in_multiqc():
+    text = (WORKFLOWS / "peakqc.smk").read_text()
+    tables = text.split("rule PeakQC_tables:")[1].split("PEAKQCFILES = (")[0]
+    assert 'summary = "PEAKS/{combo}/peak_summary.tsv"' in tables.split("output:")[0]
+    assert 'summary = "QC/PEAKS/{combo}/peak_summary_mqc.tsv"' in tables.split("output:")[1].split("log:")[0]
+    assert ("python3 {params.bins}/Analysis/PeakSummary.py mqc --summary {input.summary} --type {params.qctype} "
+            "--out {output.summary} 2>> {log}") in tables
+    assert "qctype = PEAKQCTYPE" in tables
+    files = text.split("PEAKQCFILES = (")[1].split("\n    )")[0]
+    assert "table=['frip', 'peakcount', 'peak_summary']" in files
+    multiqc = text.split("rule PeakQC_multiqc:")[1]
+    assert "'frip_mqc.tsv', 'peakcount_mqc.tsv', 'peak_summary_mqc.tsv']" in multiqc.split("output:")[0]
+
+
+def test_summary_script_is_shipped():
+    assert SCRIPT.is_file() and os.access(SCRIPT, os.X_OK)
+
+
+# --------------------------------------------------------------------------- #
+# MONSDA.Params
+# --------------------------------------------------------------------------- #
+
+def test_peak_summary_controls():
+    mp = pytest.importorskip("MONSDA.Params")
+    config = {
+        "SETTINGS": {
+            "A": {"SAMPLES": ["ip1", "ip2", "in1"], "SEQUENCING": "single"},
+            "B": {"SAMPLES": ["ip1", "in1"], "SEQUENCING": "single"},
+        },
+        "PEAKS": {
+            "COMPARABLE": {"A/ip1": "A/in1", "B/ip1": "A/in1"},
+            "A": {"macs3": {"OPTIONS": {}}}, "B": {"macs3": {"OPTIONS": {}}},
+        },
+    }
+    pool = ["A/ip1", "A/ip2", "A/in1", "B/ip1", "B/in1"]
+    ips = ["A/ip1", "A/ip2", "B/ip1"]
+    assert mp.peak_summary_controls(ips, config, pool) == ["A/in1", "-", "A/in1"]
+    # the control is looked for in the samples that are given
+    assert mp.peak_summary_controls(["A/ip1", "A/ip2"], config, ["A/ip1", "A/ip2", "A/in1"]) == ["A/in1", "-"]

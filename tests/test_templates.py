@@ -885,7 +885,7 @@ def test_peakqc_smk_runs_on_the_filtered_bams_of_one_type():
         "PeakQC_annotate": ['"QC/PEAKS/{combo}/{file}_peak_"+PEAKQCTYPE+".annotatePeaks.txt"'],
         "PeakQC_annotate_consensus": ['"PEAKS/{combo}/CONSENSUS/consensus_{type}.annotatePeaks.txt"'],
         "PeakQC_tables": ['"QC/PEAKS/{combo}/frip_mqc.tsv"', '"QC/PEAKS/{combo}/peakcount_mqc.tsv"',
-                          '"QC/PEAKS/{combo}/annotation_mqc.tsv"'],
+                          '"QC/PEAKS/{combo}/peak_summary_mqc.tsv"', '"QC/PEAKS/{combo}/annotation_mqc.tsv"'],
     }.items():
         out = _peakqc_rule(text, name).split("output:")[1].split("log:")[0]
         for path in outputs:

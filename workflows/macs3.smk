@@ -26,6 +26,7 @@ if ANNOPEAK is not None:
                     expand("PEAKS/{combo}/{file}_peak_anno_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique']),
                     expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.{ext}", combo=combo, type=['sorted', 'sorted_unique'], ext=['bed.gz', 'saf', 'gtf.gz', 'boolean.tsv.gz']),
                     expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique'] if PEAKIDR else []),
+                    expand("PEAKS/{combo}/peak_summary.tsv", combo=combo),
                     lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []
     else:
         rule themall:
@@ -38,6 +39,7 @@ if ANNOPEAK is not None:
                     expand("PEAKS/{combo}/{file}_peak_anno_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup']),
                     expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.{ext}", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'], ext=['bed.gz', 'saf', 'gtf.gz', 'boolean.tsv.gz']),
                     expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if PEAKIDR else []),
+                    expand("PEAKS/{combo}/peak_summary.tsv", combo=combo),
                     lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []
 
 else:
@@ -51,6 +53,7 @@ else:
                     expand("PEAKS/{combo}/{file}_peak_seq_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique']),
                     expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.{ext}", combo=combo, type=['sorted', 'sorted_unique'], ext=['bed.gz', 'saf', 'gtf.gz', 'boolean.tsv.gz']),
                     expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique'] if PEAKIDR else []),
+                    expand("PEAKS/{combo}/peak_summary.tsv", combo=combo),
                     lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []
     else:
         rule themall:
@@ -62,19 +65,22 @@ else:
                     expand("PEAKS/{combo}/{file}_peak_seq_{type}.bed.gz", combo=combo, file=samplecond(PEAKSAMPLES, config), type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup']),
                     expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.{ext}", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'], ext=['bed.gz', 'saf', 'gtf.gz', 'boolean.tsv.gz']),
                     expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if PEAKIDR else []),
+                    expand("PEAKS/{combo}/peak_summary.tsv", combo=combo),
                     lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []
 
 include: "manipulate_genome.smk"
 include: "peakfilter.smk"
 include: "peakconsensus.smk"
 include: "peakidr.smk"
+include: "peaksummary.smk"
 include: "peakqc.smk"
 
 # peaks are called on the filtered BAMs; the control is an input, so that it is filtered as well.
 # The format (BAMPE for paired-end reads) is that of the sample, a run covers all conditions.
 # The files MACS wrote in an earlier run are removed first, they are no declared outputs and
 # would stop gzip or stay next to the new ones (narrowPeak next to broadPeak).
-# A control without reads is like no control: the IP is called without -c, the log says so.
+# A control without reads is like no control: the IP is called without -c. The log and the
+# error stream of the job say so, and the summary of the run (peaksummary.smk) names the sample.
 # MACS that cannot build its model (too few paired peaks, a weak IP) ends with an error, and so
 # does the rule: an empty peak file would hide that FINDPEAKS needs --nomodel --extsize <n>.
 # The log and the error stream get a line that says so.
@@ -98,7 +104,7 @@ rule FindPeaks:
             "if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
             "control=\"{params.pairing}\"; "
             "if [[ -n \"{input.control}\" && -z \"$(samtools view {input.control} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
-            "echo \"WARNING: control {input.control} has no reads, calling without control\" >> {log}; control=\"\"; fi; "
+            "echo \"WARNING: control {input.control} has no reads, calling {input.bam} WITHOUT control\" | tee -a {log} >&2; control=\"\"; fi; "
             "if {params.peak} callpeak -t {input.bam} $control --outdir {params.outdir} -n {params.outname} -f {params.mapmode} {params.ppara} 2>> {log}; then "
             "gzip -f {params.outdir}/{params.outname}_peaks.{params.peakext} 2>> {log} "
             "&& ln -sfn {params.outname}_peaks.{params.peakext}.gz {output.peak} 2>> {log} || exit 1; "
