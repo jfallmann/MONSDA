@@ -1,7 +1,17 @@
-from MONSDA.Params import de_counton, resolve_peak_env
+from MONSDA.Params import de_counton, resolve_peak_env, peak_sequencing, de_peak_guard
 
 DEBIN, DEENV = env_bin_from_config(config,'DE')
-COUNTTOOL = tool_params(samplecond(SAMPLES, config)[0], None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('COUNTTOOL', 'featureCounts')
+# DE on the consensus peaks of a PEAKS run, opt-in with "COUNTON": "peaks" at the top level of DE.
+# The reads are counted with featureCounts on the consensus set (its SAF file) in the filtered BAMs
+# of the PEAKS run of the MACS tool that resolve_peak_env returns, R gets the GTF of the same set.
+# These are files of a finished PEAKS run, nothing of it is rebuilt here. BAM type as in gene mode.
+# The controls of the peak calling are no DE samples: SAMPLES of the sub-config comes without them.
+# The tool options below are read for the first DE sample: in gene mode that is the first sample of
+# SAMPLES as before, in peak mode SAMPLES can start with a sample that is not counted.
+DEONPEAKS = de_counton(config) == 'peaks'
+DESAMPLES = samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config)
+
+COUNTTOOL = tool_params(DESAMPLES[0], None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('COUNTTOOL', 'featureCounts')
 if COUNTTOOL == 'featureCounts':
     COUNTBIN, COUNTENV = ['featureCounts','countreads_de']#env_bin_from_config(config,'COUNTING') ##PINNING subreads package to version 1.6.4 due to changes in 2.0.1 gene_id length cutoff that interfers
 else:
@@ -10,20 +20,14 @@ else:
 comparison = comparable_as_string(config,'DE')
 compstr = [i.split(":")[0] for i in comparison.split(",")]
 usededup = config.get('RUNDEDUP', False)
-usespike = True if "controlgenes=" in tool_params(samplecond(SAMPLES, config)[0], None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('DE', "") else False
+usespike = True if "controlgenes=" in tool_params(DESAMPLES[0], None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('DE', "") else False
 postde_enabled = config.get('DE', {}).get('POSTDE', {}).get('enabled', False)
 postde_inputs = config.get('DE', {}).get('POSTDE', {}).get('inputs', '') if postde_enabled else ''
 postde_flag = '1' if postde_enabled else '0'
 
-# DE on the consensus peaks of a PEAKS run, opt-in with "COUNTON": "peaks" at the top level of DE.
-# The reads are counted with featureCounts on the consensus set (its SAF file) in the filtered BAMs
-# of the PEAKS run of the MACS tool that resolve_peak_env returns, R gets the GTF of the same set.
-# These are files of a finished PEAKS run, nothing of it is rebuilt here. BAM type as in gene mode.
-# The controls of the peak calling are no DE samples: SAMPLES of the sub-config comes without them.
-DEONPEAKS = de_counton(config) == 'peaks'
-DESAMPLES = samplecond(config['SAMPLES'] if DEONPEAKS else SAMPLES, config)
 if DEONPEAKS:
-    DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, resolve_peak_env(config)] if x])
+    DEPEAKTOOL = resolve_peak_env(config)
+    DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, DEPEAKTOOL] if x])
     DEPEAKTYPE = 'sorted_unique_dedup' if usededup else 'sorted_unique'
     DEPEAKBAM = DEPEAKDIR+"/FILTERED/{file}_mapped_"+DEPEAKTYPE+".bam"
     DEPEAKSAF = DEPEAKDIR+"/CONSENSUS/consensus_"+DEPEAKTYPE+".saf"
@@ -59,7 +63,11 @@ if not DEONPEAKS:
 
 if COUNTTOOL == 'featureCounts':
     # one rule for both modes: on consensus peaks the SAF is the annotation, the strand is not used
-    # (-s 0 after the QUANT options, the last one counts) and an empty set stops before counting
+    # (-s 0 after the QUANT options, the last one counts) and single-end or paired-end is what the
+    # PEAKS run resolved for the sample, its filtered BAM is counted. The checks of peak mode
+    # (de_peak_guard: empty consensus set, BAM without reads) stop before counting; they are a
+    # param that is empty in gene mode, so the command there is the one without them
+    DECOUNTLOG = "LOGS/{combo}/{file}/DE/deseq2/featurecounts_deseq2_unique.log"
     rule featurecount_unique:
         input:  reads = DEPEAKBAM if DEONPEAKS else expand("MAPPED/{scombo}/{{file}}_mapped_sorted_unique.bam", scombo=scombo) if not usededup else expand("MAPPED/{scombo}/{{file}}_mapped_sorted_unique_dedup.bam", scombo=scombo),
                 anno  = DEPEAKSAF if DEONPEAKS else rules.decompress_annotation.output.anno
@@ -67,18 +75,18 @@ if COUNTTOOL == 'featureCounts':
                 tmph  = temp("DE/{combo}/Featurecounts/{file}_tmp.head.gz"),
                 tmpc  = temp("DE/{combo}/Featurecounts/{file}_tmp.count.gz"),
                 cts   = "DE/{combo}/Featurecounts/{file}_mapped_sorted_unique.counts.gz" if not usededup else "DE/{combo}/Featurecounts/{file}_mapped_sorted_unique_dedup.counts.gz"
-        log:    "LOGS/{combo}/{file}/DE/deseq2/featurecounts_deseq2_unique.log"
+        log:    DECOUNTLOG
         conda:  ""+COUNTENV+".yaml"
         container: "oras://jfallmann/monsda:"+COUNTENV+""
         threads: MAXTHREAD
         params: countb = COUNTBIN,
                 cpara = lambda wildcards: tool_params(wildcards.file, None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('QUANT', ""),
-                paired   = lambda x: '-p --countReadPairs' if DE_PAIRED == 'paired' else '',
-                stranded = lambda x: '-s 0' if DEONPEAKS else '-s 1' if DE_STRANDED == 'fr' else '-s 2' if DE_STRANDED == 'rf' else '',
-                saf = '-F SAF' if DEONPEAKS else '',
+                paired   = lambda wildcards: '-p --countReadPairs' if (peak_sequencing(wildcards.file, config, DEPEAKTOOL) if DEONPEAKS else DE_PAIRED) == 'paired' else '',
+                stranded = lambda x: '-s 0 -F SAF' if DEONPEAKS else '-s 1' if DE_STRANDED == 'fr' else '-s 2' if DE_STRANDED == 'rf' else '',
+                peakcheck = lambda wildcards, input, threads: de_peak_guard(input.anno, input.reads, DECOUNTLOG.format(combo=wildcards.combo, file=wildcards.file), threads) if DEONPEAKS else '',
                 sortmem = get_sortmem,
                 prefix = lambda wildcards: "DE/"+combo+"/Featurecounts/"+wildcards.file
-        shell:  "mkdir -p $(dirname {params.prefix}); if [[ -n \"{params.saf}\" && $(tail -n +2 {input.anno} | grep -c . || true) -lt 1 ]]; then echo 'ERROR: consensus peak set is empty, nothing to count' | tee {log} >&2; exit 1; fi; {params.countb} -T {threads} {params.cpara} {params.paired} {params.stranded} {params.saf} -a {input.anno} -o {output.tmp} {input.reads} 2> {log} && head -n2 {output.tmp} |gzip > {output.tmph} && export LC_ALL=C; tail -n+3 {output.tmp}|sort --parallel={threads} -S {params.sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> {output.tmpc} && zcat {output.tmph} {output.tmpc} |gzip > {output.cts} && mv {output.tmp}.summary {output.cts}.summary"
+        shell:  "mkdir -p $(dirname {params.prefix}); {params.peakcheck}{params.countb} -T {threads} {params.cpara} {params.paired} {params.stranded} -a {input.anno} -o {output.tmp} {input.reads} 2> {log} && head -n2 {output.tmp} |gzip > {output.tmph} && export LC_ALL=C; tail -n+3 {output.tmp}|sort --parallel={threads} -S {params.sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> {output.tmpc} && zcat {output.tmph} {output.tmpc} |gzip > {output.cts} && mv {output.tmp}.summary {output.cts}.summary"
 else:
     rule decompress_genome:
         input:  fa = REFERENCE
@@ -144,7 +152,7 @@ rule run_deseq2:
             compare = comparison,
             pcombo = scombo if scombo != '' else 'none',
             ref = os.path.abspath(DEPEAKGTF) if DEONPEAKS else ANNOTATION,
-            depara = lambda wildcards: tool_params(samplecond(SAMPLES, config)[0], None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('DE', "")
+            depara = lambda wildcards: tool_params(DESAMPLES[0], None, config, "DE", DEENV.split('_')[0])['OPTIONS'].get('DE', "")
     shell:  "MONSDA_POSTDE={postde_flag} Rscript --no-environ --no-restore --no-save {params.bins} {input.anno} {input.cnt} {params.ref} {params.outdir} {params.compare} {params.pcombo} {threads} \'{params.depara}\' 2> {log}"
 
 rule filter_significant:

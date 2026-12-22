@@ -877,6 +877,20 @@ def create_subworkflow(
             # peak calling (get_samples_postprocess).
             tempconf["DE"]["COUNTON"] = "peaks"
             tempconf["DE"]["PEAKTOOL"] = mp.resolve_peak_env(config)
+            # The filtered BAMs are files of the PEAKS run: single-end or
+            # paired-end is what PEAKS resolved for the sample, not what the DE
+            # step says. SEQUENCING of PEAKS for the tool of that run (tool
+            # before condition before step level) is carried per condition,
+            # mp.peak_sequencing reads it with MAPPING_SEQUENCING and SETTINGS
+            # as fallback, as in the PEAKS sub-workflow.
+            peak_seq = mp.step_sequencing(
+                config, "PEAKS", condition, tempconf["DE"]["PEAKTOOL"]
+            )
+            if peak_seq and tempconf.get("SETTINGS", False):
+                carry = tempconf["PEAKS_SEQUENCING"]
+                for key in condition[:-1]:
+                    carry = carry[key]
+                carry[condition[-1]] = peak_seq
 
         if subwork in MAPPING_DOWNSTREAM and tempconf.get("SETTINGS", False):
             # the sub-config has no MAPPING section, carry its SEQUENCING under

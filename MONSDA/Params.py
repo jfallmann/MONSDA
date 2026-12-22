@@ -3784,6 +3784,44 @@ def de_peak_conditions(config: dict, conditions: list) -> list:
     return [x for x in conditions if x not in left]
 
 
+def de_peak_guard(saf: str, bam: str, logfile: str, threads: int = 1) -> str:
+    """shell checks of DE on consensus peaks that run before featureCounts
+
+    Text for the shell of the count rule, empty in gene mode so that the
+    command there is the one without them. Stops with exit code 1 and one line
+    in the log of the rule and on stderr
+
+    - for a consensus set without a peak: featureCounts exits 255 on a SAF
+      without features,
+    - for a filtered BAM without reads: featureCounts then stops for
+      paired-end reads with a message about the library type, for single-end
+      reads the R step fails on a column of zeros.
+
+    Parameters
+    ----------
+    saf : str
+        SAF file of the consensus set
+    bam : str
+        filtered BAM of the sample
+    logfile : str
+        log of the rule
+    threads : int, optional
+        threads of the rule, by default 1
+
+    Returns
+    -------
+    str
+        the checks, ending with a separator
+    """
+    return (
+        f"if [[ $(tail -n +2 {saf} | grep -c . || true) -lt 1 ]]; then "
+        f"echo 'ERROR: consensus peak set is empty, nothing to count' | tee {logfile} >&2; exit 1; fi; "
+        f"dereads=$(samtools view -c -@ {threads} {bam} 2> {logfile}); "
+        "if [[ $dereads -lt 1 ]]; then "
+        f"echo 'ERROR: no reads in {bam}, list the sample in DE.EXCLUDE' | tee {logfile} >&2; exit 1; fi; "
+    )
+
+
 def check_de_counton(config: dict, nextflow: bool = False) -> str:
     """validate DE on consensus peaks before anything is generated
 

@@ -736,10 +736,88 @@ def test_de_subconfig_carries_the_chosen_peak_tool(tmp_path, monkeypatch):
 
 
 def test_de_subconfig_in_gene_mode_is_unchanged(tmp_path, monkeypatch):
-    for tool, (_text, sub) in _generate(cfg(counton=None), tmp_path, monkeypatch).items():
+    config = cfg(counton=None)
+    config["PEAKS"]["SEQUENCING"] = "paired"
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
         assert "COUNTON" not in sub["DE"] and "PEAKTOOL" not in sub["DE"], tool
+        assert "PEAKS_SEQUENCING" not in sub, tool
         assert sorted(sub["SAMPLES"]) == sorted(f"{c}/{n}" for c in "AB" for n in NAMES), tool
         assert mp.de_counton(sub) == "genes"
+
+
+# The filtered BAMs are files of the PEAKS run: single-end or paired-end is what PEAKS
+# resolved for the sample (tool, condition, step level of PEAKS, then MAPPING, then SETTINGS).
+
+
+def _layouts(sub):
+    return {x: mp.peak_sequencing(x, sub, sub["DE"]["PEAKTOOL"]) for x in sorted(sub["SAMPLES"])}
+
+
+def test_de_subconfig_without_peaks_sequencing_takes_settings(tmp_path, monkeypatch):
+    for tool, (_text, sub) in _generate(cfg(), tmp_path, monkeypatch).items():
+        assert "PEAKS_SEQUENCING" not in sub, tool
+        assert set(_layouts(sub).values()) == {"single"}, tool
+
+
+@pytest.mark.parametrize("level", ["step", "condition", "tool"])
+def test_de_subconfig_carries_the_layout_of_the_peaks_run(tmp_path, monkeypatch, level):
+    """SEQUENCING paired only below PEAKS, SETTINGS says single: the BAMs DE counts in are
+    paired-end. Nothing is set under DE."""
+    config = cfg()
+    if level == "step":
+        config["PEAKS"]["SEQUENCING"] = "paired"
+    for cond in "AB":
+        if level == "condition":
+            config["PEAKS"][cond]["SEQUENCING"] = "paired"
+        elif level == "tool":
+            config["PEAKS"][cond]["macs3"]["SEQUENCING"] = "paired,fr"
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        value = "paired,fr" if level == "tool" else "paired"
+        assert sub["PEAKS_SEQUENCING"] == {"A": value, "B": value}, tool
+        assert set(_layouts(sub).values()) == {"paired"}, tool
+        # as PEAKS reads it from the whole config
+        assert _layouts(sub) == {x: mp.peak_sequencing(x, config, "macs3", mapper="star") for x in sub["SAMPLES"]}
+        assert "PEAKS" not in sub, tool
+
+
+def test_de_subconfig_carries_the_layout_per_condition(tmp_path, monkeypatch):
+    """One PEAKS run can hold single-end and paired-end conditions."""
+    config = cfg()
+    config["PEAKS"]["SEQUENCING"] = "single"
+    config["PEAKS"]["B"]["macs3"]["SEQUENCING"] = "paired"
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        assert sub["PEAKS_SEQUENCING"] == {"A": "single", "B": "paired"}, tool
+        assert _layouts(sub) == {"A/ip1": "single", "A/ip2": "single", "B/ip1": "paired", "B/ip2": "paired"}, tool
+
+
+def test_layout_of_the_chosen_peak_tool_is_carried(tmp_path, monkeypatch):
+    config = cfg(tools={"macs2": "macs2", "macs3": "macs3"}, peaktool="macs2")
+    for cond in "AB":
+        config["PEAKS"][cond]["macs2"]["SEQUENCING"] = "paired"
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        assert set(_layouts(sub).values()) == {"paired"}, tool
+    config["DE"]["PEAKTOOL"] = "macs3"
+    for tool, (_text, sub) in _generate(config, tmp_path / "macs3", monkeypatch).items():
+        assert "PEAKS_SEQUENCING" not in sub, tool
+        assert set(_layouts(sub).values()) == {"single"}, tool
+
+
+def test_de_sequencing_does_not_decide_the_layout_of_the_peak_bams(tmp_path, monkeypatch):
+    """SEQUENCING of DE is the layout of the DE step in gene mode. In peak mode the BAMs
+    come from PEAKS, a value under DE must not make featureCounts read them differently."""
+    config = cfg()
+    config["DE"]["SEQUENCING"] = "paired"
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        assert set(_layouts(sub).values()) == {"single"}, tool
+
+
+def test_layout_of_the_mapping_step_is_the_fallback(tmp_path, monkeypatch):
+    config = cfg()
+    for cond in "AB":
+        config["MAPPING"][cond]["star"]["SEQUENCING"] = "paired"
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        assert "PEAKS_SEQUENCING" not in sub, tool
+        assert set(_layouts(sub).values()) == {"paired"}, tool
 
 
 # --------------------------------------------------------------------------- #
@@ -760,7 +838,7 @@ def _rule(text, name):
 @pytest.mark.parametrize("name", DE_TEMPLATES)
 def test_templates_read_the_files_of_the_peaks_run(name):
     text = _template(name)
-    assert "from MONSDA.Params import de_counton, resolve_peak_env" in text
+    assert "from MONSDA.Params import de_counton, resolve_peak_env, peak_sequencing, de_peak_guard\n" in text
     head = text.split("rule themall:")[0]
     assert "resolve_peak_env(config)" in head
     assert '"/CONSENSUS/consensus_"+DEPEAKTYPE+".saf"' in head
@@ -779,21 +857,46 @@ def test_templates_count_on_the_saf_in_one_rule(name):
     """One featureCounts rule for both modes, tests/test_Workflows.py pins the number of
     its paired-end switches."""
     text = _template(name)
+    tool = name.split("_")[0]
     assert text.count("-F SAF") == 1
     fc = _rule(text, "featurecount_unique")
-    assert "saf = '-F SAF' if DEONPEAKS else ''" in fc
     assert "reads = DEPEAKBAM if DEONPEAKS else " in fc
     assert "anno  = DEPEAKSAF if DEONPEAKS else rules.decompress_annotation.output.anno" in fc
-    assert "stranded = lambda x: '-s 0' if DEONPEAKS else '-s 1' if DE_STRANDED == 'fr' else '-s 2' if DE_STRANDED == 'rf' else ''" in fc
-    assert "paired   = lambda x: '-p --countReadPairs' if DE_PAIRED == 'paired' else ''" in fc
-    # the empty set is caught before the call
-    shell = fc.split("shell:")[1]
-    assert shell.index("consensus peak set is empty") < shell.index("{params.countb}")
-    # in the call the QUANT options come first, what peak mode fixes after them
-    call = shell.split("{params.countb}")[1]
-    assert call.index("{params.cpara}") < call.index("{params.stranded}") < call.index("{params.saf}") < call.index("-a {input.anno}")
+    # SAF and no strand come as one argument after the QUANT options, the last -s counts
+    assert "stranded = lambda x: '-s 0 -F SAF' if DEONPEAKS else '-s 1' if DE_STRANDED == 'fr' else '-s 2' if DE_STRANDED == 'rf' else ''" in fc
+    # single-end or paired-end: what PEAKS resolved for the sample, the step value in gene mode
+    assert (
+        "paired   = lambda wildcards: '-p --countReadPairs' if (peak_sequencing(wildcards.file, config, DEPEAKTOOL)"
+        " if DEONPEAKS else DE_PAIRED) == 'paired' else ''"
+    ) in fc
+    assert "DEPEAKTOOL = resolve_peak_env(config)" in text.split("rule themall:")[0]
+    # the checks of peak mode run before the call and are no part of the gene mode command
+    assert (
+        "peakcheck = lambda wildcards, input, threads: de_peak_guard(input.anno, input.reads, "
+        "DECOUNTLOG.format(combo=wildcards.combo, file=wildcards.file), threads) if DEONPEAKS else ''"
+    ) in fc
+    assert f'DECOUNTLOG = "LOGS/{{combo}}/{{file}}/DE/{tool}/featurecounts_{tool}_unique.log"\n' in text
+    assert "log:    DECOUNTLOG\n" in fc
+    shell = _shell(name)
+    assert shell.startswith(
+        "mkdir -p $(dirname {params.prefix}); {params.peakcheck}{params.countb} -T {threads} {params.cpara} "
+        "{params.paired} {params.stranded} -a {input.anno} -o {output.tmp} {input.reads} 2> {log} && "
+    )
+    assert "if [[" not in shell and "consensus peak set" not in text
     # the annotation is not decompressed in peak mode
     assert "if not DEONPEAKS:\n    rule decompress_annotation:" in text
+
+
+@pytest.mark.parametrize("name", DE_TEMPLATES)
+def test_templates_read_the_tool_options_of_a_de_sample(name):
+    """SAMPLES of the header can start with a sample that is not counted (a control in a
+    condition with a DE entry). COUNTTOOL, the spike-in switch and the options of the R
+    call are read for the first DE sample, which is the same sample in gene mode."""
+    text = _template(name)
+    assert "samplecond(SAMPLES, config)[0]" not in text
+    assert text.count('tool_params(DESAMPLES[0], None, config, "DE", DEENV.split(\'_\')[0])') == 3
+    head = text.split("rule themall:")[0]
+    assert head.index("DESAMPLES = samplecond(") < head.index("COUNTTOOL = tool_params(DESAMPLES[0]")
 
 
 @pytest.mark.parametrize("name,rule", [("deseq2_DE.smk", "run_deseq2"), ("edger_DE.smk", "run_edger")])
@@ -827,6 +930,16 @@ echo "fake featureCounts" >&2
 printf 'Status\treads.bam\nAssigned\t3\n' > "$out.summary"
 """
 
+# as samtools view -c: the number of reads, here taken from the environment
+FAKE_SAMTOOLS = r"""#!/usr/bin/env bash
+echo "samtools $*" >> "$FAKE_CALLS"
+if [[ -n "${FAKE_SAMTOOLS_FAIL:-}" ]]; then
+    echo "[E::hts_open_format] fake samtools cannot read the file" >&2
+    exit 1
+fi
+echo "${FAKE_READS:-7}"
+"""
+
 SAF = "PEAKS/map/macs3/CONSENSUS/consensus_sorted_unique.saf"
 BAM = "PEAKS/map/macs3/FILTERED/A/ip1_mapped_sorted_unique.bam"
 PREFIX = "DE/map/deseq2/Featurecounts/A/ip1"
@@ -834,6 +947,7 @@ CTS = PREFIX + "_mapped_sorted_unique.counts.gz"
 LOG = "LOGS/map/deseq2/A/ip1/DE/deseq2/featurecounts_unique.log"
 SAF_HEADER = "GeneID\tChr\tStart\tEnd\tStrand\n"
 EMPTY = "ERROR: consensus peak set is empty, nothing to count"
+NOREADS = f"ERROR: no reads in {BAM}, list the sample in DE.EXCLUDE"
 
 
 def _shell(name):
@@ -842,12 +956,16 @@ def _shell(name):
     return ast.literal_eval(line.strip())
 
 
-def _count(tmp_path, name, saf, peakmode=True, cpara="-O", paired=""):
-    """Run the shell in tmp_path, returns (process, list of the featureCounts calls)."""
+def _count(tmp_path, name, saf, peakmode=True, cpara="-O", paired="", reads="7", samtools_fails=False):
+    """Run the shell in tmp_path, returns (process, list of the featureCounts calls).
+
+    The checks of peak mode are the text of de_peak_guard, as the rule gets it in its param.
+    """
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
-    (bindir / "featureCounts").write_text(FAKE_FC)
-    (bindir / "featureCounts").chmod(0o755)
+    for tool, script in (("featureCounts", FAKE_FC), ("samtools", FAKE_SAMTOOLS)):
+        (bindir / tool).write_text(script)
+        (bindir / tool).chmod(0o755)
     for path in (SAF, BAM, CTS, LOG):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / "TMP").mkdir(exist_ok=True)
@@ -859,19 +977,23 @@ def _count(tmp_path, name, saf, peakmode=True, cpara="-O", paired=""):
         output=SimpleNamespace(
             tmp=PREFIX + "_tmp.counts", tmph=PREFIX + "_tmp.head.gz", tmpc=PREFIX + "_tmp.count.gz", cts=CTS),
         params=SimpleNamespace(
-            countb="featureCounts", cpara=cpara, paired=paired, stranded="-s 0" if peakmode else "",
-            saf="-F SAF" if peakmode else "", sortmem=1, prefix=PREFIX),
+            countb="featureCounts", cpara=cpara, paired=paired, stranded="-s 0 -F SAF" if peakmode else "",
+            peakcheck=mp.de_peak_guard(SAF, BAM, LOG, 2) if peakmode else "", sortmem=1, prefix=PREFIX),
         log=LOG,
         threads=1,
     )
     calls = tmp_path / "calls.txt"
-    runenv = dict(os.environ, FAKE_CALLS=str(calls))
+    runenv = dict(os.environ, FAKE_CALLS=str(calls), FAKE_READS=reads)
+    if samtools_fails:
+        runenv["FAKE_SAMTOOLS_FAIL"] = "1"
     runenv["PATH"] = str(bindir) + os.pathsep + runenv["PATH"]
     # Snakemake runs the shell of a rule in bash strict mode
     proc = subprocess.run(
         ["bash", "-c", "set -euo pipefail; " + cmd], cwd=tmp_path, env=runenv, capture_output=True, text=True,
         timeout=60)
-    return proc, (calls.read_text().splitlines() if calls.exists() else [])
+    proc.cmd = cmd
+    proc.tools = calls.read_text().splitlines() if calls.exists() else []
+    return proc, [x for x in proc.tools if x.startswith("featureCounts ")]
 
 
 @pytest.mark.parametrize("name", DE_TEMPLATES)
@@ -893,6 +1015,8 @@ def test_shell_counts_on_the_saf(tmp_path, name):
     assert [x.split("\t")[0] for x in rows[2:]] == ["peak_000001", "peak_000002"]
     assert (tmp_path / (CTS + ".summary")).is_file()
     assert EMPTY not in (tmp_path / LOG).read_text()
+    # the reads of the BAM were counted before, with the threads of the rule
+    assert proc.tools[0] == f"samtools view -c -@ 2 {BAM}"
 
 
 @pytest.mark.parametrize("name", DE_TEMPLATES)
@@ -908,6 +1032,39 @@ def test_shell_stops_on_an_empty_consensus_set(tmp_path, name, saf):
 
 
 @pytest.mark.parametrize("name", DE_TEMPLATES)
+def test_shell_stops_on_a_bam_without_reads(tmp_path, name):
+    """A filtered BAM without reads: featureCounts stops for paired-end reads with a message
+    about the library type, for single-end reads the R step fails on a column of zeros."""
+    saf = SAF_HEADER + "peak_000001\tchr1\t11\t60\t+\n"
+    for paired in ("", "-p --countReadPairs"):
+        proc, calls = _count(tmp_path, name, saf, paired=paired, reads="0")
+        assert proc.returncode == 1
+        assert calls == []
+        assert NOREADS in proc.stderr
+        assert (tmp_path / LOG).read_text().strip() == NOREADS
+        assert not (tmp_path / CTS).exists()
+
+
+@pytest.mark.parametrize("name", DE_TEMPLATES)
+def test_shell_fails_if_the_reads_cannot_be_counted(tmp_path, name):
+    """A BAM samtools cannot read is not reported as a BAM without reads."""
+    saf = SAF_HEADER + "peak_000001\tchr1\t11\t60\t+\n"
+    proc, calls = _count(tmp_path, name, saf, samtools_fails=True)
+    assert proc.returncode != 0
+    assert calls == []
+    assert NOREADS not in proc.stderr
+    assert "fake samtools cannot read the file" in (tmp_path / LOG).read_text()
+
+
+def test_guard_names_its_files():
+    guard = mp.de_peak_guard("P/c.saf", "P/F/a_mapped_sorted_unique.bam", "LOGS/x.log", 4)
+    assert guard.endswith("; ") and "{" not in guard
+    assert "P/c.saf" in guard and "samtools view -c -@ 4 P/F/a_mapped_sorted_unique.bam" in guard
+    assert guard.index(EMPTY) < guard.index("samtools view")
+    assert guard.count("LOGS/x.log") == 3
+
+
+@pytest.mark.parametrize("name", DE_TEMPLATES)
 def test_shell_in_gene_mode_has_no_peak_arguments(tmp_path, name):
     """The guard reads the annotation only in peak mode, a GTF is no SAF."""
     gtf = 'chr1\tx\texon\t11\t60\t.\t+\t.\tgene_id "g1";\n'
@@ -917,3 +1074,6 @@ def test_shell_in_gene_mode_has_no_peak_arguments(tmp_path, name):
     args = calls[0].split()
     assert "-F" not in args and "SAF" not in args and "-s" not in args
     assert EMPTY not in proc.stderr
+    # the command is the one of gene mode alone: no check of peak mode, no samtools call
+    assert proc.cmd.startswith(f"mkdir -p $(dirname {PREFIX}); featureCounts -T 1 -t exon -g gene_id   -a {SAF} -o ")
+    assert "if [[" not in proc.cmd and proc.tools == calls

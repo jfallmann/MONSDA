@@ -904,7 +904,15 @@ def _fc_subworkflows(engine, layout, workdir, steps=("COUNTING", "DE", "DEU", "D
 def _fc_flags(text, engine, step, layout):
     """Resolve the featureCounts paired flag of every site in a subworkflow."""
     if engine == "smk":
-        pattern = r"paired\s*=\s*lambda x: '([^']*)' if %s_PAIRED == 'paired' else '([^']*)'"
+        # The DE templates count on consensus peaks too (DE.COUNTON 'peaks'): the filtered
+        # BAMs are files of the PEAKS run, so there the layout PEAKS resolved for the sample
+        # decides. The step value still decides in gene mode, which is what is generated here.
+        peaks = r"(?:\(peak_sequencing\(wildcards\.file, config, DEPEAKTOOL\) if DEONPEAKS else )?"
+        pattern = (
+            r"paired\s*=\s*lambda \w+: '([^']*)' if "
+            + peaks
+            + r"%s_PAIRED\)? == 'paired' else '([^']*)'"
+        )
     else:
         pattern = (
             r"if \(params\.g%sPAIRED == 'paired'\)\{\s*pair = \"([^\"]*)\"\s*\}"
