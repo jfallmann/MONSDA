@@ -2486,7 +2486,8 @@ def condition_set(config: dict, condition) -> Optional[str]:
             name, where = node[SET_KEY], ".".join(["SETTINGS"] + path + [SET_KEY])
     if where is None:
         return None
-    if not isinstance(name, str) or not SET_NAME.match(name):
+    # fullmatch: with match, $ also matches before a newline at the end of the name
+    if not isinstance(name, str) or not SET_NAME.fullmatch(name):
         msg = (
             f"{where} is {name!r}: the name of an analysis set has to be a string "
             + "of letters, digits and '-' that starts with a letter or a digit"

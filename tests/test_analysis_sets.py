@@ -150,7 +150,7 @@ def test_set_is_inherited_and_the_innermost_wins():
     assert conditions(config) == [[ID, "wt"], [ID, "ko"], [ID, "fnr"]]
 
 
-@pytest.mark.parametrize("name", ["a_b", "a/b", "", " x", "-a", "a b", "ä", "a.b"])
+@pytest.mark.parametrize("name", ["a_b", "a/b", "", " x", "-a", "a b", "ä", "a.b", "a\n"])
 def test_set_name_takes_letters_digits_and_minus(name):
     with pytest.raises(mu.ConfigError, match=r"SETTINGS\.E\.wt\.SET"):
         mp.condition_set(cfg(sets={"wt": name}), [ID, "wt"])

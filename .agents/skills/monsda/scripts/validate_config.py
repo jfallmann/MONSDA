@@ -272,7 +272,7 @@ def condition_sets(config, leaves, errors):
             if "SET" in node:
                 name = node["SET"]
                 where = ".".join(("SETTINGS",) + tuple(path[:depth]) + ("SET",))
-        if where is not None and not (isinstance(name, str) and SET_NAME.match(name)):
+        if where is not None and not (isinstance(name, str) and SET_NAME.fullmatch(name)):
             msg = (
                 f"{where} is {name!r}: the name of an analysis set has to be a string "
                 "of letters, digits and '-' that starts with a letter or a digit"
