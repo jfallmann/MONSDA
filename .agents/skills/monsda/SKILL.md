@@ -80,17 +80,23 @@ list: `reference/config-guide.md` (section "ChIP-seq keys") and
   the call; the consensus peak set is always written (`CONSENSUS`
   `minreps=<n>`); `PEAKS.IDR: true` adds IDR between replicates;
   `PEAKS.CHIPQC: true` adds the ChIP QC and a MultiQC report. `IDR` and
-  `CHIPQC` are read at the `PEAKS` top level only.
+  `CHIPQC` are read at the `PEAKS` top level only, the tool options in
+  `PEAKS.<ID>.<CONDITION>.<tool>.OPTIONS` only. Place every key exactly there:
+  at another level most of them are ignored without a message (list in
+  `reference/config-guide.md`), and the validator does not report it either.
 - Differential binding: `DE.COUNTON: "peaks"` (top level of `DE`, optional
   `DE.PEAKTOOL` if both MACS tools are listed). `PEAKS` has to come before
   `DE` in `WORKFLOWS`.
 - **Engine: Snakemake only.** With `--nextflow` the PEAKS keys above are
   ignored without a message and `DE.COUNTON: "peaks"` stops MONSDA at startup.
   Say so to the user before they pick `--nextflow` for ChIP-seq. Likewise
-  for uniquely mapped reads of `bowtie2` (aligned, no `XS:i` tag): the
-  `sorted_unique` BAM works with Snakemake, with `--nextflow` it is still empty.
-- `scripts/validate_config.py` checks these keys (see `reference/config-guide.md`);
-  pass `--nextflow` if the run will use Nextflow.
+  for uniquely mapped reads: the `sorted_unique` BAM of `bowtie2` (aligned, no
+  `XS:i` tag) works with Snakemake. With `--nextflow` it is still empty, as is
+  that of `bwa` as first tool of the tool combination, and that of `minimap`
+  holds all primary alignments (see `reference/workflows.md`).
+- `scripts/validate_config.py` checks these keys (see `reference/config-guide.md`
+  for what it leaves to `monsda --save`); pass `--nextflow` if the run will use
+  Nextflow.
 
 ## Preprocessing
 
