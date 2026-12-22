@@ -10,6 +10,24 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _one_version_lookup():
+    """The version of MONSDA is looked up once per test session.
+
+    In a git checkout versioneer starts git for every call of ``get_versions()``, and the
+    generators ask for the version once per template line (``normalize_container_version``):
+    a generated workflow then costs seconds, most of the run time of the suite in a checkout.
+    Against the installed wheel the version is a constant and nothing changes.
+    """
+    from MONSDA import _version
+
+    lookup = _version.get_versions
+    found = lookup()
+    _version.get_versions = lambda: dict(found)
+    yield
+    _version.get_versions = lookup
+
+
 @pytest.fixture
 def tree_paths(monkeypatch):
     """Templates, envs and scripts next to ``tests/`` instead of those of an installed package.
