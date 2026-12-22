@@ -10,10 +10,9 @@ Usage:
     python validate_config.py CONFIG.json [--base DIR]
 
 ``--base`` is the run/project directory paths in the config are resolved
-against (defaults to the config file's own directory). ``--nextflow`` says the
-config is meant for a Nextflow run: the ChIP-seq keys of PEAKS are then not
-checked (MONSDA ignores them there) and ``DE.COUNTON`` ``peaks`` is an error,
-as at MONSDA's own startup.
+against (defaults to the config file's own directory). ``--nextflow`` is
+accepted and changes nothing: MONSDA's startup checks are the same for both
+engines.
 """
 import argparse
 import json
@@ -134,25 +133,34 @@ def check_peaks_comparable(config, leaves, errors, warnings):
 
 
 # ---------------------------------------------------------------------------
-# ChIP-seq keys of PEAKS and DE.COUNTON. The checks follow MONSDA's own startup
-# checks (MONSDA/Params.py: check_peak_options, check_de_counton,
-# resolve_peak_env, peak_blacklist, peak_minreps). They look at every tool
-# entry, MONSDA only at the entries of the samples that use an option: a tool
-# option IDR that is no string is an error here for every condition, in MONSDA
-# only for the samples of a replicate pair. Left to `monsda --save`: what needs
-# the samples found in FASTQ, what compares options between conditions, equal
-# sample labels, and the samples and groups of a DE on peaks (a condition
-# without DE entry, a comparison that names a group without a counted sample).
+# The checks below follow MONSDA's own startup checks (MONSDA/Params.py:
+# check_mapping_options, check_analysis_sets, check_de_counton,
+# check_de_exclude, check_peak_options). They are the same for Snakemake and
+# Nextflow. An error here is an error of MONSDA; where MONSDA only checks an
+# option for the samples that use it and this script cannot tell, it warns.
+# Left to `monsda --save`: what needs the samples found in FASTQ, what
+# compares options between conditions, equal sample labels, the samples and
+# groups of a DE on peaks, and what the conditions of one run have to share
+# (REFERENCE, ANNOTATION, read layout, the groups of a comparison per set).
 # ---------------------------------------------------------------------------
 
 MACS_TOOLS = ("macs2", "macs3")
-# tool options of the MACS tools that carry arguments for a command
+# tool options of the MACS tools that are read in OPTIONS of the tool and nowhere else
+PEAK_TOOL_OPTIONS = (
+    "FILTER", "CONSENSUS", "FINGERPRINT", "CORRELATION", "CORRPLOT", "PROFILE",
+    "MULTI", "CROSSCORR", "PRESEQ", "ANNOTATE",
+)
+# of these the ones that carry arguments for a QC command
 PEAK_QC_OPTIONS = (
     "PRESEQ", "CROSSCORR", "FINGERPRINT", "CORRELATION", "CORRPLOT", "PROFILE",
     "ANNOTATE", "MULTI",
 )
 TRUE_WORDS = ("true", "yes", "on", "1")
 FALSE_WORDS = ("", "false", "no", "off", "0")
+
+# post-processing steps that are generated once per analysis set
+SET_STEPS = ("COUNTING", "TRACKS", "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS")
+SET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 
 
 def sub_node(node, path):
@@ -162,6 +170,178 @@ def sub_node(node, path):
             return None
         node = node.get(key)
     return node
+
+
+def has_entry(section, path):
+    """True if a condition has an entry in the section of a step, as MONSDA reads it."""
+    node = section
+    for key in path:
+        if not isinstance(node, dict) or not node.get(key):
+            return False
+        node = node[key]
+    return bool(path)
+
+
+def read_leaves(config, leaves):
+    """SETTINGS leaves with read data: all but the table leaves (MASSSPEC, entry in DAP)."""
+    dap = config.get("DAP")
+    return [
+        (path, leaf)
+        for path, leaf in leaves
+        if not leaf.get("MASSSPEC") and not has_entry(dap, path)
+    ]
+
+
+def leaf_samples(path, leaf):
+    """(name, name with condition path) of the samples of a SETTINGS leaf."""
+    names = leaf.get("SAMPLES")
+    ret = []
+    for sample in names if isinstance(names, (list, tuple)) else []:
+        name = str(sample).replace(" ", "")
+        ret.append((name, "/".join(tuple(path) + (name,))))
+    return ret
+
+
+def is_excluded(section, name, qualified):
+    """EXCLUDE of a step lists the sample, by its name or by name with condition path."""
+    exclude = section.get("EXCLUDE") if isinstance(section, dict) else None
+    if not exclude:
+        return False
+    return name in exclude or qualified in exclude
+
+
+def check_mapping_uniquepairs(config, leaves, errors):
+    """MAPPING.UNIQUEPAIRS: "on" or "off", at the level of the step or of a condition."""
+    mapping = config.get("MAPPING")
+    if not isinstance(mapping, dict):
+        return
+    levels = {tuple(path[:i]) for path, _leaf in leaves for i in range(len(path) + 1)}
+    levels.add(())
+
+    def walk(node, path):
+        found = []
+        for key, val in node.items():
+            if key == "UNIQUEPAIRS":
+                found.append((path, val))
+            elif isinstance(val, dict):
+                found.extend(walk(val, path + (str(key),)))
+        return found
+
+    misplaced = []
+    for path, value in walk(mapping, ()):
+        where = ".".join(("MAPPING",) + path + ("UNIQUEPAIRS",))
+        if path not in levels:
+            misplaced.append(where)
+        elif not isinstance(value, str) or value not in ("on", "off"):
+            fail(
+                f'{where} has to be "on" or "off", got {type(value).__name__}: {value!r}',
+                errors,
+            )
+    if misplaced:
+        fail(
+            ", ".join(sorted(misplaced))
+            + ": UNIQUEPAIRS is not read there, it belongs to the level of a "
+            "condition (MAPPING.<condition>.UNIQUEPAIRS) or of the step "
+            "(MAPPING.UNIQUEPAIRS)",
+            errors,
+        )
+
+
+def condition_sets(config, leaves, errors):
+    """Analysis set of every condition: {path: name or None}, None after an error.
+
+    SET is read at the level of an ID and at every level of the condition path,
+    the deepest one wins. The name is a string of letters, digits and '-'.
+    """
+    settings = config.get("SETTINGS")
+    if "SET" in settings:
+        fail(
+            "SETTINGS.SET is not read: the analysis set is a key of an ID or of a "
+            "condition (SETTINGS.<ID>.SET, SETTINGS.<ID>.<condition>.SET)",
+            errors,
+        )
+        return None
+    names, bad = {}, False
+    for path, _leaf in leaves:
+        node, name, where = settings, None, None
+        for depth, key in enumerate(path, 1):
+            node = node.get(key) if isinstance(node, dict) else None
+            if not isinstance(node, dict):
+                break
+            if "SET" in node:
+                name = node["SET"]
+                where = ".".join(("SETTINGS",) + tuple(path[:depth]) + ("SET",))
+        if where is not None and not (isinstance(name, str) and SET_NAME.match(name)):
+            msg = (
+                f"{where} is {name!r}: the name of an analysis set has to be a string "
+                "of letters, digits and '-' that starts with a letter or a digit"
+            )
+            if msg not in errors:
+                fail(msg, errors)
+            bad = True
+            continue
+        names[tuple(path)] = name
+    if bad:
+        return None
+    spelled = {}
+    for name in dict.fromkeys(x for x in names.values() if x is not None):
+        spelled.setdefault(name.lower(), []).append(name)
+    clash = [" and ".join(v) for v in spelled.values() if len(v) > 1]
+    if clash:
+        fail(
+            f"SETTINGS: the analysis sets {'; '.join(clash)} differ only in case, "
+            "please give them one spelling or different names",
+            errors,
+        )
+        return None
+    return names
+
+
+def check_analysis_sets(config, steps, leaves, errors, warnings):
+    """SET in SETTINGS: names, and per step conditions with a SET either all or none."""
+    names = condition_sets(config, leaves, errors)
+    if names is None:
+        return None
+    for step in steps:
+        section = config.get(step)
+        if step not in SET_STEPS or not isinstance(section, dict):
+            continue
+        groups = {}
+        for path, _leaf in leaves:
+            if has_entry(section, path):
+                groups.setdefault(names[tuple(path)], []).append(path)
+        if not groups:
+            continue
+        if None in groups and len(groups) > 1:
+            without = ", ".join("/".join(x) for x in groups[None])
+            having = ", ".join(
+                f"{'/'.join(c)} ({name})"
+                for name, conds in groups.items()
+                if name is not None
+                for c in conds
+            )
+            fail(
+                f"{step}: the condition(s) {without} have no SET in SETTINGS, the "
+                f"condition(s) {having} have one. The conditions that take part in "
+                "a step (have an entry for it) need a SET either all or none: "
+                f"conditions without one would be analysed as one more run of {step}",
+                errors,
+            )
+            return None
+        verified = step in ("PEAKS", "TRACKS")
+        if step == "DE":
+            # DE is adapted to sets on consensus peaks; a COUNTON that cannot
+            # be read is reported by the check of DE.COUNTON
+            counton = section.get("COUNTON")
+            word = counton.strip().lower() if isinstance(counton, str) else counton
+            verified = word not in (None, "", "genes")
+        if None not in groups and not verified:
+            warnings.append(
+                f"analysis sets are not yet verified for {step}: the step is "
+                f"generated once per set ({', '.join(groups)}), but it is not "
+                "adapted to sets and was not run with them"
+            )
+    return names
 
 
 def peak_switch(peaks, key):
@@ -211,10 +391,21 @@ def effective_comparable(peaks, path):
 
 
 def check_peak_levels(peaks, leaves, macs, errors):
-    """FILTER and BLACKLIST at a level where nothing reads them (MONSDA stops at startup)."""
-    problems = []
-    if "FILTER" in peaks:
-        problems.append("PEAKS.FILTER")
+    """Keys of the ChIP part of PEAKS at a level where nothing reads them.
+
+    MONSDA stops at startup on them: the tool options (FILTER, CONSENSUS, the
+    options of the QC tools) outside OPTIONS of a MACS tool, the switches IDR
+    and CHIPQC below the step level, BLACKLIST inside a tool entry.
+    """
+    problems, kinds = [], {}
+
+    def found(where, key):
+        problems.append(f"{where}.{key}")
+        kinds.setdefault(key, None)
+
+    for key in PEAK_TOOL_OPTIONS:
+        if key in peaks:
+            found("PEAKS", key)
     for path, _leaf in leaves:
         node = peaks
         for depth, key in enumerate(path, 1):
@@ -222,28 +413,47 @@ def check_peak_levels(peaks, leaves, macs, errors):
             if not isinstance(node, dict):
                 break
             where = ".".join(("PEAKS",) + tuple(path[:depth]))
-            if "FILTER" in node:
-                problems.append(where + ".FILTER")
+            for key in PEAK_TOOL_OPTIONS + ("IDR", "CHIPQC"):
+                if key in node:
+                    found(where, key)
             if depth < len(path):
                 continue
             for tool in macs:
                 entry = node.get(tool)
                 if not isinstance(entry, dict):
                     continue
-                if "BLACKLIST" in entry:
-                    problems.append(f"{where}.{tool}.BLACKLIST")
+                for key in PEAK_TOOL_OPTIONS + ("IDR", "CHIPQC", "BLACKLIST"):
+                    if key in entry:
+                        found(f"{where}.{tool}", key)
                 options = entry.get("OPTIONS")
-                if isinstance(options, dict) and "BLACKLIST" in options:
-                    problems.append(f"{where}.{tool}.OPTIONS.BLACKLIST")
+                for key in ("CHIPQC", "BLACKLIST"):
+                    if isinstance(options, dict) and key in options:
+                        found(f"{where}.{tool}.OPTIONS", key)
     problems = list(dict.fromkeys(problems))
-    if problems:
-        fail(
-            f"PEAKS: {', '.join(problems)} would be ignored. FILTER is a tool option "
-            "(PEAKS.<condition>.<tool>.OPTIONS.FILTER), BLACKLIST belongs to the "
-            "level of a condition (PEAKS.<condition>.BLACKLIST) or of the step "
-            "(PEAKS.BLACKLIST)",
-            errors,
+    if not problems:
+        return
+    home = "PEAKS.<condition>.<tool>.OPTIONS."
+    hints = []
+    options = [x for x in kinds if x in PEAK_TOOL_OPTIONS]
+    if options:
+        hints.append(
+            f"{', '.join(options)} "
+            f"{'is a tool option' if len(options) == 1 else 'are tool options'} "
+            f"({', '.join(home + x for x in options)})"
         )
+    if "IDR" in kinds:
+        hints.append(
+            "IDR is the switch of the step (PEAKS.IDR, true or false) and the tool "
+            f"option with the arguments of idr ({home}IDR)"
+        )
+    if "CHIPQC" in kinds:
+        hints.append("CHIPQC is the switch of the step (PEAKS.CHIPQC, true or false)")
+    if "BLACKLIST" in kinds:
+        hints.append(
+            "BLACKLIST belongs to the level of a condition (PEAKS.<condition>.BLACKLIST) "
+            "or of the step (PEAKS.BLACKLIST)"
+        )
+    fail(f"PEAKS: {', '.join(problems)} would be ignored. {'; '.join(hints)}", errors)
 
 
 def check_peak_blacklist(peaks, leaves, base, errors, warnings):
@@ -271,12 +481,106 @@ def check_peak_blacklist(peaks, leaves, base, errors, warnings):
             warnings.append(f"PEAKS BLACKLIST file not found: {value} (condition {where})")
 
 
-def check_peak_tool_options(peaks, leaves, tool, idr, chipqc, errors):
-    """FILTER, CONSENSUS and, if switched on, the IDR and QC options are strings of the right form."""
+def peak_called(peaks, leaves, tool):
+    """Samples peaks are called for with the tool: (path, name, qualified, COMPARABLE).
+
+    The samples of the conditions with an entry for the tool, without those in
+    PEAKS.EXCLUDE.
+    """
+    called = []
+    for path, leaf in leaves:
+        node = sub_node(peaks, path)
+        if isinstance(node, dict) and tool in node:
+            comp = effective_comparable(peaks, path)
+            for name, qualified in leaf_samples(path, leaf):
+                if not is_excluded(peaks, name, qualified):
+                    called.append((tuple(path), name, qualified, comp))
+    return called
+
+
+def peak_ips(called):
+    """The called samples that are no control: neither name is a value of COMPARABLE.
+
+    A bare control name is matched against the bare names of all samples.
+    MONSDA resolves it to one sample, so every sample found here is an IP
+    sample for MONSDA too.
+    """
+    values = set()
+    for _p, _n, _q, comp in called:
+        if isinstance(comp, dict):
+            values.update(str(v) for v in comp.values() if isinstance(v, str))
+    return [x for x in called if x[1] not in values and x[2] not in values]
+
+
+def sample_group(leaf, name):
+    """Group of a sample: the entry of GROUPS at its position in SAMPLES, '' without one."""
+    names, labels = leaf.get("SAMPLES"), leaf.get("GROUPS")
+    if not isinstance(names, (list, tuple)) or not isinstance(labels, (list, tuple)):
+        return ""
+    names = [str(x).replace(" ", "") for x in names]
+    if name not in names:
+        return ""
+    idx = names.index(name)
+    if idx < len(labels) and labels[idx] is not None:
+        return str(labels[idx]).strip()
+    return ""
+
+
+def idr_conditions(ips, leaves, names):
+    """Conditions with a sample in a replicate pair: two IP samples of one group in one run."""
+    leafof = {tuple(path): leaf for path, leaf in leaves}
+    members = {}
+    for path, name, _qualified, _comp in ips:
+        group = sample_group(leafof[path], name)
+        if group:
+            run = names.get(path) if names else None
+            members.setdefault((run, group), []).append(path)
+    return {p for paths in members.values() if len(paths) > 1 for p in paths}
+
+
+def peak_run_has_annotation(config, peaks, leaves, tool):
+    """An annotation applies to the PEAKS run of the tool, the QC then has PROFILE and ANNOTATE."""
+    if peaks.get("ANNOTATION"):
+        return True
+    for path, leaf in leaves:
+        node = sub_node(peaks, path)
+        if not isinstance(node, dict) or tool not in node:
+            continue
+        entry = node.get(tool)
+        if node.get("ANNOTATION") or (isinstance(entry, dict) and entry.get("ANNOTATION")):
+            return True
+        anno = leaf.get("ANNOTATION")
+        if isinstance(anno, dict) and (anno.get("GTF") or anno.get("GFF")):
+            return True
+    return False
+
+
+def check_peak_tool_options(
+    config, peaks, leaves, tool, idr, chipqc, names, errors, warnings
+):
+    """FILTER, CONSENSUS and, if switched on, the IDR and QC options are strings of the right form.
+
+    MONSDA checks an option for the samples that use it. Where this script
+    cannot be sure that a sample does, the finding is a warning.
+    """
+    called = peak_called(peaks, leaves, tool)
+    ips = peak_ips(called)
+    with_samples = {x[0] for x in called}
+    with_ips = {x[0] for x in ips}
+    paired = idr_conditions(ips, leaves, names)
+    annotated = peak_run_has_annotation(config, peaks, leaves, tool)
+
+    def report(sure, msg, why):
+        if sure:
+            fail(msg, errors)
+        else:
+            warnings.append(f"{msg} ({why})")
+
     for path, _node, entry in peak_tool_entries(peaks, leaves, tool):
         options = entry.get("OPTIONS") if isinstance(entry, dict) else None
-        if not isinstance(options, dict):
+        if not isinstance(options, dict) or tuple(path) not in with_samples:
             continue
+        isip = tuple(path) in with_ips
         label = ".".join(("PEAKS",) + tuple(path) + (tool, "OPTIONS"))
         filt = options.get("FILTER")
         if filt not in (None, "") and not isinstance(filt, str):
@@ -293,23 +597,41 @@ def check_peak_tool_options(peaks, leaves, tool, idr, chipqc, errors):
                 else None
             )
             if not match or int(match.group(1)) < 1:
-                fail(
+                report(
+                    isip,
                     f"{label}.CONSENSUS has to be a string of the form "
                     f"minreps=<number of replicates, at least 1>, e.g. minreps=2, "
                     f"got {type(cons).__name__}: {cons!r}",
-                    errors,
+                    "MONSDA reads it for IP samples, this condition seems to hold "
+                    "controls only",
                 )
         keys = list(PEAK_QC_OPTIONS) if chipqc else []
         if idr:
             keys.append("IDR")
         for key in keys:
             val = options.get(key)
-            if val is not None and not isinstance(val, str):
-                fail(
-                    f"{label}.{key} has to be a string of arguments, got "
-                    f"{type(val).__name__}: {val!r}",
-                    errors,
+            if val is None or isinstance(val, str):
+                continue
+            msg = (
+                f"{label}.{key} has to be a string of arguments, got "
+                f"{type(val).__name__}: {val!r}"
+            )
+            if key == "IDR":
+                report(
+                    tuple(path) in paired,
+                    msg,
+                    "MONSDA stops on it once two IP samples of one group form a "
+                    "replicate pair",
                 )
+            elif key in ("PROFILE", "ANNOTATE") and not annotated:
+                warnings.append(
+                    f"{msg} (not read: the run has no annotation, so no profile "
+                    "and no annotation of peaks)"
+                )
+            elif key == "ANNOTATE":
+                report(isip, msg, "MONSDA reads it for IP samples")
+            else:
+                fail(msg, errors)
 
 
 def check_peak_controls(peaks, leaves, macs, warnings):
@@ -352,10 +674,10 @@ def check_peak_controls(peaks, leaves, macs, warnings):
             )
 
 
-def check_peaks_chipseq(config, steps, leaves, base, nextflow, errors, warnings):
-    """Keys of PEAKS for ChIP-seq with MACS; MONSDA ignores them with --nextflow."""
+def check_peaks_chipseq(config, steps, leaves, base, names, errors, warnings):
+    """Keys of PEAKS for ChIP-seq with MACS, the same for Snakemake and Nextflow."""
     peaks = config.get("PEAKS")
-    if nextflow or "PEAKS" not in steps or not isinstance(peaks, dict):
+    if "PEAKS" not in steps or not isinstance(peaks, dict):
         return
     tools = [str(x) for x in (peaks.get("TOOLS") or [])]
     macs = [x for x in tools if x in MACS_TOOLS]
@@ -380,10 +702,16 @@ def check_peaks_chipseq(config, steps, leaves, base, nextflow, errors, warnings)
         )
     if not macs or not leaves:
         return
+    before = len(errors)
     check_peak_levels(peaks, leaves, macs, errors)
+    if len(errors) > before:
+        # MONSDA stops here, the options are read once the keys are in place
+        return
     check_peak_blacklist(peaks, leaves, base, errors, warnings)
     for tool in macs:
-        check_peak_tool_options(peaks, leaves, tool, idr, chipqc, errors)
+        check_peak_tool_options(
+            config, peaks, leaves, tool, idr, chipqc, names, errors, warnings
+        )
     check_peak_controls(peaks, leaves, macs, warnings)
 
 
@@ -400,7 +728,79 @@ def de_misplaced_keys(node, path):
     return found
 
 
-def check_de_counton(config, steps, nextflow, errors):
+def check_de_exclude(config, steps, leaves, errors, warnings):
+    """DE.EXCLUDE: both forms of an entry, and what is left to compare in gene mode.
+
+    An entry is the name of a sample (every condition with a sample of that
+    name) or the name with its condition path (one sample). An entry that
+    matches no sample is a warning, nothing is excluded by it. In gene mode a
+    comparison that names a group whose samples are all excluded is an error.
+    """
+    de = config.get("DE")
+    if "DE" not in steps or not isinstance(de, dict) or not de.get("EXCLUDE"):
+        return
+    exclude = de["EXCLUDE"]
+    every = [x for path, leaf in leaves for x in leaf_samples(path, leaf)]
+    known = {name for pair in every for name in pair}
+    if isinstance(exclude, (list, tuple)):
+        for entry in exclude:
+            if not isinstance(entry, str) or entry not in known:
+                like = f", like {every[0][1]}" if every else ""
+                warnings.append(
+                    f"DE.EXCLUDE: {entry!r} matches no sample of SETTINGS, nothing is "
+                    "excluded by it. An entry is the name of a sample, which applies "
+                    "to every condition with a sample of that name, or the name with "
+                    f"its condition path{like}."
+                )
+    counton = de.get("COUNTON")
+    if isinstance(counton, str) and counton.strip().lower() == "peaks":
+        return  # peak mode checks its comparisons with the samples of the PEAKS run
+    counted, kept = set(), set()
+    removed = False
+    for path, leaf in leaves:
+        if not has_entry(de, path):
+            continue
+        for name, qualified in leaf_samples(path, leaf):
+            group = sample_group(leaf, name)
+            gone = is_excluded(de, name, qualified)
+            removed = removed or gone
+            if group:
+                counted.add(group)
+                if not gone:
+                    kept.add(group)
+    if not removed:
+        return
+    lost = counted - kept
+    comparable = de.get("COMPARABLE")
+    if not comparable:
+        if len(kept) < 2:
+            have = f"are all of the group {sorted(kept)[0]}" if kept else "have no group"
+            fail(
+                "DE has no COMPARABLE and nothing is left to compare: the samples "
+                f"that are not listed in DE.EXCLUDE {have}. Please check DE.EXCLUDE "
+                "and GROUPS in SETTINGS or set DE.COMPARABLE.",
+                errors,
+            )
+    elif isinstance(comparable, dict):
+        problems = []
+        for name, sides in comparable.items():
+            for side in sides if isinstance(sides, (list, tuple)) else []:
+                for group in side if isinstance(side, (list, tuple)) else [side]:
+                    if str(group) in lost:
+                        problems.append(
+                            f"the comparison {name} of DE.COMPARABLE names the group {group}"
+                        )
+        if problems:
+            fail(
+                "; ".join(dict.fromkeys(problems))
+                + ", whose samples are all listed in DE.EXCLUDE: the count table has "
+                "no column of it. Groups with samples left: "
+                f"{', '.join(sorted(kept)) if kept else 'none'}",
+                errors,
+            )
+
+
+def check_de_counton(config, steps, errors):
     """DE.COUNTON and DE.PEAKTOOL, as MONSDA's startup check reads them."""
     de = config.get("DE")
     if "DE" not in steps or not isinstance(de, dict):
@@ -422,13 +822,6 @@ def check_de_counton(config, steps, nextflow, errors):
     if value.strip().lower() != "peaks":
         return
     lead = "DE.COUNTON is 'peaks' but "
-    if nextflow:
-        fail(
-            "DE.COUNTON 'peaks' is only available for Snakemake so far, the Nextflow "
-            "workflows would count on genes. Please run without --nextflow.",
-            errors,
-        )
-        return
     if "PEAKS" not in steps:
         fail(lead + "PEAKS is not in WORKFLOWS, DE counts on the consensus peaks and "
              "in the filtered BAMs of the PEAKS run of this config", errors)
@@ -478,8 +871,8 @@ def main():
     )
     parser.add_argument(
         "--nextflow", action="store_true",
-        help="Config is meant for a Nextflow run: skip the PEAKS keys MONSDA ignores "
-        "there, DE.COUNTON 'peaks' is an error",
+        help="Accepted for a config that is meant for a Nextflow run; the checks are "
+        "the same for both engines",
     )
     args = parser.parse_args()
 
@@ -538,10 +931,16 @@ def main():
             check_leaf_paths(leaf, base, label, errors, warnings)
         if "PEAKS" in steps:
             check_peaks_comparable(config, leaves, errors, warnings)
-        check_peaks_chipseq(
-            config, steps, leaves, base, args.nextflow, errors, warnings
-        )
-    check_de_counton(config, steps, args.nextflow, errors)
+        # MONSDA's order: MAPPING, analysis sets, DE, PEAKS. The checks look at
+        # the conditions with read data, table conditions (MASSSPEC) are left out
+        reads = read_leaves(config, leaves)
+        check_mapping_uniquepairs(config, leaves, errors)
+        names = check_analysis_sets(config, steps, reads, errors, warnings)
+        check_de_counton(config, steps, errors)
+        check_de_exclude(config, steps, reads, errors, warnings)
+        check_peaks_chipseq(config, steps, reads, base, names, errors, warnings)
+    else:
+        check_de_counton(config, steps, errors)
 
     print(f"Checked {args.config} (base dir: {base})")
     if warnings:

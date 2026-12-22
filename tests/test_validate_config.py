@@ -1,9 +1,10 @@
-"""Tests of the ChIP-seq checks of the agent skill's scripts/validate_config.py
+"""Tests of the agent skill's scripts/validate_config.py
 
 The script is run as a subprocess on configs derived from the shipped
-ChIP-seq example, the checks follow MONSDA's own startup checks.
+ChIP-seq examples, the checks follow MONSDA's own startup checks. Where a
+test names a ConfigError of MONSDA, the same config is given to MONSDA's
+check as well: the script must not be stricter than MONSDA.
 """
-import copy
 import json
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 VALIDATOR = REPO / ".agents" / "skills" / "monsda" / "scripts" / "validate_config.py"
 EXAMPLE = REPO / "configs" / "tutorial_chipseq.json"
+SETS_EXAMPLE = REPO / "configs" / "tutorial_chipseq_sets.json"
 
 if not VALIDATOR.is_file() or not EXAMPLE.is_file():
     pytest.skip("skill script or example config not part of this tree", allow_module_level=True)
@@ -25,11 +27,14 @@ def rundir(tmp_path):
     for name in ("ecoli.fa.gz", "ecoli.gtf.gz", "ecoli.gff.gz", "blacklist.bed"):
         (tmp_path / "GENOMES" / "Ecoli").mkdir(parents=True, exist_ok=True)
         (tmp_path / "GENOMES" / "Ecoli" / name).write_text("")
+    for name in ("bsub.fa.gz", "bsub.gtf.gz", "bsub.gff.gz"):
+        (tmp_path / "GENOMES" / "Bsub").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "GENOMES" / "Bsub" / name).write_text("")
     return tmp_path
 
 
-def _base():
-    config = json.loads(EXAMPLE.read_text())
+def _base(example=EXAMPLE):
+    config = json.loads(example.read_text())
     try:
         import MONSDA
 
@@ -39,8 +44,26 @@ def _base():
     return config
 
 
-def _run(tmp_path, rundir, mutate=None, *args):
-    config = _base()
+def _monsda_error(config):
+    """the ConfigError of MONSDA's startup checks for the config, None without one"""
+    mp = pytest.importorskip("MONSDA.Params")
+    mu = pytest.importorskip("MONSDA.Utils")
+    for check in (
+        mp.check_mapping_options,
+        mp.check_analysis_sets,
+        mp.check_de_counton,
+        mp.check_de_exclude,
+        mp.check_peak_options,
+    ):
+        try:
+            check(json.loads(json.dumps(config)))
+        except mu.ConfigError as err:
+            return str(err)
+    return None
+
+
+def _run(tmp_path, rundir, mutate=None, *args, example=EXAMPLE):
+    config = _base(example)
     if mutate:
         mutate(config)
     path = tmp_path / "config.json"
@@ -142,21 +165,19 @@ def test_qc_options_are_only_checked_with_chipqc(tmp_path, rundir):
     assert code == 0, out
 
 
-def test_nextflow_ignores_peaks_keys_and_refuses_counton(tmp_path, rundir):
+def test_nextflow_gets_the_same_checks(tmp_path, rundir):
+    """DE on peaks and the ChIP keys of PEAKS are checked alike for both engines"""
+    code, out = _run(tmp_path, rundir, None, "--nextflow")
+    assert code == 0, out
+    assert "warning" not in out, out
+
     def mutate(config):
         config["PEAKS"]["IDR"] = "maybe"
 
     code, out = _run(tmp_path, rundir, mutate, "--nextflow")
     assert code == 1, out
-    assert "only available for Snakemake" in out
-    assert "PEAKS.IDR" not in out
-
-    def genes(config):
-        mutate(config)
-        config["DE"]["COUNTON"] = "genes"
-
-    code, out = _run(tmp_path, rundir, genes, "--nextflow")
-    assert code == 0, out
+    assert "PEAKS.IDR has to be true or false" in out
+    assert "Snakemake" not in out, out
 
 
 def test_other_peak_callers_get_a_warning(tmp_path, rundir):
@@ -181,3 +202,261 @@ def test_config_without_chipseq_keys_is_unchanged(tmp_path, rundir):
     code, out = _run(tmp_path, rundir, mutate)
     assert code == 0, out
     assert "warning" not in out, out
+
+
+# --- MAPPING.UNIQUEPAIRS ---------------------------------------------------
+
+
+def _mapping(config, *path):
+    node = config["MAPPING"]
+    for key in path:
+        node = node[key]
+    return node
+
+
+@pytest.mark.parametrize(
+    "path, value",
+    [((), "on"), ((), "off"), (("Ecoli",), "off"), (("Ecoli", "WT"), "off")],
+)
+def test_uniquepairs_at_step_and_condition_levels(tmp_path, rundir, path, value):
+    def mutate(config):
+        _mapping(config, *path)["UNIQUEPAIRS"] = value
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 0, out
+    assert "warning" not in out, out
+
+
+@pytest.mark.parametrize("value", [False, True, "OFF", "no", 0, None])
+def test_uniquepairs_value_has_to_be_on_or_off(tmp_path, rundir, value):
+    def mutate(config):
+        config["MAPPING"]["UNIQUEPAIRS"] = value
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 1, out
+    assert 'MAPPING.UNIQUEPAIRS has to be "on" or "off"' in out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) in out
+
+
+@pytest.mark.parametrize("path", [("Ecoli", "WT", "bwa"), ("Ecoli", "WT", "bwa", "OPTIONS")])
+def test_uniquepairs_below_a_condition_is_an_error(tmp_path, rundir, path):
+    def mutate(config):
+        _mapping(config, *path)["UNIQUEPAIRS"] = "off"
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 1, out
+    assert ".".join(("MAPPING",) + path + ("UNIQUEPAIRS",)) in out
+    assert "UNIQUEPAIRS is not read there" in out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) in out
+
+
+# --- analysis sets (SET in SETTINGS) ---------------------------------------
+
+
+def test_sets_example_config_is_accepted(tmp_path, rundir):
+    code, out = _run(tmp_path, rundir, example=SETS_EXAMPLE)
+    assert code == 0, out
+    assert "warning" not in out, out
+    assert _monsda_error(_base(SETS_EXAMPLE)) is None
+
+
+def test_set_at_the_id_level_holds_for_its_conditions(tmp_path, rundir):
+    code, out = _run(tmp_path, rundir, lambda c: c["SETTINGS"]["Ecoli"].__setitem__("SET", "K12"))
+    assert code == 0, out
+    assert "warning" not in out, out
+
+
+@pytest.mark.parametrize("name", [1, "a_b", "-a", "", "a b", ["a"]])
+def test_set_name_is_letters_digits_and_dash(tmp_path, rundir, name):
+    def mutate(config):
+        config["SETTINGS"]["Ecoli"]["SET"] = name
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 1, out
+    assert f"SETTINGS.Ecoli.SET is {name!r}: the name of an analysis set" in out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) in out
+
+
+def test_set_at_the_top_of_settings_is_an_error(tmp_path, rundir):
+    def mutate(config):
+        config["SETTINGS"]["SET"] = "a"
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 1, out
+    assert "SETTINGS.SET is not read" in out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) in out
+
+
+def test_set_names_that_differ_in_case_are_an_error(tmp_path, rundir):
+    def mutate(config):
+        config["SETTINGS"]["Ecoli"]["ArcA"]["SET"] = "ecoli-fnr"
+
+    code, out = _run(tmp_path, rundir, mutate, example=SETS_EXAMPLE)
+    assert code == 1, out
+    assert "Ecoli-Fnr and ecoli-fnr differ only in case" in out
+    config = _base(SETS_EXAMPLE)
+    mutate(config)
+    assert _monsda_error(config) in out
+
+
+def test_conditions_of_a_step_need_a_set_all_or_none(tmp_path, rundir):
+    def mutate(config):
+        config["SETTINGS"]["Ecoli"]["Fnr"].pop("SET")
+
+    code, out = _run(tmp_path, rundir, mutate, example=SETS_EXAMPLE)
+    assert code == 1, out
+    assert "PEAKS: the condition(s) Ecoli/Fnr have no SET in SETTINGS" in out
+    assert "need a SET either all or none" in out
+    config = _base(SETS_EXAMPLE)
+    mutate(config)
+    assert _monsda_error(config) in out
+
+
+def test_condition_without_entry_needs_no_set(tmp_path, rundir):
+    """the shared inputs have no entry in PEAKS and DE, their SET does not matter"""
+
+    def mutate(config):
+        config["SETTINGS"]["Ecoli"]["input"]["SET"] = "anything"
+
+    code, out = _run(tmp_path, rundir, mutate, example=SETS_EXAMPLE)
+    assert code == 0, out
+    config = _base(SETS_EXAMPLE)
+    mutate(config)
+    assert _monsda_error(config) is None
+
+
+def test_step_that_is_not_verified_with_sets_is_a_warning(tmp_path, rundir):
+    def mutate(config):
+        config["DE"].pop("COUNTON")
+
+    code, out = _run(tmp_path, rundir, mutate, example=SETS_EXAMPLE)
+    assert code == 0, out
+    assert "analysis sets are not yet verified for DE" in out
+    assert "not yet verified for PEAKS" not in out
+    config = _base(SETS_EXAMPLE)
+    mutate(config)
+    assert _monsda_error(config) is None
+
+
+# --- keys of the ChIP part of PEAKS at a level where nothing reads them ------
+
+
+@pytest.mark.parametrize(
+    "path, key, hint",
+    [
+        ((), "CONSENSUS", "CONSENSUS is a tool option"),
+        ((), "MULTI", "MULTI is a tool option"),
+        (("Ecoli",), "PRESEQ", "PRESEQ is a tool option"),
+        (("Ecoli", "WT"), "CONSENSUS", "CONSENSUS is a tool option"),
+        (("Ecoli", "WT"), "IDR", "IDR is the switch of the step"),
+        (("Ecoli", "KO"), "CHIPQC", "CHIPQC is the switch of the step"),
+        (("Ecoli", "WT", "macs3"), "FILTER", "FILTER is a tool option"),
+        (("Ecoli", "WT", "macs3"), "IDR", "IDR is the switch of the step"),
+        (("Ecoli", "WT", "macs3"), "BLACKLIST", "BLACKLIST belongs to the level"),
+        (("Ecoli", "WT", "macs3", "OPTIONS"), "CHIPQC", "CHIPQC is the switch of the step"),
+    ],
+)
+def test_misplaced_peak_keys_are_errors(tmp_path, rundir, path, key, hint):
+    def mutate(config):
+        node = config["PEAKS"]
+        for part in path:
+            node = node[part]
+        node[key] = "x"
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 1, out
+    assert ".".join(("PEAKS",) + path + (key,)) + " would be ignored" in out
+    assert hint in out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) in out
+
+
+def test_options_are_checked_for_the_samples_that_use_them(tmp_path, rundir):
+    """MONSDA reads IDR for replicate pairs, PROFILE and ANNOTATE only with an annotation"""
+
+    def mutate(config):
+        for cond in ("WT", "KO"):
+            config["SETTINGS"]["Ecoli"][cond].pop("ANNOTATION", None)
+        _opts(config)["PROFILE"] = 5
+        _opts(config)["ANNOTATE"] = 5
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 0, out
+    assert "the run has no annotation" in out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) is None
+
+    def unpaired(config):
+        # one IP sample of WT is left, no replicate pair reads the option
+        _opts(config)["IDR"] = 5
+        config["PEAKS"]["EXCLUDE"] = ["WT_ip2"]
+        config["DE"]["EXCLUDE"] = ["WT_ip2"]
+
+    code, out = _run(tmp_path, rundir, unpaired)
+    assert code == 0, out
+    assert "OPTIONS.IDR has to be a string" in out
+    assert "replicate pair" in out
+    config = _base()
+    unpaired(config)
+    assert _monsda_error(config) is None
+
+    def paired(config):
+        _opts(config)["IDR"] = 5
+
+    code, out = _run(tmp_path, rundir, paired)
+    assert code == 1, out
+    config = _base()
+    paired(config)
+    assert "has to be a string of idr arguments" in _monsda_error(config)
+
+
+# --- EXCLUDE ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("entry", ["KO_ip2", "Ecoli/KO/KO_ip2"])
+def test_exclude_takes_a_name_or_a_name_with_condition_path(tmp_path, rundir, entry):
+    def mutate(config):
+        config["DE"]["EXCLUDE"] = [entry]
+        config["PEAKS"]["EXCLUDE"] = [entry, entry.replace("ip2", "input2")]
+        config["PEAKS"]["COMPARABLE"].pop("KO_ip2")
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 0, out
+    # no entry is reported as unknown, and the excluded IP sample is not
+    # reported as called without control
+    assert "warning" not in out, out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) is None
+
+
+def test_de_exclude_entry_without_sample_is_a_warning(tmp_path, rundir):
+    code, out = _run(tmp_path, rundir, lambda c: c["DE"].__setitem__("EXCLUDE", ["KO/KO_ip2"]))
+    assert code == 0, out
+    assert "DE.EXCLUDE: 'KO/KO_ip2' matches no sample of SETTINGS" in out
+
+
+def test_de_exclude_of_a_whole_group_is_an_error_in_gene_mode(tmp_path, rundir):
+    def mutate(config):
+        config["DE"].pop("COUNTON")
+        config["DE"].pop("PEAKTOOL", None)
+        config["DE"]["EXCLUDE"] = list(config["SETTINGS"]["Ecoli"]["WT"]["SAMPLES"])
+
+    config = _base()
+    mutate(config)
+    error = _monsda_error(config)
+    code, out = _run(tmp_path, rundir, mutate)
+    assert (code == 1) == (error is not None), out
+    if error:
+        assert "DE.EXCLUDE" in out
+        assert error in out
