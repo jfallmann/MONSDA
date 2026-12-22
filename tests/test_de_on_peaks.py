@@ -257,11 +257,13 @@ NESTED_NAMES = {"P/A/t1": NAMES, "P/B/t1": NAMES}
 
 
 def test_sample_of_a_nested_tree_is_counted_once(tmp_path, monkeypatch):
-    """The conditions of such a tree come twice from the key sets of SETTINGS (older than
+    """The conditions of such a tree came twice from the key sets of SETTINGS (older than
     DE on peaks and the same for the other steps). In peak mode a sample that is listed
     twice would be two columns of the count table: every replicate counted double."""
     config = cfg_nested()
-    assert len(mp.sequencing_keysets(config)) > 2  # the cause, not changed here
+    assert mu.keysets_from_dict(config["SETTINGS"], "SAMPLES") == [("P", "A", "t1"), ("P", "A", "t1"), ("P", "B", "t1"), ("P", "B", "t1")]
+    # the cause: the conditions with read data are each one once
+    assert mp.sequencing_keysets(config) == [["P", "A", "t1"], ["P", "B", "t1"]]
     _fastq(tmp_path, monkeypatch, names=NESTED_NAMES)
     expected = ["P/A/t1/ip1", "P/A/t1/ip2", "P/B/t1/ip1", "P/B/t1/ip2"]
     assert mp.get_samples_postprocess(config, "DE") == expected

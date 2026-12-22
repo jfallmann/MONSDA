@@ -297,6 +297,19 @@ def test_a_named_set_that_mixes_genomes_stops():
         mp.check_analysis_sets(config)
 
 
+def test_two_ids_with_the_same_condition_names_come_once():
+    """The key sets of SETTINGS are a product of the keys per level: with the same condition
+    names below two IDs every condition came twice, and twice in the messages."""
+    config = cfg(sets={"wt": "a", "ko": "a"})
+    for section in ("SETTINGS", "MAPPING", "PEAKS"):
+        config[section]["F"] = copy.deepcopy(config[section][ID])
+    assert conditions(config) == [[ID, "wt"], [ID, "ko"], ["F", "wt"], ["F", "ko"]]
+    config["SETTINGS"]["F"]["ko"]["REFERENCE"] = "GENOMES/other.fa.gz"
+    with pytest.raises(mu.ConfigError) as err:
+        mp.check_analysis_sets(config)
+    assert "(E/wt, E/ko, F/wt: REFERENCE GENOMES/ref.fa.gz, ANNOTATION GENOMES/ref.gtf.gz; F/ko: REFERENCE" in str(err.value)
+
+
 def test_tool_level_reference_is_part_of_the_check():
     config = cfg(sets={"wt": "a", "ko": "a"})
     config["PEAKS"][ID]["ko"]["macs3"]["REFERENCE"] = "GENOMES/other.fa.gz"

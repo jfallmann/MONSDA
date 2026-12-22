@@ -117,15 +117,16 @@ def table_conditions(config: dict) -> list:
 def sequencing_keysets(config: dict) -> list:
     """SETTINGS leaves holding read data, i.e. all leaves but table leaves.
 
-    Identical to keysets_from_dict(config['SETTINGS'], 'SAMPLES') for every
-    config that has no table leaves.
+    keysets_from_dict(config['SETTINGS'], 'SAMPLES') without the table leaves,
+    each leaf once and in that order: keysets_from_dict builds the product of
+    the keys per level and returns a leaf once per branch that has a leaf of
+    that name (two IDs with the same condition names: every condition twice).
     """
     tables = set(table_conditions(config))
-    return [
-        list(k)
-        for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES")
-        if tuple(k) not in tables
-    ]
+    keysets = dict.fromkeys(
+        tuple(k) for k in mu.keysets_from_dict(config["SETTINGS"], "SAMPLES")
+    )
+    return [list(k) for k in keysets if k not in tables]
 
 
 def resolve_massspec(massval: str = None) -> tuple:
