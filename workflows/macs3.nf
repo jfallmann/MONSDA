@@ -30,6 +30,9 @@ include { PeakIDR; PeakIDRSummary } from "peakidr.nf"
 include { PeakSummary } from "peaksummary.nf"
 include { PEAKQC } from "peakqc.nf"
 
+// Memory of the sort calls (sortmem): the memory of the task if the run sets one
+// (process.memory of a Nextflow config), else 4 GB, the value get_sortmem of header.smk
+// gives a rule without a memory resource. A run needs no process.memory for this template.
 // All per sample processes carry the sample key '<condition path>/<sample>' and the BAM
 // type, the publish paths are the ones of the Snakemake template with
 // {combo} = ${SCOMBO}, {file} = ${sample} and {type} = ${type}.
@@ -117,7 +120,7 @@ process AddSequenceToPeak{
     def pt = name_of(sample)+'_peak_chr_'+type+'.tmp'
     def ps = on+'.tmp'
     def ol = 'seq2peaks_'+type+'.log'
-    def sortmem = Math.ceil(task.memory.giga as double) as int
+    def sortmem = task.memory ? (Math.ceil(task.memory.giga as double) as int) : 4
 
     """
     set +o pipefail; export LC_ALL=C; mkdir -p TMP; if [[ -n \"\$(zcat $pk | head -c 1 | tr '\\0\\n' __)\" ]] ;then python3 $BINS/Universal/PeakSequence.py prepare -b $pk -f $fai > $pt 2> $ol && bedtools getfasta -fi $fa -bed $pt -name -tab -s -fo $ps 2>> $ol && touch $ps && python3 $BINS/Universal/PeakSequence.py merge -b $pk -s $ps 2>> $ol |sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip  > $oz; else gzip < /dev/null > $oz && touch $pt $ps; fi
@@ -183,7 +186,7 @@ process PeakToBedg{
     def tfw = on+'.fw.tmp.gz'
     def tre = on+'.re.tmp.gz'
     def ol = 'peak2bedg_'+type+'.log'
-    def sortmem = Math.ceil(task.memory.giga as double) as int
+    def sortmem = task.memory ? (Math.ceil(task.memory.giga as double) as int) : 4
 
     """
     mkdir -p TMP; perl $BINS/Universal/Bed2Bedgraph.pl -f $pk -c $sizes -p score -x $tfw -y $tre -a track 2>> $ol && zcat $tfw|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n  |gzip > $fw 2>> $ol &&  zcat $tre|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2>> $ol
@@ -217,7 +220,7 @@ process NormalizeBedg{
     def fw = on+'.fw.norm.bedg.gz'
     def fr = on+'.re.norm.bedg.gz'
     def ol = 'ucscpeaknormalizebedgraph_'+type+'.log'
-    def sortmem = Math.ceil(task.memory.giga as double) as int
+    def sortmem = task.memory ? (Math.ceil(task.memory.giga as double) as int) : 4
 
     """
     set +o pipefail; export LC_ALL=C; mkdir -p TMP; if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then scale=\$(bc <<< \"scale=6;\$(zcat $bedgf|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgf) | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then scale=\$(bc <<< \"scale=6;\$(zcat $bedgr|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgr) | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi

@@ -17,6 +17,10 @@ TRACKENV = 'ucsc'
 
 include { UnzipGenome; UnzipGenome_no_us } from "manipulate_genome.nf"
 
+// Memory of the sort calls (sortmem): the memory of the task if the run sets one
+// (process.memory of a Nextflow config), else 4 GB, the value get_sortmem of header.smk
+// gives a rule without a memory resource. A run needs no process.memory for this template.
+
 process BamToBed{
     conda "bedtools.yaml"
     container "oras://jfallmann/monsda:"+"bedtools"
@@ -41,7 +45,7 @@ process BamToBed{
     fn = file(bam).getSimpleName()
     fo = fn+'.bed.gz'
     ol = fn+".log"
-    def sortmem = Math.ceil(task.memory.giga as double) as int 
+    def sortmem = task.memory ? (Math.ceil(task.memory.giga as double) as int) : 4
     
     if (TRACKSSTRANDED == 'rf' || TRACKSSTRANDED == 'ISR'){
         flip = TRACKSPAIRED == 'paired' ? 'if(\$F[3]=~/\\/1\$/)' : 'if(1)'
@@ -84,7 +88,7 @@ process BedToBedg{
     fw = fn+'.fw.bedg.gz'
     fr = fn+'.re.bedg.gz'
     ol = fn+".log"
-    def sortmem = Math.ceil(task.memory.giga as double) as int 
+    def sortmem = task.memory ? (Math.ceil(task.memory.giga as double) as int) : 4
 
     """
     export LC_ALL=C; export LC_COLLATE=C; bedtools genomecov -i $bed -bg -split -strand + -g $sizes | sort --parallel=${task.cpus} -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol && bedtools genomecov -i $bed -bg -split -strand - -g $sizes |sort -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2>> $ol
@@ -117,7 +121,7 @@ process NormalizeBedg{
     fw = fn+'.fw.norm.bedg.gz'
     fr = fn+'.re.norm.bedg.gz'
     ol = fn+".log"
-    def sortmem = Math.ceil(task.memory.giga as double) as int 
+    def sortmem = task.memory ? (Math.ceil(task.memory.giga as double) as int) : 4
     
     """
     export LC_ALL=C; n=\$(zcat $bedf|cut -f4|sed 's/\\/[12]\$//'|sort -S ${sortmem}G -T . -u|wc -l); if [[ \$n -eq 0 ]]; then n=1; fi; export scale=\$(bc <<< \"scale=6;\$n/1000000\"); if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgf)| sort -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgr)| sort -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n|gzip > $fr 2> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi

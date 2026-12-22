@@ -132,7 +132,7 @@ def _smk(tmp_path, stranded, paired):
     return result
 
 
-def _nf(tmp_path, stranded, paired):
+def _nf(tmp_path, stranded, paired, memory=None):
     from MONSDA.Workflows import nf_paramize, nf_tool_params
     prefix = (
         'def get_always(key) {\n    return params[key]\n}\n'
@@ -168,8 +168,9 @@ workflow {
         BINS=str(SCRIPTS), TRACKSENV='ucsc', TRACKSBIN='ucsc',
         REFERENCE='genome.fa.gz', REFDIR='.', SETS='combo',
         ucsc_params_UCSC=tp[tp.index('--ucsc_params_UCSC') + 1], MAXTHREAD=1)))
+    # the template needs no process.memory: without one its sort calls take 4 GB
     nfconfig = tmp_path / 'nextflow.config'
-    nfconfig.write_text("process { memory = '1 GB' }\n")
+    nfconfig.write_text(f"process {{ memory = '{memory}' }}\n" if memory else '')
     result = subprocess.run(['nextflow', 'run', str(workflow), '-params-file', str(params),
                              '-c', str(nfconfig), '-work-dir', str(tmp_path / 'work')],
                             cwd=tmp_path, capture_output=True, text=True, timeout=300,
@@ -267,7 +268,8 @@ def test_snakemake_restart_with_existing_beds(sandbox):
 ])
 def test_nextflow_normalization(sandbox, stranded, paired, plus, minus, uplus, uminus):
     _require('nextflow', 'bedtools', 'samtools', 'bedGraphToBigWig')
-    _nf(sandbox, stranded, paired)
+    # one run without process.memory, one with
+    _nf(sandbox, stranded, paired, memory=None if paired == 'paired' else '1 GB')
     tracks = sandbox / 'TRACKS/combo/condition'
     _check_bedg(tracks / 'sample_mapped_sorted.fw.norm.bedg.gz', plus, 7)
     _check_bedg(tracks / 'sample_mapped_sorted.re.norm.bedg.gz', minus, 7)
