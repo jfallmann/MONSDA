@@ -825,6 +825,18 @@ def test_sets_do_not_leak_between_the_sub_configs_of_a_step(tmp_path, monkeypatc
     assert "CONTROLFILTER" not in files["set-b_star_PEAKS_macs3_subsnake.smk"][1]
 
 
+def test_tools_of_a_step_keep_the_order_of_the_config(tmp_path, monkeypatch):
+    """The tools went through a set of tuples: the order of the sub-workflows of a step, and
+    with it of the calls, followed the hash seed of the interpreter (six tools: one order of
+    720 is the one of the config)."""
+    config = cfg()
+    _fastq(tmp_path, monkeypatch, config)
+    config["PEAKS"]["TOOLS"] = {name: name for name in ("t6", "t2", "t5", "t1", "t4", "t3")}
+    tools, _configs = mw.create_subworkflow(config, "PEAKS", [(ID, "wt"), (ID, "ko")], stage="POST")
+    assert tools == [[name, name] for name in ("t6", "t2", "t5", "t1", "t4", "t3")]
+    assert "set(tuple(x)" not in inspect.getsource(mw._make_post_set)
+
+
 def test_skipped_condition_is_named_once(tmp_path, monkeypatch, caplog):
     config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))
     with caplog.at_level(logging.WARNING):

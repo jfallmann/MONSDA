@@ -938,7 +938,9 @@ def create_subworkflow(
 
     log.debug(logid + str([toollist, configs]))
 
-    return [list(x) for x in set(tuple(x) for x in toollist)], configs
+    # each tool once, in the order of the config: a set would order the
+    # sub-workflows of a step by the hash seed of the interpreter
+    return [list(x) for x in dict.fromkeys(tuple(x) for x in toollist)], configs
 
 
 @check_run
@@ -2189,7 +2191,7 @@ def _make_post_set(
 
         subconf.update(sconf)
         allconf = subconf
-        toollist = [list(x) for x in set(tuple(x) for x in listoftools)]
+        toollist = [list(x) for x in dict.fromkeys(tuple(x) for x in listoftools)]
 
         for a in range(0, len(toollist)):
             subjobs = list()
