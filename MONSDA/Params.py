@@ -4011,16 +4011,38 @@ def _settings_samples(config: dict, conditions: list, subwork: str = None) -> li
     return ret
 
 
-def _check_peak_key_levels(config: dict, tools: list, conditions: list):
-    """FILTER is a tool option, BLACKLIST a key of a condition or of the step
+# keys of the ChIP part of PEAKS that are read in the OPTIONS of a MACS tool and nowhere
+# else. IDR is one more: the arguments of idr there, and the switch at the step level
+PEAK_TOOL_OPTIONS = (
+    ("FILTER", "CONSENSUS") + PEAK_RUN_OPTIONS + PEAK_SAMPLE_OPTIONS + ("ANNOTATE",)
+)
 
-    A key at the level of the other one is read by nothing: the BAMs would be
-    linked unfiltered and peaks called on all reads, without a message.
+
+def _check_peak_key_levels(config: dict, tools: list, conditions: list):
+    """every key of the ChIP part of PEAKS sits where it is read
+
+    - FILTER, CONSENSUS, IDR (arguments of idr) and the options of the QC
+      tools are tool options, ``PEAKS.<condition>.<tool>.OPTIONS``.
+    - BLACKLIST is a key of a condition or of the step.
+    - IDR and CHIPQC as switches are keys of the step.
+
+    At another level a key is read by nothing: peaks would be called on
+    unfiltered reads, a consensus set built with the default, a QC tool run
+    without its arguments, without a message. Only the levels above the tool
+    entries and the entries of the MACS tools are looked at; other steps and
+    other peak callers may use the same names.
     """
     peaks = config["PEAKS"]
     problems = list()
-    if "FILTER" in peaks:
-        problems.append("PEAKS.FILTER")
+    kinds = dict()
+
+    def found(where, key, kind=None):
+        problems.append(f"{where}.{key}")
+        kinds.setdefault(kind or key, None)
+
+    for key in PEAK_TOOL_OPTIONS:
+        if key in peaks:
+            found("PEAKS", key)
     for condition in conditions:
         node = peaks
         for depth, key in enumerate(condition, 1):
@@ -4028,28 +4050,48 @@ def _check_peak_key_levels(config: dict, tools: list, conditions: list):
             if not mu.dict_inst(node):
                 break
             where = ".".join(["PEAKS"] + list(condition[:depth]))
-            if "FILTER" in node:
-                problems.append(where + ".FILTER")
+            for key in PEAK_TOOL_OPTIONS + ("IDR", "CHIPQC"):
+                if key in node:
+                    found(where, key)
             if depth < len(condition):
                 continue
             for tool in tools:
                 entry = node.get(tool)
                 if not mu.dict_inst(entry):
                     continue
-                if "BLACKLIST" in entry:
-                    problems.append(f"{where}.{tool}.BLACKLIST")
-                if mu.dict_inst(entry.get("OPTIONS")) and "BLACKLIST" in entry["OPTIONS"]:
-                    problems.append(f"{where}.{tool}.OPTIONS.BLACKLIST")
+                for key in PEAK_TOOL_OPTIONS + ("IDR", "CHIPQC", "BLACKLIST"):
+                    if key in entry:
+                        found(f"{where}.{tool}", key)
+                options = entry.get("OPTIONS")
+                for key in ("CHIPQC", "BLACKLIST"):
+                    if mu.dict_inst(options) and key in options:
+                        found(f"{where}.{tool}.OPTIONS", key)
     problems = list(dict.fromkeys(problems))
-    if problems:
-        msg = (
-            f"PEAKS: {', '.join(problems)} would be ignored. FILTER is a tool option "
-            "(PEAKS.<condition>.<tool>.OPTIONS.FILTER), BLACKLIST belongs to the "
-            "level of a condition (PEAKS.<condition>.BLACKLIST) or of the step "
-            "(PEAKS.BLACKLIST)"
+    if not problems:
+        return
+    home = "PEAKS.<condition>.<tool>.OPTIONS."
+    hints = list()
+    options = [x for x in kinds if x in PEAK_TOOL_OPTIONS]
+    if options:
+        hints.append(
+            f"{', '.join(options)} {'is a tool option' if len(options) == 1 else 'are tool options'} "
+            f"({', '.join(home + x for x in options)})"
         )
-        log.error(scriptname + ".Params_check_peak_options: " + msg)
-        raise mu.ConfigError(msg)
+    if "IDR" in kinds:
+        hints.append(
+            "IDR is the switch of the step (PEAKS.IDR, true or false) and the tool "
+            f"option with the arguments of idr ({home}IDR)"
+        )
+    if "CHIPQC" in kinds:
+        hints.append("CHIPQC is the switch of the step (PEAKS.CHIPQC, true or false)")
+    if "BLACKLIST" in kinds:
+        hints.append(
+            "BLACKLIST belongs to the level of a condition (PEAKS.<condition>.BLACKLIST) "
+            "or of the step (PEAKS.BLACKLIST)"
+        )
+    msg = f"PEAKS: {', '.join(problems)} would be ignored. {'; '.join(hints)}"
+    log.error(scriptname + ".Params_check_peak_options: " + msg)
+    raise mu.ConfigError(msg)
 
 
 def check_peak_options(config: dict, nextflow: bool = False) -> None:
@@ -4072,8 +4114,11 @@ def check_peak_options(config: dict, nextflow: bool = False) -> None:
     Raises
     ------
     ConfigError
-        for IDR or CHIPQC that is neither true nor false, FILTER or BLACKLIST
-        at a level where nothing reads it, a FILTER or BLACKLIST that is no
+        for IDR or CHIPQC that is neither true nor false, a key of the ChIP
+        part at a level where nothing reads it (_check_peak_key_levels: the
+        tool options outside the OPTIONS of the tool, BLACKLIST inside a tool
+        entry, the switches IDR and CHIPQC below the step), a FILTER or
+        BLACKLIST that is no
         string, a CONSENSUS that cannot be read, tool options that have to
         agree between conditions and do not (CONSENSUS; with CHIPQC the options
         in PEAK_RUN_OPTIONS and ANNOTATE, of these PROFILE and ANNOTATE only if

@@ -1752,6 +1752,112 @@ def test_check_peak_options_rejects_filter_and_blacklist_at_the_wrong_level(tmp_
         mp.check_peak_options(cfg)
 
 
+# tool options of the ChIP part, read in PEAKS.<condition>.<tool>.OPTIONS and nowhere else
+_CHIP_OPTIONS = ["FILTER", "CONSENSUS", "FINGERPRINT", "PROFILE", "CROSSCORR", "ANNOTATE", "CORRELATION",
+                 "CORRPLOT", "PRESEQ", "MULTI"]
+_OPTION_HOME = r"PEAKS\.<condition>\.<tool>\.OPTIONS\.{key}"
+
+
+def _put(cfg, where, value):
+    node = cfg
+    for key in where[:-1]:
+        node = node[key]
+    node[where[-1]] = value
+
+
+@pytest.mark.parametrize("key", _CHIP_OPTIONS)
+@pytest.mark.parametrize("level", [("PEAKS",), ("PEAKS", "A"), ("PEAKS", "B"), ("PEAKS", "A", "macs3")])
+@pytest.mark.parametrize("chipqc", [True, False])
+def test_check_peak_options_rejects_tool_options_outside_options(tmp_path, monkeypatch, key, level, chipqc):
+    """A tool option at the step level, at the level of a condition or directly in the entry
+    of the tool is read by nothing. The message names the key and where it belongs. That does
+    not depend on the switch of the part that would read the option."""
+    def tweak(cfg):
+        cfg["PEAKS"]["CHIPQC"] = chipqc
+        _put(cfg, level + (key,), "minreps=2" if key == "CONSENSUS" else "-x")
+
+    cfg = _startup_cfg(tmp_path, monkeypatch, tweak)
+    where = r"\.".join(level + (key,))
+    with pytest.raises(mu.ConfigError, match=where + r"\b.* would be ignored.*" + _OPTION_HOME.format(key=key)):
+        mp.check_peak_options(cfg)
+
+
+@pytest.mark.parametrize("where,value,home", [
+    # the switch below the step level
+    (("PEAKS", "A", "IDR"), True, r"PEAKS\.IDR"),
+    (("PEAKS", "A", "CHIPQC"), True, r"PEAKS\.CHIPQC"),
+    (("PEAKS", "A", "CHIPQC"), False, r"PEAKS\.CHIPQC"),
+    (("PEAKS", "A", "macs3", "CHIPQC"), "yes", r"PEAKS\.CHIPQC"),
+    (("PEAKS", "A", "macs3", "OPTIONS", "CHIPQC"), True, r"PEAKS\.CHIPQC"),
+    # the arguments of idr outside the options of the tool
+    (("PEAKS", "A", "IDR"), "--plot", _OPTION_HOME.format(key="IDR")),
+    (("PEAKS", "A", "macs3", "IDR"), "--plot", _OPTION_HOME.format(key="IDR")),
+    (("PEAKS", "A", "macs3", "IDR"), True, r"PEAKS\.IDR"),
+])
+def test_check_peak_options_rejects_switches_and_idr_at_the_wrong_level(tmp_path, monkeypatch, where, value, home):
+    """IDR is two keys: the switch at the step level and the arguments of idr in the options
+    of the tool. At any other place neither is read; the message names both places."""
+    cfg = _startup_cfg(tmp_path, monkeypatch, lambda cfg: _put(cfg, where, value))
+    with pytest.raises(mu.ConfigError, match=r"\.".join(where) + r"\b.* would be ignored.*" + home):
+        mp.check_peak_options(cfg)
+
+
+def test_check_peak_options_names_every_key_at_a_wrong_level(tmp_path, monkeypatch):
+    def tweak(cfg):
+        cfg["PEAKS"]["MULTI"] = "--title x"
+        cfg["PEAKS"]["B"]["CONSENSUS"] = "minreps=2"
+        cfg["PEAKS"]["A"]["macs3"]["FILTER"] = "-q 30"
+        cfg["PEAKS"]["A"]["macs3"]["BLACKLIST"] = "GENOMES/bl.bed"
+        cfg["PEAKS"]["B"]["CHIPQC"] = True
+
+    cfg = _startup_cfg(tmp_path, monkeypatch, tweak)
+    with pytest.raises(mu.ConfigError) as err:
+        mp.check_peak_options(cfg)
+    msg = str(err.value)
+    for where in ("PEAKS.MULTI", "PEAKS.B.CONSENSUS", "PEAKS.A.macs3.FILTER", "PEAKS.A.macs3.BLACKLIST",
+                  "PEAKS.B.CHIPQC"):
+        assert where in msg, msg
+    for home in ("PEAKS.<condition>.<tool>.OPTIONS.MULTI", "PEAKS.<condition>.<tool>.OPTIONS.CONSENSUS",
+                 "PEAKS.<condition>.<tool>.OPTIONS.FILTER", "PEAKS.<condition>.BLACKLIST", "PEAKS.BLACKLIST",
+                 "PEAKS.CHIPQC"):
+        assert home in msg, msg
+    # nothing about keys that are where they belong
+    assert "IDR" not in msg and "FINGERPRINT" not in msg
+
+
+def test_check_peak_options_rejects_tool_options_above_nested_conditions(tmp_path, monkeypatch):
+    """PEAKS.A.CONSENSUS with the conditions A/x and A/y: no level above the tool entry is read."""
+    cfg = _nested_cfg(tmp_path, monkeypatch)
+    cfg["PEAKS"]["A"]["CONSENSUS"] = "minreps=3"
+    with pytest.raises(mu.ConfigError, match=r"PEAKS\.A\.CONSENSUS would be ignored"):
+        mp.check_peak_options(cfg)
+    del cfg["PEAKS"]["A"]["CONSENSUS"]
+    cfg["PEAKS"]["A"]["y"]["PRESEQ"] = "-l 100"
+    with pytest.raises(mu.ConfigError, match=r"PEAKS\.A\.y\.PRESEQ would be ignored"):
+        mp.check_peak_options(cfg)
+
+
+def test_check_peak_options_refuses_only_what_peaks_ignores(tmp_path, monkeypatch):
+    """The keys at the places where they are read, the same names in other steps and in the
+    entry of a peak caller without the ChIP part, and ANNOTATION (not ANNOTATE) at the three
+    levels the header reads it from stop nothing."""
+    def tweak(cfg):
+        cfg["PEAKS"].update({"IDR": True, "CHIPQC": True, "ANNOTATION": "GENOMES/ref.gtf.gz"})
+        cfg["PEAKS"]["A"]["ANNOTATION"] = "GENOMES/ref.gtf.gz"
+        cfg["PEAKS"]["A"]["macs3"]["ANNOTATION"] = "GENOMES/ref.gtf.gz"
+        for cond in ("A", "B"):
+            cfg["PEAKS"][cond]["macs3"]["OPTIONS"].update(
+                {key: "minreps=2" if key == "CONSENSUS" else "-x" for key in _CHIP_OPTIONS + ["IDR"]})
+            cfg["PEAKS"][cond]["piranha"] = {"MULTI": "-x", "OPTIONS": {"FINDPEAKS": ""}}
+        cfg["PEAKS"]["TOOLS"]["piranha"] = "Piranha"
+        cfg["WORKFLOWS"] = "MAPPING,QC,PEAKS"
+        cfg["QC"] = {"TOOLS": {"fastqc": "fastqc"}, "MULTI": "--title x",
+                     "A": {"MULTI": "-x", "fastqc": {"MULTI": "-x", "OPTIONS": {"QC": "", "MULTI": "--title x"}}}}
+
+    cfg = _startup_cfg(tmp_path, monkeypatch, tweak)
+    assert mp.check_peak_options(cfg) is None
+
+
 def test_check_peak_options_warns_for_tools_without_the_chip_part(tmp_path, monkeypatch, caplog):
     """CHIPQC, IDR and BLACKLIST are read by the templates of the MACS tools only."""
     cfg = _startup_cfg(tmp_path, monkeypatch)
