@@ -2978,7 +2978,7 @@ def _check_set_comparisons(config: dict, step: str, groups: dict) -> None:
                 raise mu.ConfigError(msg)
 
 
-def check_analysis_sets(config: dict, nextflow: bool = False) -> dict:
+def check_analysis_sets(config: dict) -> dict:
     """validate the analysis sets and what the conditions of a run share, at startup
 
     The same check for both engines. It also covers configs without any ``SET``:
@@ -2988,8 +2988,6 @@ def check_analysis_sets(config: dict, nextflow: bool = False) -> dict:
     ----------
     config : dict
         the whole config
-    nextflow : bool, optional
-        True for a Nextflow run, which does not know analysis sets yet
 
     Returns
     -------
@@ -3001,7 +2999,6 @@ def check_analysis_sets(config: dict, nextflow: bool = False) -> dict:
     ConfigError
         - a ``SET`` that is no valid name, names that differ only in case, ``SET``
           as a key of SETTINGS (check_set_names),
-        - a ``SET`` in a config that runs with Nextflow,
         - per post-processing step in WORKFLOWS: conditions with and without
           ``SET`` that take part in the step (step_sets); conditions of one set,
           or of a config without ``SET``, that differ in REFERENCE, in ANNOTATION
@@ -3016,15 +3013,6 @@ def check_analysis_sets(config: dict, nextflow: bool = False) -> dict:
         return dict()
     conditions = sequencing_keysets(config)
     names = check_set_names(config, conditions)
-    named = list(dict.fromkeys(x for x in names.values() if x is not None))
-    if named and nextflow:
-        msg = (
-            f"SETTINGS: analysis sets (SET: {', '.join(named)}) are not available "
-            + "with --nextflow yet, the Nextflow workflows would analyse all "
-            + "conditions together. Please run without --nextflow or remove SET."
-        )
-        log.error(logid + msg)
-        raise mu.ConfigError(msg)
     workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
     for step in workflows:
         if step not in SET_STEPS or not mu.dict_inst(config.get(step)):

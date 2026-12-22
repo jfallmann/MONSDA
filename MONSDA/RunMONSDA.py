@@ -1219,10 +1219,10 @@ def main():
 
         # Analysis sets (SET in SETTINGS) and what the conditions of one run of a
         # post-processing step have to share, also without any SET. Before the
-        # checks of DE and PEAKS, which group their conditions by set. A Nextflow
-        # run stops here on a SET until its generation knows analysis sets.
+        # checks of DE and PEAKS, which group their conditions by set. For both
+        # engines, their generators group with the same helper (mp.analysis_sets).
         try:
-            mp.check_analysis_sets(config, nextflow=knownargs.nextflow)
+            mp.check_analysis_sets(config)
         except mu.ConfigError as err:
             sys.exit("SETTINGS invalid: " + str(err))
 

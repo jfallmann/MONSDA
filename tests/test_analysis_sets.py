@@ -5,7 +5,8 @@ the innermost one wins). Every set gets its own sub-workflow per step and tool a
 directory ``<STEP>/<combination>/<tool>-<set>``. Covers the lookup and the names, the
 grouping per step, the startup checks (references, read layout, comparisons, controls), the
 FILTER of a control taken from another condition, the sub-configs and file names of the
-Snakemake generation, and that a config without SET is generated as before.
+Snakemake generation, and that a config without SET is generated as before. The Nextflow
+generation of the same configs is in ``test_analysis_sets_nf.py``.
 """
 
 import copy
@@ -394,22 +395,14 @@ def test_strandedness_is_compared_where_the_step_reads_it():
 
 
 # --------------------------------------------------------------------------- #
-# Startup: Nextflow, steps outside the ChIP path, comparisons
+# Startup: steps outside the ChIP path, comparisons
 # --------------------------------------------------------------------------- #
 
 
-def test_nextflow_with_set_stops():
-    """Until the Nextflow generation knows analysis sets it must not ignore them."""
-    config = cfg(sets={"wt": "a", "ko": "b"})
-    with pytest.raises(mu.ConfigError, match="--nextflow"):
-        mp.check_analysis_sets(config, nextflow=True)
-    mp.check_analysis_sets(config, nextflow=False)
-    mp.check_analysis_sets(cfg(), nextflow=True)
-
-
 def test_startup_calls_the_check_before_the_checks_that_group_by_set():
+    """One call for both engines, see test_analysis_sets_nf.py for the Nextflow side."""
     source = inspect.getsource(mr.main)
-    call = "mp.check_analysis_sets(config, nextflow=knownargs.nextflow)"
+    call = "mp.check_analysis_sets(config)"
     assert call in source
     assert source.index(call) < source.index("mp.check_de_counton(config)")
     assert source.index(call) < source.index("mp.check_peak_options(config)")
@@ -661,8 +654,8 @@ def test_without_set_peaks_is_generated_as_before(tmp_path, monkeypatch):
 
 
 def test_without_set_nextflow_generates_as_before(tmp_path, monkeypatch):
-    """Nextflow does not know analysis sets yet (a SET stops it at startup): a config
-    without SET keeps its one run over all conditions."""
+    """A config without SET keeps its one Nextflow run over all conditions, with the file
+    names and the sub-config it had before Nextflow knew analysis sets."""
     config = cfg()
     _fastq(tmp_path, monkeypatch, config)
     monkeypatch.setattr(mw, "workflowpath", str(REPO / "workflows"))

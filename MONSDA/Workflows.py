@@ -2682,6 +2682,12 @@ def nf_fetch_params(
         retconf["SCOMBO"] = (
             combi[0] + os.sep + combi[1] if combi[0] and combi[1] else None
         )
+        if config.get(mp.SET_CONFIG_KEY) and combi[1] and not combi[0]:
+            # the run of an analysis set without an upstream combination: its
+            # results still lie below <tool>-<set>, {combo} of the Snakemake
+            # sub-workflow. There is no combination to name
+            retconf["SCOMBO"] = combi[1]
+            del retconf["COMBO"]
 
     sample = SAMPLES[0]
     lsample = LONGSAMPLES[0]
@@ -3818,7 +3824,8 @@ def nf_de_peaks(config: dict, toolenv: str, scombo: str) -> dict:
     Returns
     -------
     dict
-        dir: directory of the PEAKS run the files are read from, type: BAM type
+        dir: directory of the PEAKS run the files are read from (for the DE run
+        of an analysis set the PEAKS run of the same set, mp.de_peak_dir), type: BAM type
         of the filtered BAMs and of the consensus set, samples: the DE samples
         in samplecond form, sample: sample -> quant (tool option QUANT of its
         condition) and paired (its filtered BAM holds read pairs), reps: file
@@ -3830,12 +3837,15 @@ def nf_de_peaks(config: dict, toolenv: str, scombo: str) -> dict:
     tool = toolenv.split("_")[0]
     usededup = config.get("RUNDEDUP", False)
     peaktool = mp.resolve_peak_env(config)
-    peakdir = os.sep.join([x for x in ["PEAKS", scombo, peaktool] if x])
+    peakdir = mp.de_peak_dir(config, scombo)
     peaktype = "sorted_unique_dedup" if usededup else "sorted_unique"
     # DESAMPLES of the Snakemake templates: the samples in DE.EXCLUDE are no DE samples
     samples = mp.without_excluded(mp.samplecond(config["SAMPLES"], config), config, "DE")
-    # {combo} of the Snakemake template and SCOMBO of the Nextflow one
-    combo = os.sep.join([x for x in [scombo, toolenv] if x])
+    # {combo} of the Snakemake template and SCOMBO of the Nextflow one, for an
+    # analysis set the tool with the set
+    combo = os.sep.join(
+        [x for x in [scombo, mp.set_tool_dir(toolenv, config.get(mp.SET_CONFIG_KEY))] if x]
+    )
     counts = [
         f"DE/{combo}/Featurecounts/{x}_mapped_{peaktype}.counts.gz" for x in samples
     ]
@@ -5034,6 +5044,13 @@ def nf_make_post(
     combinations=None,
     writeout=True,
 ):
+    """Sub-workflows of a post-processing step, one run of the step per analysis set.
+
+    The Nextflow side of make_post, with the same grouping (mp.analysis_sets):
+    without SET in SETTINGS one run over all conditions (allconditions_*), with
+    analysis sets one run per set over its conditions (set-<name>_*), see
+    _nf_make_post_set.
+    """
     logid = scriptname + ".Workflows_nf_make_post: "
 
     log.debug(logid + f"STARTING POSTPROCESSING {postworkflow} FOR {conditions}")
@@ -5044,6 +5061,62 @@ def nf_make_post(
             config = dict(config)
             config["DE"] = dict(config["DE"])
             config["DE"]["POSTDE"] = {"enabled": True, "inputs": postde_inputs}
+
+    every = list(mp.get_combo_name(combinations).keys()) if combinations else conditions
+    jobs = list()
+    warned = set()
+    for setname, setconds in mp.analysis_sets(config, postworkflow, every):
+        ret = _nf_make_post_set(
+            postworkflow,
+            config,
+            samples,
+            conditions,
+            subdir,
+            loglevel,
+            subname=subname,
+            combinations=combinations,
+            writeout=writeout,
+            setname=setname,
+            setconds=setconds,
+            warned=None if setname is None else warned,
+        )
+        if ret is None:  # check_run logged an error
+            return None
+        jobs.extend(ret)
+    return jobs
+
+
+@check_run
+def _nf_make_post_set(
+    postworkflow,
+    config,
+    samples,
+    conditions,
+    subdir,
+    loglevel,
+    subname=None,
+    combinations=None,
+    writeout=True,
+    setname=None,
+    setconds=None,
+    warned=None,
+):
+    """Sub-workflows of a post-processing step for one run of it.
+
+    setname and setconds are the analysis set of the run and its conditions,
+    None for the one run of a config without sets, as in _make_post_set. The
+    run of a set covers its conditions only. Its parameter SCOMBO, the
+    directory of its results, is <combination>/<tool>-<set> (mp.set_tool_dir):
+    {combo} of the Snakemake sub-workflow of the set, the templates build
+    every path of a result from it. COMBO stays the combination. Its files are
+    named set-<name>_* (mp.set_file_prefix), its sub-config carries the name of
+    the set as ANALYSISSET; nf_fetch_params resolves the parameters from that
+    sub-config, so samples, controls, labels, hub and comparisons are those of
+    the set.
+    """
+    logid = scriptname + ".Workflows_nf_make_post: "
+    fileprefix = mp.set_file_prefix(setname)
+    ofset = f" of the analysis set '{setname}'" if setname else ""
 
     jobs = list()
     condapath = re.compile(r'conda\s+"')
@@ -5058,15 +5131,18 @@ def nf_make_post(
         subwork = postworkflow
 
         # Postprocessing runs across all conditions regardless of workflow type
-        all_conditions, skipped = step_conditions(config, subwork, list(combname.keys()))
+        all_conditions, skipped = step_conditions(
+            config, subwork, list(combname.keys()), warned
+        )
         # DE on consensus peaks, as in make_post: a condition that holds only
         # controls of the peak calling needs no entry in DE, nothing of it is
         # counted. The templates of peak mode are <tool>_DE_peaks.nf
         depeaks = subwork == "DE" and mp.de_counton(config) == "peaks"
         if depeaks:
             all_conditions = mp.de_peak_conditions(config, all_conditions)
+        all_conditions, skipped = _in_set(all_conditions, skipped, setconds)
         if not all_conditions:
-            log.warning(logid + f"No condition left for {subwork}, nothing to do")
+            log.warning(logid + f"No condition left for {subwork}{ofset}, nothing to do")
             return jobs
         first_condition = all_conditions[0]
         envlist = combname[first_condition].get("envs")
@@ -5106,6 +5182,8 @@ def nf_make_post(
                 if listofconfigs[c] is not None:
                     sconf = mu.merge_dicts(sconf, listofconfigs[c])
             sconf = _skip_conditions(config, sconf, subwork, skipped)
+            if setname:
+                sconf[mp.SET_CONFIG_KEY] = setname
             allconf = sconf
             flowlist.append(subwork)
 
@@ -5129,7 +5207,9 @@ def nf_make_post(
                         continue
 
                 # conditions without an entry for this tool are left out of its sub-workflow
-                toolconds, toolskip = tool_conditions(config, subwork, toolenv, all_conditions)
+                toolconds, toolskip = tool_conditions(
+                    config, subwork, toolenv, all_conditions, warned
+                )
                 if not toolconds:
                     continue
                 sconf = _skip_conditions(config, sconf, subwork, skipped + toolskip, toolskip)
@@ -5169,10 +5249,12 @@ def nf_make_post(
                 )
 
                 scombo = str(envlist[i]) if envlist[i] != "" else ""
+                # the results of a named set lie below <tool>-<set>
+                tooldir = mp.set_tool_dir(toolenv, setname)
                 combo = (
-                    str.join(os.sep, [str(envlist[i]), toolenv])
+                    str.join(os.sep, [str(envlist[i]), tooldir])
                     if envlist[i] != ""
-                    else toolenv
+                    else tooldir
                 )
 
                 # subconf is shared by the combinations, do not keep the carried value of
@@ -5213,7 +5295,7 @@ def nf_make_post(
                         subdir,
                         "_".join(
                             [
-                                "allconditions",
+                                fileprefix,
                                 envlist[i],
                                 subwork,
                                 te,
@@ -5230,7 +5312,7 @@ def nf_make_post(
                         subdir,
                         "_".join(
                             [
-                                "allconditions",
+                                fileprefix,
                                 envlist[i],
                                 subwork,
                                 te,
@@ -5243,7 +5325,8 @@ def nf_make_post(
                     dump_if_different(confo, subconf)
 
                 tpl = " ".join(tp)
-                combi = list((str(envlist[i]), toolenv))
+                # SCOMBO of the run: the combination and the directory of the tool
+                combi = list((str(envlist[i]), tooldir))
                 para = nf_fetch_params(confo, toolfirst, combi)
                 """
                 NOTE: Workaround for multi-feature featurecount, we can not run for loops for feature lists in nextflow so we need to rerun the jobs for single features and featuremaps (feature->id). This could break reproducibility for manual runs, could be better to loop at generation of nfo and confo and add feature name to output files, but this is inconsistent with snakemake runs so we choose this as workaround
@@ -5271,13 +5354,14 @@ def nf_make_post(
         subjobs = list()
         subconf = mu.NestedDefaultDict()
 
-        conditions, skipped = step_conditions(config, subwork, conditions)
+        conditions, skipped = step_conditions(config, subwork, conditions, warned)
         # see above: DE on consensus peaks
         depeaks = subwork == "DE" and mp.de_counton(config) == "peaks"
         if depeaks:
             conditions = mp.de_peak_conditions(config, conditions)
+        conditions, skipped = _in_set(conditions, skipped, setconds)
         if not conditions:
-            log.warning(logid + f"No condition left for {subwork}, nothing to do")
+            log.warning(logid + f"No condition left for {subwork}{ofset}, nothing to do")
             return jobs
         listoftools, listofconfigs = create_subworkflow(
             config, subwork, conditions, stage="POST"
@@ -5295,6 +5379,8 @@ def nf_make_post(
             if listofconfigs[c] is not None:
                 sconf = mu.merge_dicts(sconf, listofconfigs[c])
         sconf = _skip_conditions(config, sconf, subwork, skipped)
+        if setname:
+            sconf[mp.SET_CONFIG_KEY] = setname
         allconf = sconf
         flowlist.append(subwork)
 
@@ -5304,7 +5390,9 @@ def nf_make_post(
 
             toolenv, toolbin = map(str, listoftools[a])
             # conditions without an entry for this tool are left out of its sub-workflow
-            toolconds, toolskip = tool_conditions(config, subwork, toolenv, conditions)
+            toolconds, toolskip = tool_conditions(
+                config, subwork, toolenv, conditions, warned
+            )
             if not toolconds:
                 continue
             sconf = _skip_conditions(config, allconf, subwork, skipped + toolskip, toolskip)
@@ -5320,7 +5408,8 @@ def nf_make_post(
             subsamples = mp.get_samples(sconf)
 
             scombo = ""
-            combo = toolenv
+            # the results of a named set lie below <tool>-<set>
+            combo = mp.set_tool_dir(toolenv, setname)
             subconf.pop("CONTROLSAMPLES", None)
             subconf.pop("CONTROLFILTER", None)
             subconf.update(sconf)
@@ -5354,7 +5443,7 @@ def nf_make_post(
                     subdir,
                     "_".join(
                         [
-                            "allconditions",
+                            fileprefix,
                             subwork,
                             te,
                             "subflow.nf",
@@ -5370,7 +5459,7 @@ def nf_make_post(
                     subdir,
                     "_".join(
                         [
-                            "allconditions",
+                            fileprefix,
                             subwork,
                             te,
                             "subconfig.json",
@@ -5382,7 +5471,10 @@ def nf_make_post(
                 dump_if_different(confo, subconf)
 
             tpl = " ".join(tp)
-            para = nf_fetch_params(confo, toolconds[0], None)
+            # there is no combination; a named set still has its directory (SCOMBO)
+            para = nf_fetch_params(
+                confo, toolconds[0], ["", combo] if setname else None
+            )
 
             """
             NOTE: Workaround for multi-feature featurecount, we can not run for loops for feature lists in nextflow so we need to rerun the jobs for single features and featuremaps (feature->id). This could break reproducibility for manual runs, could be better to loop at generation of nfo and confo and add feature name to output files, but this is inconsistent with snakemake runs so we choose this as workaround

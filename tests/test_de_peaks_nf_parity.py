@@ -142,7 +142,8 @@ def test_edger_template_is_the_deseq2_template():
 
 def test_gene_mode_templates_are_not_the_ones_of_peak_mode():
     """MONSDA takes <tool>_DE_peaks.nf for a run in peak mode and <tool>_DE.nf otherwise."""
-    source = inspect.getsource(mw.nf_make_post)
+    # nf_make_post is one run of _nf_make_post_set per analysis set
+    source = inspect.getsource(mw._nf_make_post_set)
     assert source.count('depeaks = subwork == "DE" and mp.de_counton(config) == "peaks"') == 2
     assert source.count('subname = toolenv + ("_peaks.nf" if depeaks else ".nf")') == 2
     assert "subname = toolenv + \".nf\"" not in source
@@ -583,8 +584,11 @@ def test_settings_come_from_params_py(tool):
          'samples = mp.without_excluded(mp.samplecond(config["SAMPLES"], config), config, "DE")')
     same("usededup = config.get('RUNDEDUP', False)", 'usededup = config.get("RUNDEDUP", False)')
     same("DEPEAKTOOL = resolve_peak_env(config)", "peaktool = mp.resolve_peak_env(config)")
+    # the PEAKS run of the same analysis set: one helper knows the path, for both engines
     same("DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, resolve_peak_env(config, rundir=True)] if x])",
-         'peakdir = os.sep.join([x for x in ["PEAKS", scombo, peaktool] if x])')
+         "peakdir = mp.de_peak_dir(config, scombo)")
+    assert ('return os.sep.join(\n        [x for x in ["PEAKS", scombo, resolve_peak_env(config, rundir=True)] if x]\n    )'
+            in inspect.getsource(mp.de_peak_dir))
     same("DEPEAKTYPE = 'sorted_unique_dedup' if usededup else 'sorted_unique'",
          'peaktype = "sorted_unique_dedup" if usededup else "sorted_unique"')
     same("cpara = lambda wildcards: tool_params(wildcards.file, None, config, \"DE\", DEENV.split('_')[0])['OPTIONS'].get('QUANT', \"\"),",
@@ -597,12 +601,13 @@ def test_settings_come_from_params_py(tool):
          'repsfile = mp.get_reps_file(counts, config, "DE")[1:]')
     same('cts   = "DE/{combo}/Featurecounts/{file}_mapped_sorted_unique.counts.gz" if not usededup else',
          'counts = [f"DE/{combo}/Featurecounts/{x}_mapped_{peaktype}.counts.gz" for x in samples]')
-    assert "combo=os.sep.join([xforxin[scombo,toolenv]ifx])" in source
+    assert "combo=os.sep.join([xforxin[scombo,mp.set_tool_dir(toolenv,config.get(mp.SET_CONFIG_KEY))]ifx])" in source
     # {combo} of Snakemake is the tool below the mapping combo; for an analysis set the
-    # tool with the set, which a Nextflow run does not get to (check_analysis_sets)
-    post = inspect.getsource(mw._make_post_set)
-    assert "tooldir = mp.set_tool_dir(toolenv, setname)" in post
-    assert "str.join(os.sep, [str(envlist[i]), tooldir])" in post
+    # tool with the set, for both engines (ANALYSISSET of the sub-config)
+    for function in (mw._make_post_set, mw._nf_make_post_set):
+        post = inspect.getsource(function)
+        assert "tooldir = mp.set_tool_dir(toolenv, setname)" in post, function.__name__
+        assert "str.join(os.sep, [str(envlist[i]), tooldir])" in post, function.__name__
     assert mp.set_tool_dir("deseq2_DE", None) == "deseq2_DE"
     same("comparison = comparable_as_string(config, 'DE', DESAMPLES)",
          'comparison = mp.comparable_as_string(config, "DE", samples)')
