@@ -835,6 +835,20 @@ def get_samples(config: dict) -> list():
     return RETSAMPLES
 
 
+def _excluded(config: dict, subwork: str, sample: str, qualified: str) -> bool:
+    """True if EXCLUDE of the step lists the sample
+
+    An entry is the name of a sample and applies to every condition that holds a
+    sample of that name. For PEAKS an entry with the condition path
+    (``ID/condition/sample``) is taken as well: its sub-workflow covers all
+    conditions, and two of them can hold samples of the same name.
+    """
+    exclude = (config.get(subwork) or {}).get("EXCLUDE") if subwork else None
+    if not exclude:
+        return False
+    return sample in exclude or (subwork == "PEAKS" and qualified in exclude)
+
+
 @check_run
 def get_samples_postprocess(config: dict, subwork: str) -> list:
     """Check and return samples according to sample list on config.json
@@ -871,7 +885,7 @@ def get_samples_postprocess(config: dict, subwork: str) -> list:
                 mu.get_from_dict(config[subwork], conditiononly(qualified, config))
             ):
                 continue
-            if config[subwork].get("EXCLUDE") and sample in config[subwork]["EXCLUDE"]:
+            if _excluded(config, subwork, sample, qualified):
                 continue
             if sample not in by_sample:
                 continue
@@ -915,7 +929,6 @@ def get_condition_samples(config: dict, conditions: list, subwork: str = None) -
         list of samples found
     """
     wanted = {tuple(c) for c in conditions}
-    exclude = ((config.get(subwork) or {}).get("EXCLUDE") or []) if subwork else []
     cache = {}
     ret = list()
     for search in sequencing_keysets(config):
@@ -926,9 +939,9 @@ def get_condition_samples(config: dict, conditions: list, subwork: str = None) -
         for path, sample in matched.items():
             by_sample[sample].append(path)
         for sample in samples:
-            if sample in exclude or sample not in by_sample:
-                continue
             qualified = os.sep.join(list(search) + [sample])
+            if _excluded(config, subwork, sample, qualified) or sample not in by_sample:
+                continue
             f = sorted(_relative_fastq_paths(by_sample[sample]))
             ret.extend(sorted(_sample_ids_from_files(f, qualified)))
     return ret
@@ -2640,6 +2653,153 @@ def peak_blacklist(sample: str, config: dict):
     return blacklist
 
 
+def _carried_sequencing(config: dict, key: str, condition):
+    """value of a condition in a SEQUENCING key carried into a sub-config, None without one"""
+    node = config.get(key)
+    for k in condition:
+        if not mu.dict_inst(node):
+            return None
+        node = node.get(k)
+    return node if isinstance(node, str) and node else None
+
+
+def peak_sequencing(
+    sample: str, config: dict, tool: str, pool: list = None, mapper: str = None
+) -> str:
+    """read layout of a sample of a PEAKS run, e.g. paired or single
+
+    Resolved for the condition of the sample: one PEAKS run covers all
+    conditions and they can differ in their layout. ``SEQUENCING`` of PEAKS
+    comes first (tool level before condition level before step level), then
+    that of MAPPING for the condition, then ``SEQUENCING`` of SETTINGS.
+
+    In the sub-config of a PEAKS run the condition and step level value of
+    PEAKS is read from ``PEAKS_SEQUENCING`` and that of MAPPING from
+    ``MAPPING_SEQUENCING``, both written per condition by create_subworkflow:
+    the ``SEQUENCING`` at the step level of a merged sub-config is the value of
+    one of its conditions. In the whole config the sections are read directly.
+
+    A sample of a condition that is skipped for the tool has no SETTINGS in the
+    sub-config. It is there as control and is read like the IP samples it is
+    the control of, MACS takes both files in one format.
+
+    Parameters
+    ----------
+    sample : str
+        sample in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the options are read for
+    pool : list, optional
+        samples of the run with the samples that are only searched for
+        controls, needed for a control of a skipped condition
+    mapper : str, optional
+        mapper of the run, to read the MAPPING section of the whole config
+
+    Returns
+    -------
+    str
+        first part of the SEQUENCING value (paired, single, ...), empty if
+        nothing is known about the sample
+
+    Raises
+    ------
+    ConfigError
+        if a control without SETTINGS belongs to IP samples of different layouts
+    """
+    tool = str(tool).split("_")[0] if tool else None
+    if not _peak_has_settings(sample, config):
+        found = dict()
+        for x in pool or []:
+            if not _peak_has_settings(x, config):
+                continue
+            if resolve_peak_control(x, config, pool) == sample:
+                found[_peak_sample(x, config)] = peak_sequencing(
+                    x, config, tool, mapper=mapper
+                )
+        if len(set(found.values())) > 1:
+            msg = (
+                f"PEAKS: control {sample} belongs to IP samples of different read "
+                f"layouts ({', '.join(f'{k}: {v}' for k, v in sorted(found.items()))}"
+                "), one control cannot be single-end and paired-end"
+            )
+            log.error(scriptname + ".Params_peak_sequencing: " + msg)
+            raise mu.ConfigError(msg)
+        return next(iter(found.values()), "")
+    condition = conditiononly(sample, config)
+    paired = checkpaired([sample], config) or ""
+    mseq = _carried_sequencing(config, "MAPPING_SEQUENCING", condition)
+    if not mseq and mu.dict_inst(config.get("MAPPING")):
+        mseq = mapping_sequencing(config, condition, mapper)
+    paired = resolve_sequencing(mseq, paired, "")[0]
+    if mu.dict_inst(config.get("PEAKS_SEQUENCING")):
+        cconf = mu.sub_dict(config.get("PEAKS") or {}, condition)
+        entry = cconf.get(tool) if mu.dict_inst(cconf) and tool else None
+        pseq = (entry.get("SEQUENCING") if mu.dict_inst(entry) else None) or (
+            _carried_sequencing(config, "PEAKS_SEQUENCING", condition)
+        )
+    else:
+        pseq = step_sequencing(config, "PEAKS", condition, tool)
+    return resolve_sequencing(pseq, paired, "")[0]
+
+
+def peak_all_paired(samples: list, config: dict, tool: str, pool: list = None) -> bool:
+    """True if every sample of the list is paired-end, see peak_sequencing
+
+    For the calls that take the BAMs of all samples of a PEAKS run at once: an
+    option for paired-end reads is only given if it fits all of them.
+    """
+    return bool(samples) and all(
+        peak_sequencing(x, config, tool, pool) == "paired" for x in samples
+    )
+
+
+def peak_bam_format(
+    sample: str, bamtype: str, config: dict, tool: str, pool: list = None
+) -> str:
+    """format MACS reads the BAMs of a sample in, BAMPE or BAM
+
+    BAMPE for a paired-end sample (see peak_sequencing), MACS then takes the
+    fragments from the read pairs. The BAM types of uniquely mapped reads are
+    read as BAM, a mate can be missing there. MACS
+    reads IP and control in one format, so a paired-end IP whose control is not
+    paired-end is read as BAM as well.
+
+    Parameters
+    ----------
+    sample : str
+        IP sample in samplecond form
+    bamtype : str
+        BAM type, e.g. sorted or sorted_unique
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the options are read for
+    pool : list, optional
+        samples of the run with the samples that are only searched for controls
+
+    Returns
+    -------
+    str
+        BAMPE or BAM
+    """
+    if "unique" in str(bamtype):
+        return "BAM"
+    if peak_sequencing(sample, config, tool, pool) != "paired":
+        return "BAM"
+    control = resolve_peak_control(sample, config, pool or [sample])
+    if control and peak_sequencing(control, config, tool, pool) != "paired":
+        log.warning(
+            scriptname
+            + ".Params_peak_bam_format: "
+            + f"PEAKS: {sample} is paired-end, its control {control} is not, "
+            "both are read as single reads (BAM)"
+        )
+        return "BAM"
+    return "BAMPE"
+
+
 def peak_hub_id(samples: list, config: dict) -> str:
     """ID of the track hub of a PEAKS run, one hub for all conditions
 
@@ -2965,7 +3125,7 @@ def peak_chipqc(config: dict) -> bool:
         config,
         "CHIPQC",
         "Arguments for the QC tools are set with the tool options FINGERPRINT, "
-        "PROFILE, CROSSCORR and ANNOTATE",
+        "PROFILE, CROSSCORR, PRESEQ and ANNOTATE",
     )
 
 
@@ -3140,7 +3300,7 @@ def peak_idr_options(pair: tuple, config: dict, tool: str) -> str:
 def peak_qc_option(sample: str, config: dict, tool: str, key: str) -> str:
     """extra arguments of a QC tool of a PEAKS run for one sample
 
-    The tool option ``key`` (``CROSSCORR``, ``ANNOTATE``) of the condition of
+    The tool option ``key`` (``CROSSCORR``, ``PRESEQ``, ``ANNOTATE``) of the condition of
     the sample. A sample of a condition without an entry for the tool (the
     control of a sample of another condition) has none.
 
@@ -3542,6 +3702,168 @@ def check_de_peak_samples(config: dict) -> list:
         # FASTQ files that match no sample, reported by the sample check of the run
         return list()
     return de_peak_samples(samples, config) if samples else list()
+
+
+# tool options of the ChIP QC of a PEAKS run: one value for all conditions, and per sample
+PEAK_RUN_OPTIONS = ("FINGERPRINT", "CORRELATION", "CORRPLOT", "PROFILE", "MULTI")
+PEAK_SAMPLE_OPTIONS = ("CROSSCORR", "PRESEQ")
+
+
+def _settings_samples(config: dict, conditions: list, subwork: str = None) -> list:
+    """samples of the conditions as SETTINGS lists them, without those in EXCLUDE of the step
+
+    In the form of get_condition_samples, but without a look at the FASTQ
+    files: for checks that run before the reads are in place.
+    """
+    ret = list()
+    for condition in conditions:
+        leaf = mu.sub_dict(config["SETTINGS"], list(condition))
+        names = leaf.get("SAMPLES") if mu.dict_inst(leaf) else None
+        for sample in names if isinstance(names, (list, tuple)) else []:
+            sample = str(sample).replace(" ", "")
+            qualified = os.sep.join(list(condition) + [sample])
+            if not _excluded(config, subwork, sample, qualified):
+                ret.append(qualified)
+    return ret
+
+
+def _check_peak_key_levels(config: dict, tools: list, conditions: list):
+    """FILTER is a tool option, BLACKLIST a key of a condition or of the step
+
+    A key at the level of the other one is read by nothing: the BAMs would be
+    linked unfiltered and peaks called on all reads, without a message.
+    """
+    peaks = config["PEAKS"]
+    problems = list()
+    if "FILTER" in peaks:
+        problems.append("PEAKS.FILTER")
+    for condition in conditions:
+        node = peaks
+        for depth, key in enumerate(condition, 1):
+            node = node.get(key) if mu.dict_inst(node) else None
+            if not mu.dict_inst(node):
+                break
+            where = ".".join(["PEAKS"] + list(condition[:depth]))
+            if "FILTER" in node:
+                problems.append(where + ".FILTER")
+            if depth < len(condition):
+                continue
+            for tool in tools:
+                entry = node.get(tool)
+                if not mu.dict_inst(entry):
+                    continue
+                if "BLACKLIST" in entry:
+                    problems.append(f"{where}.{tool}.BLACKLIST")
+                if mu.dict_inst(entry.get("OPTIONS")) and "BLACKLIST" in entry["OPTIONS"]:
+                    problems.append(f"{where}.{tool}.OPTIONS.BLACKLIST")
+    problems = list(dict.fromkeys(problems))
+    if problems:
+        msg = (
+            f"PEAKS: {', '.join(problems)} would be ignored. FILTER is a tool option "
+            "(PEAKS.<condition>.<tool>.OPTIONS.FILTER), BLACKLIST belongs to the "
+            "level of a condition (PEAKS.<condition>.BLACKLIST) or of the step "
+            "(PEAKS.BLACKLIST)"
+        )
+        log.error(scriptname + ".Params_check_peak_options: " + msg)
+        raise mu.ConfigError(msg)
+
+
+def check_peak_options(config: dict, nextflow: bool = False) -> None:
+    """validate the keys of the filter, consensus, IDR and QC part of PEAKS at startup
+
+    The Snakemake templates of the MACS tools read these keys when the PEAKS
+    sub-workflow is parsed, in a full run that is after the mapping. The same
+    functions are called here on the whole config, with the samples SETTINGS
+    lists, so that a wrong value stops MONSDA before any step runs. What cannot
+    be decided without the samples found in FASTQ (a control that does not
+    resolve) is left to the sub-workflow.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    nextflow : bool, optional
+        True for a Nextflow run, which does not read these keys: nothing is checked
+
+    Raises
+    ------
+    ConfigError
+        for IDR or CHIPQC that is neither true nor false, FILTER or BLACKLIST
+        at a level where nothing reads it, a FILTER or BLACKLIST that is no
+        string, a CONSENSUS that cannot be read, tool options that have to
+        agree between conditions and do not (CONSENSUS; with CHIPQC the options
+        in PEAK_RUN_OPTIONS and ANNOTATE; with IDR the option IDR within a
+        group), and samples or replicate pairs that get the same label
+    """
+    logid = scriptname + ".Params_check_peak_options: "
+    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    peaks = config.get("PEAKS")
+    if nextflow or "PEAKS" not in workflows or not mu.dict_inst(peaks):
+        return
+    tools = [str(x) for x in (peaks.get("TOOLS") or [])]
+    macs = [x for x in tools if x in DE_PEAK_TOOLS]
+    idr, chipqc = peak_idr(config), peak_chipqc(config)
+    others = [x for x in tools if x not in DE_PEAK_TOOLS]
+    used = [
+        key
+        for key, on in (("BLACKLIST", peaks.get("BLACKLIST")), ("IDR", idr), ("CHIPQC", chipqc))
+        if on
+    ]
+    if others and used:
+        log.warning(
+            logid
+            + f"PEAKS {', '.join(used)} only applies to {', '.join(DE_PEAK_TOOLS)}, "
+            + f"it is ignored for {', '.join(others)}"
+        )
+    if not macs or not mu.dict_inst(config.get("SETTINGS")):
+        return
+    conditions = sequencing_keysets(config)
+    _check_peak_key_levels(config, macs, conditions)
+    pool = _settings_samples(config, conditions, "PEAKS")
+    for tool in macs:
+        try:
+            _check_peak_tool_options(config, tool, pool, idr, chipqc)
+        except mu.ConfigError:
+            raise
+        except Exception as err:
+            # a config this check cannot read is left to the sub-workflow, as before
+            log.debug(logid + f"options of {tool} not checked: {err!r}")
+
+
+def _check_peak_tool_options(config: dict, tool: str, pool: list, idr: bool, chipqc: bool):
+    """the checks of check_peak_options for one MACS tool, pool are the samples of all conditions"""
+    for sample in pool:
+        peak_blacklist(sample, config)
+    called = _settings_samples(config, _peak_called_conditions(config, tool), "PEAKS")
+    if not called:
+        return
+    for sample in called:
+        peak_filter(sample, config, tool)
+    try:
+        ips = sorted({_peak_sample(x, config) for x in set_pairing(called, config, pool)})
+        controls = get_peak_controls(config, called, pool)
+    except mu.ConfigError:
+        # the controls are resolved with the samples found in FASTQ, the
+        # sub-workflow reports what does not resolve there
+        return
+    peak_labels(ips)
+    peak_minreps(ips, config, tool)
+    if idr:
+        pairs = get_idr_pairs(called, config, pool)
+        peak_idr_names(pairs)
+        for members in pairs.values():
+            for pair in members:
+                peak_idr_options(pair, config, tool)
+    if chipqc:
+        peak_labels(sorted(set(ips) | controls))
+        # a control of a condition without an entry for the tool has no options
+        qcsamples = sorted(set(ips) | (controls & set(called)))
+        for key in PEAK_RUN_OPTIONS:
+            peak_qc_run_option(qcsamples, config, tool, key)
+        peak_qc_run_option(ips, config, tool, "ANNOTATE")
+        for sample in qcsamples:
+            for key in PEAK_SAMPLE_OPTIONS:
+                peak_qc_option(sample, config, tool, key)
 
 
 @check_run

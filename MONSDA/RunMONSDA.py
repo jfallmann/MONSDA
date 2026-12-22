@@ -1216,6 +1216,13 @@ def main():
         except mu.ConfigError as err:
             sys.exit("DE config invalid: " + str(err))
 
+        # filter, consensus, IDR and QC keys of PEAKS, read by the Snakemake
+        # templates of the MACS tools only when the PEAKS sub-workflow starts
+        try:
+            mp.check_peak_options(config, nextflow=knownargs.nextflow)
+        except mu.ConfigError as err:
+            sys.exit("PEAKS config invalid: " + str(err))
+
         if any(
             x.strip() in mp.TABLE_STEPS for x in str(config.get("WORKFLOWS", "")).split(",")
         ):
