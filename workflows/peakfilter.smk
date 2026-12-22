@@ -12,8 +12,12 @@ from MONSDA.Params import peak_filter, peak_blacklist, peak_sequencing
 # it themselves. No valid BAM after filtering is an error: FILTER then holds an argument that
 # changes what samtools view writes (-c, -o ...), not one that selects reads.
 # Paired-end samples (peak_sequencing, the layout of the condition of the sample) keep whole
-# pairs only: FILTER and the blacklist remove single reads, so every read name that is not
-# left with its two primary alignments is removed with all its reads.
+# pairs only: FILTER and the blacklist remove single alignments, so every alignment whose
+# mate alignment is not left in the BAM is removed as well. That is decided for each pair of
+# alignments (scripts/Shells/PairedBamMates.awk, by the positions of the two mates), not by
+# the number of alignments of a read name: a multi-mapped pair has a pair of alignments for
+# every locus and keeps the ones that are whole. The alignments to remove are named by their
+# number in the BAM, so the BAM keeps its order and is only written again if there are any.
 PEAKFILTERDIR = "PEAKS/"+combo+"/FILTERED"
 
 rule FilterPeakBam:
@@ -27,7 +31,8 @@ rule FilterPeakBam:
     threads: 1
     params: filter = lambda wildcards: peak_filter(wildcards.file, config, PEAKENV),
             layout = lambda wildcards: peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL),
-            link = lambda wildcards, input, output: os.path.relpath(str(input.bam), os.path.dirname(output.bam))
+            link = lambda wildcards, input, output: os.path.relpath(str(input.bam), os.path.dirname(output.bam)),
+            bins = BINS
     shell:  "export LC_ALL=C; pfilter={params.filter:q}; "
             "if [[ -z \"$pfilter\" && -z \"{input.blacklist}\" ]]; then "
             "echo \"no FILTER and no BLACKLIST, linking {input.bam}\" > {log}; "
@@ -48,11 +53,13 @@ rule FilterPeakBam:
             "if ! samtools quickcheck {output.bam} 2>> {log}; then echo \"ERROR: no valid BAM after filtering {input.bam}, FILTER has to select reads and must not change what samtools view writes (-c, -o, -U ...)\" | tee -a {log} >&2; exit 1; fi; "
             "if [[ \"{params.layout}\" == paired ]]; then "
             "tmpd=$(mktemp -d -p TMP filterpeakbam.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
-            "samtools view {output.bam} 2>> {log} | awk -F '\\t' '{{print $1 \"\\t\" ((int($2/256)%2 || int($2/2048)%2) ? 0 : 1)}}' "
+            "samtools view {output.bam} 2>> {log} | awk -F '\\t' -v OFS='\\t' '{{print $1, $2, $3, $4, $7, $8, $9, NR}}' "
             "| sort -T \"$tmpd\" -t \"$(printf '\\t')\" -k1,1 "
-            "| awk -F '\\t' '$1\"\" != n\"\" {{if (NR > 1 && c != 2) print n; n = $1; c = 0}} {{c += $2}} END {{if (NR > 0 && c != 2) print n}}' > \"$tmpd/drop.txt\"; "
-            "if [[ -s \"$tmpd/drop.txt\" ]]; then samtools view -b -N ^\"$tmpd/drop.txt\" {output.bam} > \"$tmpd/pairs.bam\" 2>> {log}; mv \"$tmpd/pairs.bam\" {output.bam}; fi; "
-            "echo \"paired-end: $(wc -l < \"$tmpd/drop.txt\") read names left without both mates, their reads were removed\" >> {log}; "
+            "| awk -f \"{params.bins}/Shells/PairedBamMates.awk\" 2>> {log} | sort -T \"$tmpd\" -n > \"$tmpd/drop.txt\"; "
+            "if [[ -s \"$tmpd/drop.txt\" ]]; then samtools view -h {output.bam} 2>> {log} "
+            "| awk -v drop=\"$tmpd/drop.txt\" 'BEGIN {{if ((getline skip < drop) < 1) skip = 0}} /^@/ {{print; next}} {{i++; if (i == skip) {{if ((getline skip < drop) < 1) skip = 0; next}} print}}' "
+            "| samtools view -b - > \"$tmpd/pairs.bam\" 2>> {log}; mv \"$tmpd/pairs.bam\" {output.bam}; fi; "
+            "echo \"paired-end: alignments removed because their mate alignment is not in the filtered BAM: $(wc -l < \"$tmpd/drop.txt\")\" >> {log}; "
             "fi; "
             "samtools index {output.bam} 2>> {log}; "
             "fi"
