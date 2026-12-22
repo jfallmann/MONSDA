@@ -2542,9 +2542,10 @@ def check_set_names(config: dict, conditions: list = None) -> dict:
             spelled[name.lower()].append(name)
         clash = [" and ".join(v) for v in spelled.values() if len(v) > 1]
         if clash:
+            # no "SETTINGS: " in front: MONSDA stops with "SETTINGS invalid: <message>"
             msg = (
-                f"SETTINGS: the analysis sets {'; '.join(clash)} differ only in "
-                + "case, please give them one spelling or different names"
+                f"the analysis sets {'; '.join(clash)} differ only in case, "
+                + "please give them one spelling or different names"
             )
     if msg:
         log.error(logid + msg)
@@ -4109,6 +4110,22 @@ def peak_idr(config: dict) -> bool:
     )
 
 
+def peak_idr_no_pairs(config: dict) -> str:
+    """warning of a PEAKS run with IDR switched on and no replicate pair
+
+    One text for both engines: peakidr.smk logs it when the sub-workflow of the
+    run is parsed, the Nextflow generator when it resolves the pairs. It names
+    the analysis set of the run (``ANALYSISSET`` of the sub-config), every set
+    is a run of its own and several of them can be without a pair.
+    """
+    name = config.get(SET_CONFIG_KEY)
+    where = f"in {_set_label(name)} " if name else ""
+    return (
+        f"PEAKIDR: IDR is switched on, but {where}no group of SETTINGS GROUPS "
+        + "has two IP samples, the tables stay empty"
+    )
+
+
 def _peak_switch(config: dict, key: str, hint: str) -> bool:
     """value of a true/false key at the top level of PEAKS, False without it
 
@@ -4695,22 +4712,33 @@ def _check_de_comparisons(config: dict, samples: list, setname: str = None) -> N
                 + "SETTINGS or set DE.COMPARABLE."
             )
     elif mu.dict_inst(comparable):
-        problems = list()
+        missing = dict()  # comparison -> its groups without a counted sample
         for name, sides in comparable.items():
             for side in sides if isinstance(sides, (list, tuple)) else []:
                 for group in side if isinstance(side, (list, tuple)) else [side]:
                     if str(group) not in groups:
-                        problems.append(
-                            f"the comparison {name} of DE.COMPARABLE names the "
-                            + f"group {group}"
-                        )
-        if problems:
+                        missing.setdefault(str(name), dict())[str(group)] = None
+        if missing:
+            # each comparison once, with all its groups
+            problems = [
+                f"the comparison {name} of DE.COMPARABLE names the "
+                + f"group{'s' if len(lost) > 1 else ''} {' and '.join(lost)}"
+                for name, lost in missing.items()
+            ]
+            several = sum(len(x) for x in missing.values()) > 1
             msg = (
                 lead
-                + "; ".join(dict.fromkeys(problems))
-                + f", which has no counted sample: {hint}. Groups with counted "
-                + f"samples: {', '.join(groups) if groups else 'none'}"
+                + "; ".join(problems)
+                + f", which {'have' if several else 'has'} no counted sample: "
+                + f"{hint}. Groups with counted samples: "
+                + f"{', '.join(groups) if groups else 'none'}"
             )
+            if setname:
+                msg += (
+                    ". DE.COMPARABLE holds for every analysis set: the groups of "
+                    + "its comparisons have to exist in each set that runs DE. A "
+                    + "set that is not to be compared needs no entry in DE"
+                )
     if msg:
         log.error(logid + msg)
         raise mu.ConfigError(msg)
@@ -5346,7 +5374,9 @@ def _check_peak_key_levels(config: dict, tools: list, conditions: list):
             "BLACKLIST belongs to the level of a condition (PEAKS.<condition>.BLACKLIST) "
             "or of the step (PEAKS.BLACKLIST)"
         )
-    msg = f"PEAKS: {', '.join(problems)} would be ignored. {'; '.join(hints)}"
+    # no "PEAKS: " in front: the keys are named with their path, and MONSDA
+    # stops with "PEAKS config invalid: <message>"
+    msg = f"{', '.join(problems)} would be ignored. {'; '.join(hints)}"
     log.error(scriptname + ".Params_check_peak_options: " + msg)
     raise mu.ConfigError(msg)
 

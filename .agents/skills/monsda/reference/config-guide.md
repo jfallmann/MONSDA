@@ -331,7 +331,7 @@ each a string of extra command line arguments (empty or missing: none). They
 are read in `<tool>.OPTIONS` only, there is no fallback to another level.
 Anywhere else (step level, condition level, directly in the tool entry
 outside `OPTIONS`) each of them stops MONSDA at startup, e.g.
-`PEAKS config invalid: PEAKS: PEAKS.Ecoli.WT.CONSENSUS would be ignored.
+`PEAKS config invalid: PEAKS.Ecoli.WT.CONSENSUS would be ignored.
 CONSENSUS is a tool option (PEAKS.<condition>.<tool>.OPTIONS.CONSENSUS)`.
 `validate_config.py` reports the same.
 

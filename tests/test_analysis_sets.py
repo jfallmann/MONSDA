@@ -164,8 +164,10 @@ def test_set_name_has_to_be_a_string(name):
 
 
 def test_set_names_are_unique_without_regard_to_case():
-    with pytest.raises(mu.ConfigError, match="differ only in case"):
+    with pytest.raises(mu.ConfigError, match="differ only in case") as err:
         mp.check_set_names(cfg(sets={"wt": "Sigma", "ko": "sigma"}))
+    # MONSDA stops with "SETTINGS invalid: <message>", the message does not name SETTINGS once more
+    assert str(err.value).startswith("the analysis sets Sigma and sigma differ only in case")
     assert mp.check_set_names(cfg(sets={"wt": "a", "ko": "a"}))[(ID, "ko")] == "a"
 
 
@@ -539,8 +541,15 @@ def test_comparison_is_checked_per_set_in_peak_mode():
     # a set that does not run DE needs no group of the comparisons
     assert mp.check_de_counton(with_de(three(), conds=["wt", "ko"])) == "peaks"
     with_de_fnr = with_de(three())
-    with pytest.raises(mu.ConfigError, match=r"analysis set 'fnr'.*wt-vs-ko.*group wt"):
+    with pytest.raises(mu.ConfigError) as err:
         mp.check_de_counton(with_de_fnr)
+    # the comparison once with both groups, and what COMPARABLE means with sets
+    assert str(err.value) == (
+        "DE.COUNTON is 'peaks' but in the analysis set 'fnr' the comparison wt-vs-ko of DE.COMPARABLE names the "
+        "groups wt and ko, which have no counted sample: the controls of the peak calling and the samples in "
+        "DE.EXCLUDE are not counted. Groups with counted samples: fnr. DE.COMPARABLE holds for every analysis set: "
+        "the groups of its comparisons have to exist in each set that runs DE. A set that is not to be compared "
+        "needs no entry in DE")
     # the groups in two sets do not make a comparison
     split = with_de(cfg(sets={"wt": "a", "ko": "b"}))
     with pytest.raises(mu.ConfigError, match=r"analysis set 'a'.*wt-vs-ko.*group ko"):
@@ -644,6 +653,14 @@ def test_hub_and_report_name_the_set():
     assert mp.peak_qc_run_option(samples, sub, "macs3", "MULTI") == "--title sigma"
     # only the title of the report, no other option
     assert mp.peak_qc_run_option(samples, sub, "macs3", "FINGERPRINT") == ""
+    # IDR without a replicate pair: the warning of both engines names the set of the run
+    assert mp.peak_idr_no_pairs(sub) == (
+        "PEAKIDR: IDR is switched on, but in the analysis set 'sigma' no group of SETTINGS GROUPS has two IP "
+        "samples, the tables stay empty")
+    assert mp.peak_idr_no_pairs(cfg()) == (
+        "PEAKIDR: IDR is switched on, but no group of SETTINGS GROUPS has two IP samples, the tables stay empty")
+    assert "log.warning(peak_idr_no_pairs(config))" in (REPO / "workflows" / "peakidr.smk").read_text()
+    assert "log.warning(mp.peak_idr_no_pairs(config))" in inspect.getsource(mw.nf_peak_idr)
 
 
 def test_track_hub_of_a_set():

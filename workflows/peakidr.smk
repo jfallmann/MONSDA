@@ -1,4 +1,4 @@
-from MONSDA.Params import get_idr_pairs, peak_idr_names, peak_idr_filetype, peak_idr_options
+from MONSDA.Params import get_idr_pairs, peak_idr_names, peak_idr_filetype, peak_idr_options, peak_idr_no_pairs
 
 # IDR between the replicates of the PEAKS step, included by the templates of the MACS tools,
 # which set PEAKIDR, PEAKPOOL, PEAKCONTROLPOOL and PEAKENV. Opt-in with "IDR": true at the top
@@ -52,7 +52,7 @@ if PEAKIDR:
                     "gzip -c {output.txt} > {output.idr}"
 
     else:
-        log.warning('PEAKIDR: IDR is switched on, but no group of SETTINGS GROUPS has two IP samples, the tables stay empty')
+        log.warning(peak_idr_no_pairs(config))
 
     rule PeakIDRSummary:
         input:  idr = expand("PEAKS/{combo}/IDR/{pair}_{{type}}.idr.txt.gz", combo=combo, pair=sorted(PEAKIDRPAIRS))

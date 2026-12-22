@@ -336,8 +336,8 @@ A config that only maps (no postprocessing step in ``WORKFLOWS``) is not affecte
      - ``SETTINGS.SET is not read: the analysis set is a key of an ID or of a condition
        (SETTINGS.<ID>.SET, SETTINGS.<ID>.<condition>.SET)``
    * - two names differ only in case
-     - ``SETTINGS: the analysis sets <a> and <A> differ only in case, please give them one
-       spelling or different names``
+     - ``the analysis sets <a> and <A> differ only in case, please give them one spelling or
+       different names``
    * - conditions with and without ``SET`` take part in one step
      - ``<STEP>: the condition(s) <conditions> have no SET in SETTINGS, the condition(s)
        <conditions> have one. The conditions that take part in a step (have an entry for it)

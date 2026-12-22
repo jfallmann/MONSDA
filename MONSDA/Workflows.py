@@ -3675,10 +3675,7 @@ def nf_peak_idr(samples: list, config: dict, toolenv: str, pool: list):
     if pairs:
         log.info("PEAKIDR: pairs: " + str(sorted(names)))
     else:
-        log.warning(
-            "PEAKIDR: IDR is switched on, but no group of SETTINGS GROUPS has two "
-            "IP samples, the tables stay empty"
-        )
+        log.warning(mp.peak_idr_no_pairs(config))
     return OrderedDict(pairs=pairs)
 
 

@@ -83,7 +83,8 @@ list: `reference/config-guide.md` (section "ChIP-seq keys") and
   `CHIPQC` are read at the `PEAKS` top level only, the tool options in
   `PEAKS.<ID>.<CONDITION>.<tool>.OPTIONS` only. A key at another level stops
   MONSDA at startup with a message that names where it belongs
-  (`PEAKS: ... would be ignored. ...`); the validator reports the same.
+  (`PEAKS config invalid: ... would be ignored. ...`); the validator reports
+  the same.
 - Single-end data of a small genome: add `--nomodel --extsize <fragment size>`
   to `FINDPEAKS`, MACS often cannot build its model there and the call fails.
   Set `--numberOfSamples` in `FINGERPRINT` for a small genome (number times

@@ -657,7 +657,9 @@ Snakemake notices the changed rule and counts again. With ``--rerun-triggers mti
        sample(s) <samples> are no controls of the peak calling, they would have to be counted.
        Please add a DE entry for the condition or list the samples in DE.EXCLUDE.``
    * - a comparison names a group without a counted sample. With analysis sets the message
-       starts ``DE.COUNTON is 'peaks' but in the analysis set '<set>' the comparison ...``
+       starts ``DE.COUNTON is 'peaks' but in the analysis set '<set>' the comparison ...`` and
+       ends with ``DE.COMPARABLE holds for every analysis set: the groups of its comparisons have
+       to exist in each set that runs DE. A set that is not to be compared needs no entry in DE``
      - ``DE.COUNTON is 'peaks' but the comparison <name> of DE.COMPARABLE names the group
        <group>, which has no counted sample: the controls of the peak calling and the samples in
        DE.EXCLUDE are not counted. Groups with counted samples: <groups>``
@@ -1256,8 +1258,8 @@ Nextflow, and stops with ``PEAKS config invalid: <message>``:
        directly in the entry of a tool; ``IDR`` or ``CHIPQC`` at the level of a condition or
        directly in the entry of a tool, ``CHIPQC`` also among its ``OPTIONS``; ``BLACKLIST``
        inside the entry of a tool or among its ``OPTIONS``
-     - ``PEAKS: <keys> would be ignored.`` followed by where each of them belongs, e.g.
-       ``PEAKS: PEAKS.Ecoli.WT.CONSENSUS would be ignored. CONSENSUS is a tool option
+     - ``<keys> would be ignored.`` followed by where each of them belongs, e.g.
+       ``PEAKS.Ecoli.WT.CONSENSUS would be ignored. CONSENSUS is a tool option
        (PEAKS.<condition>.<tool>.OPTIONS.CONSENSUS)``. For the switches the hint is ``IDR is the
        switch of the step (PEAKS.IDR, true or false) and the tool option with the arguments of
        idr (PEAKS.<condition>.<tool>.OPTIONS.IDR)`` and ``CHIPQC is the switch of the step

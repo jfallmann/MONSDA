@@ -755,7 +755,8 @@ def test_macs_templates_idr_is_opt_in():
 def test_peakidr_smk_runs_idr_for_every_pair():
     text = _read_template("peakidr.smk")
     assert text.split("\n")[0] == (
-        "from MONSDA.Params import get_idr_pairs, peak_idr_names, peak_idr_filetype, peak_idr_options")
+        "from MONSDA.Params import get_idr_pairs, peak_idr_names, peak_idr_filetype, peak_idr_options, "
+        "peak_idr_no_pairs")
     # the pool of set_pairing: controls are resolved in it and left out
     assert "PEAKIDRPAIRS = peak_idr_names(get_idr_pairs(PEAKPOOL, config, PEAKCONTROLPOOL))" in text
     rule = text.split("rule PeakIDR:")[1].split("rule PeakIDRSummary:")[0]

@@ -2366,7 +2366,8 @@ def test_check_peak_options_rejects_tool_options_above_nested_conditions(tmp_pat
     """PEAKS.A.CONSENSUS with the conditions A/x and A/y: no level above the tool entry is read."""
     cfg = _nested_cfg(tmp_path, monkeypatch)
     cfg["PEAKS"]["A"]["CONSENSUS"] = "minreps=3"
-    with pytest.raises(mu.ConfigError, match=r"PEAKS\.A\.CONSENSUS would be ignored"):
+    # the message starts with the key: MONSDA stops with "PEAKS config invalid: <message>"
+    with pytest.raises(mu.ConfigError, match=r"^PEAKS\.A\.CONSENSUS would be ignored"):
         mp.check_peak_options(cfg)
     del cfg["PEAKS"]["A"]["CONSENSUS"]
     cfg["PEAKS"]["A"]["y"]["PRESEQ"] = "-l 100"
