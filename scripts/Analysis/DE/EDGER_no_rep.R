@@ -165,6 +165,15 @@ png::writePNG(array(0, dim = c(1,1,4)), out)
 out <- paste("Figures/DE", "EDGER", combi, "DataSet", "figure", "AllConditionsQLDisp.png", sep = "_")
 png::writePNG(array(0, dim = c(1,1,4)), out)
 
+## sample-to-sample Pearson correlation on log-CPM, the figure EDGER.R writes
+## and the rule of the workflow waits for. It needs no replicates
+plot_sample_correlation_heatmap(
+    cpm(dge, log = TRUE),
+    paste("Figures/DE", "EDGER", combi, "DataSet", "figure", "AllConditionsCorrelation.png", sep = "_"),
+    group = dge$samples$group,
+    title = "Sample-to-sample Pearson correlation (log2 CPM)"
+)
+
 ## Analyze according to comparison groups
 for (contrast in comparison) {
     contrast_name <- contrast$name

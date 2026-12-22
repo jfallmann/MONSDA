@@ -335,3 +335,17 @@ def test_correlation_heatmap_gives_the_group_strip_a_panel_of_its_own():
     body = text[start : text.index("\n}\n", start)]
     assert "new = TRUE" not in body
     assert "hclust(" in body and body.count("hclust(") == 1
+
+
+@pytest.mark.parametrize("script", ["DE/EDGER.R", "DE/EDGER_no_rep.R"])
+def test_edger_scripts_write_the_dataset_figures_of_the_rule(script):
+    """the rule of the workflow waits for these figures whichever of the two
+    scripts DE.TOOLS names. The script for data without replicates did not
+    write the correlation heatmap, its run ended with a missing output"""
+    import re
+
+    rule = (REPO / "workflows" / "edger_DE.smk").read_text()
+    figures = set(re.findall(r"_DataSet_figure_(\w+\.png)", rule))
+    assert "AllConditionsCorrelation.png" in figures
+    text = (ANALYSIS / script).read_text()
+    assert {x for x in figures if f'"{x}"' not in text} == set()
