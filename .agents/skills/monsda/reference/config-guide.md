@@ -306,9 +306,11 @@ files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
   condition path (`Ecoli/KO/KO_ip2`, one sample). MONSDA's error messages name
   samples with their path, that form can be copied into the list. A
   `DE.EXCLUDE` entry that matches no sample is a warning at startup.
-- A control whose BAM has no reads after filtering is like no control: the IP
-  is called without it, with a `WARNING`. `PEAKS/<combo>/peak_summary.tsv`
-  lists control, reads and number of peaks of every IP and names these cases.
+- A control whose BAM has no reads after filtering (paired-end: no read pair
+  MACS counts as fragment) is like no control: the IP is called without it,
+  with a `WARNING`. `PEAKS/<combo>/peak_summary.tsv` lists control, fragments
+  (reads for single-end, read pairs for paired-end samples) and number of
+  peaks of every IP and names these cases.
 
 ### Keys and the level each is read at
 

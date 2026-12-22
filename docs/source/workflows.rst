@@ -836,6 +836,10 @@ What is a replicate of what is set with ``GROUPS`` in ``SETTINGS``.
   without ``-c``, and the log of the rule and the output of the run get
   ``WARNING: control <bam> has no reads, calling <ip bam> WITHOUT control``. An IP without reads
   gives empty peak files and stops no rule, its log holds ``File <bam> empty``.
+  For a paired-end sample (MACS format ``BAMPE``) "no reads" means no fragment that MACS counts,
+  see `Summary of the peak calls`_: MACS ends with an error on such a file even if it holds
+  alignments (second mates or improper pairs only), so it is handled like an empty one and the
+  messages say ``has no fragments`` and ``File <bam> empty of fragments ...``.
 * Which IP was called with which control, and which one without, is listed for the whole run in
   the summary of the peak calls, see `Summary of the peak calls`_.
 * IP samples with the same label in ``GROUPS`` are replicates of each other, for the consensus
@@ -935,15 +939,28 @@ Every run writes ``PEAKS/<combo>/peak_summary.tsv``, one line per IP sample and 
      - BAM type of the call (``sorted``, ``sorted_unique`` ...)
    * - ``control``
      - the control of the sample, ``NA`` if none is assigned
-   * - ``reads_ip``, ``reads_control``
-     - alignments in the filtered BAM of IP and control (a paired-end fragment counts as two).
-       ``NA`` for a control that is not assigned
+   * - ``fragments_ip``, ``fragments_control``
+     - what MACS counts in the filtered BAM of IP and control for this call. Single-end sample
+       (MACS format ``BAM``): the reads, every alignment of the BAM. Paired-end sample (MACS
+       format ``BAMPE``): the fragments, one per read pair, the number MACS prints as
+       ``total fragments in treatment`` and ``in control``. ``NA`` for a control that is not
+       assigned
    * - ``peaks``
      - number of peaks called
    * - ``status``
      - ``called with control``, ``called without control: none assigned``,
-       ``WARNING: called without control: the control has no reads`` or
-       ``WARNING: not called: the IP has no reads``
+       ``WARNING: called without control: the control has no fragments`` or
+       ``WARNING: not called: the IP has no fragments``
+
+A fragment of a paired-end sample is the alignment of the first mate of a proper pair, without
+secondary, supplementary and QC-failed alignments (``samtools view -c -f 3 -F 2956``). A read
+without its mate and a pair that is not flagged as proper are no fragment for MACS and are not
+counted. The peak call tests the BAMs with the same filter, so the status of the table is what
+the peak caller was given. For a single-end sample every alignment record of the BAM is counted;
+MACS itself leaves out unmapped reads and secondary, supplementary and QC-failed alignments, so
+the two numbers differ if the filtered BAM still holds such records. A paired-end IP whose
+control is single-end is read as ``BAM`` by MACS (see `Paired-end data`_), its alignment records
+are counted.
 
 The lines with a ``WARNING`` status are also printed to the log of MONSDA when the table is
 written, so a call that silently lost its control is visible without opening a file. The log of
@@ -1179,7 +1196,7 @@ type, ``<qctype>`` the BAM type of the QC, ``<label>`` the label of a sample.
        ``TRACKS/PEAKS/<combo>/hub.txt``, ``genomes.txt``, ``trackdb.txt``
      - bigWig tracks of the peaks and the track hub of the run
    * - ``PEAKS/<combo>/peak_summary.tsv``
-     - summary of the peak calls: control, reads and number of peaks of every IP sample
+     - summary of the peak calls: control, fragments and number of peaks of every IP sample
    * - ``PEAKS/<combo>/CONSENSUS/consensus_<type>.bed.gz``, ``.saf``, ``.gtf.gz``,
        ``.boolean.tsv.gz``
      - consensus peak set

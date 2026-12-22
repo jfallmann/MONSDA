@@ -59,17 +59,25 @@ with a set `bwa-picard/macs3-<set>`), `<type>` the BAM type
    (narrowPeak, or broadPeak with `--broad`) plus the MACS files. A control BAM
    without reads is dropped (call without `-c`, `WARNING: control <bam> has no
    reads, calling <ip bam> WITHOUT control`); an IP BAM without reads gives
-   empty outputs. If MACS cannot build its model (single-end data, few paired
+   empty outputs. For a paired-end sample (`BAMPE`) that means without a
+   fragment MACS counts (first mate of a proper pair, `samtools view -f 3 -F
+   2956`; the messages then say `has no fragments`), also if the BAM holds
+   other alignments: MACS would end with an error on such a file. If MACS cannot build its model (single-end data, few paired
    peaks, typical for small genomes) the rule fails with `ERROR: <macs> could
    not build its model ... Set the fragment size with --nomodel --extsize <n>
    in the tool option FINDPEAKS`. Paired-end samples are read as `BAMPE` for
    every BAM type, `--nomodel`/`--extsize` have no effect there. The rule
    removes stale MACS outputs, so a rerun after a config change needs no
    cleaning. `PEAKS/<combo>/peak_summary.tsv` lists per IP and BAM type the
-   control, the reads of both, the number of peaks and a status (`called with
-   control`, `called without control: none assigned`, `WARNING: called without
-   control: the control has no reads`, `WARNING: not called: the IP has no
-   reads`); the `WARNING` lines are also printed in the log of the run.
+   control, `fragments_ip` and `fragments_control`, the number of peaks and a
+   status (`called with control`, `called without control: none assigned`,
+   `WARNING: called without control: the control has no fragments`, `WARNING:
+   not called: the IP has no fragments`); the `WARNING` lines are also printed
+   in the log of the run. The fragments are what MACS counts for the call in
+   the filtered BAMs: all alignment records of a single-end sample (format
+   `BAM`), the read pairs of a paired-end sample (format `BAMPE`, `samtools
+   view -c -f 3 -F 2956`, the "total fragments" of the MACS log; half the
+   alignment records or less).
 3. **Consensus** (always, no switch): `PEAKS/<combo>/CONSENSUS/consensus_<type>.{bed.gz,saf,gtf.gz,boolean.tsv.gz}`.
    Peaks of all IP samples (not controls) are merged; an interval is kept if in
    at least one group `min(minreps, group size)` samples have a peak.

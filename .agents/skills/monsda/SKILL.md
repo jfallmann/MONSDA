@@ -88,8 +88,10 @@ list: `reference/config-guide.md` (section "ChIP-seq keys") and
   to `FINDPEAKS`, MACS often cannot build its model there and the call fails.
   Set `--numberOfSamples` in `FINGERPRINT` for a small genome (number times
   500 below the genome size).
-- After the run read `PEAKS/<combo>/peak_summary.tsv`: control, reads and
-  number of peaks of every IP, and which IP was called without control.
+- After the run read `PEAKS/<combo>/peak_summary.tsv`: control, fragments
+  (`fragments_ip`, `fragments_control`: what MACS counts, reads for single-end
+  and read pairs for paired-end samples) and number of peaks of every IP, and
+  which IP was called without control.
 - Differential binding: `DE.COUNTON: "peaks"` (top level of `DE`, optional
   `DE.PEAKTOOL` if both MACS tools are listed). `PEAKS` has to come before
   `DE` in `WORKFLOWS`.
