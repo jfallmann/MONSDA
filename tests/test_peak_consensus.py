@@ -346,6 +346,35 @@ def test_cli_rejects_labels_that_break_the_table(tmp_path, label):
     assert not list(tmp_path.glob("out*"))
 
 
+@pytest.mark.parametrize("label", [" ", " c", "c ", "peak_id"])
+def test_cli_rejects_labels_that_are_no_column_name(tmp_path, label):
+    """A blank label or one around blanks, and the name of the first column, make the header
+    of the boolean table ambiguous. Same check as PeakQCSummary.py makes for its tables."""
+    a = write_peaks(tmp_path / "a.bed.gz", [("chr1", 100, 200)])
+    res = subprocess.run(
+        [sys.executable, str(SCRIPT), f"--peaks={a},{a}", f"--samples={label},e", "--groups=g,g",
+         "--prefix", str(tmp_path / "out")], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 1 and res.stderr.startswith("ERROR: "), res.stderr
+    assert "Traceback" not in res.stderr
+    assert not list(tmp_path.glob("out*"))
+
+
+def test_saf_is_utf8_in_any_locale(tmp_path):
+    """The SAF is written like the gzipped files, not in the encoding of the locale."""
+    a = tmp_path / "a.bed"
+    a.write_text("chr\u00e4\t100\t200\n", encoding="utf-8")
+    # the C locale without the UTF-8 mode of Python: text files are ASCII by default
+    env = dict(os.environ, LC_ALL="C", LANG="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
+    env.pop("PYTHONIOENCODING", None)
+    res = subprocess.run(
+        [sys.executable, str(SCRIPT), f"--peaks={a}", "--samples=a", "--groups=g", "--prefix", str(tmp_path / "out")],
+        capture_output=True, timeout=60, env=env)
+    assert res.returncode == 0, res.stderr
+    name = "chr\u00e4".encode("utf-8")
+    assert name in (tmp_path / "out.saf").read_bytes()
+    assert name in gzip.decompress((tmp_path / "out.bed.gz").read_bytes())
+
+
 # --------------------------------------------------------------------------- #
 # The rule PeakConsensus of workflows/peakconsensus.smk
 # --------------------------------------------------------------------------- #

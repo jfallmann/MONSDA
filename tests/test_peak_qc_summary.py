@@ -152,6 +152,36 @@ def test_annotation_rows_add_up_to_the_peaks_and_share_the_columns(tmp_path):
                     ["C", "0", "0", "0", "0", "0", "0", "0", "0"]]
 
 
+def test_annotation_category_named_like_the_sample_column_is_counted(tmp_path):
+    """A category with the name of the first column must not be overwritten by the label."""
+    out = tmp_path / "annotation_mqc.tsv"
+    homer = write_homer(tmp_path / "h.txt", ["sample", "sample (x)", "exon (NM_1, exon 1 of 2)", "Intergenic"])
+    proc = run_cli("annotation", "--sample", "S", "--homer", homer, "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    _, columns, rows = table(out)
+    row = dict(zip(columns, rows[0]))
+    assert len(columns) == len(set(columns)) and row["sample"] == "S"
+    assert sum(int(v) for k, v in row.items() if k != "sample") == 4
+    assert row["sample (category)"] == "2"
+    # a second sample keeps the column
+    proc = run_cli("annotation", "--sample", "T", "--homer", homer, "--out", out)
+    assert proc.returncode == 0, proc.stderr
+    assert [x[0] for x in table(out)[2]] == ["S", "T"]
+
+
+def test_peakcount_description_says_what_is_counted(tmp_path):
+    """With --call-summits MACS writes one line per summit, the table counts lines."""
+    out = tmp_path / "peakcount_mqc.tsv"
+    peaks = write_gz(tmp_path / "p.bed.gz", "chr1\t1\t9\tp1a\nchr1\t1\t9\tp1b\nchr1\t20\t30\tp2\n")
+    assert run_cli("peakcount", "--sample", "S", "--peaks", peaks, "--out", out).returncode == 0
+    header, _, rows = table(out)
+    assert rows == [["S", "3"]]
+    description = [x for x in header if x.startswith("# description:")][0]
+    assert "lines of the peak file" in description and "summit" in description
+    # MultiQC reads the value as a quoted string
+    assert description.count("'") == 2
+
+
 def test_annotation_needs_a_table_of_homer(tmp_path):
     out = tmp_path / "annotation_mqc.tsv"
     (tmp_path / "x.txt").write_text("chr1\t1\t9\n")

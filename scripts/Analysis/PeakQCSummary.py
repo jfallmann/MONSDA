@@ -11,7 +11,7 @@ sample.
     frip        --sample S --reads-in-peaks N --reads-total M --out FILE
                 fraction of reads in peaks, 0 for a sample without reads
     peakcount   --sample S --peaks FILE.bed.gz --out FILE
-                number of peaks, 0 for an empty file
+                number of peaks: the lines of the file, 0 for an empty file
     annotation  --sample S --homer FILE.txt --out FILE
                 peaks per annotation category of HOMER annotatePeaks.pl,
                 an empty file is a sample without peaks
@@ -53,7 +53,9 @@ HEADERS = {
     "peakcount": (
         "# id: 'peak_count'",
         "# section_name: 'Peak count'",
-        "# description: 'Number of peaks called per sample.'",
+        "# description: 'Number of peaks called per sample: the lines of the peak file. With "
+        "--call-summits MACS writes one line per summit, a region with several summits counts "
+        "once for each of them.'",
         "# plot_type: 'table'",
     ),
     "annotation": (
@@ -261,9 +263,14 @@ def main(argv=None):
             row = dict(zip(columns, (check_label(args.sample, "sample"), count_peaks(args.peaks))))
         elif args.command == "annotation":
             counts = annotation_counts(args.homer)
+            # a category named like the column of the sample would be overwritten by the label
+            if columns[0] in counts:
+                renamed = columns[0] + " (category)"
+                counts[renamed] = counts.get(renamed, 0) + counts.pop(columns[0])
             extra = sorted(x for x in counts if x not in columns)
             columns = columns[:-1] + tuple(extra) + columns[-1:]
-            row = dict(counts, sample=check_label(args.sample, "sample"))
+            row = dict(counts)
+            row[columns[0]] = check_label(args.sample, "sample")
         else:
             if any(c in args.type for c in "'\t\n\r") or not args.type:
                 raise ValueError("--type is empty or holds a quote, tab or line break: %r" % args.type)
