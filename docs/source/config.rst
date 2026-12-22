@@ -149,11 +149,19 @@ This will compare Group1 and Group2 and name output after comparison-name.
 
 Another special case is 'MACS', a peak caller for ChIP-Seq data, which needs to process files pairwise, where one file is the file containing the signal and the other file is used as background. To keep configuration simple, such comparisons can also be described with the 'COMPARABLE' key like so:
 
-.. literalinclude:: ../../configs/tutorial_exhaustive.json
-    :language: json
-    :lines: 514-517,520-525
+.. code-block:: json
 
-Every sample that is a value of 'COMPARABLE' is a control and is not called itself, all other samples are called as IP. IPs without an entry are called without control, so a run without input controls is possible, but peak calls then lack background correction. The control of an IP is looked up in this order: a name qualified with its condition path (e.g. 'Ecoli/WT/sample') is taken as given, a bare name resolves to the sample of that name in the condition of the IP, otherwise to the only sample of that name in another condition. If the IP's own condition has no such sample and several other conditions do, **MONSDA** stops with an error and asks for the qualified name. Keys can be qualified in the same way. A 'COMPARABLE' on a condition level replaces the one on step level for the samples of that condition. Only one control per IP is supported, list values are rejected. A control or key that matches no sample of the step (samples listed in 'EXCLUDE' are not part of it) is an error.
+    "PEAKS": {
+        "TOOLS": {
+            "macs3": "macs3"
+        },
+        "COMPARABLE": {
+            "WT_ip1": "WT_input1",
+            "WT_ip2": "WT_input2"
+        }
+    }
+
+Here ``WT_ip1`` is called with ``WT_input1`` as control and ``WT_ip2`` with ``WT_input2``. Every sample that is a value of 'COMPARABLE' is a control and is not called itself, all other samples are called as IP. IPs without an entry are called without control, so a run without input controls is possible, but peak calls then lack background correction. The control of an IP is looked up in this order: a name qualified with its condition path (e.g. 'Ecoli/WT/sample') is taken as given, a bare name resolves to the sample of that name in the condition of the IP, otherwise to the only sample of that name in another condition. If the IP's own condition has no such sample and several other conditions do, **MONSDA** stops with an error and asks for the qualified name. Keys can be qualified in the same way. A 'COMPARABLE' on a condition level replaces the one on step level for the samples of that condition. Only one control per IP is supported, list values are rejected. A control or key that matches no sample of the step (samples listed in 'EXCLUDE' are not part of it) is an error.
 
 The bigWig tracks of all conditions of a 'MACS' run are collected in one UCSC track hub per tool combination, written to 'TRACKS/PEAKS/<combo>/hub.txt', 'genomes.txt' and 'trackdb.txt'. Name and labels of the hub are the conditions of the run, path separators replaced by '_', sorted and joined with '-' (e.g. 'Ecoli_KO-Ecoli_WT'). Track names and short labels start with the condition of the sample (e.g. 'Ecoli_KO_sample_peak_sorted'), so samples of the same name in several conditions stay distinct.
 
@@ -162,6 +170,172 @@ A condition without an entry for 'macs2' or 'macs3' under 'PEAKS' is skipped for
 For everything else please refer to the :ref:`tutorials`, the :ref:`condition-tree<condition-tree>` and the :ref:`Workflow Overview<WFoverview>`.
 
 Keep in mind that every workflow step needs a corresponding entry in the config file or **MONSDA.py** will throw an error.
+
+.. _config-chipseq:
+
+Keys for ChIP-seq with MACS
+---------------------------
+
+For ``macs2`` and ``macs3`` the PEAKS step can filter the reads before the call, builds a consensus
+peak set from the replicates and, on request, adds the IDR between replicates and a ChIP QC. DE can
+count on the consensus peaks instead of on genes. What these parts do and which files they write
+is described in :ref:`chipseq-peaks` and :ref:`de-on-peaks`, this section lists the keys and the
+level each of them is read at. A key at another level is not read; where MONSDA can tell, it stops
+at startup and names the key.
+
+.. note::
+
+    These keys are read by the Snakemake workflows. With ``--nextflow`` the keys of ``PEAKS``
+    listed here are ignored without a message in this version, and ``"COUNTON": "peaks"`` in
+    ``DE`` stops MONSDA at startup.
+
+Keys of the ``PEAKS`` section:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 30 56
+
+   * - Key
+     - Level
+     - Value
+   * - ``COMPARABLE``
+     - ``PEAKS`` or a condition, the condition replaces the step level
+     - IP sample as key, its control as value, see above
+   * - ``EXCLUDE``
+     - ``PEAKS``
+     - list of samples to leave out, as bare name (every condition with a sample of that name)
+       or with the condition path
+   * - ``BLACKLIST``
+     - ``PEAKS`` or a condition (any level of its path), the deepest level wins. Not inside the
+       entry of a tool
+     - path of one BED file, gzipped or not. Alignments that overlap one of its regions are
+       removed before the call. Empty or missing: no blacklist
+   * - ``IDR``
+     - ``PEAKS`` only
+     - ``true`` or ``false`` (default). Runs idr for every pair of replicates
+   * - ``CHIPQC``
+     - ``PEAKS`` only
+     - ``true`` or ``false`` (default). Runs the ChIP QC and writes a MultiQC report for the run
+
+``IDR`` and ``CHIPQC`` also accept the words ``yes``, ``on``, ``1`` and ``no``, ``off``, ``0``.
+Any other value is an error.
+
+Tool options, set in ``PEAKS.<condition>.<tool>.OPTIONS`` of ``macs2`` and ``macs3``. Every value
+is a string of command line arguments, an empty string or a missing key means no further
+arguments:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 44 40
+
+   * - Option
+     - Arguments for
+     - Between conditions
+   * - ``FINDPEAKS``
+     - ``macs2 callpeak`` or ``macs3 callpeak``
+     - may differ
+   * - ``FILTER``
+     - ``samtools view``, selects the reads peaks are called on, e.g. ``-q 30 -F 1804``
+     - may differ
+   * - ``CONSENSUS``
+     - not a command line: ``minreps=<number>``, the number of replicates of a group that need a
+       peak. Default ``minreps=2``
+     - has to agree
+   * - ``IDR``
+     - ``idr``, needs ``PEAKS.IDR``
+     - has to agree for the samples of one group
+   * - ``PRESEQ``
+     - ``preseq lc_extrap``
+     - may differ
+   * - ``CROSSCORR``
+     - ``run_spp.R`` of phantompeakqualtools
+     - may differ
+   * - ``FINGERPRINT``
+     - ``plotFingerprint`` of deepTools
+     - has to agree
+   * - ``CORRELATION``
+     - ``multiBamSummary bins`` of deepTools
+     - has to agree
+   * - ``CORRPLOT``
+     - ``plotCorrelation`` of deepTools
+     - has to agree
+   * - ``PROFILE``
+     - ``computeMatrix scale-regions`` of deepTools
+     - has to agree
+   * - ``ANNOTATE``
+     - ``annotatePeaks.pl`` of HOMER
+     - has to agree
+   * - ``MULTI``
+     - ``multiqc``
+     - has to agree
+
+The options from ``PRESEQ`` to ``MULTI`` are read with ``PEAKS.CHIPQC`` only. "Has to agree" marks
+options of a call that covers all conditions of the run: a condition that does not set the option
+follows the others, two different values are an error at startup. Note that the name ``IDR``
+exists twice: at the top level of ``PEAKS`` it switches the analysis on, among the ``OPTIONS`` of
+a tool it holds arguments for idr.
+
+The profile and the annotation of peaks of the QC use ``ANNOTATION`` of ``PEAKS`` if it is set
+(condition before tool entry before step level), otherwise the ``GTF`` of ``SETTINGS``, or its
+``GFF`` if there is no GTF.
+
+Keys of the ``DE`` section:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 30 56
+
+   * - Key
+     - Level
+     - Value
+   * - ``COUNTON``
+     - ``DE`` only
+     - ``"genes"`` (default) or ``"peaks"``. With ``"peaks"`` DESeq2 and edgeR count on the
+       consensus peaks of the PEAKS run of the same config
+   * - ``PEAKTOOL``
+     - ``DE`` only
+     - ``"macs2"`` or ``"macs3"``, the tool whose consensus peaks are counted on. Only needed if
+       ``PEAKS.TOOLS`` lists both. Empty or missing: the only MACS tool of ``PEAKS.TOOLS``
+   * - ``EXCLUDE``
+     - ``DE``
+     - list of bare sample names. In contrast to ``PEAKS.EXCLUDE`` a name with the condition
+       path is not accepted
+
+A minimal example of both sections, the tool options shortened to those of this part:
+
+.. code-block:: json
+
+    "PEAKS": {
+        "TOOLS": {"macs3": "macs3"},
+        "COMPARABLE": {"WT_ip1": "WT_input1", "WT_ip2": "WT_input2"},
+        "BLACKLIST": "GENOMES/Ecoli/blacklist.bed",
+        "IDR": true,
+        "CHIPQC": true,
+        "Ecoli": {
+            "WT": {
+                "macs3": {
+                    "OPTIONS": {
+                        "FINDPEAKS": "-g 4.6e6 --nomodel --extsize 200 -p 1e-3",
+                        "FILTER": "-q 30 -F 1804",
+                        "CONSENSUS": "minreps=2",
+                        "FINGERPRINT": "--skipZeros --numberOfSamples 9000"
+                    }
+                }
+            }
+        }
+    },
+    "DE": {
+        "TOOLS": {"deseq2": "Analysis/DE/DESEQ2.R"},
+        "COUNTON": "peaks",
+        "COMPARABLE": {"WT-vs-KO": [["WT"], ["KO"]]},
+        "Ecoli": {
+            "WT": {
+                "deseq2": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "", "DE": ""}}
+            }
+        }
+    }
+
+``configs/tutorial_chipseq.json`` is a complete config, see the :ref:`tutorial <tutorial-chipseq>`.
 
 PostDE (GO/GSEA/GSVA/decoupleR/dream)
 =====================================

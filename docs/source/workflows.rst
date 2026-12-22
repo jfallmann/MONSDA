@@ -350,6 +350,29 @@ Maps sequences to reference genomes or transcriptomes
   | piscem                | Fast single-cell/bulk mapper producing a RAD file for downstream alevin-fry quantification (single-cell only).                                                                                     | piscem                                | piscem     | `piscem <https://github.com/COMBINE-lab/piscem>`_                            | FASTQ/TRIMMED_FASTQ | RAD        |
   +-----------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+---------------------------------------+------------+------------------------------------------------------------------------------+---------------------+------------+
 
+.. _mapping-unique:
+
+Uniquely mapped reads
+---------------------
+
+Next to ``<sample>_mapped_sorted.bam`` the mapping step writes ``<sample>_mapped_sorted_unique.bam``
+with the uniquely mapped reads. PEAKS, the differential analyses and other steps downstream of
+MAPPING read it. Mappers mark a unique alignment in different ways, so the reads are selected per
+mapper:
+
+* BWA (any mapper with ``bwa`` in its name): alignments without an ``XA:Z`` and without an ``SA:Z`` tag.
+* minimap2: alignments with a mapping quality of at least 60.
+* Bowtie2: alignments of an aligned read (tag ``AS:i``) for which Bowtie2 found no second
+  alignment (no tag ``XS:i``). Bowtie2 writes no ``NH`` tag.
+* all other mappers: alignments with ``NH:i:1`` (or ``tp:A:P``).
+
+.. note::
+
+    The selection for Bowtie2 works with Snakemake. With ``--nextflow`` the unique BAM of a
+    Bowtie2 mapping is still empty in this version, without an error message: use Snakemake, or
+    another mapper, if a later step needs uniquely mapped reads (for example DE, which counts in
+    the unique BAM, or PEAKS, which calls peaks on it as well).
+
 
 DEDUP
 #####
@@ -450,6 +473,138 @@ Includes DE, DEU, DAS and DTU
 
   ``k`` is chosen automatically (``ruvk=auto``, the default) by a permutation test on the control gene variance spectrum (parallel analysis, Buja & Eyuboglu 1992, the procedure ``sva::num.sv`` uses), capped so that at least one residual degree of freedom is left for dispersion estimation. Set ``ruvk=<integer>`` to pin it, or ``ruvk=0`` to switch the ``W`` covariates off. Asking for more factors than the data can estimate is an error, not a silent truncation. Every run writes the per-k diagnostics to ``Tables/DE_<tool>_<combo>_<contrast>_table_ruv_k_selection.tsv`` and ``Figures/DE_<tool>_<combo>_<contrast>_figure_RUV_k_selection.png``: variance explained per factor with its permutation p-value, the correlation of each factor with the spike-in size factors, its association with the condition under test, and what every additional factor does to the RLE spread, the within-group variance and the global log2 shift between the groups. Because the spike-in size factors and ``W`` are estimated from the same control genes they encode the same quantity whenever the spike-in was added per cell: a ``W`` strongly correlated with the size factors cancels the spike-in scale inside ``_ruv``, which is why the log warns about it and the ``global_log2_shift`` column quantifies it per k. The spike-anchored reading then lives in ``_norm`` and only there. A ``W`` that is associated with the condition under test is absorbing biology rather than nuisance and makes ``_ruv`` conservative; this is reported as well, never acted upon silently.
 
+.. _de-on-peaks:
+
+DE on consensus peaks
+---------------------
+
+With ``"COUNTON": "peaks"`` at the top level of ``DE`` the DE tools (DESeq2, edgeR) do not count
+the reads on the genes of the annotation but on the consensus peaks of the PEAKS run of the same
+config, see :ref:`chipseq-peaks`. The result is a differential analysis of the read counts in peaks
+between the groups of the IP samples. ``"genes"`` is the default and the behaviour without the key.
+
+.. code-block:: json
+
+    "DE": {
+        "TOOLS": {"deseq2": "Analysis/DE/DESEQ2.R", "edger": "Analysis/DE/EDGER.R"},
+        "COUNTON": "peaks",
+        "PEAKTOOL": "macs3",
+        "COMPARABLE": {"WT-vs-KO": [["WT"], ["KO"]]},
+        "EXCLUDE": [],
+        "...": "..."
+    }
+
+``configs/tutorial_chipseq.json`` is a complete config with PEAKS and DE on peaks.
+
+**Requirements.**
+
+* ``PEAKS`` is listed in ``WORKFLOWS`` before ``DE``, and ``PEAKS.TOOLS`` holds ``macs2`` or
+  ``macs3``. Only these two write a consensus set. If both are listed, ``DE.PEAKTOOL`` names the
+  one whose peaks are counted on; with one of them the key can be left out.
+* ``COUNTON`` and ``PEAKTOOL`` are read at the top level of ``DE`` only. In the entry of a
+  condition or among the ``OPTIONS`` of a tool they are an error, DE would count on genes there.
+* ``COUNTTOOL`` of the DE tools is ``featureCounts`` (the default), and ``DE.POSTDE`` is not
+  enabled: PostDE works on genes, consensus peaks have no gene IDs.
+* The run uses Snakemake. With ``--nextflow`` MONSDA stops at startup with
+  ``DE config invalid: DE.COUNTON 'peaks' is only available for Snakemake so far, the Nextflow
+  workflows would count on genes. Please run without --nextflow.``
+
+**What is counted.** For every DE sample featureCounts counts the reads of the filtered BAM of the
+PEAKS run (``PEAKS/<combo>/FILTERED/<condition>/<sample>_mapped_<type>.bam``) that overlap a
+consensus peak (``PEAKS/<combo>/CONSENSUS/consensus_<type>.saf``). ``<type>`` is
+``sorted_unique``, with DEDUP in the workflow ``sorted_unique_dedup``, as in gene mode. These are
+the reads that are left after ``FILTER`` and ``BLACKLIST``. The call is
+``featureCounts <QUANT> -s 0 -F SAF``, with ``-p --countReadPairs`` for a paired-end sample, so
+fragments are counted there. Single-end or paired-end is what the PEAKS run resolved for the
+sample, not ``SEQUENCING`` of DE. Peaks have no strand: ``-s 0`` stands after the ``QUANT``
+options, a strand option in ``QUANT`` has no effect. Options that refer to a GTF annotation
+(``-t``, ``-g``) are not needed, ``QUANT`` can stay empty. DE reads the files of the PEAKS run as
+they are and recomputes none of them.
+
+**Samples.** The DE samples are the IP samples of the PEAKS run. The controls of the peak calling
+are not counted, MONSDA logs ``Controls of the peak calling are no DE samples: ...``. A condition
+that holds only controls, for example the inputs in a condition of their own, needs no entry in
+``DE``. Every other sample of the DE step has to be a sample peaks were called for, only those
+have a filtered BAM. A sample that is not (listed in ``PEAKS.EXCLUDE``, or of a condition without
+an entry for the MACS tool) has to be listed in ``DE.EXCLUDE``. ``DE.EXCLUDE`` takes the bare
+sample name and applies to every condition with a sample of that name; the error messages name
+samples with their condition path, which ``DE.EXCLUDE`` does not accept.
+
+**Comparisons.** Groups are the labels of ``GROUPS`` in ``SETTINGS``, as in gene mode, but only
+the groups of the counted samples exist. With an empty ``COMPARABLE`` every group of the counted
+samples is compared with every other one; the group labels of the controls take no part. A
+comparison of ``COMPARABLE`` that names a group without a counted sample stops MONSDA at startup,
+as does an empty ``COMPARABLE`` with fewer than two groups of counted samples.
+
+**Results.** The outputs are those of a DE on genes, below ``DE/<combo>/``. The feature IDs of all
+tables are the IDs of the consensus peaks (``consensus_000001`` and so on). Their coordinates are
+in ``consensus_<type>.bed.gz``, and ``consensus_<type>.boolean.tsv.gz`` says which sample has a
+peak there. Both tools normalize as for genes (DESeq2 median of ratios, edgeR TMM), which assumes
+that most peaks do not change between the groups. If the binding changes globally, the fold
+changes are relative to that shift.
+
+**Empty inputs.** If the consensus set holds no peak, the counting rule stops with
+``ERROR: consensus peak set is empty, nothing to count`` and DE does not run. A DE sample whose
+filtered BAM holds no reads stops the counting rule with
+``ERROR: no reads in <bam>, list the sample in DE.EXCLUDE``.
+
+**Startup checks.** These stop MONSDA before any job runs, each as
+``DE config invalid: <message>``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Cause
+     - Message
+   * - ``COUNTON`` is neither ``peaks`` nor ``genes``
+     - ``DE.COUNTON has to be 'peaks' or 'genes' (default), got <value>``
+   * - ``COUNTON`` or ``PEAKTOOL`` below the top level of ``DE`` (checked for both engines)
+     - ``<keys> would be ignored: COUNTON and PEAKTOOL are keys of the top level of DE
+       (DE.COUNTON, DE.PEAKTOOL), DE would count on genes``
+   * - ``PEAKS`` missing in ``WORKFLOWS``
+     - ``DE.COUNTON is 'peaks' but PEAKS is not in WORKFLOWS, DE counts on the consensus peaks
+       and in the filtered BAMs of the PEAKS run of this config``
+   * - ``DE`` listed before ``PEAKS``
+     - ``DE.COUNTON is 'peaks' but DE runs first, please list PEAKS before DE in WORKFLOWS, DE
+       reads the files of the PEAKS run``
+   * - ``DE.POSTDE`` enabled
+     - ``DE.POSTDE is enabled and DE.COUNTON is 'peaks': POSTDE works on genes, consensus peaks
+       have no gene IDs. Please set DE.POSTDE.enabled to false or remove DE.COUNTON.``
+   * - ``PEAKTOOL`` is no MACS tool
+     - ``DE.COUNTON is 'peaks' but DE.PEAKTOOL is <value>, the consensus peaks are only written
+       by macs2, macs3``
+   * - ``PEAKTOOL`` is not in ``PEAKS.TOOLS``
+     - ``DE.COUNTON is 'peaks' but DE.PEAKTOOL <tool> is not a tool of the PEAKS step
+       (PEAKS.TOOLS: <tools>)``
+   * - no ``PEAKTOOL`` and both MACS tools in ``PEAKS.TOOLS``
+     - ``DE.COUNTON is 'peaks' but PEAKS.TOOLS has several MACS tools (macs2, macs3), set
+       DE.PEAKTOOL to one of them``
+   * - no ``PEAKTOOL`` and no MACS tool in ``PEAKS.TOOLS``
+     - ``DE.COUNTON is 'peaks' but PEAKS.TOOLS has no MACS tool (macs2, macs3), only these write
+       the consensus peaks``
+   * - another ``COUNTTOOL`` than featureCounts
+     - ``DE.COUNTON is 'peaks' but COUNTTOOL of <tool> is <value>, consensus peaks are counted
+       with featureCounts only``
+   * - a condition without DE entry holds a sample that is no control
+     - ``DE.COUNTON is 'peaks' but the condition <condition> has no entry in DE and its
+       sample(s) <samples> are no controls of the peak calling, they would have to be counted.
+       Please add a DE entry for the condition or list the samples in DE.EXCLUDE.``
+   * - a comparison names a group without a counted sample
+     - ``DE.COUNTON is 'peaks' but the comparison <name> of DE.COMPARABLE names the group
+       <group>, which has no counted sample: the controls of the peak calling and the samples in
+       DE.EXCLUDE are not counted. Groups with counted samples: <groups>``
+   * - empty ``COMPARABLE`` and fewer than two groups of counted samples
+     - ``DE.COUNTON is 'peaks' but DE has no COMPARABLE and there is nothing to compare: the
+       counted samples are all of the group <group> (the controls of the peak calling and the
+       samples in DE.EXCLUDE are not counted). Please check GROUPS in SETTINGS or set
+       DE.COMPARABLE.``
+   * - a DE sample has no called peaks (checked once the FASTQ files are in place)
+     - ``DE.COUNTON is 'peaks' but no peaks are called with <tool> for the DE sample(s)
+       <samples> (listed in PEAKS.EXCLUDE, or the condition has no entry for <tool> in PEAKS),
+       so there is no filtered BAM to count in. Please list them in DE.EXCLUDE or call peaks for
+       them.``
+
 PostDE (GO/GSEA/GSVA/decoupleR/dream)
 #####################################
 
@@ -507,6 +662,530 @@ Calls peaks from mapping data for ChIP, RIP, CLIP and other
   | Peaks    | Slinding window peak finding tool for quick assessment of peaks. UNPUBLISHED, recommended for initial scanning only  | peaks    | peaks    | `ttp <https://www.embopress.org/doi/full/10.15252/msb.20156628>`_  | BAM    | BED/BEDG/BIGWIG  |
   +----------+----------------------------------------------------------------------------------------------------------------------+----------+----------+--------------------------------------------------------------------+--------+------------------+
 
+.. _chipseq-peaks:
+
+ChIP-seq with MACS
+------------------
+
+For ``macs2`` and ``macs3`` the PEAKS step does more than call peaks. The reads can be filtered
+before the call, a consensus peak set is built from the replicates, and two optional parts add
+the IDR between replicates and a ChIP QC with its own MultiQC report. The consensus set can be
+the feature set of a differential analysis, see :ref:`de-on-peaks`. Everything is configured in
+the ``PEAKS`` section of the config, the keys and the levels they are read at are listed in
+:ref:`config-chipseq`. ``configs/tutorial_chipseq.json`` is a complete example, the
+:ref:`tutorial <tutorial-chipseq>` walks through it.
+
+One PEAKS run covers all conditions that have an entry for the tool. Its jobs are, in this order:
+filter the BAM of every IP and every control, call peaks on the filtered BAMs, add sequence and
+tracks to the peaks as before, build the consensus set and, if switched on, run IDR and QC.
+
+.. note::
+
+    **Engine status.** Everything in this section and in :ref:`de-on-peaks` works with Snakemake.
+    With ``--nextflow`` it is not available in this version, Nextflow support is in progress. The
+    Nextflow PEAKS workflow calls peaks on the mapped BAMs as before and writes no filtered BAMs,
+    no consensus set, no IDR and no QC. The keys ``BLACKLIST``, ``IDR`` and ``CHIPQC`` and the tool
+    options ``FILTER``, ``CONSENSUS``, ``IDR``, ``FINGERPRINT``, ``PROFILE``, ``CROSSCORR``,
+    ``ANNOTATE``, ``CORRELATION``, ``CORRPLOT``, ``PRESEQ`` and ``MULTI`` are ignored there,
+    without an error and without a warning. ``DE.COUNTON`` ``"peaks"`` is refused with
+    ``--nextflow``.
+
+    The other peak callers (``peaks``, ``piranha``, ``scyphy``) do not read these keys with
+    either engine. With Snakemake a warning names ``BLACKLIST``, ``IDR`` and ``CHIPQC`` if they
+    are set and such a tool is listed in ``TOOLS``.
+
+Further tools used by this part, each in its own conda environment:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 45 20 15
+
+   * - TOOL
+     - USED FOR
+     - ENV
+     - LINK
+   * - samtools, BEDTools
+     - read filter, blacklist, alignment statistics
+     - bedtools, samtools
+     - `samtools <http://www.htslib.org/>`_, `bedtools <https://bedtools.readthedocs.io/>`_
+   * - idr
+     - irreproducible discovery rate between two replicates
+     - idr
+     - `idr <https://github.com/nboley/idr>`_
+   * - deepTools
+     - signal tracks, fingerprint, read count correlation, profile over genes
+     - deeptools
+     - `deeptools <https://deeptools.readthedocs.io/>`_
+   * - phantompeakqualtools
+     - strand cross-correlation, NSC and RSC
+     - phantompeakqualtools
+     - `phantompeakqualtools <https://github.com/kundajelab/phantompeakqualtools>`_
+   * - preseq
+     - library complexity
+     - preseq
+     - `preseq <https://github.com/smithlabcode/preseq>`_
+   * - HOMER
+     - annotation of peaks
+     - homer
+     - `homer <http://homer.ucsd.edu/homer/>`_
+   * - MultiQC
+     - report of the ChIP QC
+     - qc
+     - `multiqc <https://multiqc.info/>`_
+
+Samples, controls and replicates
+--------------------------------
+
+Which sample is an IP and which one a control is set with ``COMPARABLE``, see :ref:`config-file`.
+What is a replicate of what is set with ``GROUPS`` in ``SETTINGS``.
+
+* Every sample that is a value of ``COMPARABLE`` is a control. A control is filtered and is part
+  of the QC. It is not called, and it is no part of the consensus set, of the IDR and of a DE on
+  peaks.
+* A bare control name is looked up in the condition of the IP first and only then in the other
+  conditions, so every condition can hold its own ``input1``. A name with the condition path
+  (``Ecoli/WT/WT_input1``) is taken as given.
+* An IP without an entry in ``COMPARABLE`` is called without a control. The log of MONSDA then
+  holds ``No control for sample <sample>, calling peaks without input control``.
+* A control whose filtered BAM holds no reads is treated like a missing control: the IP is called
+  without ``-c`` and the log of the rule gets
+  ``WARNING: control <bam> has no reads, calling without control``. An IP without reads gives
+  empty peak files and stops no rule.
+* IP samples with the same label in ``GROUPS`` are replicates of each other, for the consensus
+  set and for the IDR. The label is not qualified by the condition: samples of two conditions with
+  the same label are one group. ``GROUPS`` is read by position, so the controls need an entry as
+  well. Their label is not used by this step; a label of their own (``WT_input``) keeps them
+  apart from the IPs.
+* Where one file holds several samples (consensus table, fingerprint, QC tables, IDR file names,
+  track hub) a sample is named by its label: the condition path and the sample name with every
+  character other than letters, digits and ``_`` replaced by ``_``, e.g. ``Ecoli_WT_WT_ip1`` for
+  ``Ecoli/WT/WT_ip1``. Two samples with the same label stop MONSDA at startup.
+* ``PEAKS.EXCLUDE`` lists samples that are left out. An entry is a bare sample name, which applies
+  to every condition with a sample of that name, or a name with the condition path.
+* The samples of a condition without an entry for the tool are not called, but can be the control
+  of an IP of another condition, see :ref:`config-file`.
+
+Read filtering
+--------------
+
+Peaks are called on filtered BAMs,
+``PEAKS/<combo>/FILTERED/<condition>/<sample>_mapped_<type>.bam`` with their index, one for every
+IP and every control and for every BAM type (``sorted`` and ``sorted_unique``, with DEDUP in the
+workflow also ``sorted_dedup`` and ``sorted_unique_dedup``). ``<combo>`` is the tool combination
+of the run followed by the peak caller, e.g. ``bwa-picard/macs3``. Two keys say what is removed:
+
+* ``FILTER`` is a tool option (``PEAKS.<condition>.<tool>.OPTIONS.FILTER``). It holds arguments
+  of ``samtools view`` that select reads, e.g. ``-q 30 -F 1804``: a mapping quality of at least
+  30, and no read that is unmapped, has an unmapped mate, is a secondary alignment, failed the
+  quality check or is marked as duplicate. Arguments that change what ``samtools view`` writes
+  (``-c``, ``-o``, ``-U`` ...) are no filter, the rule then stops with
+  ``ERROR: no valid BAM after filtering <bam>, FILTER has to select reads and must not change what
+  samtools view writes (-c, -o, -U ...)``.
+* ``BLACKLIST`` is the path of one BED file, gzipped or not, with the regions to exclude. Every
+  alignment that overlaps one of them is removed (``bedtools intersect -v``). The key stands at
+  the top level of ``PEAKS`` (``PEAKS.BLACKLIST``, for all conditions) or at the level of a
+  condition (``PEAKS.<condition>.BLACKLIST``; in a nested condition tree at any level of the
+  path). The deepest level wins. It is not a tool option: inside the entry of a tool it is an
+  error at startup, as is ``FILTER`` outside of ``OPTIONS``.
+
+Without both keys the filtered BAM is a link to the mapped BAM. Details:
+
+* The chromosome names of the blacklist have to be those of the reference. If none of them is in
+  the header of the BAM, the rule stops with
+  ``ERROR: no blacklist chromosome found in BAM header``. A blacklist without a line stops it with
+  ``ERROR: blacklist <file> holds no interval``. Names that are missing in the BAM while others
+  match are listed in a ``WARNING`` line of the rule log, nothing is removed for them. This check
+  reads the first column of every line: use a BED file without ``track``, ``browser`` or ``#``
+  lines, they would be listed as missing chromosomes.
+* A filter that leaves no read gives a BAM that holds the header only. Later steps treat it like
+  any BAM without reads.
+* A control from a condition without an entry for the tool has no ``FILTER``. It is filtered with
+  the ``BLACKLIST`` only, MONSDA names the sample in a warning.
+* Of a paired-end sample only whole pairs are kept, see `Paired-end data`_.
+
+Peak calling
+------------
+
+``FINDPEAKS`` holds the arguments of ``callpeak`` as before, and ``--broad`` in it switches the
+outputs from narrowPeak to broadPeak. MACS writes its files to
+``PEAKS/<combo>/<condition>/`` with the prefix ``<sample>_peak_<type>``;
+``<sample>_peak_<type>.bed.gz`` is a link to the gzipped narrowPeak or broadPeak file. The rule
+removes the files MACS wrote for the sample in an earlier run first, so a new run after a change
+of the config, for example from narrow to broad peaks, needs no cleaning by hand.
+
+Consensus peaks
+---------------
+
+Every run with ``macs2`` or ``macs3`` writes one consensus peak set per BAM type, built from the
+peaks of the IP samples of all conditions of the run. There is no switch for it.
+
+* The peaks of all IP samples are merged, overlapping and directly adjacent peaks become one
+  interval.
+* An interval is kept if, in at least one group, ``min(minreps, size of the group)`` samples have
+  a peak in it. A group with a single replicate therefore keeps all its peaks. IP samples without
+  a group label form one group together.
+* ``minreps`` is set with the tool option ``CONSENSUS``, written as ``"minreps=3"``. The default
+  is 2. One set is built for all conditions: a condition without the option follows the others,
+  different values in two conditions are an error at startup.
+
+The files are written to ``PEAKS/<combo>/CONSENSUS/``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - File
+     - Content
+   * - ``consensus_<type>.bed.gz``
+     - BED with 6 columns. The name is the peak ID (``consensus_000001`` and so on, in the order
+       of chromosome and start), the score is the number of samples with a peak in the interval,
+       the strand is ``.``
+   * - ``consensus_<type>.saf``
+     - the same intervals in the SAF format of featureCounts (1-based start, strand ``+``)
+   * - ``consensus_<type>.gtf.gz``
+     - one ``gene`` and one ``exon`` line per peak, ``gene_id`` and ``gene_name`` are the peak ID
+   * - ``consensus_<type>.boolean.tsv.gz``
+     - a header line, then one row per peak: ``peak_id`` and one column per IP sample (named by
+       its label) with 1 if the sample has a peak in the interval and 0 if not
+
+Every IP sample is part of the table, also one without peaks: the size of its group counts. If no
+interval is kept, the files hold no peak (the SAF its header line only).
+
+IDR between replicates
+----------------------
+
+``"IDR": true`` at the top level of ``PEAKS`` runs `idr <https://github.com/nboley/idr>`_ for
+every pair of IP samples of one group, for every BAM type. A group of three replicates gives
+three pairs. Controls and samples without a group label are in no pair. If no group has two IP
+samples, a warning says so and the tables hold their header only.
+
+The call is ``idr --samples <a> <b> --input-file-type <narrowPeak|broadPeak> --rank signal.value``
+on the peak files of the two samples, with the tool option ``IDR`` as further arguments. The two
+samples of a pair are compared in one call, so the option has to be the same for their conditions.
+
+* ``PEAKS/<combo>/IDR/<group>/<a>_vs_<b>_<type>.idr.txt.gz`` is the result of idr for the pair,
+  ``<a>`` and ``<b>`` are the labels of the samples. Next to it ``.idr.log`` holds the log idr
+  writes.
+* ``PEAKS/<combo>/IDR/idr_<type>_mqc.tsv`` is one table per BAM type with a row per pair: the
+  number of peaks tested (the peaks of the result, these are the peaks the two replicates share)
+  and the number of them with an IDR of at most 0.05 (column 5 of the result, the scaled IDR, is
+  540 or more). With ``CHIPQC`` the table of the QC BAM type is part of the MultiQC report.
+
+idr needs at least 20 peaks. A pair with a sample of fewer than 20 peaks, a pair with fewer than
+20 peaks left after merging the two samples, and a pair of one sample with narrow and one with
+broad peaks is skipped: a line in the log, an empty result and a row of zeros in the table.
+
+IDR is a measure, it does not change the peak files or the consensus set. Only pairs of
+replicates are compared, pooled samples and pseudo-replicates are not built. IDR is meant for
+narrow peaks called with a relaxed threshold, for example ``-p 1e-3`` in ``FINDPEAKS``, so that
+the peak lists hold noise the method can separate from signal. On peaks called with a stringent
+threshold and on broad peaks the numbers are of limited use.
+
+ChIP QC
+-------
+
+``"CHIPQC": true`` at the top level of ``PEAKS`` adds a QC of the IP samples and their controls
+and one MultiQC report for the run. The QC reads the filtered BAMs of one BAM type, called
+``<qctype>`` below: ``sorted_unique_dedup`` if DEDUP is part of the workflow, ``sorted_unique`` if
+not. preseq is the exception: it estimates the complexity of a library from its duplicates and
+always reads the ``sorted_unique`` BAM.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 40 20 15
+
+   * - Part
+     - Call
+     - Tool option
+     - One job per
+   * - alignment statistics
+     - ``samtools flagstat``, ``idxstats``, ``stats``
+     -
+     - sample
+   * - library complexity
+     - ``preseq lc_extrap``
+     - ``PRESEQ``
+     - sample
+   * - strand cross-correlation
+     - ``run_spp.R`` of phantompeakqualtools
+     - ``CROSSCORR``
+     - sample
+   * - signal track
+     - ``bamCoverage --normalizeUsing CPM``
+     -
+     - sample
+   * - fingerprint
+     - ``plotFingerprint``
+     - ``FINGERPRINT``
+     - run
+   * - read count correlation
+     - ``multiBamSummary bins``, then ``plotCorrelation`` (Spearman, heatmap with numbers)
+     - ``CORRELATION`` for multiBamSummary, ``CORRPLOT`` for plotCorrelation
+     - run
+   * - profile over genes
+     - ``computeMatrix scale-regions`` on the signal tracks, then ``plotProfile``
+     - ``PROFILE`` for computeMatrix
+     - run
+   * - annotation of peaks
+     - ``annotatePeaks.pl`` of HOMER
+     - ``ANNOTATE``
+     - IP sample, and consensus set of every BAM type
+   * - tables
+     - FRiP, number of peaks and peaks per annotation category of every IP sample
+     -
+     - run
+   * - report
+     - ``multiqc``
+     - ``MULTI``
+     - run
+
+Every tool option is a string of further arguments for the call, e.g.
+``"CORRELATION": "--binSize 500"`` or ``"CORRPLOT": "--corMethod pearson"`` (an argument given
+there wins over the default of the rule). ``CROSSCORR`` and ``PRESEQ`` are read for the condition
+of the sample and may differ between conditions. ``FINGERPRINT``, ``CORRELATION``, ``CORRPLOT``,
+``PROFILE``, ``MULTI`` and ``ANNOTATE`` are used in calls that cover all conditions: a condition
+without the option follows the others, different values in two conditions are an error at
+startup.
+
+The profile and the annotation of peaks need the annotation of the run: ``ANNOTATION`` of
+``PEAKS`` if it is set, the GTF of ``SETTINGS`` otherwise, its GFF if there is no GTF. Without an
+annotation both are left out and the log says so. The profile is drawn over the ``gene`` lines of
+the annotation. HOMER reads the file as GTF, a file ending in ``.gff`` or ``.gff3`` as GFF3.
+
+FRiP is the number of reads of the ``<qctype>`` BAM of an IP sample that overlap its own peaks,
+divided by all reads of that BAM.
+
+The report is ``QC/Multi/PEAKS/<combo>/multiqc_report.html``. It holds the samtools, preseq,
+phantompeakqualtools and deepTools results, the summary MACS writes for every IP sample, the
+tables above and, with ``IDR``, the IDR table of the QC BAM type. MultiQC reads everything below
+``QC/PEAKS/<combo>/``, also the files of a sample that was part of an earlier run in the same
+directory and is excluded now.
+
+A BAM without reads and a sample without peaks give empty files and stop no rule. They are
+missing in the plots and tables.
+
+Paired-end data
+---------------
+
+The read layout is resolved per sample, for its condition: ``SEQUENCING`` of ``PEAKS`` (tool
+before condition before step level), then that of ``MAPPING``, then that of ``SETTINGS``. The
+conditions of one run can differ in their layout.
+
+* Filtering keeps whole pairs. ``FILTER`` and the blacklist remove single alignments, so every
+  alignment whose mate alignment is no longer in the BAM is removed as well. This is decided per
+  pair of alignments: a pair that maps to several loci keeps those loci where both alignments are
+  left. The rule log gives the number of alignments removed for this reason.
+* MACS reads the ``sorted`` and ``sorted_dedup`` BAMs of a paired-end sample as ``BAMPE`` and takes
+  the fragments from the pairs. The BAM types with uniquely mapped reads are read as ``BAM``, a
+  mate can be missing there. MACS reads IP and control in one format: a paired-end IP with a
+  control that is not paired-end is read as ``BAM`` too, with a warning.
+* In the QC a paired-end sample gets ``preseq -P`` and ``bamCoverage --extendReads``.
+  ``plotFingerprint`` reads all BAMs in one call and gets ``--extendReads`` only if every sample
+  is paired-end.
+* preseq merges the mates of a pair if they are at most 5000 nt apart. For a library with pairs
+  further apart it writes no curve and its log asks for a larger ``seg_len``, which can be set
+  with ``"PRESEQ": "-seg_len <length>"``.
+* A DE on peaks counts fragments for a paired-end sample.
+* A control from a condition without an entry for the tool is read like the IP samples it belongs
+  to. If these differ in their layout, MONSDA stops: one control cannot be single-end and
+  paired-end.
+
+Outputs of a ChIP-seq run
+-------------------------
+
+``<combo>`` is the tool combination with the peak caller (``bwa-picard/macs3``), ``<type>`` the
+BAM type, ``<qctype>`` the BAM type of the QC, ``<label>`` the label of a sample.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 55 45
+
+   * - Path
+     - Content
+   * - ``PEAKS/<combo>/FILTERED/<condition>/<sample>_mapped_<type>.bam``, ``.bam.bai``
+     - filtered BAM of every IP and control
+   * - ``PEAKS/<combo>/<condition>/<sample>_peak_<type>.bed.gz``
+     - peaks of an IP sample (narrowPeak or broadPeak), next to it the files of MACS
+       (``_peaks.xls``, for narrow peaks ``_summits.bed``)
+   * - ``PEAKS/<combo>/<condition>/<sample>_peak_seq_<type>.bed.gz``
+     - peaks with their sequence
+   * - ``PEAKS/<combo>/<condition>/<sample>_peak_anno_<type>.bed.gz``
+     - peaks with annotation, only with ``ANNOTATION`` set in ``PEAKS``
+   * - ``PEAKS/<combo>/<condition>/<sample>_peak_<type>.fw.bedg.gz``, ``.re.bedg.gz``
+     - peak scores as bedGraph
+   * - ``TRACKS/PEAKS/<combo>/<condition>/<sample>_peak_<type>.fw.bw``, ``.re.bw``,
+       ``TRACKS/PEAKS/<combo>/hub.txt``, ``genomes.txt``, ``trackdb.txt``
+     - bigWig tracks of the peaks and the track hub of the run
+   * - ``PEAKS/<combo>/CONSENSUS/consensus_<type>.bed.gz``, ``.saf``, ``.gtf.gz``,
+       ``.boolean.tsv.gz``
+     - consensus peak set
+   * - ``PEAKS/<combo>/IDR/<group>/<label>_vs_<label>_<type>.idr.txt.gz``, ``.idr.log``
+     - result and log of idr for a pair of replicates (``IDR``)
+   * - ``PEAKS/<combo>/IDR/idr_<type>_mqc.tsv``
+     - peaks tested and passing IDR 0.05 per pair (``IDR``)
+   * - ``QC/PEAKS/<combo>/<condition>/<sample>_<qctype>.flagstat``, ``.idxstats``, ``.stats``
+     - samtools statistics (``CHIPQC``, as all rows below)
+   * - ``QC/PEAKS/<combo>/<condition>/<sample>.lc_extrap.txt``
+     - complexity curve of preseq
+   * - ``QC/PEAKS/<combo>/<condition>/<sample>_<qctype>.spp.out``, ``.spp.pdf``
+     - cross-correlation: one line with NSC and RSC, and the plot
+   * - ``QC/PEAKS/<combo>/<condition>/<sample>_<qctype>.bw``
+     - signal track, CPM
+   * - ``QC/PEAKS/<combo>/fingerprint_<qctype>.pdf``, ``.raw.txt``, ``.qcmetrics.txt``
+     - fingerprint of all samples: plot, counts and metrics of deepTools
+   * - ``QC/PEAKS/<combo>/correlation_<qctype>.pdf``, ``.tab``, ``.npz``
+     - correlation of the read counts in bins: heatmap, matrix and counts
+   * - ``QC/PEAKS/<combo>/profile_<qctype>.pdf``, ``.tab``, ``.mat.gz``
+     - profile over genes, needs an annotation
+   * - ``QC/PEAKS/<combo>/<condition>/<sample>_peak_<qctype>.annotatePeaks.txt``
+     - HOMER annotation of the peaks of an IP sample, needs an annotation
+   * - ``PEAKS/<combo>/CONSENSUS/consensus_<type>.annotatePeaks.txt``
+     - HOMER annotation of the consensus set, needs an annotation
+   * - ``QC/PEAKS/<combo>/frip_mqc.tsv``, ``peakcount_mqc.tsv``, ``annotation_mqc.tsv``
+     - tables for MultiQC, the last one needs an annotation
+   * - ``QC/Multi/PEAKS/<combo>/multiqc_report.html``
+     - MultiQC report of the run, next to it the data of MultiQC
+
+Logs of a sample are in ``LOGS/<combo>/<condition>/<sample>/PEAKS/<tool>/``, logs of jobs that
+cover the run in ``LOGS/<combo>/PEAKS/<tool>/``.
+
+Startup checks of PEAKS
+-----------------------
+
+With Snakemake MONSDA checks the keys of this part when it starts, before any job runs, and stops
+with ``PEAKS config invalid: <message>``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Cause
+     - Message
+   * - ``IDR`` or ``CHIPQC`` is not true or false (``true``, ``yes``, ``on``, ``1`` and
+       ``false``, ``no``, ``off``, ``0`` are read)
+     - ``PEAKS IDR has to be true or false, got <type>: <value>. Arguments for idr are set with
+       the tool option IDR``, for ``CHIPQC`` with a hint to its tool options
+   * - ``FILTER`` outside the ``OPTIONS`` of a tool, ``BLACKLIST`` inside the entry of a tool
+     - ``PEAKS: <keys> would be ignored. FILTER is a tool option
+       (PEAKS.<condition>.<tool>.OPTIONS.FILTER), BLACKLIST belongs to the level of a condition
+       (PEAKS.<condition>.BLACKLIST) or of the step (PEAKS.BLACKLIST)``
+   * - ``FILTER`` is no string
+     - ``PEAKS FILTER of <tool> for sample <sample> has to be a string of samtools view
+       arguments, got <type>: <value>``
+   * - ``BLACKLIST`` is no string
+     - ``PEAKS BLACKLIST has to be the path of one BED file, got <type>: <value>``
+   * - ``CONSENSUS`` is not ``minreps=<number>`` with a number of at least 1
+     - ``PEAKS CONSENSUS of <tool> for condition <condition> has to be a string of the form
+       minreps=<number of replicates, at least 1>, e.g. minreps=2, got <type>: <value>``
+   * - ``CONSENSUS`` differs between conditions
+     - ``PEAKS CONSENSUS of <tool> differs between conditions (<values>), but one consensus peak
+       set is built for all conditions of the run. Please set the same minreps for all of them``
+   * - with ``CHIPQC``: ``FINGERPRINT``, ``CORRELATION``, ``CORRPLOT``, ``PROFILE``, ``MULTI`` or
+       ``ANNOTATE`` differs between conditions
+     - ``PEAKS <option> of <tool> differs between conditions (<values>), but it is used in one
+       call for all conditions of the run. Please set the same option for all of them``
+   * - with ``IDR``: the tool option ``IDR`` differs between the two samples of a pair
+     - ``PEAKS IDR of <tool> differs between the samples <a> and <b> (<values>). They are of one
+       group and compared in one idr call, please set the same option for their conditions``
+   * - a QC or IDR tool option is no string
+     - ``PEAKS <option> of <tool> for sample <sample> has to be a string of arguments, got
+       <type>: <value>``
+   * - two samples get the same label
+     - ``PEAKS: samples that differ only in characters other than letters, digits and underscores
+       get the same label, please rename one of them: <samples>``
+   * - with ``IDR``: two pairs get the same file name
+     - ``PEAKS IDR: the pairs <pair> and <pair> get the same file name <name>, please rename a
+       sample or a group``
+
+``PROFILE`` and ``ANNOTATE`` are compared between conditions also if the run has no annotation
+and does not use them. ``IDR`` and ``CHIPQC`` are read at the top level of ``PEAKS`` only, at the
+level of a condition they are ignored.
+
+The controls are resolved with the samples found in ``FASTQ``. What is wrong with ``COMPARABLE``
+(a control or key that matches no sample, a bare control name that fits several conditions, a
+list as value) is therefore reported when the samples are known, see :ref:`config-file`.
+
+How to read the QC
+------------------
+
+The values below describe enrichment and reproducibility. None of them decides on its own whether
+an experiment worked: compare the samples of one experiment with each other and with their
+controls, and read the values together. Thresholds are only named where they are the published
+ones of the ENCODE consortium (Landt et al. 2012,
+`doi:10.1101/gr.136184.111 <https://doi.org/10.1101/gr.136184.111>`_). These were set for
+transcription factor ChIP-seq, mostly in human and mouse, and are a guide for other organisms and
+targets, not a rule.
+
+**NSC and RSC** (``<sample>_<qctype>.spp.out``, section phantompeakqualtools of the report). The
+cross-correlation between the reads of the two strands has a peak at the fragment length if the
+reads cluster around binding sites, and a second, "phantom" peak at the read length. The file has
+one line with 11 columns: file, number of reads, estimated fragment length, its correlation,
+phantom peak, its correlation, strand shift with the lowest correlation, that correlation, NSC,
+RSC and a quality tag. NSC is the correlation at the fragment length divided by the lowest
+correlation, it starts at 1 for no enrichment. RSC is the fragment length correlation relative to
+the phantom peak, both after subtracting the lowest correlation. The ENCODE guidelines take an NSC
+below 1.05 and an RSC below 0.8 as a sign of a low signal to noise ratio. The quality tag is
+derived from RSC by the tool (-2 very low to 2 very high). Inputs are expected to have low
+values. Targets with few binding sites and broad marks give low values in good experiments too.
+Check that the estimated fragment length fits the library.
+
+**FRiP** (``frip_mqc.tsv``, section FRiP). The fraction of reads in peaks of an IP sample. The
+ENCODE guidelines expect at least 1 % for peaks called with MACS at its default settings. FRiP
+grows with the number and the width of the peaks, so it depends on the threshold of the call: with
+a relaxed threshold such as ``-p 1e-3`` it is higher than the value ENCODE refers to. Compare
+samples that were called with the same options, and read FRiP together with the number of peaks
+(``peakcount_mqc.tsv``).
+
+**Fingerprint** (``fingerprint_<qctype>.pdf``, section deepTools). The genome is sampled in bins,
+the bins are sorted by their read count, and the plot shows the cumulative fraction of reads over
+the fraction of bins. Reads spread evenly over the genome give the diagonal, an input is expected
+close to it. In an IP with enrichment a small part of the bins holds a large part of the reads:
+the curve stays low and rises steeply at the right end. The further the IP is from its input, the
+stronger and the more focal the enrichment; broad or weak enrichment separates less. A curve that
+starts to the right of the origin means bins without reads, that is low coverage.
+``fingerprint_<qctype>.qcmetrics.txt`` holds the numbers deepTools derives from the curves.
+
+**Correlation heatmap** (``correlation_<qctype>.pdf`` and ``.tab``, section deepTools). The
+Spearman correlation of the read counts in bins along the genome (10 kb by default, ``--binSize``
+in ``CORRELATION``) between all IP samples and controls. Replicates of one IP are expected to be
+closer to each other than to the inputs and to group together. An IP that groups with the inputs
+has little enrichment or is mislabelled. Most bins hold background, so in deep libraries all
+values are high and differences are small; the values also depend on the bin size. The heatmap
+shows which samples are similar, not how good they are.
+
+**IDR** (``idr_<type>_mqc.tsv``, section IDR between replicates). Per pair of replicates the
+number of shared peaks and how many of them have an IDR of at most 0.05, that is, are ranked
+consistently in both replicates. 0.05 is the threshold the ENCODE pipeline for transcription
+factor ChIP-seq applies; ENCODE applies it to peaks called with a relaxed threshold and also
+compares pooled data and pseudo-replicates, which MONSDA does not. A pair with far fewer passing
+peaks than the other pairs of the experiment points to a replicate that differs. Low numbers for
+all pairs can also come from the call: few peaks, a stringent threshold or broad peaks, see
+`IDR between replicates`_.
+
+**Complexity** (``<sample>.lc_extrap.txt``, section Preseq). The expected number of distinct reads
+over the number of sequenced reads. A curve that flattens early belongs to a library in which
+further sequencing mostly yields duplicates.
+
+Known limits
+------------
+
+* Nextflow: not available in this version, see the note at the top of this part.
+* HOMER reads the ``exon`` lines of a GTF. In an annotation that describes its protein coding
+  genes with ``CDS`` lines only, as RefSeq does for bacterial genomes, it finds few genes and most
+  peaks come out as ``Intergenic``. The tool option ``ANNOTATE`` cannot change that.
+* ``plotFingerprint`` samples 500000 bins of 500 nt by default. On a small genome that is slow
+  (minutes to tens of minutes for a bacterial genome) and gives a large PDF. Set
+  ``--numberOfSamples`` in ``FINGERPRINT`` so that the number of bins times 500 stays below the
+  size of the genome, e.g. ``--numberOfSamples 9000`` for 4.6 Mb.
+* preseq can fail on a very shallow library. The rule then writes an empty file and a line in its
+  log, and the sample has no curve in the report.
+* A wrong argument in ``CROSSCORR`` or ``PRESEQ`` does not stop the run either: ``run_spp.R`` and
+  preseq fail, the QC files of the samples are empty and only the logs
+  (``peakqc_crosscorr.log``, ``peakqc_preseq.log``) say why. Look into them if these files are
+  empty for all samples. A wrong argument in ``ANNOTATE``, in contrast, stops the rule.
+* The container images for the new environments (``deeptools``, ``homer``, ``idr``,
+  ``phantompeakqualtools``, ``preseq``) and the image of ``bedtools`` with samtools are built with
+  the next release. Until then this part runs with conda only.
 
 CIRCS
 ###############
