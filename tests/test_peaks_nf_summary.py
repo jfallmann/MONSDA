@@ -145,6 +145,7 @@ def test_both_macs_templates_call_the_summary_the_same_way():
     assert "PeakSummary(peak_summary_inputs(FilterPeakBam.out.bam, FindPeaks.out.peak))" in _call("macs3")
 
 
+@pytest.mark.engine
 def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir):
     nf, smk = tmp_path / "nf", tmp_path / "smk"
     smk.mkdir()
@@ -177,6 +178,7 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir):
     assert published == sorted([smksum.LOG, smksum.OUT])
 
 
+@pytest.mark.engine
 def test_nextflow_counts_the_fragments_of_a_paired_end_call_as_snakemake_does(tmp_path, bindir):
     """Format BAMPE: fragments (samtools view -c -f 3 -F 2956), format BAM: reads from the
     index. The format of each call is part of PEAKSUMMARY; table, log and the calls of
@@ -200,6 +202,7 @@ def test_nextflow_counts_the_fragments_of_a_paired_end_call_as_snakemake_does(tm
     assert "WARN: WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no fragments" in output
 
 
+@pytest.mark.engine
 def test_run_without_the_format_of_a_call_stops(tmp_path, bindir):
     """A PEAKSUMMARY of an older MONSDA has no formats: the task is not run on a guess."""
     nf = tmp_path / "nf"
@@ -209,6 +212,7 @@ def test_run_without_the_format_of_a_call_stops(tmp_path, bindir):
     assert not (nf / smksum.OUT).exists()
 
 
+@pytest.mark.engine
 def test_run_as_planned_prints_no_line(tmp_path, bindir):
     reads = dict(READS)
     reads[("B/in1", "sorted")] = reads[("B/in1", "sorted_unique")] = 2
@@ -226,6 +230,7 @@ def test_run_as_planned_prints_no_line(tmp_path, bindir):
     assert "WARNING: PEAKS" not in output
 
 
+@pytest.mark.engine
 def test_bam_that_cannot_be_read_stops_both_engines(tmp_path, bindir):
     """A BAM samtools cannot read must not become a sample without reads. The log of a
     failed Nextflow task is not published, its content is shown with the error."""
@@ -249,6 +254,7 @@ def test_bam_that_cannot_be_read_stops_both_engines(tmp_path, bindir):
     ("A/ip2", "peak_summary_inputs: no filtered BAM for [A/ip2 sorted, A/ip2 sorted_unique]"),
     ("B/in1", "peak_summary_inputs: no filtered BAM of the control for [B/in1 sorted, B/in1 sorted_unique]"),
 ])
+@pytest.mark.engine
 def test_sample_without_filtered_bam_stops_the_run(tmp_path, bindir, missing, message):
     """Snakemake does not start a job with a missing input, the table is never written from
     fewer files than the run has peak calls."""
@@ -261,6 +267,7 @@ def test_sample_without_filtered_bam_stops_the_run(tmp_path, bindir, missing, me
     assert _tasks(nf) == 0 and not (nf / smksum.OUT).exists()
 
 
+@pytest.mark.engine
 def test_sample_without_peak_file_stops_the_run(tmp_path, bindir):
     nf = tmp_path / "nf"
     _tree(nf)
@@ -271,6 +278,7 @@ def test_sample_without_peak_file_stops_the_run(tmp_path, bindir):
     assert _tasks(nf) == 0
 
 
+@pytest.mark.engine
 def test_run_without_the_summary_parameter_stops(tmp_path, bindir):
     """The samples, their controls and the BAM types are never guessed in the template."""
     nf = tmp_path / "nf"

@@ -85,6 +85,7 @@ def _nextflow(root, bindir, binary, options=""):
 
 
 @pytest.mark.parametrize("binary,options", [("bwa_mem", ""), ("bwa_mem", "-a is"), ("bwa", "")])
+@pytest.mark.engine
 def test_index_is_built_with_the_first_word_of_the_binary(tmp_path, bindir, binary, options):
     """'bwa mem index -p ...' was the call for "bwa": "bwa mem": the run stopped in its first
     task unless the index was there already."""

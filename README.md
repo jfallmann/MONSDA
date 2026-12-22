@@ -227,6 +227,8 @@ bash tests/run_installed_tests.sh [pytest args]     # or: make test-installed
 
 builds a wheel from the checkout, installs it into a conda env created from ```envs/monsda_min.yaml``` and runs the tests from a staged copy outside the repository. The tests therefore see the packaged code and data files and the checkout stays free of caches and generated workflows. Tests that need tools which are not installed (e.g. ```samtools```, ```Rscript``` with the DE packages) are skipped.
 
+This run includes the tests marked ```engine```, which start Nextflow for real and take most of the run time. A plain ```pytest``` and the CI leave them out, ```pytest --engine``` runs them as well and ```pytest -m engine``` only them.
+
 ### Quick local unit tests (same path as CI)
 
 From the repository root run:

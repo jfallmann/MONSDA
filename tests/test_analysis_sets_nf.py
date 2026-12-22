@@ -513,6 +513,7 @@ def _de_jobs(config, root, monkeypatch, engine):
     return jobs
 
 
+@pytest.mark.engine
 def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypatch, tree_paths):
     """Both sets write files of the same names below their own directory, with both engines
     the same files with the same content; the summary of the Nextflow run renders with the
@@ -578,6 +579,7 @@ def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypat
     assert "./DE_DESEQ2_star_wt-vs-ko_figure_MA.png" not in report
 
 
+@pytest.mark.engine
 def test_summary_keeps_the_plain_names_of_gene_mode(tmp_path, bindir, monkeypatch, tree_paths):
     """The snippets of the gene mode templates name the staged files by their names alone
     (rendered in the directory of the task): such a name stays where only one file has it."""

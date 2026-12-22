@@ -17,6 +17,8 @@ if [ "${1:-}" = "--help" ]; then
     echo "     MONSDA_TEST_FRESH=1 recreate the env"
     echo "     MONSDA_TEST_PERL perl of an env made from envs/perl.yaml for the perl script tests; unset: such"
     echo "     an env is created once under the work dir, MONSDA_TEST_PERLENV=0 skips that (the tests then skip)"
+    echo "     MONSDA_TEST_ENGINE=0 leaves out the tests marked 'engine' (they start Nextflow); by default"
+    echo "     everything runs"
     exit 0
 fi
 
@@ -75,4 +77,9 @@ assert "site-packages" in MONSDA.__file__, MONSDA.__file__
 print("testing installed MONSDA", MONSDA.__version__, "from", MONSDA.__file__)
 EOF
 export PATH="$ENVDIR/bin:$PATH"
-env -u PYTHONPATH PYTHONNOUSERSITE=1 "$PY" -m pytest -p no:cacheprovider "$@"
+# This run is the release gate: it also runs the tests marked 'engine', which a plain pytest leaves out.
+ENGINE="--engine"
+if [ "${MONSDA_TEST_ENGINE:-1}" = "0" ]; then
+    ENGINE=""
+fi
+env -u PYTHONPATH PYTHONNOUSERSITE=1 "$PY" -m pytest -p no:cacheprovider $ENGINE "$@"

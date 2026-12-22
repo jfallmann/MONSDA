@@ -17,6 +17,9 @@ import pytest
 import MONSDA.Params as mp
 from MONSDA.Workflows import nf_paramize
 
+# every test of this file starts Nextflow
+pytestmark = pytest.mark.engine
+
 REPO = Path(__file__).resolve().parents[1]
 HEADER = REPO / "workflows" / "header.nf"
 

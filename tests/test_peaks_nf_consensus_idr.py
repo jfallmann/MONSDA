@@ -30,6 +30,9 @@ import test_peak_idr as smkidr  # noqa: E402
 
 from MONSDA.Workflows import nf_paramize  # noqa: E402
 
+# every test of this file starts Nextflow
+pytestmark = pytest.mark.engine
+
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO / "workflows"
 TOOLS = ["macs2", "macs3"]

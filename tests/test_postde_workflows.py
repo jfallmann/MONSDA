@@ -828,7 +828,7 @@ class TestPostdeDefaults:
 
 
 class TestPostdeExecutable:
-    @pytest.mark.parametrize("engine", ["smk", "nf"])
+    @pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
     @pytest.mark.parametrize("detool", ["deseq2", "edger"])
     def test_postde_runs_real_run_r(
         self, workdir, tmp_path, engine, detool, postde_r_packages

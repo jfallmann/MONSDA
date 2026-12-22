@@ -1178,7 +1178,7 @@ def _gz(path):
         return fh.read()
 
 
-@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
 def test_fqtk_workflow(demux_dir, mw, engine):
     _require_engine(engine)
     cfg = _engine_config()
@@ -1199,7 +1199,7 @@ def test_fqtk_workflow(demux_dir, mw, engine):
         assert len((demux_dir / "stub.log").read_text().splitlines()) == 1
 
 
-@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
 def test_fqtk_zero_read_sample_gets_empty_fastq(demux_dir, mw, monkeypatch, engine):
     _require_engine(engine)
     cfg = _engine_config()
@@ -1230,6 +1230,7 @@ def test_fqtk_bam_input(demux_dir, mw):
     assert not list((demux_dir / "DEMUX" / "lane1").glob("bam2fastq*"))
 
 
+@pytest.mark.engine
 def test_nf_several_pools_one_job(demux_dir, mw):
     """The tasks of several pools finish (and publish) concurrently in one nextflow run."""
     _require_engine("nf")
@@ -1250,7 +1251,7 @@ def test_nf_several_pools_one_job(demux_dir, mw):
             assert _gz(demux_dir / "FASTQ" / "Test" / "WT" / f"{sample}_{read}.fastq.gz")
 
 
-@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
 def test_all_samples_empty_fails(demux_dir, mw, monkeypatch, engine):
     """One empty sample is a warning, a pool without reads for any sample is an error."""
     _require_engine(engine)
@@ -1275,7 +1276,7 @@ MULTX_LAYOUTS = {
 
 
 @pytest.mark.parametrize("layout", sorted(MULTX_LAYOUTS))
-@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
 def test_multx_workflow(demux_dir, mw, engine, layout):
     _require_engine(engine)
     structure, inputs, seq, barcodes = MULTX_LAYOUTS[layout]
@@ -1349,14 +1350,14 @@ def _bcl_workflow(root, mw, monkeypatch, engine, tool, binary):
     return calls[0], sheet.read_text()
 
 
-@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
 def test_bclconvert_workflow(demux_dir, mw, monkeypatch, engine):
     call, sheet = _bcl_workflow(demux_dir, mw, monkeypatch, engine, "bclconvert", "bcl-convert")
     assert "--no-lane-splitting true" in call and "--fastq-gzip-compression-level 4" in call
     assert "--bcl-input-directory " in call and "OverrideCycles,Y151;I8;I8;Y151" in sheet
 
 
-@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
 def test_bcl2fastq_workflow(demux_dir, mw, monkeypatch, engine):
     call, sheet = _bcl_workflow(demux_dir, mw, monkeypatch, engine, "bcl2fastq", "bcl2fastq")
     assert "--use-bases-mask Y151,I8,I8,Y151" in call and "--barcode-mismatches 1" in call

@@ -130,6 +130,7 @@ workflow {
     ("process { memory = '3 GB' }\n", "3"),
     ("process { withName: sorted { memory = '2 GB' } }\n", "2"),
 ])
+@pytest.mark.engine
 def test_sort_memory_with_and_without_process_memory(tmp_path, config, expected):
     """The line of the templates in a process without memory directive, run by Nextflow:
     without process.memory the run ends and sorts with 4 GB, with one the value is the
@@ -152,6 +153,7 @@ def test_sort_memory_with_and_without_process_memory(tmp_path, config, expected)
     assert (tmp_path / "out" / "sortmem.txt").read_text().strip() == expected
 
 
+@pytest.mark.engine
 def test_old_line_stops_a_run_without_process_memory(tmp_path):
     """What the fallback is for: the line as it was stops such a run."""
     if not shutil.which("nextflow"):

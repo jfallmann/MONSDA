@@ -371,6 +371,7 @@ def _resolve_selectors(engine, root, selectors):
     return resolved
 
 
+@pytest.mark.engine
 def test_nextflow_selectors_do_not_cross_sample_prefixes(workdir, tmp_path):
     engine = shutil.which("nextflow")
     if not engine:
@@ -472,6 +473,7 @@ def _resolve_fastq_patterns(engine, root, subflow, samples, paired):
     }
 
 
+@pytest.mark.engine
 def test_singlecell_nextflow_fastq_patterns_bind_canonical_mates(
     tmp_path, monkeypatch, repo_paths
 ):
@@ -1074,7 +1076,7 @@ BASECALL_LAYOUTS = {
 }
 
 
-@pytest.mark.parametrize("engine", ["nf", "smk"])
+@pytest.mark.parametrize("engine", [pytest.param("nf", marks=pytest.mark.engine), "smk"])
 @pytest.mark.parametrize("tool", sorted(BASECALL_RAW))
 @pytest.mark.parametrize("layout", sorted(BASECALL_LAYOUTS))
 def test_basecall_workflow_per_sample_output(
@@ -1420,6 +1422,7 @@ echo html > "$out/multiqc_report.html"; echo zip > "$out/multiqc_data.zip"
 
 
 @pytest.mark.parametrize("fetched", [False, True])
+@pytest.mark.engine
 def test_nextflow_qc_only_multiqc_scans_existing_dirs(
     tmp_path, monkeypatch, repo_paths, fetched
 ):
@@ -1469,6 +1472,7 @@ def test_nextflow_qc_only_multiqc_scans_existing_dirs(
 
 
 @pytest.mark.parametrize("tool", sorted(BASECALL_RAW))
+@pytest.mark.engine
 def test_nf_basecall_several_samples_one_job(rawdir, repo_paths, basecall_stubs, tool):
     """The tasks of several samples run (and publish) concurrently in one nextflow run."""
     _require_engine("nf", tool)

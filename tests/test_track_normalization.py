@@ -266,6 +266,7 @@ def test_snakemake_restart_with_existing_beds(sandbox):
     ('fr', 'paired', FR_PAIRED_PLUS, FR_PAIRED_MINUS, UNIQUE_PLUS, UNIQUE_MINUS),
     ('rf', 'single', MINUS, PLUS, UNIQUE_MINUS, UNIQUE_PLUS),
 ])
+@pytest.mark.engine
 def test_nextflow_normalization(sandbox, stranded, paired, plus, minus, uplus, uminus):
     _require('nextflow', 'bedtools', 'samtools', 'bedGraphToBigWig')
     # one run without process.memory, one with
@@ -289,6 +290,7 @@ def test_nextflow_normalization(sandbox, stranded, paired, plus, minus, uplus, u
     ({'ucsc_TRACKS_params_UCSC': '-b legacy'}, '-b legacy'),
     ({}, ''),
 ])
+@pytest.mark.engine
 def test_nextflow_trackparams_resolution(workdir, params, expected):
     _require('nextflow')
     sandbox = workdir  # needs no BAMs, so it must not depend on samtools

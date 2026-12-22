@@ -31,6 +31,9 @@ import test_de_on_peaks as dep  # noqa: E402
 import MONSDA.Params as mp  # noqa: E402
 import MONSDA.Workflows as mw  # noqa: E402
 
+# every test of this file starts Nextflow
+pytestmark = pytest.mark.engine
+
 REPO = Path(__file__).resolve().parents[1]
 TOOLS = ["deseq2", "edger"]
 PEAKDIR = "PEAKS/star/macs3"

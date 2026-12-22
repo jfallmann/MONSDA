@@ -174,6 +174,7 @@ def test_snakemake_gate(tmp_path, monkeypatch, fake_rustqc, bam_variant, mismatc
 
 
 @pytest.mark.parametrize('mismatch', [False, True])
+@pytest.mark.engine
 def test_nextflow_gate(tmp_path, monkeypatch, fake_rustqc, mismatch):
     engine = shutil.which('nextflow')
     if not engine:
