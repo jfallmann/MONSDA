@@ -26,24 +26,31 @@ HEADER = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n@SQ\tLN:1000\tSN:ch
 # name, flag, chromosome, mark: r2 fails the read filter of the fake samtools (-q), r3 is
 # removed by the fake bedtools
 BAM = HEADER + "r1\t0\tchr1\tkeep\nr2\t0\tchr1\tlowq\nr3\t0\tchr2\tblack\n"
+
+
+def _aln(name, flag, pos, pnext, tlen=0, mark="keep", chrom="chr1", rnext="="):
+    """One alignment of a paired-end text BAM: the eleven columns of SAM, then the mark
+    that the fake tools read (lowq: removed by -q, black: removed by the fake bedtools)."""
+    return f"{name}\t{flag}\t{chrom}\t{pos}\t60\t30M\t{rnext}\t{pnext}\t{tlen}\tACGT\tIIII\t{mark}\n"
+
+
 # paired-end: p1 is a whole pair, p2 loses a mate to the read filter, p3 one to the
-# blacklist, p4 is a pair with a supplementary alignment (2048), of p5 only a secondary
-# alignment (256) passes the read filter
+# blacklist, p4 is a pair with a supplementary alignment (2048, it has the mate position of
+# the primary alignment), of p5 only a secondary alignment (256) passes the read filter
 PAIRED = HEADER + "".join(
-    f"{name}\t{flag}\tchr1\t{mark}\n"
-    for name, flag, mark in (
-        ("p1", 99, "keep"),
-        ("p1", 147, "keep"),
-        ("p2", 99, "keep"),
-        ("p2", 147, "lowq"),
-        ("p3", 99, "black"),
-        ("p3", 147, "keep"),
-        ("p4", 99, "keep"),
-        ("p4", 147, "keep"),
-        ("p4", 2147, "keep"),
-        ("p5", 99, "lowq"),
-        ("p5", 147, "lowq"),
-        ("p5", 355, "keep"),
+    (
+        _aln("p1", 99, 100, 300, 230),
+        _aln("p1", 147, 300, 100, -230),
+        _aln("p2", 99, 120, 320, 230),
+        _aln("p2", 147, 320, 120, -230, "lowq"),
+        _aln("p3", 99, 140, 340, 230, "black"),
+        _aln("p3", 147, 340, 140, -230),
+        _aln("p4", 99, 160, 360, 230),
+        _aln("p4", 147, 360, 160, -230),
+        _aln("p4", 2147, 700, 360),
+        _aln("p5", 99, 180, 380, 230, "lowq"),
+        _aln("p5", 147, 380, 180, -230, "lowq"),
+        _aln("p5", 355, 800, 380),
     )
 )
 
@@ -57,21 +64,19 @@ case "$cmd" in
         if [[ "${FAKE_FAIL:-}" == samtools ]]; then exit 3; fi
         # an argument that changes what samtools writes: a number, no BAM
         if [[ " $* " == *" -c "* ]]; then grep -vc '^@' "$file"; exit 0; fi
-        binary=""; names=""; lowq=""
+        header=""; lowq=""
         while [[ $# -gt 1 ]]; do
             case "$1" in
-                -b) binary=1; shift ;;
+                -b|-h) header=1; shift ;;
                 -q) lowq=1; shift 2 ;;
-                -N) names=${2#^}; shift 2 ;;
                 *) shift ;;
             esac
         done
-        # as samtools: the header only with -b, -q and -N ^FILE select reads
-        awk -F '\t' -v binary="$binary" -v lowq="$lowq" -v names="$names" '
-            BEGIN {if (names != "") while ((getline line < names) > 0) drop[line] = 1}
-            /^@/ {if (binary) print; next}
+        # as samtools: the header only with -b or -h, -q selects reads, "-" is stdin
+        awk -F '\t' -v header="$header" -v lowq="$lowq" '
+            /^@/ {if (header) print; next}
             lowq && /lowq$/ {next}
-            !($1 in drop)' "$file" ;;
+            {print}' "$file" ;;
     index) touch "$file.bai" ;;
     quickcheck) grep -q '^@' "$file" ;;
     *) exit 2 ;;
@@ -115,7 +120,10 @@ def _run(tmp_path, pfilter="", blacklist="", index=True, env=None, layout="singl
         input=SimpleNamespace(bam=MAPPED, blacklist=blacklist),
         output=SimpleNamespace(bam=OUT, bai=OUT + ".bai"),
         params=SimpleNamespace(
-            filter=pfilter, layout=layout, link=os.path.relpath(MAPPED, os.path.dirname(OUT))
+            filter=pfilter,
+            layout=layout,
+            link=os.path.relpath(MAPPED, os.path.dirname(OUT)),
+            bins=str(REPO / "scripts"),
         ),
         log=LOG,
         threads=1,
@@ -296,6 +304,14 @@ def _flags(tmp_path):
     ]
 
 
+PAIRLOG = "paired-end: alignments removed because their mate alignment is not in the filtered BAM: {}"
+
+
+def _pair_step(calls):
+    """The calls that follow the check of the filtered BAM."""
+    return calls[calls.index(f"samtools quickcheck {OUT}") + 1 :]
+
+
 def test_peak_filter_shell_paired_keeps_whole_pairs_only(tmp_path):
     """FILTER and the blacklist remove single reads. A paired-end BAM must not
     keep a read whose mate is gone, preseq -P and MACS BAMPE read pairs."""
@@ -304,26 +320,155 @@ def test_peak_filter_shell_paired_keeps_whole_pairs_only(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert _flags(tmp_path) == [("p1", "99"), ("p1", "147"), ("p4", "99"), ("p4", "147"), ("p4", "2147")]
     assert (tmp_path / OUT).read_text().startswith(HEADER)
-    drop = [x for x in calls if " -N " in x]
-    assert len(drop) == 1 and drop[0].startswith("samtools view -b -N ^TMP/filterpeakbam.") and drop[0].endswith(OUT)
-    assert calls[-1] == f"samtools index {OUT}"
-    assert "paired-end: 3 read names left without both mates, their reads were removed" in (tmp_path / LOG).read_text()
+    # the alignments are listed, then the BAM is written again without the ones to remove;
+    # the two ends of a pipe start in any order
+    step = _pair_step(calls)
+    assert step[0] == f"samtools view {OUT}"
+    assert sorted(step[1:3]) == sorted([f"samtools view -h {OUT}", "samtools view -b -"])
+    assert step[3:] == [f"samtools index {OUT}"]
+    assert PAIRLOG.format(3) in (tmp_path / LOG).read_text().splitlines()
     # the scratch directory is gone
     assert list((tmp_path / "TMP").iterdir()) == []
 
 
 def test_peak_filter_shell_paired_without_orphans_is_not_rewritten(tmp_path):
-    bam = HEADER + "p1\t99\tchr1\tkeep\np1\t147\tchr1\tkeep\n"
+    bam = HEADER + _aln("p1", 99, 100, 300, 230) + _aln("p1", 147, 300, 100, -230)
     proc, calls = _run(tmp_path, pfilter="-q 30", layout="paired", bam=bam)
     assert proc.returncode == 0, proc.stderr
     assert _flags(tmp_path) == [("p1", "99"), ("p1", "147")]
-    assert not [x for x in calls if " -N " in x], calls
-    assert "paired-end: 0 read names left without both mates" in (tmp_path / LOG).read_text()
+    assert _pair_step(calls) == [f"samtools view {OUT}", f"samtools index {OUT}"]
+    assert PAIRLOG.format(0) in (tmp_path / LOG).read_text().splitlines()
+    assert list((tmp_path / "TMP").iterdir()) == []
+
+
+# Alignments of one paired-end BAM and whether they are in the filtered BAM. A mate that
+# FILTER removes has the mark lowq. Flags: 99/147 and 83/163 are the two reads of a proper
+# pair, 65/129 the two reads without further bits, +256 secondary, +2048 supplementary.
+PAIRCASES = {
+    # STAR with --outSAMprimaryFlag AllBestScore: every locus of a multi-mapped pair is a
+    # pair of primary alignments. These were removed as "left without both mates".
+    "multi-mapped pair, all alignments primary": [
+        (_aln("m1", 99, 100, 300, 230), True),
+        (_aln("m1", 147, 300, 100, -230), True),
+        (_aln("m1", 99, 5000, 5200, 230), True),
+        (_aln("m1", 147, 5200, 5000, -230), True),
+        (_aln("m2", 99, 100, 300, 230), True),
+        (_aln("m2", 147, 300, 100, -230), True),
+        (_aln("m2", 99, 5000, 5200, 230), True),
+        (_aln("m2", 147, 5200, 5000, -230), True),
+        (_aln("m2", 99, 9000, 9200, 230), True),
+        (_aln("m2", 147, 9200, 9000, -230), True),
+    ],
+    "multi-mapped pair that loses one alignment keeps its other loci": [
+        (_aln("m1", 99, 100, 300, 230), False),
+        (_aln("m1", 147, 300, 100, -230, "lowq"), None),
+        (_aln("m1", 99, 5000, 5200, 230), True),
+        (_aln("m1", 147, 5200, 5000, -230), True),
+    ],
+    "multi-mapped pair, further loci as pairs of secondary alignments": [
+        (_aln("s1", 99, 100, 300, 230), True),
+        (_aln("s1", 147, 300, 100, -230), True),
+        (_aln("s1", 355, 5000, 5200, 230), True),
+        (_aln("s1", 403, 5200, 5000, -230), True),
+        (_aln("s2", 99, 100, 300, 230), True),
+        (_aln("s2", 147, 300, 100, -230), True),
+        (_aln("s2", 355, 5000, 5200, 230), False),
+        (_aln("s2", 403, 5200, 5000, -230, "lowq"), None),
+    ],
+    # seen in STAR BAMs: one read aligned several times at one position, its mate at one
+    # position with different ends. The template length tells the pairs apart.
+    "alignments at one position, the mate of one is gone": [
+        (_aln("t1", 163, 100, 200, 150), True),
+        (_aln("t1", 163, 100, 200, 9000), True),
+        (_aln("t1", 419, 100, 200, 50000), False),
+        (_aln("t1", 83, 200, 100, -150), True),
+        (_aln("t1", 83, 200, 100, -9000), True),
+        (_aln("t1", 339, 200, 100, -50000, "lowq"), None),
+    ],
+    "alignments at one position, all mates there": [
+        (_aln("t1", 163, 100, 200, 150), True),
+        (_aln("t1", 163, 100, 200, 9000), True),
+        (_aln("t1", 83, 200, 100, -150), True),
+        (_aln("t1", 83, 200, 100, -9000), True),
+    ],
+    # seen in STAR BAMs as well: the pairs of a locus have one template length. Two primary
+    # alignments of the first read lose their mates, the pair of secondary alignments is whole.
+    "alignments at one position with one template length, the flags tell the pair": [
+        (_aln("f1", 419, 100, 200, 9000), True),
+        (_aln("f1", 339, 200, 100, -9000), True),
+        (_aln("f1", 83, 200, 100, -9000), False),
+        (_aln("f1", 83, 200, 100, -9000), False),
+        (_aln("f1", 163, 100, 200, 9000, "lowq"), None),
+        (_aln("f1", 163, 100, 200, 9000, "lowq"), None),
+    ],
+    # nothing tells the two alignments of the first read apart: one of them stays with the mate
+    "one alignment more of one read than of the other": [
+        (_aln("d1", 163, 100, 200, 150), True),
+        (_aln("d1", 83, 200, 100, -150), True),
+        (_aln("d1", 83, 200, 100, -150), False),
+        (_aln("d1", 163, 100, 200, 150, "lowq"), None),
+    ],
+    # mates by position: the template length decides only where one read has more alignments
+    "mates with different template lengths": [
+        (_aln("l1", 99, 100, 300, 230), True),
+        (_aln("l1", 147, 300, 100, -9000), True),
+    ],
+    "mates on two chromosomes": [
+        (_aln("c1", 65, 100, 500, chrom="chr1", rnext="chr2"), True),
+        (_aln("c2", 65, 100, 500, chrom="chr1", rnext="chr2"), False),
+        (_aln("c3", 65, 100, 500, chrom="chr1", rnext="chr2"), False),
+        (_aln("c1", 129, 500, 100, chrom="chr2", rnext="chr1"), True),
+        (_aln("c2", 129, 500, 100, chrom="chr2", rnext="chr1", mark="lowq"), None),
+        # the position fits, the chromosome does not
+        (_aln("c3", 129, 500, 100, chrom="chr2", rnext="chr2"), False),
+    ],
+    "secondary alignment with the mate position of the primary alignment (bwa)": [
+        (_aln("b1", 99, 100, 300, 230), True),
+        (_aln("b1", 147, 300, 100, -230), True),
+        (_aln("b1", 355, 800, 300), True),
+    ],
+    "supplementary alignment of a pair that is removed": [
+        (_aln("x1", 99, 100, 300, 230), False),
+        (_aln("x1", 147, 300, 100, -230, "lowq"), None),
+        (_aln("x1", 2195, 800, 100), False),
+    ],
+    "unmapped mate in the BAM": [
+        (_aln("u1", 73, 100, 100), True),
+        (_aln("u1", 133, 100, 100), True),
+        (_aln("u2", 73, 400, 400), False),
+        (_aln("u2", 133, 400, 400, mark="lowq"), None),
+    ],
+    "read without the paired flag": [
+        (_aln("p1", 99, 100, 300, 230), True),
+        (_aln("p1", 147, 300, 100, -230), True),
+        (_aln("n1", 0, 400, 0, rnext="*"), False),
+    ],
+    # awk would compare these names as numbers
+    "read names that look like equal numbers": [
+        (_aln("1", 99, 100, 300, 230), False),
+        (_aln("1", 147, 300, 100, -230, "lowq"), None),
+        (_aln("1.0", 99, 100, 300, 230, "lowq"), None),
+        (_aln("1.0", 147, 300, 100, -230), False),
+    ],
+}
+
+
+@pytest.mark.parametrize("case", PAIRCASES)
+def test_peak_filter_shell_paired_decides_per_pair_of_alignments(tmp_path, case):
+    """An alignment stays if its mate alignment is in the filtered BAM. The number of
+    alignments of a read name says nothing: a multi-mapped pair has many."""
+    alns = PAIRCASES[case]
+    proc, calls = _run(tmp_path, pfilter="-q 30", layout="paired", bam=HEADER + "".join(x for x, _ in alns))
+    assert proc.returncode == 0, proc.stderr
+    # header and order of the BAM are kept
+    assert (tmp_path / OUT).read_text() == HEADER + "".join(x for x, keep in alns if keep)
+    removed = len([x for x, keep in alns if keep is False])
+    assert PAIRLOG.format(removed) in (tmp_path / LOG).read_text().splitlines()
     assert list((tmp_path / "TMP").iterdir()) == []
 
 
 def test_peak_filter_shell_paired_with_no_read_left(tmp_path):
-    bam = HEADER + "p1\t99\tchr1\tlowq\np1\t147\tchr1\tlowq\n"
+    bam = HEADER + _aln("p1", 99, 100, 300, 230, "lowq") + _aln("p1", 147, 300, 100, -230, "lowq")
     proc, calls = _run(tmp_path, pfilter="-q 30", layout="paired", bam=bam)
     assert proc.returncode == 0, proc.stderr
     assert (tmp_path / OUT).read_text() == HEADER
@@ -331,11 +476,11 @@ def test_peak_filter_shell_paired_with_no_read_left(tmp_path):
 
 
 def test_peak_filter_shell_single_end_keeps_every_read(tmp_path):
-    """The same reads as single-end data: nothing is removed by read name."""
+    """The same reads as single-end data: no alignment is removed for its mate."""
     proc, calls = _run(tmp_path, pfilter="-q 30", layout="single", bam=PAIRED)
     assert proc.returncode == 0, proc.stderr
     assert len(_flags(tmp_path)) == 9
-    assert not [x for x in calls if " -N " in x], calls
+    assert _pair_step(calls) == [f"samtools index {OUT}"]
     assert "paired-end" not in (tmp_path / LOG).read_text()
 
 
