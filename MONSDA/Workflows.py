@@ -1799,6 +1799,10 @@ def make_post(
         all_conditions, skipped = step_conditions(
             config, postworkflow, list(combname.keys())
         )
+        if postworkflow == "DE" and mp.de_counton(config) == "peaks":
+            # DE on consensus peaks: a condition that holds only controls of the
+            # peak calling needs no entry in DE, nothing of it is counted
+            all_conditions = mp.de_peak_conditions(config, all_conditions)
         if not all_conditions:
             log.warning(logid + f"No condition left for {postworkflow}, nothing to do")
             return jobs
@@ -2003,6 +2007,9 @@ def make_post(
 
         # Postprocessing runs across all conditions - collect configs from all conditions at once
         conditions, skipped = step_conditions(config, subwork, conditions)
+        if subwork == "DE" and mp.de_counton(config) == "peaks":
+            # see above: conditions that hold only controls of the peak calling
+            conditions = mp.de_peak_conditions(config, conditions)
         if not conditions:
             log.warning(logid + f"No condition left for {subwork}, nothing to do")
             return jobs
