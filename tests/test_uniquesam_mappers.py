@@ -79,7 +79,10 @@ def _unique(tmp_path, toolpath, combo, records, mapperarg=None, compressed=True)
     assert result.returncode == 0, result.stderr
     with gzip.open(out, 'rt') as fh:
         lines = fh.read().splitlines()
-    assert [line.split('\t')[0] for line in lines if line.startswith('@')] == ['@HD', '@SQ', '@PG']
+    # the header of the input is kept; a real samtools adds its own @PG line
+    header = [line for line in lines if line.startswith('@')]
+    assert header[:3] == HEADER.splitlines()
+    assert all(line.startswith('@PG') for line in header[3:])
     return [line.split('\t')[0] for line in lines if not line.startswith('@')]
 
 
