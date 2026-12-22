@@ -48,8 +48,9 @@ Read the reference files below on demand (do not load all of them up front):
      (`python -c "import MONSDA; print(MONSDA.__version__)"` with the same
      interpreter/env as the run) — a mismatch aborts the run.
 4. **Validate before executing anything expensive.** Run
-   `scripts/validate_config.py <config.json>` (does structural/JSON checks and
-   cross-checks referenced sample/reference files) and then the
+   `scripts/validate_config.py <config.json>` (does structural/JSON checks,
+   cross-checks referenced sample/reference files and the ChIP-seq keys of
+   `PEAKS`/`DE`) and then the
    generate-only + dry-run recipe in `reference/cli.md` (`monsda --save` then
    `snakemake -n` / nextflow equivalent on the generated sub-workflows). This
    catches missing files, bad tool names and condition-tree mistakes without
@@ -58,6 +59,38 @@ Read the reference files below on demand (do not load all of them up front):
    cluster profile — see `reference/cli.md`). Report the actual command used
    and where outputs land (tool-key directories under e.g. `MAPPING/<id>/
    <condition>/<combo>/`).
+
+## ChIP-seq (IP and control samples)
+
+When the user has ChIP-seq data (IP samples, input/control samples,
+replicates), use `PEAKS` with `macs2` or `macs3`. Details and the full key
+list: `reference/config-guide.md` (section "ChIP-seq keys") and
+`reference/workflows.md` (section "ChIP-seq with MACS"); a complete config is
+`configs/tutorial_chipseq.json`.
+
+- List every IP **and** every input as a sample in `SETTINGS`. Give `GROUPS`
+  the same label to the IP replicates (the label of the inputs is free, e.g.
+  `WT_input`); `GROUPS` has one entry per sample, inputs included.
+- Say which sample is the control of which IP with `PEAKS.COMPARABLE`
+  (`"IP": "control"`). Every value of it is a control and is not called. A
+  sample that is not a value is called as IP, so without `COMPARABLE` the
+  inputs are called as IPs too.
+- Switch on what is wanted: `FILTER` (tool option, `samtools view` arguments)
+  and `BLACKLIST` (BED file, step or condition level) filter the reads before
+  the call; the consensus peak set is always written (`CONSENSUS`
+  `minreps=<n>`); `PEAKS.IDR: true` adds IDR between replicates;
+  `PEAKS.CHIPQC: true` adds the ChIP QC and a MultiQC report. `IDR` and
+  `CHIPQC` are read at the `PEAKS` top level only.
+- Differential binding: `DE.COUNTON: "peaks"` (top level of `DE`, optional
+  `DE.PEAKTOOL` if both MACS tools are listed). `PEAKS` has to come before
+  `DE` in `WORKFLOWS`.
+- **Engine: Snakemake only.** With `--nextflow` the PEAKS keys above are
+  ignored without a message and `DE.COUNTON: "peaks"` stops MONSDA at startup.
+  Say so to the user before they pick `--nextflow` for ChIP-seq. Likewise
+  for uniquely mapped reads of `bowtie2` (aligned, no `XS:i` tag): the
+  `sorted_unique` BAM works with Snakemake, with `--nextflow` it is still empty.
+- `scripts/validate_config.py` checks these keys (see `reference/config-guide.md`);
+  pass `--nextflow` if the run will use Nextflow.
 
 ## Preprocessing
 

@@ -95,7 +95,10 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
 - `REFERENCE` / `ANNOTATION.GTF` / `ANNOTATION.GFF` / `INDEX` / `PREFIX` /
   `DECOY`: per-condition defaults, can be overridden per workflow step.
 - `GROUPS` / `BATCHES` / `TYPES`: optional, same length as `SAMPLES`, used
-  only by DE/DEU/DAS/DTU design matrices (batch correction, type covariate).
+  by DE/DEU/DAS/DTU design matrices (batch correction, type covariate). For
+  ChIP-seq with `macs2`/`macs3`, `GROUPS` is also what says which IPs are
+  replicates (consensus peaks, IDR, DE on peaks), see "ChIP-seq keys" below.
+  `TYPES` is only a DE covariate and does not tell IP from input.
 - `IP`: only for `PEAKS` with CLIP-type protocols (`CLIP`, `iCLIP`, `revCLIP`).
 
 Output directories are named by a derived **tool-key/combo**, e.g.
@@ -193,6 +196,164 @@ Each step listed in `WORKFLOWS` needs:
     `macs2`/`macs3` only: other peak callers need an entry for each
     condition, and a condition without any `PEAKS` entry is only skipped if
     all `PEAKS` tools are `macs2`/`macs3`.
+
+## ChIP-seq keys (`PEAKS` with `macs2`/`macs3`, DE on peaks)
+
+Full docs: `docs/source/config.rst` ("Keys for ChIP-seq with MACS"),
+`docs/source/workflows.rst` ("ChIP-seq with MACS", "DE on consensus peaks"),
+`configs/tutorial_chipseq.json`. **Snakemake only**: with `--nextflow` all
+keys of this section under `PEAKS` are ignored, without error or warning
+(MONSDA does not even check them), and `DE.COUNTON: "peaks"` stops MONSDA at
+startup (`DE config invalid: DE.COUNTON 'peaks' is only available for Snakemake
+so far ...`). Other peak callers (`peaks`, `piranha`, `scyphy`) do not read
+them either; with Snakemake a warning names `BLACKLIST`/`IDR`/`CHIPQC` if they
+are set and such a tool is listed.
+
+### IP, input and replicates
+
+- Every IP and every input is a sample of its condition in `SETTINGS`.
+- `GROUPS` (same length as `SAMPLES`, read by position) labels the replicates:
+  IP samples with the same label are replicates for the consensus set and the
+  IDR. The label is not qualified by the condition, so two conditions with the
+  same label form one group. Inputs need an entry as well; give them a label of
+  their own (`WT_input`), it is not used by PEAKS. IP samples without a label
+  form one group for the consensus set and are in no IDR pair.
+- Control assignment is `PEAKS.COMPARABLE` only (`"IP": "control"`, see above):
+  there is no key that marks a sample as input, and `TYPES` is not read by
+  PEAKS. A sample that is not a value of `COMPARABLE` is called as IP, also an
+  input; without any `COMPARABLE` every sample is called as IP without control.
+  An IP without entry is called without control (log line only, no error).
+- `PEAKS.EXCLUDE`: bare name (every condition with such a sample) or with the
+  condition path. `DE.EXCLUDE` takes the bare name only.
+
+### Keys and the level each is read at
+
+| Key | Level | Value |
+|---|---|---|
+| `PEAKS.BLACKLIST` | `PEAKS` or a condition (any level of its path), deepest wins; inside a tool entry or its `OPTIONS` it is an error | one BED file, gzipped or not; alignments overlapping it are removed. Empty/missing: none |
+| `PEAKS.IDR` | `PEAKS` only (ignored on a condition) | `true`/`false` (default); also `yes,on,1`/`no,off,0`, anything else is an error |
+| `PEAKS.CHIPQC` | `PEAKS` only (ignored on a condition) | same as `IDR`; QC plus one MultiQC report |
+| `DE.COUNTON` | `DE` top level only; below it an error | `"genes"` (default) or `"peaks"`; anything else is an error |
+| `DE.PEAKTOOL` | `DE` top level only; below it an error | `"macs2"` or `"macs3"`, one of `PEAKS.TOOLS`; optional if `PEAKS.TOOLS` holds one MACS tool, required if both |
+
+Tool options, `PEAKS.<ID>.<CONDITION>.<tool>.OPTIONS.<KEY>` of `macs2`/`macs3`,
+each a string of extra command line arguments (empty or missing: none). `FILTER`
+at the condition level or step level instead is an error at startup.
+
+| Option | Passed to | Between conditions |
+|---|---|---|
+| `FINDPEAKS` | `macs2/macs3 callpeak` (`--broad` gives broadPeak) | may differ |
+| `FILTER` | `samtools view`, e.g. `-q 30 -F 1804`; must select reads, not change the output (`-c`, `-o`, `-U` stop the rule) | may differ |
+| `CONSENSUS` | not a command line: `minreps=<n>`, n >= 1, default `minreps=2` (replicates of a group that need the peak; a group smaller than n keeps all its peaks) | must agree |
+| `IDR` | `idr`, needs `PEAKS.IDR` | agree within a group |
+| `PRESEQ`, `CROSSCORR` | `preseq lc_extrap`, `run_spp.R` | may differ |
+| `FINGERPRINT`, `CORRELATION`, `CORRPLOT`, `PROFILE`, `ANNOTATE`, `MULTI` | `plotFingerprint`, `multiBamSummary bins`, `plotCorrelation`, `computeMatrix scale-regions`, HOMER `annotatePeaks.pl`, `multiqc` | must agree |
+
+`PRESEQ` to `MULTI` are read with `PEAKS.CHIPQC` only. "Must agree": one call
+covers all conditions; a condition without the option follows the others, two
+different values stop MONSDA at startup. Tool options win over condition level
+values. The name `IDR` exists twice: `PEAKS.IDR` is the switch, the tool option
+`IDR` holds arguments. `FINGERPRINT` etc. are only used with the QC; profile
+and annotation of the QC need an annotation (`PEAKS.ANNOTATION` or the GTF/GFF
+of `SETTINGS`), without one they are left out. A wrong `CROSSCORR` or `PRESEQ`
+argument does not fail the run: the rule writes empty files and says why in its
+log.
+
+`PEAKS.<ID>.<CONDITION>.macs3` without an entry skips the condition for the
+tool (see `COMPARABLE` above); its samples can still be controls, and are then
+filtered with the blacklist only (a warning names them).
+
+### DE on peaks
+
+`DE.COUNTON: "peaks"` makes DESeq2/edgeR count (featureCounts, `-s 0`, SAF
+file) on the consensus peaks and filtered BAMs of the PEAKS run of the same
+config. Needs `PEAKS` before `DE` in `WORKFLOWS`, a MACS tool in `PEAKS.TOOLS`,
+`COUNTTOOL` `featureCounts` and `DE.POSTDE` not enabled (all stop at startup).
+Counted samples are the IPs; the controls of the peak calling are no DE samples,
+and a condition that holds only controls needs no `DE` entry. Any other sample
+without called peaks (e.g. `PEAKS.EXCLUDE`) must be in `DE.EXCLUDE`. Groups are
+the `GROUPS` labels of the counted samples; empty `COMPARABLE` compares all
+against all of them, a comparison naming a group without a counted sample is an
+error. Feature IDs are `consensus_000001` etc. `QUANT` can stay empty.
+
+### Minimal ChIP-seq config
+
+Two conditions, two IPs and two inputs each, bwa + picard, MACS3, IDR, QC and DE
+on peaks (the shipped `configs/tutorial_chipseq.json` adds all tool options,
+set `VERSION` to the installed version):
+
+```json
+{
+  "WORKFLOWS": "MAPPING, DEDUP, PEAKS, DE",
+  "BINS": "",
+  "MAXTHREADS": "8",
+  "VERSION": "<installed MONSDA version>",
+  "SETTINGS": {
+    "Ecoli": {
+      "WT": {
+        "SAMPLES": ["WT_ip1", "WT_ip2", "WT_input1", "WT_input2"],
+        "GROUPS": ["WT", "WT", "WT_input", "WT_input"],
+        "SEQUENCING": "single",
+        "REFERENCE": "GENOMES/Ecoli/ecoli.fa.gz",
+        "ANNOTATION": {"GTF": "GENOMES/Ecoli/ecoli.gtf.gz", "GFF": "GENOMES/Ecoli/ecoli.gff.gz"}
+      },
+      "KO": {
+        "SAMPLES": ["KO_ip1", "KO_ip2", "KO_input1", "KO_input2"],
+        "GROUPS": ["KO", "KO", "KO_input", "KO_input"],
+        "SEQUENCING": "single",
+        "REFERENCE": "GENOMES/Ecoli/ecoli.fa.gz",
+        "ANNOTATION": {"GTF": "GENOMES/Ecoli/ecoli.gtf.gz", "GFF": "GENOMES/Ecoli/ecoli.gff.gz"}
+      }
+    }
+  },
+  "MAPPING": {
+    "TOOLS": {"bwa": "bwa mem"},
+    "Ecoli": {
+      "WT": {"bwa": {"OPTIONS": {"INDEX": "-a bwtsw", "MAP": ""}}},
+      "KO": {"bwa": {"OPTIONS": {"INDEX": "-a bwtsw", "MAP": ""}}}
+    }
+  },
+  "DEDUP": {
+    "TOOLS": {"picard": "picard"},
+    "Ecoli": {
+      "WT": {"picard": {"OPTIONS": {"JAVA": "", "DEDUP": "--VALIDATION_STRINGENCY SILENT"}}},
+      "KO": {"picard": {"OPTIONS": {"JAVA": "", "DEDUP": "--VALIDATION_STRINGENCY SILENT"}}}
+    }
+  },
+  "PEAKS": {
+    "TOOLS": {"macs3": "macs3"},
+    "COMPARABLE": {
+      "WT_ip1": "WT_input1", "WT_ip2": "WT_input2",
+      "KO_ip1": "KO_input1", "KO_ip2": "KO_input2"
+    },
+    "BLACKLIST": "GENOMES/Ecoli/blacklist.bed",
+    "IDR": true,
+    "CHIPQC": true,
+    "Ecoli": {
+      "WT": {"macs3": {"OPTIONS": {"FINDPEAKS": "-g 4.6e6 --nomodel --extsize 200 -p 1e-3", "FILTER": "-q 30 -F 1804", "CONSENSUS": "minreps=2"}}},
+      "KO": {"macs3": {"OPTIONS": {"FINDPEAKS": "-g 4.6e6 --nomodel --extsize 200 -p 1e-3", "FILTER": "-q 30 -F 1804", "CONSENSUS": "minreps=2"}}}
+    }
+  },
+  "DE": {
+    "TOOLS": {"deseq2": "Analysis/DE/DESEQ2.R"},
+    "COUNTON": "peaks",
+    "COMPARABLE": {"WT-vs-KO": [["WT"], ["KO"]]},
+    "Ecoli": {
+      "WT": {"deseq2": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "", "DE": ""}}},
+      "KO": {"deseq2": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "", "DE": ""}}}
+    }
+  }
+}
+```
+
+`scripts/validate_config.py` checks: `DE.COUNTON` value, `PEAKS` in
+`WORKFLOWS` before `DE` for `peaks`, `DE.PEAKTOOL` is a MACS tool of
+`PEAKS.TOOLS`, `COUNTON`/`PEAKTOOL` below the `DE` top level, `FILTER` and
+`BLACKLIST` at the wrong level, `IDR`/`CHIPQC` values, `FILTER`/`CONSENSUS`
+form, QC option types, a missing `BLACKLIST` file (warning) and IPs without a
+control in `COMPARABLE` (warning). Differences of the "must agree" options
+between conditions, control names that match no sample or several conditions,
+and `COUNTTOOL` are only caught by MONSDA itself at `monsda --save`.
 
 ## Fastest path: samplesheet instead of hand-written SETTINGS
 

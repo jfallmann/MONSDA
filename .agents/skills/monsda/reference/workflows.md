@@ -15,14 +15,78 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 | `DEDUP` | Remove/mark duplicates | `umitools: umi_tools`, `fgumi: fgumi` (UMI extraction + dedup), `picard: picard` (position-based) |
 | `COUNTING` | Quantify reads/transcripts | `countreads: featureCounts`, `salmon: salmon` (FASTQ or, via `OPTIONS.BAM = "transcriptome"\|"genome"`, directly from BAM), `kallisto: kallisto`, `oarfish: oarfish` (long-read, from transcriptome BAM), `alevinfry: alevin-fry` (needs a piscem RAD file), `simpleaf: simpleaf` (self-contained single-cell index+map+quant) |
 | `TRACKS` | trackdb.txt + BIGWIG for UCSC/genome browsers | `ucsc: ucsc` |
-| `PEAKS` | Peak calling (ChIP/RIP/CLIP) | `piranha: piranha` (CLIP/RIP), `macs2: macs2`/`macs3: macs3` (ChIP TF binding; `COMPARABLE` maps IP to control, see config-guide.md; outputs `PEAKS/<combo>/<condition>/<sample>_peak_<type>...` plus `_peak_seq_` sequences and, with a PEAKS-level `ANNOTATION`, `_peak_anno_`; one UCSC track hub for all conditions at `TRACKS/PEAKS/<combo>/{hub.txt,genomes.txt,trackdb.txt}`, hub ID = sorted conditions joined with `-`; same layout in Snakemake and Nextflow; a condition without a macs entry is skipped), `scyphy: piranha` (cyPhyRNA-Seq), `peaks: peaks` (quick/unpublished window scan) |
-| `DE` | Differential gene expression | `deseq2`, `edger` (R scripts under `Analysis/DE/`; both accept a `COUNTTOOL` option selecting the counter: `featureCounts` for short reads, default, or `oarfish` for long-read BAMs — oarfish quantifies from the mapped genome BAM and transcript counts are aggregated to gene level; tool options come from `OPTIONS.QUANT`, a legacy `OPTIONS.COUNT` is still accepted as a fallback and `QUANT` wins on conflict) |
+| `PEAKS` | Peak calling (ChIP/RIP/CLIP) | `piranha: piranha` (CLIP/RIP), `macs2: macs2`/`macs3: macs3` (ChIP TF binding; `COMPARABLE` maps IP to control, see config-guide.md; outputs `PEAKS/<combo>/<condition>/<sample>_peak_<type>...` plus `_peak_seq_` sequences and, with a PEAKS-level `ANNOTATION`, `_peak_anno_`; one UCSC track hub for all conditions at `TRACKS/PEAKS/<combo>/{hub.txt,genomes.txt,trackdb.txt}`, hub ID = sorted conditions joined with `-`; same layout in Snakemake and Nextflow; a condition without a macs entry is skipped; with Snakemake `macs2`/`macs3` also filter reads, build consensus peaks and optionally run IDR and ChIP QC, see "ChIP-seq with MACS" below), `scyphy: piranha` (cyPhyRNA-Seq), `peaks: peaks` (quick/unpublished window scan) |
+| `DE` | Differential gene expression | `deseq2`, `edger` (R scripts under `Analysis/DE/`; with Snakemake `COUNTON: "peaks"` counts on the consensus peaks of `macs2`/`macs3` instead of genes, see "ChIP-seq with MACS" below; both accept a `COUNTTOOL` option selecting the counter: `featureCounts` for short reads, default, or `oarfish` for long-read BAMs — oarfish quantifies from the mapped genome BAM and transcript counts are aggregated to gene level; tool options come from `OPTIONS.QUANT`, a legacy `OPTIONS.COUNT` is still accepted as a fallback and `QUANT` wins on conflict) |
 | `DEU` | Differential exon usage | `dexseq`, `edger` (both accept a `COUNTTOOL` option; only `featureCounts`, the default, is currently implemented) |
 | `DAS` | Differential alternative splicing | `edger`, `diego` (both accept a `COUNTTOOL` option; only `featureCounts`, the default, is currently implemented) |
 | `DTU` | Differential transcript usage | `dexseq`, `drimseq`, `spit` (all three accept an optional `TERMINUS` option to pre-group transcripts, and a `COUNTTOOL` option selecting the quantifier: `salmon` for short reads, default, or `oarfish` for long-read BAMs; `TERMINUS` only works with `COUNTTOOL: salmon`) |
 | `CIRCS` | circRNA detection | `ciri2: $Path_to_CIRI2.pl` (install locally, no conda pkg) |
 | `FUSIONS` | Fusion gene detection | `starfusion: STAR-Fusion` — needs `MAPPING` with `star` and chimeric output enabled (`--chimSegmentMin 12 --chimOutType Junctions` in the STAR `MAP` OPTIONS), or set `FUSIONS.OPTIONS.FASTQ = "true"` to run directly on trimmed FASTQ instead. Needs a CTAT genome resource dir in `INDEX` (auto-built from `REFERENCE`+`ANNOTATION` if missing — slow). |
 | `DAP` | Differential abundance of proteins/phosphosites from already quantified MS tables (v1: Proteome Discoverer style TMT exports, no raw files, no FASTQ) | `limma: limma` (bioconda, DEP2 statistics, plus site-minus-protein correction and pooled contrasts), `dep2: dep2` (DEP2 from GitHub at a pinned commit, installed after env creation, needs network once). Table leaf of its own next to the RNA-seq leaf: `MASSSPEC` (default `TMT`) instead of `SEQUENCING`, `SAMPLES` = TMT channel ids inside the intensity column names, `GROUPS` = condition, `BATCHES` = plex; a leaf configured for DAP must not be configured for any FASTQ step. Arms, sites, enrichment, time-course clustering and kinase activity go in the tool `OPTIONS`, see `configs/tutorial_dap.json` and the DAP section of `docs/source/workflows.rst`. |
+
+## ChIP-seq with MACS (`PEAKS` with `macs2`/`macs3`, DE on peaks)
+
+Full docs: `docs/source/workflows.rst` ("ChIP-seq with MACS", "DE on consensus
+peaks"); keys and levels: `reference/config-guide.md`.
+
+**Engine status.** Everything below works with Snakemake only. With
+`--nextflow` the PEAKS workflow calls peaks as before and writes no filtered
+BAMs, consensus set, IDR or QC; the keys `BLACKLIST`, `IDR`, `CHIPQC` and the
+tool options `FILTER`, `CONSENSUS`, `IDR`, `FINGERPRINT`, `PROFILE`,
+`CROSSCORR`, `ANNOTATE`, `CORRELATION`, `CORRPLOT`, `PRESEQ`, `MULTI` are
+ignored without error or warning (even a wrong value is not checked), and
+`DE.COUNTON: "peaks"` is refused at startup. `peaks`, `piranha` and `scyphy`
+do not read these keys with either engine. Nextflow parity is in progress on
+another branch.
+
+One PEAKS run covers all conditions with an entry for the tool. `<combo>` is
+the tool combination with the caller (`bwa-picard/macs3`), `<type>` the BAM type
+(`sorted`, `sorted_unique`, and with DEDUP `sorted_dedup`, `sorted_unique_dedup`),
+`<label>` a sample named by condition path + name with non-alphanumerics as `_`
+(`Ecoli_WT_WT_ip1`; equal labels stop MONSDA at startup).
+
+1. **Filter**: `PEAKS/<combo>/FILTERED/<condition>/<sample>_mapped_<type>.bam`
+   (+ `.bai`) for every IP and control, from `FILTER` (`samtools view`
+   arguments) and `BLACKLIST` (`bedtools intersect -v`); without both a link to
+   the mapped BAM. Paired-end: whole pairs are kept. A blacklist with no
+   chromosome of the BAM header stops the rule (`ERROR: no blacklist chromosome
+   found in BAM header`); do not use a BED file with `track`/`browser`/`#` lines.
+2. **Peak calling** on the filtered BAMs: `PEAKS/<combo>/<condition>/<sample>_peak_<type>.bed.gz`
+   (narrowPeak, or broadPeak with `--broad`) plus the MACS files. A control BAM
+   without reads is dropped (call without `-c`, warning in the rule log); an IP
+   BAM without reads gives empty outputs. The rule removes stale MACS outputs, so
+   a rerun after a config change needs no cleaning.
+3. **Consensus** (always, no switch): `PEAKS/<combo>/CONSENSUS/consensus_<type>.{bed.gz,saf,gtf.gz,boolean.tsv.gz}`.
+   Peaks of all IP samples (not controls) are merged; an interval is kept if in
+   at least one group `min(minreps, group size)` samples have a peak.
+4. **IDR** (`PEAKS.IDR`): every pair of IP replicates of a group, per BAM type:
+   `PEAKS/<combo>/IDR/<group>/<a>_vs_<b>_<type>.idr.txt.gz` (+ `.idr.log`) and
+   `PEAKS/<combo>/IDR/idr_<type>_mqc.tsv`. idr needs at least 20 peaks per
+   sample; smaller pairs give empty results and a zero row. It is a measure, it
+   does not change the peak files.
+5. **ChIP QC** (`PEAKS.CHIPQC`): per sample samtools flagstat/idxstats/stats,
+   preseq (always the `sorted_unique` BAM), phantompeakqualtools NSC/RSC,
+   CPM bigWig; per run fingerprint, read count correlation (Spearman heatmap),
+   profile over genes and HOMER annotation (the last two need an annotation),
+   FRiP/peak count/annotation tables, all below `QC/PEAKS/<combo>/`; the report
+   is `QC/Multi/PEAKS/<combo>/multiqc_report.html`. Reads the `sorted_unique_dedup`
+   BAMs with DEDUP in the workflow, else `sorted_unique`. Empty BAMs and samples
+   without peaks give empty files and stop no rule.
+6. **DE on peaks** (`DE.COUNTON: "peaks"`): featureCounts with `-s 0 -F SAF` on
+   the filtered BAMs and `consensus_<type>.saf` (`-p --countReadPairs` for paired
+   samples, layout taken from the PEAKS run); outputs as for genes below
+   `DE/<combo>/`, feature IDs `consensus_000001`. An empty consensus set stops
+   the counting rule (`ERROR: consensus peak set is empty, nothing to count`);
+   a counted sample without reads too (`list the sample in DE.EXCLUDE`).
+
+Mixed layouts in one run are resolved per sample. Startup errors are reported as
+`PEAKS config invalid: ...` / `DE config invalid: ...` before any job runs.
+
+**Uniquely mapped reads of `bowtie2`.** `bowtie2` writes no `NH` tag. With
+Snakemake the `sorted_unique` BAM now holds aligned reads without an `XS:i` tag
+(no second best alignment), the BAM the later steps read for unique reads. With
+`--nextflow` the unique BAM of a `bowtie2` mapping is still empty in this
+version, without an error message; use Snakemake or another mapper there.
 
 ## DEMUX pools
 
