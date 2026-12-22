@@ -2769,6 +2769,21 @@ def nf_fetch_params(
                     )
                 )
             )
+            # consensus peak set: samples, labels, groups and minreps as
+            # peakconsensus.smk works them out when the sub-workflow starts
+            retconf["PEAKCONSENSUS"] = shlex.quote(
+                json.dumps(
+                    nf_peak_consensus(
+                        mp.samplecond(PEAKSAMPLES, config), config, PEAKSENV
+                    )
+                )
+            )
+            # IDR between the replicates, opt-in as in peakidr.smk: without the
+            # switch neither parameter is set and the template runs no IDR
+            idrpairs = nf_peak_idr(pairsamples, config, PEAKSENV, controlpool)
+            if idrpairs is not None:
+                retconf["PEAKIDR"] = "enabled"
+                retconf["PEAKIDRPAIRS"] = shlex.quote(json.dumps(idrpairs))
 
     # TRACKS/COUNTING Variables
     for x in ["TRACKS", "COUNTING"]:
@@ -3290,6 +3305,110 @@ def nf_peak_bams(ips: list, config: dict, toolenv: str, pool: list, types) -> di
             for bamtype in types
         )
     return bams
+
+
+@check_run
+def nf_peak_consensus(ips: list, config: dict, toolenv: str) -> dict:
+    """What the Nextflow process PeakConsensus needs to know about the run.
+
+    peakconsensus.smk works this out with MONSDA.Params when the Snakemake
+    sub-workflow starts (PEAKIPS, PEAKLABELS, PEAKGROUPS, PEAKMINREPS). The
+    same calls are made here at generation time, the template reads the
+    result as the parameter PEAKCONSENSUS and hands it to the process as an
+    input, so a changed value runs the task again with -resume.
+
+    Parameters
+    ----------
+    ips : list
+        samples peaks are called for, in samplecond form
+    config : dict
+        sub-config of the PEAKS run
+    toolenv : str
+        peak caller the options are read for
+
+    Returns
+    -------
+    dict
+        samples (sorted, the order of the peak files and of the columns of
+        the boolean table), labels and groups (one per sample, a comma in a
+        group label is written as ``_``) and minreps
+
+    Raises
+    ------
+    ConfigError
+        if two samples get the same label or CONSENSUS cannot be read
+    """
+    samples = sorted(set(ips))
+    labels = mp.peak_labels(samples)
+    groups = [x.replace(",", "_") for x in mp.peak_groups(samples, config)]
+    minreps = mp.peak_minreps(samples, config, toolenv)
+    log.info(
+        "PEAKCONSENSUS: minreps "
+        + str(minreps)
+        + ", samples and groups: "
+        + str(list(zip(labels, groups)))
+    )
+    return OrderedDict(samples=samples, labels=labels, groups=groups, minreps=minreps)
+
+
+@check_run
+def nf_peak_idr(samples: list, config: dict, toolenv: str, pool: list):
+    """Replicate pairs of a PEAKS run for the Nextflow processes PeakIDR and PeakIDRSummary.
+
+    peakidr.smk asks MONSDA.Params for the pairs when the Snakemake
+    sub-workflow starts and for the file type and the idr arguments of a pair
+    in the rule. The same calls are made here at generation time, the template
+    reads the result as the parameter PEAKIDRPAIRS.
+
+    Parameters
+    ----------
+    samples : list
+        samples of the PEAKS step, IP samples and controls, as for set_pairing
+    config : dict
+        sub-config of the PEAKS run
+    toolenv : str
+        peak caller the options are read for
+    pool : list
+        samples of the run with the samples that are only searched for controls
+
+    Returns
+    -------
+    dict or None
+        None if IDR is not switched on. Otherwise ``pairs``, a list in the
+        order of the names with name (``<group>/<a>_vs_<b>``, the path of the
+        result below the IDR directory), a and b (the two samples in
+        samplecond form), ptype (narrowPeak, broadPeak, or empty for a pair of
+        one narrow and one broad sample) and opts (the tool option IDR). The
+        list is empty if no group has two IP samples
+
+    Raises
+    ------
+    ConfigError
+        if IDR is neither true nor false, two pairs get the same name or the
+        tool option IDR differs within a pair
+    """
+    if not mp.peak_idr(config):
+        return None
+    names = mp.peak_idr_names(mp.get_idr_pairs(samples, config, pool))
+    pairs = list()
+    for name in sorted(names):
+        pairs.append(
+            OrderedDict(
+                name=name,
+                a=names[name][0],
+                b=names[name][1],
+                ptype=mp.peak_idr_filetype(names[name], config, toolenv),
+                opts=mp.peak_idr_options(names[name], config, toolenv),
+            )
+        )
+    if pairs:
+        log.info("PEAKIDR: pairs: " + str(sorted(names)))
+    else:
+        log.warning(
+            "PEAKIDR: IDR is switched on, but no group of SETTINGS GROUPS has two "
+            "IP samples, the tables stay empty"
+        )
+    return OrderedDict(pairs=pairs)
 
 
 @check_run

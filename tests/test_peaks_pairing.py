@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import re
 import shlex
 from pathlib import Path
 
@@ -1250,12 +1251,190 @@ def test_idr_pairs_find_the_control_of_a_skipped_condition(tmp_path, monkeypatch
     assert mp.get_idr_pairs(sub["SAMPLES"], sub, pool) == {"g": [("A/ip1", "A/ip2")]}
 
 
-def test_nextflow_generation_ignores_the_idr_key(tmp_path, monkeypatch):
-    """Nextflow has no IDR yet, the step level key must not break its generation."""
+def _nf_json(job, key):
+    """A JSON parameter of a generated Nextflow PEAKS job as the template gets it: the
+    values of the parameters are joined into one command line for the shell."""
+    words = shlex.split(str(job[3][key]))
+    assert len(words) == 1, words
+    return json.loads(words[0])
+
+
+def _assert_consensus_is_what_snakemake_resolves(job, tool="macs3"):
+    """peakconsensus.smk resolves the samples of the set, their labels and groups and
+    minreps on the sub-config when the sub-workflow starts (PEAKIPS, PEAKLABELS,
+    PEAKGROUPS, PEAKMINREPS). PEAKCONSENSUS has to hold these answers."""
+    sub = json.loads(Path(job[1]).read_text())
+    pool = sub["SAMPLES"] + sub.get("CONTROLSAMPLES", [])
+    ips = sorted(set(mp.samplecond(mp.set_pairing(sub["SAMPLES"], sub, pool), sub)))
+    meta = _nf_json(job, "PEAKCONSENSUS")
+    assert meta == {
+        "samples": ips, "labels": mp.peak_labels(ips),
+        "groups": [x.replace(",", "_") for x in mp.peak_groups(ips, sub)],
+        "minreps": mp.peak_minreps(ips, sub, tool),
+    }
+    # the samples peaks are called for, FindPeaks has one peak file for each
+    assert ips == sorted(x.split(":")[0] for x in job[3]["PEAKSAMPLES"].split(","))
+    return meta
+
+
+def _assert_idr_is_what_snakemake_resolves(job, tool="macs3"):
+    """peakidr.smk asks MONSDA.Params for the pairs when the sub-workflow starts and for
+    the file type and the idr arguments of a pair in the rule. PEAKIDRPAIRS has to hold
+    these answers in the order of the names; without IDR neither parameter is set."""
+    sub = json.loads(Path(job[1]).read_text())
+    pool = sub["SAMPLES"] + sub.get("CONTROLSAMPLES", [])
+    if not mp.peak_idr(sub):
+        assert "PEAKIDR" not in job[3] and "PEAKIDRPAIRS" not in job[3]
+        return None
+    assert job[3]["PEAKIDR"] == "enabled"
+    names = mp.peak_idr_names(mp.get_idr_pairs(sub["SAMPLES"], sub, pool))
+    packed = _nf_json(job, "PEAKIDRPAIRS")
+    assert list(packed) == ["pairs"]
+    assert [x["name"] for x in packed["pairs"]] == sorted(names)
+    for entry in packed["pairs"]:
+        assert sorted(entry) == ["a", "b", "name", "opts", "ptype"], entry
+        pair = names[entry["name"]]
+        assert (entry["a"], entry["b"]) == pair
+        assert entry["ptype"] == mp.peak_idr_filetype(pair, sub, tool), entry
+        assert entry["opts"] == mp.peak_idr_options(pair, sub, tool), entry
+    return packed["pairs"]
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+def test_nextflow_generation_hands_the_consensus_over(tmp_path, monkeypatch, caplog, tool):
+    """PeakConsensus of Nextflow gets the samples, labels, groups and minreps with the
+    parameter PEAKCONSENSUS: what peakconsensus.smk resolves with MONSDA.Params. A label
+    with a comma or a quote arrives as one word, the comma as '_' as in Snakemake."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, tool=tool, drop=None)
+    cfg["SETTINGS"]["B"]["GROUPS"] = ["h,i's", "h,i's", "h,i's"]
+    cfg["PEAKS"]["B"][tool]["OPTIONS"]["CONSENSUS"] = "minreps=1"
+    caplog.clear()
+    with caplog.at_level("INFO", logger=mw.log.name):
+        jobs = _skip_generate("nf", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    assert _assert_consensus_is_what_snakemake_resolves(jobs[0], tool) == {
+        "samples": ["A/ip1", "A/ip2", "B/ip1", "B/ip2"], "labels": ["A_ip1", "A_ip2", "B_ip1", "B_ip2"],
+        "groups": ["g", "g", "h_i's", "h_i's"], "minreps": 1,
+    }
+    # the line peakconsensus.smk writes when the Snakemake sub-workflow starts
+    messages = [r.getMessage() for r in caplog.records if r.getMessage().startswith("PEAKCONSENSUS: ")]
+    assert messages == ["PEAKCONSENSUS: minreps 1, samples and groups: "
+                        "[('A_ip1', 'g'), ('A_ip2', 'g'), ('B_ip1', \"h_i's\"), ('B_ip2', \"h_i's\")]"], messages
+    # IDR is not switched on
+    assert _assert_idr_is_what_snakemake_resolves(jobs[0], tool) is None
+    text = Path(jobs[0][0]).read_text()
+    # the includes are resolved at generation, the processes are part of the workflow once
+    assert "peakconsensus.nf" not in text and "peakidr.nf" not in text
+    for process in ("PeakConsensus", "PeakIDR", "PeakIDRSummary"):
+        assert text.count(f"process {process}{{") == 1, process
+    assert text.count("PeakConsensus(peak_consensus_inputs(") == 1
+    # the envs of the processes are found
+    assert text.count(f'conda "{REPO / "envs"}{os.sep}idr.yaml"') == 1
+    assert f'conda "{REPO / "envs"}{os.sep}base.yaml"' in text.split("process PeakConsensus{")[1].split("input:")[0]
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("value,expected", [(True, True), ("yes", True), (False, False), (None, False)])
+def test_nextflow_generation_idr_is_opt_in(tmp_path, monkeypatch, caplog, tool, value, expected):
+    """The switch is the step level key IDR of PEAKS, as for Snakemake. With it the
+    template gets PEAKIDR and the pairs with their file type and idr arguments, without
+    it neither parameter: the processes are part of the workflow and are not called."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, tool=tool, drop=None)
+    cfg["SETTINGS"]["B"]["GROUPS"] = ["h", "h", "h"]
+    cfg["PEAKS"]["A"][tool]["OPTIONS"]["IDR"] = "--plot --idr-threshold 0.1"
+    cfg["PEAKS"]["B"][tool]["OPTIONS"]["FINDPEAKS"] = "-g 1 --broad"
+    if value is not None:
+        cfg["PEAKS"]["IDR"] = value
+    caplog.clear()
+    with caplog.at_level("INFO", logger=mw.log.name):
+        jobs = _skip_generate("nf", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    pairs = _assert_idr_is_what_snakemake_resolves(jobs[0], tool)
+    messages = [r.getMessage() for r in caplog.records if r.getMessage().startswith("PEAKIDR: ")]
+    if expected:
+        assert pairs == [
+            {"name": "g/A_ip1_vs_A_ip2", "a": "A/ip1", "b": "A/ip2", "ptype": "narrowPeak",
+             "opts": "--plot --idr-threshold 0.1"},
+            {"name": "h/B_ip1_vs_B_ip2", "a": "B/ip1", "b": "B/ip2", "ptype": "broadPeak", "opts": ""},
+        ]
+        # the line peakidr.smk writes when the Snakemake sub-workflow starts
+        assert messages == ["PEAKIDR: pairs: ['g/A_ip1_vs_A_ip2', 'h/B_ip1_vs_B_ip2']"], messages
+    else:
+        assert pairs is None and messages == []
+    # the consensus set does not depend on the switch
+    assert _assert_consensus_is_what_snakemake_resolves(jobs[0], tool)["minreps"] == 2
+    text = Path(jobs[0][0]).read_text()
+    assert re.search(r"if \(params\.gPEAKIDR\)\{\s+PeakIDR\(peak_idr_inputs\(", text), text[-1500:]
+    assert "params.gPEAKIDR = get_always('PEAKIDR') ?: null" in text
+    # the names of the parameters are not rewritten with the globals of the template
+    assert "peak_run_meta('PEAKIDRPAIRS')" in text and "peak_run_meta('PEAKCONSENSUS')" in text
+
+
+def test_nextflow_generation_idr_pairs_follow_the_groups(tmp_path, monkeypatch):
+    """One group over two conditions: every pair of its samples, also the ones of a
+    narrow and a broad sample, which get no file type and are skipped by the process."""
     cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
     cfg["PEAKS"]["IDR"] = True
+    cfg["PEAKS"]["B"]["macs3"]["OPTIONS"]["FINDPEAKS"] = "-g 1 --broad"
+    jobs = _skip_generate("nf", cfg, tmp_path)
+    pairs = _assert_idr_is_what_snakemake_resolves(jobs[0])
+    assert [(x["name"], x["ptype"]) for x in pairs] == [
+        ("g/A_ip1_vs_A_ip2", "narrowPeak"), ("g/A_ip1_vs_B_ip1", ""), ("g/A_ip1_vs_B_ip2", ""),
+        ("g/A_ip2_vs_B_ip1", ""), ("g/A_ip2_vs_B_ip2", ""), ("g/B_ip1_vs_B_ip2", "broadPeak")]
+    assert _assert_consensus_is_what_snakemake_resolves(jobs[0])["groups"] == ["g"] * 4
+
+
+def test_nextflow_generation_leaves_out_the_samples_of_a_skipped_condition(tmp_path, monkeypatch):
+    """B has no entry for the tool: its sample is the control of an IP of A, found in the
+    pool, and in no pair and not part of the consensus set."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"A/ip1": "B/in1", "ip2": "in1"})
+    cfg["PEAKS"]["IDR"] = True
+    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["CONSENSUS"] = "minreps=3"
     jobs = _skip_generate("nf", cfg, tmp_path)
     assert jobs and len(jobs) == 1, jobs
+    assert jobs[0][3]["PEAKSAMPLES"] == "A/ip1:B/in1,A/ip2:A/in1"
+    assert _assert_consensus_is_what_snakemake_resolves(jobs[0]) == {
+        "samples": ["A/ip1", "A/ip2"], "labels": ["A_ip1", "A_ip2"], "groups": ["g", "g"], "minreps": 3}
+    assert _assert_idr_is_what_snakemake_resolves(jobs[0]) == [
+        {"name": "g/A_ip1_vs_A_ip2", "a": "A/ip1", "b": "A/ip2", "ptype": "narrowPeak", "opts": ""}]
+
+
+def test_nextflow_generation_idr_without_pairs(tmp_path, monkeypatch, caplog):
+    """No group has two samples: IDR stays switched on with no pair, the tables are
+    written with their header only, and the warning of peakidr.smk is logged."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
+    cfg["PEAKS"]["IDR"] = True
+    cfg["SETTINGS"]["A"]["GROUPS"] = ["a", "b", "c"]
+    cfg["SETTINGS"]["B"]["GROUPS"] = ["d", "", "f"]
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        jobs = _skip_generate("nf", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    assert jobs[0][3]["PEAKIDR"] == "enabled"
+    assert _assert_idr_is_what_snakemake_resolves(jobs[0]) == []
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "PEAKIDR" in r.getMessage()]
+    assert warnings == ["PEAKIDR: IDR is switched on, but no group of SETTINGS GROUPS has two IP samples, "
+                        "the tables stay empty"], warnings
+    assert _assert_consensus_is_what_snakemake_resolves(jobs[0])["groups"] == ["a", "b", "d", ""]
+
+
+@pytest.mark.parametrize("tweak,message", [
+    # one consensus set for all conditions
+    (lambda cfg: cfg["PEAKS"]["A"]["macs3"]["OPTIONS"].update(CONSENSUS="minreps=3"), "CONSENSUS of macs3 differs"),
+    (lambda cfg: cfg["PEAKS"]["A"]["macs3"]["OPTIONS"].update(CONSENSUS="3"), "minreps=<number"),
+    # the samples of a pair are compared in one idr call
+    (lambda cfg: cfg["PEAKS"]["A"]["macs3"]["OPTIONS"].update(IDR="--plot"), "IDR of macs3 differs"),
+    (lambda cfg: cfg["PEAKS"].update(IDR="maybe"), "IDR has to be true or false"),
+])
+def test_nextflow_generation_stops_where_the_snakemake_workflow_stops(tmp_path, monkeypatch, tweak, message):
+    """What stops the Snakemake sub-workflow when it starts stops the generation for
+    Nextflow: no workflow with half the settings is written."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
+    cfg["PEAKS"]["IDR"] = True
+    cfg["PEAKS"]["B"]["macs3"]["OPTIONS"]["CONSENSUS"] = "minreps=1"
+    tweak(cfg)
+    with pytest.raises(mu.ConfigError, match=message):
+        _skip_generate("nf", cfg, tmp_path)
 
 
 # --------------------------------------------------------------------------- #

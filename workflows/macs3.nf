@@ -16,9 +16,14 @@ HUBGENOME = get_always('REFDIR')
 PEAKHUB = get_always('PEAKHUB')
 // BAM types of the Snakemake template
 PEAKTYPES = RUNDEDUP == 'enabled' ? ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] : ['sorted', 'sorted_unique']
+// IDR between the replicates of a group, set with "IDR": true at the top level of PEAKS,
+// as PEAKIDR in the Snakemake template
+PEAKIDR = get_always('PEAKIDR') ?: null
 
 include { UnzipGenome; UnzipGenome_no_us } from "manipulate_genome.nf"
 include { FilterPeakBam } from "peakfilter.nf"
+include { PeakConsensus } from "peakconsensus.nf"
+include { PeakIDR; PeakIDRSummary } from "peakidr.nf"
 
 // All per sample processes carry the sample key '<condition path>/<sample>' and the BAM
 // type, the publish paths are the ones of the Snakemake template with
@@ -309,6 +314,13 @@ workflow PEAKS{
     NormalizeBedg(PeakToBedg.out.bedg)
     PeakToTRACKS(NormalizeBedg.out.bedg.combine(UnzipGenome.out.chromsize))
     GenerateTrack(PeakToTRACKS.out.bw.map{ sample, type, fw, fr -> [sample, type] }.toSortedList{ a, b -> a[0] <=> b[0] ?: a[1] <=> b[1] })
+    // one consensus peak set per BAM type from the peaks of all samples
+    PeakConsensus(peak_consensus_inputs(PEAKTYPES, FindPeaks.out.peak))
+    // IDR for every replicate pair and one table per BAM type, only if switched on
+    if (PEAKIDR){
+        PeakIDR(peak_idr_inputs(PEAKTYPES, FindPeaks.out.peak))
+        PeakIDRSummary(peak_idr_tables(PEAKTYPES, PeakIDR.out.idr))
+    }
 
     emit:
     trackdb = GenerateTrack.out.trackdb
