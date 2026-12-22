@@ -80,7 +80,7 @@ process FindPeaks{
     def pe = peakparams.tokenize().contains('--broad') ? 'broadPeak' : 'narrowPeak'
 
     """
-    set +o pipefail; export LC_ALL=C; : > $ol; rm -f ${stale}_peaks.* ${stale}_summits.bed 2>> $ol; if [[ -n "\$(samtools view $bam | head -c 1 | tr '\\0\\n' __)" ]]; then control="$bc"; if [[ -n "$ctlbam" && -z "\$(samtools view $cb | head -c 1 | tr '\\0\\n' __)" ]]; then echo "WARNING: control $ctlbam has no reads, calling without control" >> $ol; control=""; fi; $PEAKSBIN callpeak -t $bam \$control --outdir . -n $on -f $mapmode $peakparams 2>> $ol && gzip -f ${on}_peaks.$pe 2>> $ol && ln -sfn ${on}_peaks.${pe}.gz $oz 2>> $ol; else gzip < /dev/null > $oz; echo "File $ipbam empty" >> $ol; fi
+    set +o pipefail; export LC_ALL=C; : > $ol; rm -f ${stale}_peaks.* ${stale}_summits.bed 2>> $ol; if [[ -n "\$(samtools view $bam | head -c 1 | tr '\\0\\n' __)" ]]; then control="$bc"; if [[ -n "$ctlbam" && -z "\$(samtools view $cb | head -c 1 | tr '\\0\\n' __)" ]]; then echo "WARNING: control $ctlbam has no reads, calling $ipbam WITHOUT control" | tee -a $ol >&2; control=""; fi; if $PEAKSBIN callpeak -t $bam \$control --outdir . -n $on -f $mapmode $peakparams 2>> $ol; then gzip -f ${on}_peaks.$pe 2>> $ol && ln -sfn ${on}_peaks.${pe}.gz $oz 2>> $ol || exit 1; else if grep -q 'Process for pairing-model is terminated' $ol; then echo "ERROR: $PEAKSBIN could not build its model for $ipbam, too few paired peaks (see above). Set the fragment size with --nomodel --extsize <n> in the tool option FINDPEAKS" | tee -a $ol >&2; fi; exit 1; fi; else gzip < /dev/null > $oz; echo "File $ipbam empty" >> $ol; fi
     """
 }
 
