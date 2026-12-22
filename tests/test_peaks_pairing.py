@@ -1488,6 +1488,18 @@ def test_peak_bam_format_of_a_paired_ip_with_a_single_end_control(tmp_path, monk
     assert mp.peak_bam_format("B/ip2", "sorted", sub, "macs3", pool) == "BAM"
 
 
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+def test_smk_templates_resolve_the_layout_per_sample(tool):
+    """FindPeaks, the filter, preseq and bamCoverage ask for the layout of their sample, one
+    value for the run (PEAKS_PAIRED of header.smk, the first condition) is not used."""
+    macs = (REPO / "workflows" / f"{tool}.smk").read_text()
+    assert "peak_bam_format(wildcards.file, wildcards.type, config, PEAKENV, PEAKCONTROLPOOL)" in macs
+    for name in (f"{tool}.smk", "peakfilter.smk", "peakqc.smk", "peakconsensus.smk", "peakidr.smk"):
+        assert "PEAKS_PAIRED" not in (REPO / "workflows" / name).read_text(), name
+    for name in ("peakfilter.smk", "peakqc.smk"):
+        assert "peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL)" in (REPO / "workflows" / name).read_text()
+
+
 def test_generation_keeps_the_order_of_the_conditions(tmp_path, monkeypatch):
     """The merged sub-config must not depend on the hash seed of the interpreter: the
     conditions are worked on in the order they are given."""

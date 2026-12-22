@@ -1,4 +1,4 @@
-from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_qc_run_option
+from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_qc_run_option, peak_sequencing, peak_all_paired
 
 # ChIP QC of the PEAKS step, included by the templates of the MACS tools, which set
 # PEAKCHIPQC, PEAKPOOL, PEAKCONTROLPOOL, PEAKENV and include peakfilter.smk and
@@ -13,8 +13,11 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 # several samples (fingerprint, profile, tables) a sample is named by its label, as in the
 # consensus peak set.
 #   PeakQC_samtools      flagstat, idxstats and stats
-#   PeakQC_preseq        preseq lc_extrap; a library preseq cannot extrapolate gives an empty file
-#   PeakQC_crosscorr     run_spp.R of phantompeakqualtools (NSC, RSC), tool option CROSSCORR
+#   PeakQC_preseq        preseq lc_extrap, tool option PRESEQ (e.g. "-seg_len 1000000000" for
+#                        paired-end reads whose mates are more than 5000 nt apart); a library
+#                        preseq cannot extrapolate gives an empty file
+#   PeakQC_crosscorr     run_spp.R of phantompeakqualtools (NSC, RSC), tool option CROSSCORR; a
+#                        library run_spp.R fails for (a few hundred reads) gives empty files
 #   PeakQC_bigwig        bamCoverage, CPM
 #   PeakQC_fingerprint   one plotFingerprint call for all samples, tool option FINGERPRINT
 #   PeakQC_correlation   read counts in bins for all samples (multiBamSummary bins, tool option
@@ -29,14 +32,23 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 #   PeakQC_multiqc       one report for the run, QC/Multi/PEAKS/{combo}/multiqc_report.html,
 #                        tool option MULTI
 # Profile and annotation need an annotation and are left out without one.
-# CROSSCORR and ANNOTATE are read for the condition of the sample. FINGERPRINT, CORRELATION,
-# CORRPLOT, PROFILE, MULTI and ANNOTATE for the consensus set are used in one call for all
-# conditions and have to agree.
+# CROSSCORR, PRESEQ and ANNOTATE are read for the condition of the sample. FINGERPRINT,
+# CORRELATION, CORRPLOT, PROFILE, MULTI and ANNOTATE for the consensus set are used in one
+# call for all conditions and have to agree.
+# The read layout is that of the condition of the sample (peak_sequencing): preseq -P and
+# bamCoverage --extendReads for a paired-end sample. plotFingerprint reads all BAMs in one
+# call and gets --extendReads only if every sample is paired-end.
 # A BAM without reads and a sample without peaks give empty files, they stop no rule.
+# HOMER ends some of its errors (an argument it does not know) with exit status 0 and no
+# output. It is only called for a peak file with peaks, so no annotation line is an error.
 # MultiQC reads QC/PEAKS/{combo} and nothing else: the reports MACS writes next to the peaks
 # (_peaks.xls) and the table of the IDR step are copied there first. It runs inside that
 # directory with -d and "_" as separator, so the path of a sample below it becomes the label
 # that the tables and the fingerprint use, and every module names a sample the same way.
+# That holds for names of letters, digits and "_": a label has "_" for every other character,
+# the modules that name a sample by its path keep them (two names in one report).
+# MultiQC reads the whole directory, also files of a sample that was part of an earlier run
+# in the same directory and is excluded now.
 # The names of the report and of its data are set after the tool option MULTI: with a title
 # MultiQC would put it in front of the file name and the report of the rule would be missing.
 if PEAKCHIPQC:
@@ -46,7 +58,7 @@ if PEAKCHIPQC:
     PEAKQCLABELS = peak_labels(PEAKQCSAMPLES)
     PEAKQCANNO = ANNOTATION if ANNOTATION and isinstance(ANNOTATION, str) else None
     PEAKQCANNOFMT = '-gff3' if PEAKQCANNO and re.search(r'\.gff3?(\.gz)?$', PEAKQCANNO, flags=re.IGNORECASE) else '-gtf'
-    PEAKQCEXTEND = '--extendReads' if PEAKS_PAIRED == 'paired' else ''
+    PEAKQCEXTEND = '--extendReads' if peak_all_paired(PEAKQCSAMPLES, config, PEAKENV, PEAKCONTROLPOOL) else ''
 
     log.info('PEAKQC: BAM type '+PEAKQCTYPE+', samples: '+str(PEAKQCLABELS)+', annotation: '+str(PEAKQCANNO))
 
@@ -69,8 +81,9 @@ if PEAKCHIPQC:
         conda:  "preseq.yaml"
         container: "oras://jfallmann/monsda:preseq"
         threads: 1
-        params: paired = '-P' if PEAKS_PAIRED == 'paired' else ''
-        shell:  "if preseq lc_extrap -B {params.paired} -o {output.lc} {input.bam} 2> {log}; then :; else echo \"preseq lc_extrap failed for {input.bam}, writing an empty file\" >> {log}; : > {output.lc}; fi"
+        params: paired = lambda wildcards: '-P' if peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL) == 'paired' else '',
+                ppara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'PRESEQ')
+        shell:  "if preseq lc_extrap -B {params.paired} -o {output.lc} {params.ppara} {input.bam} 2> {log}; then :; else echo \"preseq lc_extrap failed for {input.bam}, writing an empty file\" >> {log}; : > {output.lc}; fi"
 
     rule PeakQC_crosscorr:
         input:  bam = "PEAKS/{combo}/FILTERED/{file}_mapped_"+PEAKQCTYPE+".bam"
@@ -81,7 +94,10 @@ if PEAKCHIPQC:
         container: "oras://jfallmann/monsda:phantompeakqualtools"
         threads: 1
         params: cpara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'CROSSCORR')
-        shell:  "set +o pipefail; if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then run_spp.R -c={input.bam} -savp={output.pdf} -out={output.spp} -tmpdir=TMP {params.cpara} > {log} 2>&1; else echo \"File {input.bam} empty\" > {log}; : > {output.spp}; : > {output.pdf}; fi"
+        shell:  "set +o pipefail; if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+                "if run_spp.R -c={input.bam} -savp={output.pdf} -out={output.spp} -tmpdir=TMP {params.cpara} > {log} 2>&1; then :; "
+                "else echo \"run_spp.R failed for {input.bam}, writing empty files\" >> {log}; : > {output.spp}; : > {output.pdf}; fi; "
+                "else echo \"File {input.bam} empty\" > {log}; : > {output.spp}; : > {output.pdf}; fi"
 
     rule PeakQC_bigwig:
         input:  bam = "PEAKS/{combo}/FILTERED/{file}_mapped_"+PEAKQCTYPE+".bam",
@@ -91,7 +107,7 @@ if PEAKCHIPQC:
         conda:  "deeptools.yaml"
         container: "oras://jfallmann/monsda:deeptools"
         threads: MAXTHREAD
-        params: pext = PEAKQCEXTEND
+        params: pext = lambda wildcards: '--extendReads' if peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL) == 'paired' else ''
         shell:  "set +o pipefail; if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then bamCoverage -b {input.bam} -o {output.bw} --normalizeUsing CPM {params.pext} -p {threads} > {log} 2>&1; else echo \"File {input.bam} empty\" > {log}; : > {output.bw}; fi"
 
     rule PeakQC_fingerprint:
@@ -170,6 +186,7 @@ if PEAKCHIPQC:
                     "tmpd=$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
                     "zcat {input.pk} > \"$tmpd/peaks.bed\" 2> {log}; gzip -cdf {params.anno} > \"$tmpd/annotation\" 2>> {log}; "
                     "(cd \"$tmpd\" && annotatePeaks.pl peaks.bed {params.fa} {params.fmt} annotation {params.apara}) > {output.anno} 2>> {log}; "
+                    "if [[ ! -s {output.anno} ]]; then echo \"ERROR: annotatePeaks.pl wrote no annotation for {input.pk}, see its messages above\" | tee -a {log} >&2; exit 1; fi; "
                     "else echo \"File {input.pk} empty\" > {log}; : > {output.anno}; fi"
 
         rule PeakQC_annotate_consensus:
@@ -188,6 +205,7 @@ if PEAKCHIPQC:
                     "tmpd=$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
                     "zcat {input.pk} > \"$tmpd/peaks.bed\" 2> {log}; gzip -cdf {params.anno} > \"$tmpd/annotation\" 2>> {log}; "
                     "(cd \"$tmpd\" && annotatePeaks.pl peaks.bed {params.fa} {params.fmt} annotation {params.apara}) > {output.anno} 2>> {log}; "
+                    "if [[ ! -s {output.anno} ]]; then echo \"ERROR: annotatePeaks.pl wrote no annotation for {input.pk}, see its messages above\" | tee -a {log} >&2; exit 1; fi; "
                     "else echo \"File {input.pk} empty\" > {log}; : > {output.anno}; fi"
 
     rule PeakQC_tables:

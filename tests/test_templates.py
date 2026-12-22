@@ -788,9 +788,13 @@ def test_peakqc_preseq_reads_non_dedup_bam():
     assert 'input:  bam = "PEAKS/{combo}/FILTERED/{file}_mapped_sorted_unique.bam"' in rule
     assert "PEAKQCTYPE" not in rule and "dedup" not in rule
     assert 'lc = "QC/PEAKS/{combo}/{file}.lc_extrap.txt"' in rule
-    assert "paired = '-P' if PEAKS_PAIRED == 'paired' else ''" in rule
+    # the layout of the condition of the sample, a run covers all conditions
+    assert ("paired = lambda wildcards: '-P' if peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL) "
+            "== 'paired' else ''") in rule
+    # extra arguments, e.g. -seg_len for pairs that are far apart
+    assert "ppara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'PRESEQ')" in rule
     shell = rule.split("shell:")[1]
-    assert "if preseq lc_extrap -B {params.paired} -o {output.lc} {input.bam} 2> {log}; then" in shell
+    assert "if preseq lc_extrap -B {params.paired} -o {output.lc} {params.ppara} {input.bam} 2> {log}; then" in shell
     # a library preseq cannot extrapolate does not stop the run
     assert ": > {output.lc}" in shell and "exit" not in shell
 
@@ -798,7 +802,8 @@ def test_peakqc_preseq_reads_non_dedup_bam():
 def test_peakqc_smk_runs_on_the_filtered_bams_of_one_type():
     text = _read_template("peakqc.smk")
     assert text.split("\n")[0] == (
-        "from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_qc_run_option")
+        "from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_qc_run_option, "
+        "peak_sequencing, peak_all_paired")
     # IP samples and their controls, also a control of a condition that is skipped for the tool
     assert ("PEAKQCSAMPLES = sorted(set(PEAKIPS) | set(get_peak_controls(config, PEAKPOOL, PEAKCONTROLPOOL)))"
             in text)
@@ -811,6 +816,27 @@ def test_peakqc_smk_runs_on_the_filtered_bams_of_one_type():
     assert "bams = " + run % "PEAKQCSAMPLES" in _peakqc_rule(text, "PeakQC_fingerprint")
     # FRiP is a number of the IP samples
     assert "bams = " + run % "PEAKIPS" in _peakqc_rule(text, "PeakQC_tables")
+    # A rule for the run names its files by the labels of the samples, by position: the
+    # labels and every list of files are built from the same list of samples.
+    tables = _peakqc_rule(text, "PeakQC_tables")
+    assert "PEAKQCSAMPLES" not in tables and "PEAKQCLABELS" not in tables
+    assert "labels = ' '.join(PEAKLABELS)" in tables
+    assert ('peaks = expand("PEAKS/{combo}/{file}_peak_{type}.bed.gz", combo=combo, file=PEAKIPS, '
+            "type=PEAKQCTYPE)") in tables
+    assert ('homer = expand("QC/PEAKS/{combo}/{file}_peak_{type}.annotatePeaks.txt", combo=combo, file=PEAKIPS, '
+            "type=PEAKQCTYPE) if PEAKQCANNO else []") in tables
+    assert tables.count("file=") == 3
+    consensus = _read_template("peakconsensus.smk")
+    assert "PEAKLABELS = peak_labels(PEAKIPS)" in consensus
+    fingerprint = _peakqc_rule(text, "PeakQC_fingerprint")
+    assert "labels = ' '.join(PEAKQCLABELS)" in fingerprint
+    assert "bais = " + (run % "PEAKQCSAMPLES").replace(".bam", ".bam.bai") in fingerprint
+    assert "PEAKIPS" not in fingerprint and "PEAKLABELS" not in fingerprint and fingerprint.count("file=") == 2
+    profile = _peakqc_rule(text, "PeakQC_profile")
+    assert "labels = ' '.join(PEAKQCLABELS)" in profile
+    assert ('bw = expand("QC/PEAKS/{combo}/{file}_{type}.bw", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE)'
+            in profile)
+    assert "PEAKIPS" not in profile and "PEAKLABELS" not in profile and profile.count("file=") == 1
     # files of a sample keep its path, files of the run sit in the directory of the combo
     for name, outputs in {
         "PeakQC_samtools": ['"QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".flagstat"',
@@ -892,11 +918,20 @@ def test_peakqc_tool_calls():
     assert "peak_qc_run_option(PEAKIPS, config, PEAKENV, 'ANNOTATE')" in _peakqc_rule(text, "PeakQC_annotate_consensus")
     assert "peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'FINGERPRINT')" in _peakqc_rule(text, "PeakQC_fingerprint")
     assert "peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'PROFILE')" in _peakqc_rule(text, "PeakQC_profile")
-    # paired-end data: fragments instead of reads
-    assert "PEAKQCEXTEND = '--extendReads' if PEAKS_PAIRED == 'paired' else ''" in text
-    for name in ("PeakQC_bigwig", "PeakQC_fingerprint"):
-        # not "extend", Snakemake keeps that name for itself
-        assert " pext = PEAKQCEXTEND" in _peakqc_rule(text, name), name
+    assert "peak_qc_option(wildcards.file, config, PEAKENV, 'PRESEQ')" in _peakqc_rule(text, "PeakQC_preseq")
+    # paired-end data: fragments instead of reads. The layout is that of the sample; the one
+    # call for all BAMs extends only if every sample is paired-end
+    # (not "extend", Snakemake keeps that name for itself)
+    assert ("pext = lambda wildcards: '--extendReads' if peak_sequencing(wildcards.file, config, PEAKENV, "
+            "PEAKCONTROLPOOL) == 'paired' else ''") in _peakqc_rule(text, "PeakQC_bigwig")
+    assert ("PEAKQCEXTEND = '--extendReads' if peak_all_paired(PEAKQCSAMPLES, config, PEAKENV, PEAKCONTROLPOOL) "
+            "else ''") in text
+    assert " pext = PEAKQCEXTEND" in _peakqc_rule(text, "PeakQC_fingerprint")
+    assert "PEAKS_PAIRED" not in text
+    # a failure of run_spp.R and a HOMER that writes nothing
+    assert "run_spp.R failed for {input.bam}, writing empty files" in shell["PeakQC_crosscorr"]
+    for name in ("PeakQC_annotate", "PeakQC_annotate_consensus"):
+        assert "if [[ ! -s {output.anno} ]]; then" in shell[name] and "exit 1; fi; " in shell[name], name
 
 
 def test_peakqc_profile_and_annotation_need_an_annotation():
