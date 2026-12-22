@@ -358,7 +358,7 @@ Uniquely mapped reads
 Next to ``<sample>_mapped_sorted.bam`` the mapping step writes ``<sample>_mapped_sorted_unique.bam``
 with the uniquely mapped reads. PEAKS, the differential analyses and other steps downstream of
 MAPPING read it. Mappers mark a unique alignment in different ways, so the reads are selected per
-mapper:
+mapper. With Snakemake:
 
 * BWA (any mapper with ``bwa`` in its name): alignments without an ``XA:Z`` and without an ``SA:Z`` tag.
 * minimap2: alignments with a mapping quality of at least 60.
@@ -368,10 +368,22 @@ mapper:
 
 .. note::
 
-    The selection for Bowtie2 works with Snakemake. With ``--nextflow`` the unique BAM of a
-    Bowtie2 mapping is still empty in this version, without an error message: use Snakemake, or
-    another mapper, if a later step needs uniquely mapped reads (for example DE, which counts in
-    the unique BAM, or PEAKS, which calls peaks on it as well).
+    The list above is the selection with Snakemake, which takes the mapper from the tool
+    combination in the path of the mapped file. With ``--nextflow`` the selection differs in this
+    version, in every case without an error message:
+
+    * BWA is selected as above only if another tool stands before it in the tool combination of
+      the run (``fastqc-trimgalore-bwa``). The combination lists the tools of QC, TRIMMING,
+      MAPPING and DEDUP in the order of these steps in ``WORKFLOWS``. If BWA is its first tool
+      (``bwa``, ``bwa-picard``), the alignments are selected by ``NH:i:1`` or ``tp:A:P`` like
+      those of the other mappers. BWA writes neither tag, the unique BAM is empty.
+    * minimap2 is selected by ``NH:i:1`` or ``tp:A:P`` as well. That keeps its primary alignments
+      (``tp:A:P``) whatever their mapping quality.
+    * Bowtie2 is selected by ``NH:i:1`` or ``tp:A:P`` too, the unique BAM of a Bowtie2 mapping is
+      still empty.
+
+    Use Snakemake if a later step needs the uniquely mapped reads of one of these mappers (for
+    example DE, which counts in the unique BAM, or PEAKS, which calls peaks on it as well).
 
 
 DEDUP
@@ -527,8 +539,9 @@ that holds only controls, for example the inputs in a condition of their own, ne
 ``DE``. Every other sample of the DE step has to be a sample peaks were called for, only those
 have a filtered BAM. A sample that is not (listed in ``PEAKS.EXCLUDE``, or of a condition without
 an entry for the MACS tool) has to be listed in ``DE.EXCLUDE``. ``DE.EXCLUDE`` takes the bare
-sample name and applies to every condition with a sample of that name; the error messages name
-samples with their condition path, which ``DE.EXCLUDE`` does not accept.
+sample name and applies to every condition with a sample of that name. The error messages name
+samples with their condition path. An entry in that form is ignored in ``DE.EXCLUDE`` without a
+message: the sample stays a DE sample and the same error comes back.
 
 **Comparisons.** Groups are the labels of ``GROUPS`` in ``SETTINGS``, as in gene mode, but only
 the groups of the counted samples exist. With an empty ``COMPARABLE`` every group of the counted
@@ -786,7 +799,12 @@ of the run followed by the peak caller, e.g. ``bwa-picard/macs3``. Two keys say 
   the top level of ``PEAKS`` (``PEAKS.BLACKLIST``, for all conditions) or at the level of a
   condition (``PEAKS.<condition>.BLACKLIST``; in a nested condition tree at any level of the
   path). The deepest level wins. It is not a tool option: inside the entry of a tool it is an
-  error at startup, as is ``FILTER`` outside of ``OPTIONS``.
+  error at startup.
+
+``FILTER`` at the top level of ``PEAKS`` or at the level of a condition is an error at startup as
+well. Directly in the entry of a tool, outside of ``OPTIONS``
+(``PEAKS.<condition>.<tool>.FILTER``), it is not read and not reported: peaks are then called on
+the unfiltered reads without a message.
 
 Without both keys the filtered BAM is a link to the mapped BAM. Details:
 
@@ -1065,7 +1083,8 @@ with ``PEAKS config invalid: <message>``:
        ``false``, ``no``, ``off``, ``0`` are read)
      - ``PEAKS IDR has to be true or false, got <type>: <value>. Arguments for idr are set with
        the tool option IDR``, for ``CHIPQC`` with a hint to its tool options
-   * - ``FILTER`` outside the ``OPTIONS`` of a tool, ``BLACKLIST`` inside the entry of a tool
+   * - ``FILTER`` at the top level of ``PEAKS`` or at the level of a condition, ``BLACKLIST``
+       inside the entry of a tool or among its ``OPTIONS``
      - ``PEAKS: <keys> would be ignored. FILTER is a tool option
        (PEAKS.<condition>.<tool>.OPTIONS.FILTER), BLACKLIST belongs to the level of a condition
        (PEAKS.<condition>.BLACKLIST) or of the step (PEAKS.BLACKLIST)``
@@ -1087,8 +1106,12 @@ with ``PEAKS config invalid: <message>``:
    * - with ``IDR``: the tool option ``IDR`` differs between the two samples of a pair
      - ``PEAKS IDR of <tool> differs between the samples <a> and <b> (<values>). They are of one
        group and compared in one idr call, please set the same option for their conditions``
-   * - a QC or IDR tool option is no string
+   * - with ``CHIPQC``: a tool option of the QC (``PRESEQ``, ``CROSSCORR``, ``FINGERPRINT``,
+       ``CORRELATION``, ``CORRPLOT``, ``PROFILE``, ``ANNOTATE``, ``MULTI``) is no string
      - ``PEAKS <option> of <tool> for sample <sample> has to be a string of arguments, got
+       <type>: <value>``
+   * - with ``IDR``: the tool option ``IDR`` of a sample of a pair is no string
+     - ``PEAKS IDR of <tool> for sample <sample> has to be a string of idr arguments, got
        <type>: <value>``
    * - two samples get the same label
      - ``PEAKS: samples that differ only in characters other than letters, digits and underscores
@@ -1098,8 +1121,19 @@ with ``PEAKS config invalid: <message>``:
        sample or a group``
 
 ``PROFILE`` and ``ANNOTATE`` are compared between conditions also if the run has no annotation
-and does not use them. ``IDR`` and ``CHIPQC`` are read at the top level of ``PEAKS`` only, at the
-level of a condition they are ignored.
+and does not use them.
+
+Not every key at a wrong level is found by these checks. The following are not read and not
+reported, the run starts as if the key was not set:
+
+* ``FILTER`` directly in the entry of a tool, outside of ``OPTIONS``
+  (``PEAKS.<condition>.<tool>.FILTER``): no filter is applied.
+* ``CONSENSUS`` and the tool options of the QC anywhere outside of ``OPTIONS``, for example at
+  the level of a condition or at the top level of ``PEAKS``: the defaults are used,
+  ``minreps=2`` for the consensus set.
+* ``IDR`` and ``CHIPQC`` at the level of a condition or directly in the entry of a tool. The two
+  switches are read at the top level of ``PEAKS`` only, the arguments for idr among the
+  ``OPTIONS`` of a tool only: the IDR and the QC do not run, or idr runs without the arguments.
 
 The controls are resolved with the samples found in ``FASTQ``. What is wrong with ``COMPARABLE``
 (a control or key that matches no sample, a bare control name that fits several conditions, a
