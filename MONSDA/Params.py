@@ -3000,6 +3000,23 @@ def _check_set_comparisons(config: dict, step: str, groups: dict) -> None:
                 raise mu.ConfigError(msg)
 
 
+# the checks of check_analysis_sets per post-processing step, and what each one verifies
+_SET_CHECKS = (
+    (
+        _check_set_references,
+        "REFERENCE and ANNOTATION of the conditions that are analysed together",
+    ),
+    (
+        _check_set_layout,
+        "read layout and strandedness of the conditions that are analysed together",
+    ),
+    (
+        _check_set_comparisons,
+        "the groups of the comparisons in every analysis set",
+    ),
+)
+
+
 def check_analysis_sets(config: dict) -> dict:
     """validate the analysis sets and what the conditions of a run share, at startup
 
@@ -3032,6 +3049,13 @@ def check_analysis_sets(config: dict) -> dict:
           step level used by sets of different genomes; DE.POSTDE with sets of
           different genomes; a control of another genome than its IP; a set
           without a group of a comparison of DE, DEU, DAS or DTU
+
+    Notes
+    -----
+    A check of a step that ends with another exception than ConfigError (a
+    config it cannot read, or a bug of the check) does not stop MONSDA: the
+    step is left to its sub-workflow. A warning names the check, the step, the
+    exception and what was not verified.
     """
     logid = scriptname + ".Params_check_analysis_sets: "
     if not mu.dict_inst(config.get("SETTINGS")):
@@ -3052,14 +3076,21 @@ def check_analysis_sets(config: dict) -> dict:
                 + f"generated once per set ({', '.join(str(x) for x in groups)}), "
                 + "but it is not adapted to sets and was not run with them"
             )
-        for check in (_check_set_references, _check_set_layout, _check_set_comparisons):
+        for check, what in _SET_CHECKS:
             try:
                 check(config, step, groups)
             except mu.ConfigError:
                 raise
             except Exception as err:
-                # a config this check cannot read is left to the sub-workflow
-                log.debug(logid + f"{check.__name__} of {step} not run: {err!r}")
+                # a config this check cannot read is left to the sub-workflow and
+                # stops no run, but it is said: a check that did not run is no
+                # check that passed
+                log.warning(
+                    logid
+                    + f"{check.__name__} could not be run for {step} and was "
+                    + f"skipped ({type(err).__name__}: {err}). MONSDA goes on; "
+                    + f"not verified for {step}: {what}."
+                )
     return names
 
 

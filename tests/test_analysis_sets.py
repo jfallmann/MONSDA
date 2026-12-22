@@ -440,6 +440,46 @@ def test_read_layout_without_set_is_a_warning_for_every_step_that_reads_it(caplo
     assert _layout_warnings(caplog) == []
 
 
+@pytest.mark.parametrize("name", ["_check_set_references", "_check_set_layout", "_check_set_comparisons"])
+def test_check_that_breaks_is_named_and_stops_no_run(monkeypatch, caplog, name):
+    """A check that ends with another exception than ConfigError (a config it cannot read,
+    a bug) leaves the step to its sub-workflow as before, but no longer silently: a warning
+    names the check, the step, the exception and what was not verified."""
+    def broken(config, step, groups):
+        raise KeyError("boom")
+
+    broken.__name__ = name
+    assert [f.__name__ for f, _ in mp._SET_CHECKS] == [
+        "_check_set_references", "_check_set_layout", "_check_set_comparisons"]
+    monkeypatch.setattr(mp, "_SET_CHECKS", tuple((broken if f.__name__ == name else f, what)
+                                                 for f, what in mp._SET_CHECKS))
+    config = with_step(cfg(sets={"wt": "a", "ko": "a"}), "TRACKS")
+    with caplog.at_level(logging.DEBUG):
+        assert mp.check_analysis_sets(config) == {(ID, "wt"): "a", (ID, "ko"): "a"}
+    hits = [x for x in caplog.records if name in x.getMessage()]
+    # once per step that is checked: PEAKS and TRACKS
+    assert [x.levelno for x in hits] == [logging.WARNING, logging.WARNING], [x.getMessage() for x in caplog.records]
+    what = dict((f.__name__, text) for f, text in mp._SET_CHECKS)[name]
+    for step, hit in zip(("PEAKS", "TRACKS"), hits):
+        assert hit.getMessage().endswith(
+            f"{name} could not be run for {step} and was skipped (KeyError: 'boom'). MONSDA goes on; "
+            f"not verified for {step}: {what}.")
+    assert not [x for x in caplog.records if x.levelno >= logging.ERROR]
+
+
+def test_check_that_breaks_does_not_hide_the_other_checks(monkeypatch):
+    """The checks after a broken one still run, and a ConfigError stays one."""
+    def broken(config, step, groups):
+        raise RuntimeError("no such key")
+
+    broken.__name__ = "_check_set_references"
+    monkeypatch.setattr(mp, "_SET_CHECKS", ((broken, "x"),) + tuple(mp._SET_CHECKS[1:]))
+    config = with_step(cfg(sets={"wt": "a", "ko": "a"}), "TRACKS")
+    config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "paired"
+    with pytest.raises(mu.ConfigError, match=r"TRACKS: the analysis set 'a' mixes conditions that differ in SEQUENCING"):
+        mp.check_analysis_sets(config)
+
+
 # --------------------------------------------------------------------------- #
 # Startup: steps outside the ChIP path, comparisons
 # --------------------------------------------------------------------------- #
