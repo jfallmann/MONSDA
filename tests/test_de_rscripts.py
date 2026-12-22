@@ -237,3 +237,101 @@ def test_legend_margin_leaves_room_for_the_plot(tmp_path):
     )
     assert res.returncode == 0, res.stderr
     assert _said(res) == ["TRUE TRUE", "TRUE TRUE"]
+
+
+# --------------------------------------------------------------------------- #
+# sample correlation heatmap (DE, DEU and DAS)
+# --------------------------------------------------------------------------- #
+
+
+def _r_can_png():
+    if RSCRIPT is None:
+        return False
+    res = _rscript(["-e", 'cat(">>", capabilities("png"), "\\n")'])
+    return res.returncode == 0 and _said(res) == ["TRUE"]
+
+
+needs_png = pytest.mark.skipif(
+    not _r_can_png(), reason="no Rscript with a png device"
+)
+
+HEATMAP = """
+set.seed(1)
+samples <- function(n) {
+    m <- matrix(rpois(300 * n, 100), ncol = n) + rpois(300, 80) * rep(c(0, 1), length.out = n)[col(matrix(0, 300, n))]
+    colnames(m) <- paste0(rep(c("aerobic", "anaerobic"), length.out = n), "_", ceiling(seq_len(n) / 2))
+    log2(m + 1)
+}
+heatmap <- function(m, group) {
+    png <- file.path(out, "heatmap.png")
+    unlink(png)
+    r <- tryCatch(
+        {
+            cmat <- plot_sample_correlation_heatmap(m, png, group = group, title = "Sample-to-sample Pearson correlation (log2 CPM)")
+            paste(nrow(cmat), ncol(cmat), file.exists(png) && file.size(png) > 1000, is.null(dev.list()))
+        },
+        error = function(e) paste("ERROR:", conditionMessage(e))
+    )
+    cat(">>", r, "\\n")
+}
+"""
+
+
+@needs_png
+@pytest.mark.parametrize("n", [2, 3, 4, 70])
+def test_correlation_heatmap_is_drawn(tmp_path, n):
+    """two samples (one replicate a group) gave 'figure margins too large',
+    with and without the strip of the groups, and so did more samples than
+    get a dendrogram when no group was given"""
+    res = _run_r(
+        tmp_path,
+        HEATMAP
+        + f"""
+m <- samples({n})
+heatmap(m, rep(c("aerobic", "anaerobic"), length.out = {n}))
+heatmap(m, NULL)
+""",
+    )
+    assert res.returncode == 0, res.stderr
+    assert _said(res) == [f"{n} {n} TRUE TRUE"] * 2
+
+
+@needs_png
+def test_correlation_heatmap_keeps_the_names_of_two_samples(tmp_path):
+    res = _run_r(
+        tmp_path,
+        HEATMAP
+        + """
+cmat <- plot_sample_correlation_heatmap(samples(2), file.path(out, "two.png"), group = c("a", "b"))
+cat(">>", rownames(cmat), colnames(cmat), isTRUE(all.equal(unname(diag(cmat)), c(1, 1))), "\\n")
+""",
+    )
+    assert res.returncode == 0, res.stderr
+    assert _said(res) == ["aerobic_1 anaerobic_1 aerobic_1 anaerobic_1 TRUE"]
+
+
+@needs_png
+def test_correlation_heatmap_with_a_sample_without_variance(tmp_path):
+    """a sample with the same value for every feature has no correlation: the
+    samples are then not clustered, the figure is still drawn"""
+    res = _run_r(
+        tmp_path,
+        HEATMAP
+        + """
+m <- samples(4)
+m[, 2] <- 5
+heatmap(m, c("a", "a", "b", "b"))
+""",
+    )
+    assert res.returncode == 0, res.stderr
+    assert _said(res) == ["4 4 TRUE TRUE"]
+
+
+def test_correlation_heatmap_gives_the_group_strip_a_panel_of_its_own():
+    """the strip was drawn over the whole top panel (par(new = TRUE)) and
+    covered the title and the dendrogram"""
+    text = LIB.read_text()
+    start = text.index("plot_sample_correlation_heatmap <- function(")
+    body = text[start : text.index("\n}\n", start)]
+    assert "new = TRUE" not in body
+    assert "hclust(" in body and body.count("hclust(") == 1

@@ -334,14 +334,18 @@ plot_sample_correlation_heatmap <- function(expr_mat, outfile, group = NULL, tit
     n <- ncol(expr_mat)
     geom <- scaled_png_geometry(n)
     cmat <- cor(expr_mat, method = method)
-    ord <- if (n > 2) hclust(as.dist(1 - cmat))$order else seq_len(n)
-    cmat <- cmat[ord, ord]
+    ## two samples have nothing to cluster, and a sample without variance has
+    ## no correlation: the samples then stay in the order of the table
+    clustered <- n > 2 && all(is.finite(cmat))
+    hc <- if (clustered) hclust(as.dist(1 - cmat)) else NULL
+    ord <- if (clustered) hc$order else seq_len(n)
+    cmat <- cmat[ord, ord, drop = FALSE]
     labels <- colnames(cmat)
     show_every <- max(1, ceiling(n / max_label_n))
     shown_idx <- seq(1, n, by = show_every)
     draw_labels <- rep("", n)
     draw_labels[shown_idx] <- labels[shown_idx]
-    has_dendro <- n > 2 && n <= max_dendro_n
+    has_dendro <- clustered && n <= max_dendro_n
     has_strip <- !is.null(group)
     ## margin only needs to fit the labels actually drawn, not every sample,
     ## otherwise thinning labels at high n still leaves a huge, mostly empty
@@ -350,43 +354,61 @@ plot_sample_correlation_heatmap <- function(expr_mat, outfile, group = NULL, tit
 
     grDevices::png(outfile, width = geom$width, height = geom$height, res = geom$res)
     on.exit(grDevices::dev.off(), add = TRUE)
-    top_h <- if (has_dendro) 1.2 else 0.1
-    strip_h <- if (has_strip) 0.3 else 0
+    ## rows: title with the dendrogram, condition color strip, matrix. Each has
+    ## a panel of its own, so the strip cannot cover the title or the
+    ## dendrogram. Without a dendrogram the top row only holds the title (and a
+    ## caption): its height is then given in cm, a share of a small canvas
+    ## (two samples) is less than the margin the title needs
+    top_h <- if (has_dendro) 1.2 else graphics::lcm(1.4)
+    rows <- c(1, if (has_strip) 2, 3)
+    heights <- list(top_h, 0.3, 5)[rows]
+    cells <- seq_len(2 * length(rows))
     graphics::layout(
-        matrix(c(1, 3, 2, 4), nrow = 2),
-        widths = c(5, 1), heights = c(top_h + strip_h, 5)
+        matrix(cells, nrow = length(rows)),
+        widths = c(5, 1), heights = do.call(c, heights)
     )
+    ## text size of the two-row layout this figure had before, layout() makes
+    ## it smaller for three rows
+    graphics::par(cex = 0.83)
     hmcol <- grDevices::colorRampPalette(c("#2166AC", "#F7F7F7", "#B2182B"))(100)
 
-    ## top-left: dendrogram (if small enough) and/or condition color strip
-    graphics::par(mar = c(0.2, geom$margin, 2, 1))
+    ## left column, top: title and dendrogram (if there is one), its leaves
+    ## above the columns of the matrix
+    graphics::par(mar = c(0, geom$margin, 2, 1))
     if (has_dendro) {
-        dend <- as.dendrogram(hclust(as.dist(1 - cmat)))
-        graphics::plot(dend, axes = FALSE, leaflab = "none", main = title, cex.main = 0.9)
+        graphics::plot(as.dendrogram(hc), axes = FALSE, leaflab = "none", main = title, cex.main = 0.9,
+            xlim = c(0.5, n + 0.5), xaxs = "i")
     } else {
         graphics::plot.new()
-        graphics::title(main = title, cex.main = 0.9)
-        graphics::mtext(paste0("(dendrogram omitted above ", max_dendro_n, " samples; order from hclust on ", n, " samples)"), side = 1, cex = 0.6)
+        graphics::title(main = title, cex.main = 0.9, line = 1)
+        note <- if (n > max_dendro_n && clustered) {
+            paste0("(dendrogram omitted above ", max_dendro_n, " samples; order from hclust on ", n, " samples)")
+        } else if (n > 2) {
+            "(samples not clustered: no correlation for a sample without variance)"
+        } else {
+            ""
+        }
+        graphics::mtext(note, side = 3, line = 0.1, cex = 0.6)
     }
+    ## left column, middle: condition color strip
     if (has_strip) {
         group <- as.factor(group)[ord]
         strip_col <- grDevices::rainbow(nlevels(group))[as.integer(group)]
-        graphics::par(new = TRUE, mar = c(0.2, geom$margin, 0, 1))
-        graphics::plot(1, type = "n", xlim = c(0.5, n + 0.5), ylim = c(0, 1), axes = FALSE, xlab = "", ylab = "")
+        graphics::par(mar = c(0.2, geom$margin, 0, 1))
+        graphics::plot(1, type = "n", xlim = c(0.5, n + 0.5), ylim = c(0, 1), axes = FALSE, xlab = "", ylab = "", xaxs = "i", yaxs = "i")
         graphics::rect(1:n - 0.5, 0, 1:n + 0.5, 1, col = strip_col, border = NA)
     }
-
-    ## top-right: empty spacer above the color key
-    graphics::par(mar = c(0.2, 1, 2, 3))
-    graphics::plot.new()
-
-    ## bottom-left: the correlation matrix itself
+    ## left column, bottom: the correlation matrix itself
     graphics::par(mar = c(geom$margin, geom$margin, 0.2, 1))
-    graphics::image(1:n, 1:n, t(cmat[n:1, ]), col = hmcol, zlim = c(-1, 1), axes = FALSE, xlab = "", ylab = "")
+    graphics::image(1:n, 1:n, t(cmat[n:1, , drop = FALSE]), col = hmcol, zlim = c(-1, 1), axes = FALSE, xlab = "", ylab = "")
     graphics::axis(1, at = 1:n, labels = draw_labels, las = 2, cex.axis = geom$cex)
     graphics::axis(2, at = 1:n, labels = rev(draw_labels), las = 2, cex.axis = geom$cex)
 
-    ## bottom-right: the color key
+    ## right column: empty spacers above the color key
+    for (i in seq_len(length(rows) - 1)) {
+        graphics::par(mar = c(0, 1, 0, 3))
+        graphics::plot.new()
+    }
     graphics::par(mar = c(geom$margin, 1, 0.2, 3))
     key <- matrix(seq(-1, 1, length.out = 100), nrow = 1)
     graphics::image(1, seq(-1, 1, length.out = 100), key, col = hmcol, axes = FALSE, xlab = "", ylab = "")
