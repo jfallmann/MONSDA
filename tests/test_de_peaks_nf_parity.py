@@ -21,7 +21,6 @@ import shlex
 from pathlib import Path
 
 import pytest
-
 import test_de_on_peaks as dep
 import test_peaks_nf_parity as pk
 
