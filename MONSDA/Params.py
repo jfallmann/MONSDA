@@ -4030,15 +4030,15 @@ def de_peak_guard(
     )
 
 
-def check_de_counton(config: dict, nextflow: bool = False) -> str:
+def check_de_counton(config: dict) -> str:
     """validate DE on consensus peaks before anything is generated
+
+    The same check for Snakemake and Nextflow runs.
 
     Parameters
     ----------
     config : dict
         the whole config
-    nextflow : bool, optional
-        True for a Nextflow run, by default False
 
     Returns
     -------
@@ -4050,7 +4050,7 @@ def check_de_counton(config: dict, nextflow: bool = False) -> str:
     ConfigError
         for COUNTON or PEAKTOOL below the top level of DE, where nothing
         reads them, for a value of DE.COUNTON that cannot be read, and in peak
-        mode for a Nextflow run, without PEAKS before DE in WORKFLOWS, without
+        mode without PEAKS before DE in WORKFLOWS, without
         a MACS tool to take the peaks from (resolve_peak_env), with DE.POSTDE
         enabled, with another COUNTTOOL than featureCounts, and for what
         de_peak_samples finds in the samples SETTINGS lists: a condition
@@ -4076,12 +4076,7 @@ def check_de_counton(config: dict, nextflow: bool = False) -> str:
     if mode != "peaks":
         return mode
     msg = None
-    if nextflow:
-        msg = (
-            "DE.COUNTON 'peaks' is only available for Snakemake so far, the "
-            "Nextflow workflows would count on genes. Please run without --nextflow."
-        )
-    elif "PEAKS" not in workflows:
+    if "PEAKS" not in workflows:
         msg = (
             lead
             + "PEAKS is not in WORKFLOWS, DE counts on the consensus peaks and "

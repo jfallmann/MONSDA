@@ -836,6 +836,7 @@ def run_nextflow(
             log.info(logid + "Only table based steps configured, no FASTQ samples needed")
             SAMPLES = []
         log.info(logid + "SAMPLES: " + str(SAMPLES))
+        _check_de_peak_samples(config, postprocess)
         conditions = mp.get_conditions(config)
         log.info(logid + "CONDITIONS: " + str(conditions))
 
@@ -1218,7 +1219,7 @@ def main():
 
         # DE on consensus peaks ("COUNTON": "peaks") needs the PEAKS run of this config
         try:
-            mp.check_de_counton(config, nextflow=knownargs.nextflow)
+            mp.check_de_counton(config)
             # DE.EXCLUDE: an entry that names no sample is a warning, a
             # comparison left without samples stops the run here
             mp.check_de_exclude(config, nextflow=knownargs.nextflow)

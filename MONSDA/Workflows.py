@@ -2936,13 +2936,28 @@ def nf_fetch_params(
             if REF:
                 REFERENCE = REF
                 REFDIR = str(os.path.dirname(REFERENCE))
-            REPS = mp.get_reps(
-                [x + "_mapped_sorted_unique.counts.gz" for x in LONGSAMPLES],
-                config,
-                x,
-                "nf",
-            )
-            retconf[x + "REPS"] = f"'{REPS}'"
+            if x == "DE" and mp.de_counton(config) == "peaks":
+                # DE on consensus peaks: samples, read layouts, tool options,
+                # replicates, comparisons and cutoffs as the Snakemake template
+                # resolves them, for the templates <tool>_DE_peaks.nf. The
+                # replicates are the DE samples, not all samples of the run
+                retconf["DEPEAKS"] = shlex.quote(
+                    json.dumps(
+                        nf_de_peaks(
+                            config,
+                            mp.env_bin_from_config(config, x)[1],
+                            combi[0] if combi and combi[0] else "",
+                        )
+                    )
+                )
+            else:
+                REPS = mp.get_reps(
+                    [x + "_mapped_sorted_unique.counts.gz" for x in LONGSAMPLES],
+                    config,
+                    x,
+                    "nf",
+                )
+                retconf[x + "REPS"] = f"'{REPS}'"
             comparison = mp.comparable_as_string(config, x)
             compstr = ",".join([i.split(":")[0] for i in comparison.split(",")])
             retconf[x + "COMP"] = comparison
@@ -3563,6 +3578,81 @@ def nf_peak_qc(
     meta["sample"] = persample
     called = set(ips) | {mp.resolve_peak_control(x, config, pool) for x in ips}
     meta["filteronly"] = [x for x in qcsamples if x not in called]
+    return meta
+
+
+@check_run
+def nf_de_peaks(config: dict, toolenv: str, scombo: str) -> dict:
+    """What the Nextflow templates of DE on consensus peaks need to know about the run.
+
+    deseq2_DE.smk and edger_DE.smk work this out with MONSDA.Params when the
+    Snakemake sub-workflow starts and in their rules (DE.COUNTON "peaks"). The
+    same calls are made here at generation time, the templates
+    <tool>_DE_peaks.nf read the result as the parameter DEPEAKS and hand a
+    process what it needs as an input, so a changed value runs the task again
+    with -resume.
+
+    Parameters
+    ----------
+    config : dict
+        sub-config of the DE run, with DE.COUNTON, DE.PEAKTOOL and SAMPLES
+        without the controls of the peak calling (create_subworkflow)
+    toolenv : str
+        DEENV of the run, e.g. deseq2_DE
+    scombo : str
+        mapping combination of the run, "" without one
+
+    Returns
+    -------
+    dict
+        dir: directory of the PEAKS run the files are read from, type: BAM type
+        of the filtered BAMs and of the consensus set, samples: the DE samples
+        in samplecond form, sample: sample -> quant (tool option QUANT of its
+        condition) and paired (its filtered BAM holds read pairs), reps: file
+        (the arguments file get_reps_file names for build_count_table.py) and
+        args (its lines), compare and comps: the comparisons and their names,
+        spike: control genes are named in the tool option DE, depara: that
+        option, pv and lfc: the cutoffs. Empty values are left out per sample.
+    """
+    tool = toolenv.split("_")[0]
+    usededup = config.get("RUNDEDUP", False)
+    peaktool = mp.resolve_peak_env(config)
+    peakdir = os.sep.join([x for x in ["PEAKS", scombo, peaktool] if x])
+    peaktype = "sorted_unique_dedup" if usededup else "sorted_unique"
+    samples = mp.samplecond(config["SAMPLES"], config)
+    # {combo} of the Snakemake template and SCOMBO of the Nextflow one
+    combo = os.sep.join([x for x in [scombo, toolenv] if x])
+    counts = [
+        f"DE/{combo}/Featurecounts/{x}_mapped_{peaktype}.counts.gz" for x in samples
+    ]
+    persample = OrderedDict()
+    for sample in samples:
+        entry = OrderedDict()
+        quant = mp.tool_params(sample, None, config, "DE", tool)["OPTIONS"].get("QUANT", "")
+        if quant:
+            entry["quant"] = quant
+        if mp.peak_sequencing(sample, config, peaktool) == "paired":
+            entry["paired"] = True
+        persample[sample] = entry
+    # the file of the rule prepare_count_table; it is written below the current
+    # directory as for Snakemake, the task writes its own copy from the lines
+    repsfile = mp.get_reps_file(counts, config, "DE")[1:]
+    with open(repsfile) as fh:
+        repsargs = fh.read().splitlines()
+    comparison = mp.comparable_as_string(config, "DE")
+    depara = mp.tool_params(samples[0], None, config, "DE", tool)["OPTIONS"].get("DE", "")
+    meta = OrderedDict()
+    meta["dir"] = peakdir
+    meta["type"] = peaktype
+    meta["samples"] = samples
+    meta["sample"] = persample
+    meta["reps"] = OrderedDict(file=repsfile, args=repsargs)
+    meta["compare"] = comparison
+    meta["comps"] = [i.split(":")[0] for i in comparison.split(",")]
+    meta["spike"] = True if "controlgenes=" in depara else False
+    meta["depara"] = depara
+    meta["pv"] = mp.get_cutoff_as_string(config, "DE", "padj")
+    meta["lfc"] = mp.get_cutoff_as_string(config, "DE", "lfc")
     return meta
 
 
@@ -4755,6 +4845,12 @@ def nf_make_post(
 
         # Postprocessing runs across all conditions regardless of workflow type
         all_conditions, skipped = step_conditions(config, subwork, list(combname.keys()))
+        # DE on consensus peaks, as in make_post: a condition that holds only
+        # controls of the peak calling needs no entry in DE, nothing of it is
+        # counted. The templates of peak mode are <tool>_DE_peaks.nf
+        depeaks = subwork == "DE" and mp.de_counton(config) == "peaks"
+        if depeaks:
+            all_conditions = mp.de_peak_conditions(config, all_conditions)
         if not all_conditions:
             log.warning(logid + f"No condition left for {subwork}, nothing to do")
             return jobs
@@ -4866,10 +4962,11 @@ def nf_make_post(
                 # subconf is shared by the combinations, do not keep the carried value of
                 # the previous one
                 subconf.pop("MAPPING_SEQUENCING", None)
+                subconf.pop("PEAKS_SEQUENCING", None)
                 subconf.pop("CONTROLSAMPLES", None)
                 subconf.update(sconf)
 
-                subname = toolenv + ".nf"
+                subname = toolenv + ("_peaks.nf" if depeaks else ".nf")
                 nfi = os.path.abspath(os.path.join(workflowpath, subname))
                 subjobs.extend(_fill_template(nfi, loglevel, logfix, condapath, 'conda "' + envpath, nfmode=True))
                 subjobs.append("\n\n")
@@ -4958,6 +5055,10 @@ def nf_make_post(
         subconf = mu.NestedDefaultDict()
 
         conditions, skipped = step_conditions(config, subwork, conditions)
+        # see above: DE on consensus peaks
+        depeaks = subwork == "DE" and mp.de_counton(config) == "peaks"
+        if depeaks:
+            conditions = mp.de_peak_conditions(config, conditions)
         if not conditions:
             log.warning(logid + f"No condition left for {subwork}, nothing to do")
             return jobs
@@ -5003,7 +5104,7 @@ def nf_make_post(
             combo = toolenv
             subconf.pop("CONTROLSAMPLES", None)
             subconf.update(sconf)
-            subname = toolenv + ".nf"
+            subname = toolenv + ("_peaks.nf" if depeaks else ".nf")
             nfi = os.path.abspath(os.path.join(workflowpath, subname))
             subjobs.extend(_fill_template(nfi, loglevel, logfix, condapath, 'conda "' + envpath, nfmode=True))
             subjobs.append("\n\n")

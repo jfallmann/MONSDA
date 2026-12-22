@@ -484,18 +484,15 @@ def test_gene_mode_does_not_ask_for_the_peak_conditions(tmp_path, monkeypatch):
     ],
 )
 @pytest.mark.parametrize("counton", [None, "peaks"])
-@pytest.mark.parametrize("nextflow", [False, True])
-def test_counton_below_the_top_level_is_refused(path, where, counton, nextflow):
+def test_counton_below_the_top_level_is_refused(path, where, counton):
     """Read by nothing there: DE would count on genes, inputs included, without a message."""
-    if counton == "peaks" and nextflow:
-        pytest.skip("peak mode is refused for Nextflow anyway")
     config = cfg(counton=counton)
     node = config["DE"]
     for key in path[:-1]:
         node = node[key]
     node[path[-1]] = "peaks" if path[-1] == "COUNTON" else "macs3"
     with pytest.raises(mu.ConfigError) as err:
-        mp.check_de_counton(config, nextflow=nextflow)
+        mp.check_de_counton(config)
     assert where in str(err.value) and "would be ignored" in str(err.value)
     assert "DE.COUNTON" in str(err.value) and "DE.PEAKTOOL" in str(err.value)
 
@@ -611,11 +608,17 @@ def test_malformed_counton_is_rejected_at_startup():
         mp.check_de_counton(cfg(counton="peak"))
 
 
-def test_peak_mode_is_not_available_for_nextflow():
-    """Snakemake only so far: Nextflow would count on genes under the label of peaks."""
-    with pytest.raises(mu.ConfigError, match="DE.COUNTON.*Nextflow"):
-        mp.check_de_counton(cfg(), nextflow=True)
-    assert mp.check_de_counton(cfg(counton=None), nextflow=True) == "genes"
+def test_startup_check_is_the_same_for_nextflow():
+    """Peak mode runs with both engines, the check does not know which one runs."""
+    import inspect
+
+    import MONSDA.RunMONSDA as mr
+
+    assert list(inspect.signature(mp.check_de_counton).parameters) == ["config"]
+    main = inspect.getsource(mr.main)
+    call = main.index("mp.check_de_counton(config)")
+    assert main.count("check_de_counton") == 1
+    assert call < main.index("run_snakemake(") and call < main.index("run_nextflow(")
 
 
 def test_samples_are_checked_before_any_step_runs(tmp_path, monkeypatch):
@@ -678,14 +681,17 @@ def test_run_stops_at_startup_for_a_de_sample_without_peaks(tmp_path, monkeypatc
     assert mr._check_de_peak_samples(config, ["PEAKS", "DE"]) is None
     # called once the samples are known (the downloads run before that) and before the
     # preprocessing, the mapping and the postprocessing steps are generated and run
-    source = inspect.getsource(mr.run_snakemake)
-    call = source.index("_check_de_peak_samples(config, postprocess)")
-    assert source.index("SAMPLES = mp.get_samples(config)") < call
-    for later in ("STARTING PREPROCESSING", "mw.make_sub(", "mw.make_post("):
-        assert call < source.index(later), later
+    # with both engines
+    for run, prefix in ((mr.run_snakemake, "mw."), (mr.run_nextflow, "mw.nf_")):
+        source = inspect.getsource(run)
+        assert source.count("_check_de_peak_samples(config, postprocess)") == 1, prefix
+        call = source.index("_check_de_peak_samples(config, postprocess)")
+        assert source.index("SAMPLES = mp.get_samples(config)") < call, prefix
+        for later in ("STARTING PREPROCESSING", prefix + "make_sub(", prefix + "make_post("):
+            assert call < source.index(later), later
     # and the checks that need no sample at the start of main
     main = inspect.getsource(mr.main)
-    assert "mp.check_de_counton(config, nextflow=knownargs.nextflow)" in main
+    assert "mp.check_de_counton(config)" in main
 
 
 # --------------------------------------------------------------------------- #
@@ -1275,7 +1281,7 @@ def test_exclude_check_is_for_a_snakemake_run_with_de(caplog):
     import MONSDA.RunMONSDA as mr
 
     main = inspect.getsource(mr.main)
-    assert main.index("mp.check_de_counton(config, nextflow=knownargs.nextflow)") < main.index(
+    assert main.index("mp.check_de_counton(config)") < main.index(
         "mp.check_de_exclude(config, nextflow=knownargs.nextflow)")
 
 
