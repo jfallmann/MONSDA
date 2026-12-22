@@ -118,8 +118,8 @@ the condition path, deepest wins; values exactly `"on"`, the default, or
 `"off"`) decides every mate on its own, as MONSDA did up to 1.6.3. Any other
 value, and the key inside a tool entry or its `OPTIONS`, stops MONSDA at
 startup (`MAPPING config invalid: ...`). With `"on"` the step reads the
-alignments twice and sorts read names (up to 1 GB memory, temporary files next
-to the output).
+alignments twice and sorts read names (two sorts of up to 1 GB memory each,
+temporary files next to the output).
 
 **Upgrading a run directory of MONSDA <= 1.6.3.** Paired-end unique BAMs
 (complete pairs) and the MACS input format of the unique BAM types (`BAMPE`)

@@ -404,9 +404,9 @@ The key ``UNIQUEPAIRS`` of MAPPING switches this:
   (``false``, ``"OFF"``, ``0``) stops MONSDA at startup, as does the key inside a tool entry or
   its ``OPTIONS``, where nothing would read it.
 
-With ``"on"`` the step reads the alignments twice and sorts the read names in between. The sort
-uses up to 1 GB of memory and writes its temporary files into a directory next to the output file
-(``MAPPED/...``), which is removed when the step ends. So the step takes longer than with ``"off"``
+With ``"on"`` the step reads the alignments twice and sorts the read names in between. Its two
+sorts use up to 1 GB of memory each and write their temporary files into a directory next to the
+output file (``MAPPED/...``), which is removed when the step ends. So the step takes longer than with ``"off"``
 and needs free space there. The number of alignments that were removed because of their mate is
 the last line of the log of the step, ``paired-end: alignments of uniquely mapped reads removed
 because the mate is not uniquely mapped (or the read itself is unmapped): <n>``. With Snakemake the
