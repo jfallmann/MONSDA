@@ -106,10 +106,13 @@ tmpd=$(mktemp -d "${out}.XXXXXX") || exit 1
 trap 'rm -rf "$tmpd"' EXIT
 tab=$'\t'
 
+# Only name and flag go to awk (cut), a flag is decoded once, and awk and sort compare bytes
+# (LC_ALL=C): the two awk calls are the slow part of this pass.
 unique_alignments \
-    | awk -F '\t' '{f = $2; m = 0; if (int(f / 4) % 2 == 0) {a = int(f / 64) % 2; b = int(f / 128) % 2; if (a && !b) m = 1; else if (b && !a) m = 2}; printf "%s\t%d\t%.0f\n", $1, m, NR}' \
+    | LC_ALL=C cut -f 1,2 \
+    | LC_ALL=C awk -F '\t' '{f = $2; if (!(f in mateof)) {m = 0; if (int(f / 4) % 2 == 0) {a = int(f / 64) % 2; b = int(f / 128) % 2; if (a && !b) m = 1; else if (b && !a) m = 2}; mateof[f] = m}; printf "%s\t%d\t%.0f\n", $1, mateof[f], NR}' \
     | LC_ALL=C sort -t "$tab" -k1,1 -S 1G -T "$tmpd" \
-    | awk -F '\t' '
+    | LC_ALL=C awk -F '\t' '
         function flush(    i) {
             for (i = 1; i <= n; i++) if (mate[i] == 0 || !(first && second)) print line[i]
             n = 0; first = 0; second = 0
@@ -123,13 +126,13 @@ for s in "${status[@]}"
 do
     if [[ "$s" -ne 0 ]]
     then
-        echo "ERROR: UniqueSam_woPicard.sh: could not work out the complete pairs of $in (exit status of read, mates, sort, pairs, sort: ${status[*]})" >&2
+        echo "ERROR: UniqueSam_woPicard.sh: could not work out the complete pairs of $in (exit status of read, cut, mates, sort, pairs, sort: ${status[*]})" >&2
         exit 1
     fi
 done
 
 unique_alignments \
-    | awk -v drop="$tmpd/drop" '
+    | LC_ALL=C awk -v drop="$tmpd/drop" '
         function next_drop() {if ((getline skip < drop) > 0) skip = skip + 0; else skip = 0}
         BEGIN {next_drop()}
         NR == skip {next_drop(); next}
