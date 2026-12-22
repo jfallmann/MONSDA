@@ -1664,6 +1664,65 @@ def test_check_peak_options_reads_options_only_if_their_step_is_on(tmp_path, mon
         mp.check_peak_options(cfg)
 
 
+_ANNO_OPTIONS = [
+    ({"A": {"ANNOTATE": "-gid"}, "B": {"ANNOTATE": "-size 200"}}, "PEAKS ANNOTATE of macs3 differs"),
+    ({"A": {"PROFILE": "-b 500 -a 500"}, "B": {"PROFILE": "-b 1000 -a 1000"}}, "PEAKS PROFILE of macs3 differs"),
+    ({"A": {"PROFILE": ["-b", 500]}}, "PEAKS PROFILE of macs3"),
+]
+
+
+def _anno_cfg(tmp_path, monkeypatch, options, annotation):
+    def tweak(cfg):
+        cfg["PEAKS"]["CHIPQC"] = True
+        for cond, values in options.items():
+            cfg["PEAKS"][cond]["macs3"]["OPTIONS"].update(values)
+        for cond in ("A", "B"):
+            if annotation is None:
+                del cfg["SETTINGS"][cond]["ANNOTATION"]
+            else:
+                cfg["SETTINGS"][cond]["ANNOTATION"] = dict(annotation)
+
+    return _startup_cfg(tmp_path, monkeypatch, tweak)
+
+
+@pytest.mark.parametrize("options,match", _ANNO_OPTIONS)
+@pytest.mark.parametrize("annotation", [{"GTF": "", "GFF": ""}, {}, None])
+def test_check_peak_options_leaves_profile_and_annotate_alone_without_annotation(
+    tmp_path, monkeypatch, options, match, annotation
+):
+    """Without an annotation the sub-workflow has no profile and no annotate rule, PROFILE
+    and ANNOTATE are read by nothing: what they hold stops no run."""
+    cfg = _anno_cfg(tmp_path, monkeypatch, options, annotation)
+    assert mp.check_peak_options(cfg) is None
+    # the options of the rules that exist without an annotation are still compared
+    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["FINGERPRINT"] = "--skipZeros"
+    cfg["PEAKS"]["B"]["macs3"]["OPTIONS"]["FINGERPRINT"] = "--numberOfSamples 9000"
+    with pytest.raises(mu.ConfigError, match="PEAKS FINGERPRINT of macs3 differs"):
+        mp.check_peak_options(cfg)
+
+
+@pytest.mark.parametrize("options,match", _ANNO_OPTIONS)
+@pytest.mark.parametrize("where", [
+    ("SETTINGS", "A", "ANNOTATION", "GTF"),
+    ("SETTINGS", "B", "ANNOTATION", "GFF"),
+    ("PEAKS", "ANNOTATION"),
+    ("PEAKS", "B", "ANNOTATION"),
+    ("PEAKS", "A", "macs3", "ANNOTATION"),
+])
+def test_check_peak_options_reads_profile_and_annotate_with_an_annotation(
+    tmp_path, monkeypatch, options, match, where
+):
+    """An annotation at one of the places the header of the sub-workflow reads it from
+    brings the profile and annotate rules, their options then have to agree."""
+    cfg = _anno_cfg(tmp_path, monkeypatch, options, {"GTF": "", "GFF": ""})
+    node = cfg
+    for key in where[:-1]:
+        node = node[key]
+    node[where[-1]] = "GENOMES/ref.gtf.gz"
+    with pytest.raises(mu.ConfigError, match=match):
+        mp.check_peak_options(cfg)
+
+
 def test_check_peak_options_controls_do_not_count_for_the_consensus(tmp_path, monkeypatch):
     """B holds only controls of A: its CONSENSUS is read by nothing and must not stop the run."""
     def tweak(cfg):

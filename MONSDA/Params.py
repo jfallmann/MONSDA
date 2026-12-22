@@ -4076,8 +4076,10 @@ def check_peak_options(config: dict, nextflow: bool = False) -> None:
         at a level where nothing reads it, a FILTER or BLACKLIST that is no
         string, a CONSENSUS that cannot be read, tool options that have to
         agree between conditions and do not (CONSENSUS; with CHIPQC the options
-        in PEAK_RUN_OPTIONS and ANNOTATE; with IDR the option IDR within a
-        group), and samples or replicate pairs that get the same label
+        in PEAK_RUN_OPTIONS and ANNOTATE, of these PROFILE and ANNOTATE only if
+        the run has an annotation and with it the rules that read them; with
+        IDR the option IDR within a group), and samples or replicate pairs that
+        get the same label
     """
     logid = scriptname + ".Params_check_peak_options: "
     workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
@@ -4114,6 +4116,34 @@ def check_peak_options(config: dict, nextflow: bool = False) -> None:
             log.debug(logid + f"options of {tool} not checked: {err!r}")
 
 
+def _peak_run_has_annotation(config: dict, tool: str) -> bool:
+    """an annotation applies to the PEAKS run of a tool
+
+    The places the header of the sub-workflow takes it from: ANNOTATION of
+    PEAKS at the step level, at the level of a called condition or in its tool
+    entry, else the GTF or GFF of SETTINGS.ANNOTATION of a called condition.
+    Without one the QC has no profile and no annotate rule. The sub-workflow
+    reads one condition; if only some of the called conditions have an
+    annotation this is True, the stricter answer.
+    """
+    peaks = config.get("PEAKS")
+    if not mu.dict_inst(peaks):
+        return False
+    if peaks.get("ANNOTATION"):
+        return True
+    for condition in _peak_called_conditions(config, tool):
+        node = mu.sub_dict(peaks, list(condition))
+        if mu.dict_inst(node):
+            entry = node.get(tool)
+            if node.get("ANNOTATION") or (mu.dict_inst(entry) and entry.get("ANNOTATION")):
+                return True
+        settings = mu.sub_dict(config["SETTINGS"], list(condition))
+        anno = settings.get("ANNOTATION") if mu.dict_inst(settings) else None
+        if mu.dict_inst(anno) and (anno.get("GTF") or anno.get("GFF")):
+            return True
+    return False
+
+
 def _check_peak_tool_options(config: dict, tool: str, pool: list, idr: bool, chipqc: bool):
     """the checks of check_peak_options for one MACS tool, pool are the samples of all conditions"""
     for sample in pool:
@@ -4142,9 +4172,15 @@ def _check_peak_tool_options(config: dict, tool: str, pool: list, idr: bool, chi
         peak_labels(sorted(set(ips) | controls))
         # a control of a condition without an entry for the tool has no options
         qcsamples = sorted(set(ips) | (controls & set(called)))
+        # the profile and annotate rules exist only with an annotation, without
+        # one nothing reads PROFILE and ANNOTATE
+        annotated = _peak_run_has_annotation(config, tool)
         for key in PEAK_RUN_OPTIONS:
+            if key == "PROFILE" and not annotated:
+                continue
             peak_qc_run_option(qcsamples, config, tool, key)
-        peak_qc_run_option(ips, config, tool, "ANNOTATE")
+        if annotated:
+            peak_qc_run_option(ips, config, tool, "ANNOTATE")
         for sample in qcsamples:
             for key in PEAK_SAMPLE_OPTIONS:
                 peak_qc_option(sample, config, tool, key)
