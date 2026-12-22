@@ -148,7 +148,9 @@ Steps that work on the mapped reads (```PEAKS```, ```TRACKS```, ```COUNTING```, 
   * A bare control name resolves to the sample of that name in the condition of the IP first, then to the only sample of that name in another condition. Use the name qualified with the condition path (```ID/CONDITION/sample```) where this is ambiguous.
   * A control or key that matches no sample of the step stops the run with an error, one control per IP is supported.
   * Adding ```--broad``` to the ```FINDPEAKS``` options switches the workflow to broad peaks (MACS ```broadPeak``` instead of ```narrowPeak``` output).
-  * The MACS input format (```BAMPE``` or ```BAM```) follows the ```SEQUENCING``` resolved for ```PEAKS```, see above.
+  * The MACS input format (```BAMPE``` or ```BAM```) follows the ```SEQUENCING``` resolved for ```PEAKS```, see above. Every BAM type of a paired-end sample is read as ```BAMPE```.
+  * Single-end data of a small genome often gives MACS too few paired peaks to build its model. The call then fails and its log says so; set the fragment size with ```--nomodel --extsize <n>``` in ```FINDPEAKS```.
+  * ```PEAKS/<combo>/peak_summary.tsv``` lists for every IP sample the control it was called with, the reads of both and the number of peaks. An IP that was called without control because its control has no reads is named there and in a ```WARNING``` of the run.
   * The bigWig tracks of all conditions go into one UCSC track hub per tool combination (```TRACKS/PEAKS/<combo>/hub.txt```, ```genomes.txt```, ```trackdb.txt```), named after the conditions of the run (e.g. ```Ecoli_KO-Ecoli_WT```).
   * A condition without an entry for ```macs2``` or ```macs3``` under ```PEAKS``` is skipped for that tool (decided per tool, logged at generation), an existing but empty entry runs the tool without options. Its samples can still be used as control of an IP of another condition. Other peak callers need an entry for each condition; a condition without any ```PEAKS``` entry is only skipped if all ```PEAKS``` tools are ```macs2```/```macs3```.
 
@@ -163,13 +165,45 @@ For ```macs2``` and ```macs3``` the ```PEAKS``` step can filter the reads before
   * ```CHIPQC``` (```true``` at the top level of ```PEAKS```): samtools statistics, preseq, strand cross-correlation (NSC/RSC), deepTools fingerprint, read count correlation and profile over genes, HOMER annotation and FRiP for the IP samples and their controls, written to ```QC/PEAKS/<combo>/``` and collected in ```QC/Multi/PEAKS/<combo>/multiqc_report.html```. The tool options ```PRESEQ```, ```CROSSCORR```, ```FINGERPRINT```, ```CORRELATION```, ```CORRPLOT```, ```PROFILE```, ```ANNOTATE``` and ```MULTI``` hold further arguments for the calls.
   * ```COUNTON``` (top level of ```DE```): ```"peaks"``` counts the reads of the filtered BAMs of the IP samples on the consensus peaks, ```"genes"``` is the default. ```PEAKTOOL``` (top level of ```DE```) names ```macs2``` or ```macs3``` if ```PEAKS``` runs both. ```PEAKS``` has to be listed before ```DE``` in ```WORKFLOWS```.
 
-Wrong values, ```FILTER``` at the level of the step or of a condition, ```BLACKLIST``` inside the entry of a tool and ```COUNTON``` or ```PEAKTOOL``` below the top level of ```DE``` stop MONSDA at startup (```PEAKS config invalid: ...```, ```DE config invalid: ...```). Other keys at a level where they are not read are ignored without a message, for example ```FILTER``` directly in the entry of a tool instead of its ```OPTIONS```, or ```CONSENSUS``` at the level of a condition. ```configs/tutorial_chipseq.json``` is a complete example, the documentation describes all outputs, the checks and how to read the QC.
+Wrong values and keys at a level where nothing would read them stop MONSDA at startup (```PEAKS config invalid: ...```, ```DE config invalid: ...```) and the message names the place the key belongs to: a tool option such as ```FILTER``` or ```CONSENSUS``` outside the ```OPTIONS``` of the tool, ```IDR``` or ```CHIPQC``` below the top level of ```PEAKS```, ```BLACKLIST``` inside the entry of a tool, ```COUNTON``` or ```PEAKTOOL``` below the top level of ```DE```. ```EXCLUDE``` of a step takes a sample name (every condition with a sample of that name) or the name with its condition path (```ID/CONDITION/sample```). ```configs/tutorial_chipseq.json``` is a complete example, the documentation describes all outputs, the checks and how to read the QC.
 
-This part works with Snakemake. With ```--nextflow``` it is not available in this version: the ```PEAKS``` keys above are ignored without a message, peaks are called on the mapped BAMs as before, and ```"COUNTON": "peaks"``` stops MONSDA at startup. The container images for the new environments are built with the next release, until then it runs with conda.
+This part works with Snakemake and with Nextflow (```--nextflow```), with the same keys, checks and result files. With Nextflow the configuration of the run has to set a memory for the processes (```process.memory```, as ```profile_nextflow/nextflow.config``` does): some processes of the MACS workflows size a sort by it and stop without it. The container images for the new environments are built with the next release, until then it runs with conda.
 
-### Uniquely mapped reads of Bowtie2
+### Analysis sets: several experiments in one config
 
-Bowtie2 has no tag that marks a unique alignment. With Snakemake the ```sorted_unique``` BAM of a Bowtie2 mapping now holds the aligned reads without a second best alignment (no ```XS:i``` tag). With ```--nextflow``` the unique BAM of Bowtie2 is still empty in this version, without an error. The reads of BWA as first tool of the tool combination (empty unique BAM) and of minimap2 (primary alignments instead of a mapping quality of at least 60) are selected differently under Nextflow as well, see "Uniquely mapped reads" in the documentation of the workflows.
+A postprocessing step analyses all conditions with an entry for it together: one consensus peak set, one count table. For conditions that do not belong together, for example several ChIP targets or samples of two genomes, set ```SET``` in ```SETTINGS```, at the level of an ID or of a condition (it holds for everything below, the deepest level wins):
+
+```
+"SETTINGS": {
+    "Ecoli": {
+        "Fnr":   {"SET": "Ecoli-Fnr",  "SAMPLES": ["..."]},
+        "ArcA":  {"SET": "Ecoli-ArcA", "SAMPLES": ["..."]},
+        "input": {"SAMPLES": ["..."]}
+    },
+    "Bsub": {"SET": "Bsub-Fnr", "aerobic": {"SAMPLES": ["..."]}, "anaerobic": {"SAMPLES": ["..."]}}
+}
+```
+
+  * A step then runs once per set and writes to ```<STEP>/<combination>/<tool>-<set>/```. Each set has its own consensus peaks, IDR, ChIP QC, MultiQC report, track hub and DE on its peaks.
+  * A name is made of letters, digits and ```-```. Of the conditions with an entry for a step either all have a ```SET``` or none has.
+  * A condition that only holds inputs needs no entry in ```PEAKS``` and no ```SET```; its samples can be the control of IPs of several sets. Every set filters its own copy.
+  * ```COMPARABLE``` of ```DE``` holds for every set, so each set needs the groups of every comparison.
+  * ```PEAKS```, ```TRACKS``` and ```DE``` with ```"COUNTON": "peaks"``` are adapted to sets. The other postprocessing steps are generated once per set with a warning that this is not verified.
+  * Also without ```SET``` MONSDA now stops at startup if the conditions that a postprocessing step analyses together differ in ```REFERENCE``` or ```ANNOTATION```, or in ```SEQUENCING``` where the step reads the layout from one condition. Such a run used the values of its first condition for all of them.
+  * Results of a run without sets stay in ```<STEP>/<combination>/<tool>/``` when ```SET``` is added later and are not reused. Remove them or use a new run directory.
+
+```configs/tutorial_chipseq_sets.json``` is a complete example with two targets that share their inputs and a second genome.
+
+### Uniquely mapped reads
+
+The ```sorted_unique``` BAM is selected per mapper, in the same way with Snakemake and with Nextflow: BWA by the tags ```XA:Z``` and ```SA:Z```, minimap2 by a mapping quality of at least 60, Bowtie2 (which has no tag for a unique alignment) as the aligned reads without a second best alignment (no ```XS:i``` tag), all other mappers by ```NH:i:1```.
+
+For paired-end data a pair is unique only if both mates are: the unique BAM holds complete pairs only. ```"UNIQUEPAIRS": "off"``` in ```MAPPING```, at the level of the step or of a condition, decides every mate on its own, as MONSDA did up to 1.6.3. The values are ```"on"``` (default) and ```"off"```, anything else and the key inside a tool entry stop MONSDA at startup.
+
+### Upgrading a run directory of MONSDA up to 1.6.3
+
+  * Paired-end data: the unique BAMs hold complete pairs only (see above), and MACS reads every BAM type of a paired-end sample as ```BAMPE```, also the unique ones. Counts and peaks that are based on the unique BAMs change. ```"UNIQUEPAIRS": "off"``` keeps the old unique BAMs, not the old MACS input format.
+  * In a directory an older version has run in, Snakemake runs the changed steps (unique BAMs, peak calling) and everything after them again, also for single-end data, where the results stay the same. Passing ```--rerun-triggers mtime``` at the end of the ```monsda``` call avoids that; old and new results are then mixed, and a change of the config that changes no file name (for example ```DE.COUNTON```) is not noticed.
 
 ## Agent skill (Claude Code plugin)
 
