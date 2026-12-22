@@ -492,9 +492,14 @@ def test_track_calls_name_the_tracks_with_the_condition():
 
 @pytest.mark.parametrize("tool", ["macs2", "macs3"])
 def test_smk_mapmode_uses_the_peaks_resolved_pairedness(tool):
+    """The format is resolved for PEAKS (tool, condition, step, then MAPPING and SETTINGS),
+    for the condition of the sample: peak_bam_format reads
+    peak_sequencing. The value of the run (PEAKS_PAIRED of the header) was that of one of
+    the conditions."""
     text = (REPO / "workflows" / f"{tool}.smk").read_text()
-    assert "'BAMPE' if PEAKS_PAIRED == 'paired' and 'unique' not in wildcards.type" in text
-    assert "paired == 'paired'" not in text.replace("PEAKS_PAIRED == 'paired'", "")
+    assert ("mapmode = lambda wildcards: peak_bam_format(wildcards.file, wildcards.type, config, PEAKENV, "
+            "PEAKCONTROLPOOL)") in text
+    assert "paired == 'paired'" not in text
 
 
 # --------------------------------------------------------------------------- #

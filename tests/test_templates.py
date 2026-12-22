@@ -291,8 +291,11 @@ def test_macs_nf_input_format_matches_snakemake():
         text = _read_template(name)
         assert 'indexOf("unique")' not in text, name
         assert "PEAKPAIRED == 'paired' && !maptype.contains('unique')" in text, name
+    # Snakemake: the same rule (paired and no unique BAM type), resolved
+    # for the condition of the sample in MONSDA.Params.peak_bam_format, see test_peaks_pairing
     for name in ["macs2.smk", "macs3.smk"]:
-        assert "'BAMPE' if PEAKS_PAIRED == 'paired' and 'unique' not in wildcards.type" in _read_template(name)
+        assert ("mapmode = lambda wildcards: peak_bam_format(wildcards.file, wildcards.type, config, PEAKENV, "
+                "PEAKCONTROLPOOL)") in _read_template(name)
 
 
 def test_macs_peaktobedg_outputs_match_shell():
@@ -527,7 +530,9 @@ def test_macs_templates_call_on_filtered_bams():
         assert "get_pairing(wildcards.file, wildcards.type, config, PEAKCONTROLPOOL, bamdir=PEAKFILTERDIR)" in rule, name
         assert "MAPPED/" not in rule and "scombo" not in rule, name
         # MACS reads the filtered IP, the control comes with the pairing
-        assert "callpeak -t {input.bam} {params.pairing} " in rule, name
+        # ($control is {params.pairing}, or nothing if the control has no reads)
+        assert 'control=\\"{params.pairing}\\"; ' in rule, name
+        assert "callpeak -t {input.bam} $control " in rule, name
         assert "peak_control_bam" in text.split("\n")[0], name
 
 
