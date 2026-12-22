@@ -5,6 +5,12 @@ REF = get_always('REFERENCE')
 REFDIR = "${workflow.workDir}/../"+get_always('REFDIR')
 SETS = get_always('SETS')
 TRACKSPARAMS = get_always('ucsc_params_UCSC') ?: get_always('ucsc_TRACKS_params_UCSC') ?: ''
+// The hub of the run as MONSDA.Params resolved it when the workflow was generated
+// (track_hub_uid and track_hub_options, uid and options of GenerateTrack of ucsc.smk): the
+// prefix of the hub files below TRACKS, and for an analysis set the name and the labels of
+// its hub. The options of the tool come after them and win.
+TRACKSHUB = get_always('TRACKSHUB')
+TRACKSHUBOPTS = get_always('TRACKSHUBOPTS') ?: ''
 
 TRACKBIN = 'ucsc'
 TRACKENV = 'ucsc'
@@ -171,10 +177,10 @@ process GenerateTrack{
     path "*.log", emit: log
 
     script: 
-    uid= SETS.replace(File.separator, "_")
+    uid = TRACKSHUB ?: SETS.replace(File.separator, "_")
     ol = uid+"_GenerateTrack.log"
     """
-    mkdir -p LOGS;touch LOGS/MONSDA.log; printf '%s\\n' *.bw|python3 $BINS/Analysis/GenerateTrackDb.py -i $uid -e 1 -f STDIN -u "TRACKS/${SCOMBO}/${CONDITION}" -g $REFDIR $TRACKSPARAMS 2>> $ol
+    mkdir -p LOGS;touch LOGS/MONSDA.log; printf '%s\\n' *.bw|python3 $BINS/Analysis/GenerateTrackDb.py -i $uid -e 1 -f STDIN -u "TRACKS/${SCOMBO}/${CONDITION}" -g $REFDIR $TRACKSHUBOPTS $TRACKSPARAMS 2>> $ol
     """
 }
 

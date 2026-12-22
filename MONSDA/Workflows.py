@@ -2983,6 +2983,15 @@ def nf_fetch_params(
             )
             retconf[x + "PAIRED"] = x_paired
             retconf[x + "STRANDED"] = x_stranded
+            if x == "TRACKS":
+                # the hub of the run as GenerateTrack of ucsc.smk gets it (uid and
+                # options): the prefix of the hub files, published below TRACKS,
+                # and for an analysis set the name and the labels of its hub,
+                # which come before the options of the tool
+                retconf["TRACKSHUB"] = os.path.basename(mp.track_hub_uid(config, SETS))
+                hubopts = mp.track_hub_options(config, "")
+                if hubopts:
+                    retconf["TRACKSHUBOPTS"] = shlex.quote(hubopts)
             if XANNO:
                 ANNOTATION = XANNO
             else:
