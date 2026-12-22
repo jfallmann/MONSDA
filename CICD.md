@@ -39,7 +39,8 @@ make format          # Format imports only
 **Job:** `tests`
 
 Runs pytest test suite with coverage reporting:
-- Tests located in `tests/test_Utils.py`
+- Tests located in `tests/`
+- Leaves out the tests marked `engine`, see below
 - Generates coverage reports (XML and HTML)
 - Uploads coverage to Codecov
 
@@ -53,6 +54,28 @@ Run locally:
 make test            # Run unit tests
 make test-cov        # Run with coverage report
 ```
+
+#### Engine tests (Optional)
+
+**Job:** `engine-tests`
+
+Tests that start a workflow engine for a real run (every test that calls
+`nextflow run`) carry the pytest marker `engine`. They take most of the run time
+of the suite, so `pytest` leaves them out unless `--engine` is given or `-m`
+names the marker. The job runs `pytest tests/ -m engine`.
+
+**Trigger conditions:**
+- Manual workflow dispatch with `run_engine_tests=true`
+- PR with `engine-tests` label
+
+Run locally:
+```bash
+pytest tests/ --engine      # everything
+pytest tests/ -m engine     # only the engine tests
+```
+
+`tests/run_installed_tests.sh` (the run before a release) passes `--engine` and
+runs everything.
 
 ### 3. Building (Runs after tests)
 
