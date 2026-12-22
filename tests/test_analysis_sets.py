@@ -850,6 +850,20 @@ def test_skipped_condition_is_named_once(tmp_path, monkeypatch, caplog):
 # --------------------------------------------------------------------------- #
 
 
+def test_summary_snippet_of_every_template_lies_below_the_directory_of_the_set():
+    """{combo} ends with <tool>-<set>, {scombo} is the same for all sets: a snippet path built
+    from {scombo} is one file for all sets of a step (dexseq_DEU.smk did that)."""
+    names = [f"{tool}_{step}" for step, tools in (("DE", ("deseq2", "edger")), ("DEU", ("dexseq", "edger")),
+                                                  ("DAS", ("diego", "edger")), ("DTU", ("dexseq", "drimseq", "spit"))) for tool in tools]
+    for name in names:
+        lines = [x for x in (REPO / "workflows" / f"{name}.smk").read_text().splitlines() if "RmdSnippets" in x]
+        assert len(lines) == 1 and 'expand("REPORTS/SUMMARY/RmdSnippets/{combo}.Rmd", combo=combo)' in lines[0], (name, lines)
+        if name.endswith("_DTU"):
+            continue  # the DTU templates of Nextflow write no snippet
+        lines = [x for x in (REPO / "workflows" / f"{name}.nf").read_text().splitlines() if "RmdSnippets" in x]
+        assert len(lines) == 1 and '"REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd"' in lines[0], (name, lines)
+
+
 @pytest.mark.parametrize("name,heading", [("deseq2_DE-sigma", "## DESEQ2 sigma  {.tabset}"), ("deseq2_DE", "## DESEQ2  {.tabset}")])
 def test_summary_snippet_names_the_set(tmp_path, name, heading):
     """The set is a heading of its own next to the tool: one report, a tab per set."""
