@@ -37,10 +37,7 @@ LEVELS = ["1_hpf", "3_hpf", "6_hpf", "24_hpf"]
 
 
 @pytest.fixture(autouse=True)
-def _repo_template_paths(monkeypatch):
-    monkeypatch.setattr(mw, "workflowpath", str(REPO / "workflows"))
-    monkeypatch.setattr(mw, "envpath", str(REPO / "envs") + os.sep)
-    monkeypatch.setattr(mw, "binpath", str(REPO / "scripts"))
+def _repo_template_paths(monkeypatch, tree_paths):
     monkeypatch.setattr(
         mw, "normalize_container_version", lambda version=None: "VERSION"
     )

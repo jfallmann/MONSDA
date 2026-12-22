@@ -2297,7 +2297,7 @@ def make_summary(config, subdir, loglevel, combinations=None):
             envlist.extend(combname[condition]["envs"])
     envlist = list(set(envlist))
     # Add Header
-    sum_path = os.path.join(installpath, "MONSDA", "scripts", "Analysis", "SUMMARY")
+    sum_path = os.path.join(binpath, "Analysis", "SUMMARY")
     rmd_header = os.path.abspath(os.path.join(sum_path, "header_summary.Rmd"))
 
     with open(rmd_header, "r") as read_file:
@@ -5522,7 +5522,7 @@ def nf_make_summary(config, subdir, loglevel, combinations=None):
     log.debug(f"{logid} ENVS: {envlist}")
 
     # Add Header
-    sum_path = os.path.join(installpath, "MONSDA", "scripts", "Analysis", "SUMMARY")
+    sum_path = os.path.join(binpath, "Analysis", "SUMMARY")
     rmd_header = os.path.abspath(os.path.join(sum_path, "header_summary.Rmd"))
 
     with open(rmd_header, "r") as read_file:

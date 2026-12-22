@@ -23,16 +23,10 @@ DATA = REPO / "tests" / "data"
 
 
 @pytest.fixture(autouse=True)
-def _repo_template_paths(monkeypatch):
-    old_wf, old_env, old_bin = mw.workflowpath, mw.envpath, mw.binpath
-    mw.workflowpath = str(REPO / "workflows")
-    mw.envpath = str(REPO / "envs") + os.sep
-    mw.binpath = str(REPO / "scripts")
+def _repo_template_paths(monkeypatch, tree_paths):
     monkeypatch.setattr(
         mw, "normalize_container_version", lambda version=None: "VERSION"
     )
-    yield
-    mw.workflowpath, mw.envpath, mw.binpath = old_wf, old_env, old_bin
 
 
 @pytest.fixture(autouse=True)

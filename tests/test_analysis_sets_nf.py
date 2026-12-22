@@ -513,7 +513,7 @@ def _de_jobs(config, root, monkeypatch, engine):
     return jobs
 
 
-def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypatch):
+def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypatch, tree_paths):
     """Both sets write files of the same names below their own directory, with both engines
     the same files with the same content; the summary of the Nextflow run renders with the
     files of both sets and has a heading per set."""
@@ -578,12 +578,10 @@ def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypat
     assert "./DE_DESEQ2_star_wt-vs-ko_figure_MA.png" not in report
 
 
-def test_summary_keeps_the_plain_names_of_gene_mode(tmp_path, bindir, monkeypatch):
+def test_summary_keeps_the_plain_names_of_gene_mode(tmp_path, bindir, monkeypatch, tree_paths):
     """The snippets of the gene mode templates name the staged files by their names alone
     (rendered in the directory of the task): such a name stays where only one file has it."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(mw, "workflowpath", str(REPO / "workflows"))
-    monkeypatch.setattr(mw, "envpath", str(REPO / "envs") + os.sep)
     config = tas.with_de(tas.cfg(), counton=None)
     tas._fastq(tmp_path, monkeypatch, config)
     mp.create_skeleton("SubFlows", None)
