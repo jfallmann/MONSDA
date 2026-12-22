@@ -253,9 +253,16 @@ def create_Rmd(files, output, env):
     # Add title
     lines.append(f"# {compile[workflow]} {{.tabset}} \n\n")
 
+    # The snippet of an analysis set is <env>-<set>.Rmd (its results lie below
+    # <tool>-<set>): the set is named next to the tool, so that the summary has one
+    # tab per set. The result files themselves do not carry the set.
+    snippet = os.path.basename(output)
+    snippet = snippet[:-4] if snippet.endswith(".Rmd") else snippet
+    aset = snippet[len(env) + 1 :] if snippet.startswith(env + "-") else ""
+
     # Create file structure
     for tool in tree[workflow].keys():
-        lines.append(f"## {tool}  {{.tabset}} \n\n")
+        lines.append(f"## {tool}{' ' + aset if aset else ''}  {{.tabset}} \n\n")
 
         for combi in tree[workflow][tool].keys():
             lines.append(f"### {combi}  {{.tabset}} \n\n")

@@ -1668,7 +1668,13 @@ def _has_tool_entry(config, subwork, condition, tool):
     return True
 
 
-def _warn_skipped(logid, subwork, condition, tools):
+def _warn_skipped(logid, subwork, condition, tools, warned=None):
+    """warned: set of the warnings already given, one step is generated once per analysis set"""
+    if warned is not None:
+        key = (subwork, tuple(condition), tuple(tools))
+        if key in warned:
+            return
+        warned.add(key)
     log.warning(
         logid
         + f"Condition {os.sep.join(condition)} has no entry for {subwork} "
@@ -1676,7 +1682,7 @@ def _warn_skipped(logid, subwork, condition, tools):
     )
 
 
-def step_conditions(config, subwork, conditions):
+def step_conditions(config, subwork, conditions, warned=None):
     """Conditions of a post-processing step without those that have no entry at all.
 
     A condition without an entry for any tool of the step would stop the
@@ -1700,11 +1706,11 @@ def step_conditions(config, subwork, conditions):
             run.append(condition)
         else:
             skipped.append(condition)
-            _warn_skipped(logid, subwork, condition, tools)
+            _warn_skipped(logid, subwork, condition, tools, warned)
     return run, skipped
 
 
-def tool_conditions(config, subwork, toolenv, conditions):
+def tool_conditions(config, subwork, toolenv, conditions, warned=None):
     """Split the conditions of the sub-workflow of one tool into those to run and to skip.
 
     A condition without an entry for the tool is skipped, which can be intended:
@@ -1727,7 +1733,7 @@ def tool_conditions(config, subwork, toolenv, conditions):
             run.append(condition)
         else:
             skipped.append(condition)
-            _warn_skipped(logid, subwork, condition, [tool])
+            _warn_skipped(logid, subwork, condition, [tool], warned)
     return run, skipped
 
 
@@ -1773,6 +1779,10 @@ def _skip_conditions(config, sconf, subwork, skipped, dropped=None):
     the merged sub-config) a copy without their SETTINGS and their entry of the
     step is returned, sconf itself otherwise. Of the PEAKS entry of a skipped
     condition only its BLACKLIST is kept, a control is filtered with it.
+
+    The conditions of the other analysis sets are skipped conditions of the run
+    of a set. CONTROLSAMPLES is written for the steps in SKIP_UNCONFIGURED only,
+    no other step reads it.
     """
     if not skipped:
         return sconf
@@ -1788,8 +1798,56 @@ def _skip_conditions(config, sconf, subwork, skipped, dropped=None):
     prefixes = tuple(os.sep.join(x) + os.sep for x in skipped)
     if sconf.get("SAMPLES"):
         sconf["SAMPLES"] = [x for x in sconf["SAMPLES"] if not x.startswith(prefixes)]
-    sconf["CONTROLSAMPLES"] = mp.get_condition_samples(config, skipped, subwork)
+    if subwork in SKIP_UNCONFIGURED:
+        sconf["CONTROLSAMPLES"] = mp.get_condition_samples(config, skipped, subwork)
     return sconf
+
+
+def _in_set(conditions, skipped, setconds):
+    """Conditions of a step for the run of one analysis set.
+
+    The conditions of the set stay, all others join the skipped ones: they are
+    not analysed in this run, their samples can be the controls of its samples
+    (PEAKS). Nothing changes without a set (setconds None).
+
+    Returns
+    -------
+    tuple
+        (conditions to run, skipped conditions)
+    """
+    if setconds is None:
+        return conditions, skipped
+    wanted = {tuple(x) for x in setconds}
+    return (
+        [x for x in conditions if tuple(x) in wanted],
+        skipped + [x for x in conditions if tuple(x) not in wanted],
+    )
+
+
+def _carry_control_filter(config, sconf, subwork, toolenv):
+    """Write CONTROLFILTER into the sub-config of the PEAKS run of a MACS tool.
+
+    The FILTER of every control the run takes from a condition that is not part
+    of it (skipped for the tool, or of another analysis set): such a sample has
+    no SETTINGS and no PEAKS entry in the sub-config. Resolved here on the
+    whole config (mp.peak_control_filters), read by mp.peak_filter. For both
+    engines, to be called after _skip_conditions for each tool. The key is
+    only written if there is such a control.
+    """
+    sconf.pop("CONTROLFILTER", None)
+    tool = str(toolenv).split("_")[0]
+    if tool not in SKIP_UNCONFIGURED.get(subwork, ()) or not sconf.get("CONTROLSAMPLES"):
+        return
+    called = list(sconf.get("SAMPLES") or [])
+    filters = mp.peak_control_filters(
+        config,
+        tool,
+        called,
+        called + list(sconf["CONTROLSAMPLES"]),
+        sconf.get(mp.SET_CONFIG_KEY),
+    )
+    if filters:
+        sconf["CONTROLFILTER"] = {tool: filters}
 
 
 @check_run
@@ -1803,6 +1861,13 @@ def make_post(
     subname=None,
     combinations=None,
 ):
+    """Sub-workflows of a post-processing step, one run of the step per analysis set.
+
+    Without SET in SETTINGS that is one run over all conditions
+    (allconditions_*). With analysis sets the conditions of each set that take
+    part in the step are a run of their own (set-<name>_*), see
+    mp.analysis_sets and _make_post_set.
+    """
     logid = scriptname + ".Workflows_make_post: "
 
     log.debug(logid + f"STARTING POSTPROCESSING {postworkflow} FOR {conditions}")
@@ -1814,6 +1879,55 @@ def make_post(
             config["DE"] = dict(config["DE"])
             config["DE"]["POSTDE"] = {"enabled": True, "inputs": postde_inputs}
 
+    every = list(mp.get_combo_name(combinations).keys()) if combinations else conditions
+    jobs = list()
+    warned = set()
+    for setname, setconds in mp.analysis_sets(config, postworkflow, every):
+        ret = _make_post_set(
+            postworkflow,
+            config,
+            samples,
+            conditions,
+            subdir,
+            loglevel,
+            subname=subname,
+            combinations=combinations,
+            setname=setname,
+            setconds=setconds,
+            warned=None if setname is None else warned,
+        )
+        if ret is None:  # check_run logged an error
+            return None
+        jobs.extend(ret)
+    return jobs
+
+
+@check_run
+def _make_post_set(
+    postworkflow,
+    config,
+    samples,
+    conditions,
+    subdir,
+    loglevel,
+    subname=None,
+    combinations=None,
+    setname=None,
+    setconds=None,
+    warned=None,
+):
+    """Sub-workflows of a post-processing step for one run of it.
+
+    setname and setconds are the analysis set of the run and its conditions,
+    None for the one run of a config without sets. The run of a set covers its
+    conditions only, writes below <STEP>/<combination>/<tool>-<set>
+    (mp.set_tool_dir) and names its files set-<name>_* (mp.set_file_prefix);
+    its sub-config carries the name of the set as ANALYSISSET.
+    """
+    logid = scriptname + ".Workflows_make_post: "
+    fileprefix = mp.set_file_prefix(setname)
+    ofset = f" of the analysis set '{setname}'" if setname else ""
+
     jobs = list()
     condapath = re.compile(r'conda:\s+"')
     logfix = re.compile(r'loglevel="INFO"')
@@ -1824,14 +1938,17 @@ def make_post(
         combname = mp.get_combo_name(combinations)
         # Postprocessing runs across all conditions - collect all conditions at once
         all_conditions, skipped = step_conditions(
-            config, postworkflow, list(combname.keys())
+            config, postworkflow, list(combname.keys()), warned
         )
         if postworkflow == "DE" and mp.de_counton(config) == "peaks":
             # DE on consensus peaks: a condition that holds only controls of the
             # peak calling needs no entry in DE, nothing of it is counted
             all_conditions = mp.de_peak_conditions(config, all_conditions)
+        all_conditions, skipped = _in_set(all_conditions, skipped, setconds)
         if not all_conditions:
-            log.warning(logid + f"No condition left for {postworkflow}, nothing to do")
+            log.warning(
+                logid + f"No condition left for {postworkflow}{ofset}, nothing to do"
+            )
             return jobs
         # Use the envlist from the first condition; all conditions are expected to share
         # the same upstream tool chain (e.g. same aligner) for cross-condition analysis
@@ -1877,6 +1994,8 @@ def make_post(
                 if listofconfigs[c] is not None:
                     sconf = mu.merge_dicts(sconf, listofconfigs[c])
             sconf = _skip_conditions(config, sconf, postworkflow, skipped)
+            if setname:
+                sconf[mp.SET_CONFIG_KEY] = setname
             allconf = sconf
 
             for a in range(0, len(listoftools)):
@@ -1900,13 +2019,14 @@ def make_post(
 
                 # conditions without an entry for this tool are left out of its sub-workflow
                 toolconds, toolskip = tool_conditions(
-                    config, postworkflow, toolenv, all_conditions
+                    config, postworkflow, toolenv, all_conditions, warned
                 )
                 if not toolconds:
                     continue
                 sconf = _skip_conditions(
                     config, sconf, postworkflow, skipped + toolskip, toolskip
                 )
+                _carry_control_filter(config, sconf, postworkflow, toolenv)
 
                 # Deep-merge postworkflow config from all conditions (preserves all condition paths)
                 for cond in toolconds:
@@ -1941,10 +2061,12 @@ def make_post(
                 )
 
                 scombo = str(envlist[i]) if envlist[i] != "" else ""
+                # the results of a named set lie below <tool>-<set>
+                tooldir = mp.set_tool_dir(toolenv, setname)
                 combo = (
-                    str.join(os.sep, [str(envlist[i]), toolenv])
+                    str.join(os.sep, [str(envlist[i]), tooldir])
                     if envlist[i] != ""
-                    else toolenv
+                    else tooldir
                 )
 
                 # Add variable for combination string
@@ -1963,6 +2085,7 @@ def make_post(
                 subconf.pop("MAPPING_SEQUENCING", None)
                 subconf.pop("PEAKS_SEQUENCING", None)
                 subconf.pop("CONTROLSAMPLES", None)
+                subconf.pop("CONTROLFILTER", None)
                 subconf.update(sconf)
 
                 subname = toolenv + ".smk"
@@ -1994,7 +2117,7 @@ def make_post(
                         subdir,
                         "_".join(
                             [
-                                "allconditions",
+                                fileprefix,
                                 envlist[i],
                                 postworkflow,
                                 te,
@@ -2011,7 +2134,7 @@ def make_post(
                         subdir,
                         "_".join(
                             [
-                                "allconditions",
+                                fileprefix,
                                 envlist[i],
                                 postworkflow,
                                 te,
@@ -2033,12 +2156,13 @@ def make_post(
         add.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
 
         # Postprocessing runs across all conditions - collect configs from all conditions at once
-        conditions, skipped = step_conditions(config, subwork, conditions)
+        conditions, skipped = step_conditions(config, subwork, conditions, warned)
         if subwork == "DE" and mp.de_counton(config) == "peaks":
             # see above: conditions that hold only controls of the peak calling
             conditions = mp.de_peak_conditions(config, conditions)
+        conditions, skipped = _in_set(conditions, skipped, setconds)
         if not conditions:
-            log.warning(logid + f"No condition left for {subwork}, nothing to do")
+            log.warning(logid + f"No condition left for {subwork}{ofset}, nothing to do")
             return jobs
         listoftools, listofconfigs = create_subworkflow(
             config, subwork, conditions, stage="POST"
@@ -2060,6 +2184,8 @@ def make_post(
             if listofconfigs[c] is not None:
                 sconf = mu.merge_dicts(sconf, listofconfigs[c])
         sconf = _skip_conditions(config, sconf, subwork, skipped)
+        if setname:
+            sconf[mp.SET_CONFIG_KEY] = setname
 
         subconf.update(sconf)
         allconf = subconf
@@ -2070,7 +2196,9 @@ def make_post(
 
             toolenv, toolbin = map(str, toollist[a])
             # conditions without an entry for this tool are left out of its sub-workflow
-            toolconds, toolskip = tool_conditions(config, subwork, toolenv, conditions)
+            toolconds, toolskip = tool_conditions(
+                config, subwork, toolenv, conditions, warned
+            )
             if not toolconds:
                 continue
             subconf = allconf
@@ -2079,6 +2207,7 @@ def make_post(
                 subconf.update(
                     _skip_conditions(config, allconf, subwork, skipped + toolskip, toolskip)
                 )
+            _carry_control_filter(config, subconf, subwork, toolenv)
             if subwork in ["DE", "DEU", "DAS", "DTU"] and toolbin not in [
                 "deseq",
                 "diego",
@@ -2090,7 +2219,8 @@ def make_post(
             subconf[subwork + "BIN"] = toolbin
 
             scombo = ""
-            combo = toolenv
+            # the results of a named set lie below <tool>-<set>
+            combo = mp.set_tool_dir(toolenv, setname)
 
             # Add variable for combination string
             subjobs.append(
@@ -2130,7 +2260,7 @@ def make_post(
             smko = os.path.abspath(
                 os.path.join(
                     subdir,
-                    "_".join(["allconditions", subwork, te, "subsnake.smk"]),
+                    "_".join([fileprefix, subwork, te, "subsnake.smk"]),
                 )
             )
 
@@ -2139,7 +2269,7 @@ def make_post(
             confo = os.path.abspath(
                 os.path.join(
                     subdir,
-                    "_".join(["allconditions", subwork, te, "subconfig.json"]),
+                    "_".join([fileprefix, subwork, te, "subconfig.json"]),
                 )
             )
 
@@ -4919,6 +5049,8 @@ def nf_make_post(
                 if not toolconds:
                     continue
                 sconf = _skip_conditions(config, sconf, subwork, skipped + toolskip, toolskip)
+                # FILTER of the controls from conditions outside the run, as for Snakemake
+                _carry_control_filter(config, sconf, subwork, toolenv)
                 toolfirst = first_condition if first_condition in toolconds else toolconds[0]
 
                 # Merge subwork config from all conditions
@@ -4964,6 +5096,7 @@ def nf_make_post(
                 subconf.pop("MAPPING_SEQUENCING", None)
                 subconf.pop("PEAKS_SEQUENCING", None)
                 subconf.pop("CONTROLSAMPLES", None)
+                subconf.pop("CONTROLFILTER", None)
                 subconf.update(sconf)
 
                 subname = toolenv + ("_peaks.nf" if depeaks else ".nf")
@@ -5091,6 +5224,8 @@ def nf_make_post(
             if not toolconds:
                 continue
             sconf = _skip_conditions(config, allconf, subwork, skipped + toolskip, toolskip)
+            # FILTER of the controls from conditions outside the run, as for Snakemake
+            _carry_control_filter(config, sconf, subwork, toolenv)
             # Append subwork suffix for all applicable postprocess workflows
             if subwork in ["DE", "DEU", "DAS", "DTU"] and toolbin not in ["deseq", "diego"]:
                 toolenv = toolenv + "_" + subwork
@@ -5103,6 +5238,7 @@ def nf_make_post(
             scombo = ""
             combo = toolenv
             subconf.pop("CONTROLSAMPLES", None)
+            subconf.pop("CONTROLFILTER", None)
             subconf.update(sconf)
             subname = toolenv + ("_peaks.nf" if depeaks else ".nf")
             nfi = os.path.abspath(os.path.join(workflowpath, subname))

@@ -29,7 +29,7 @@ postde_flag = '1' if postde_enabled else '0'
 
 if DEONPEAKS:
     DEPEAKTOOL = resolve_peak_env(config)
-    DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, DEPEAKTOOL] if x])
+    DEPEAKDIR = os.sep.join([x for x in ['PEAKS', scombo, resolve_peak_env(config, rundir=True)] if x])
     DEPEAKTYPE = 'sorted_unique_dedup' if usededup else 'sorted_unique'
     DEPEAKBAM = DEPEAKDIR+"/FILTERED/{file}_mapped_"+DEPEAKTYPE+".bam"
     DEPEAKSAF = DEPEAKDIR+"/CONSENSUS/consensus_"+DEPEAKTYPE+".saf"

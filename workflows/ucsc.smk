@@ -1,4 +1,5 @@
 #combo = combo.split(os.sep)[0]+os.sep  # Unlike countreads we only have one env/bin to run ucsc tracks so we do not need scombo but can directly overwrite combo
+from MONSDA.Params import track_hub_uid, track_hub_options
 
 wildcard_constraints:
     combo=scombo                # Only needed for ucsc.smk
@@ -104,6 +105,6 @@ rule GenerateTrack:
     params: bwdir = lambda wildcards: "TRACKS/{src}".format(src=SETS),
             bins = os.path.abspath(BINS),
             gen = REFDIR,#lambda wildcards: os.path.basename(genomepath(wildcards.file, config)),
-            options = track_options,
-            uid = lambda wildcards: "{src}".format(src='TRACKS'+os.sep+SETS.replace(os.sep, '_'))
+            options = lambda wildcards: track_hub_options(config, track_options(wildcards)),
+            uid = lambda wildcards: track_hub_uid(config, SETS)
     shell: "echo -e \"{input.fw}\\n{input.re}\"|python3 {params.bins}/Analysis/GenerateTrackDb.py -i {params.uid} -e 1 -f STDIN -u '' -g {params.gen} {params.options} && touch {input.fw}\.trackdone && touch {input.re}.trackdone 2> {log}"
