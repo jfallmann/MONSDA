@@ -2900,11 +2900,19 @@ def _check_set_layout(config: dict, step: str, groups: dict) -> None:
     A sub-workflow takes SEQUENCING from its first condition for all of them.
     The MACS tools of PEAKS and DE on consensus peaks resolve the layout per
     sample and are not checked.
+
+    Conditions of one analysis set that differ are a ConfigError: the set says
+    that they belong together. A config without ``SET`` gets a warning only, it
+    ran before the sets existed, with the layout of its first condition for
+    all conditions, and still does.
     """
+    logid = scriptname + ".Params_check_analysis_sets: "
     section = config[step]
     if step == "DE" and _set_step_verified(config, step):
         return
     parts = _LAYOUT_PARTS.get(step, ("paired", "stranded"))
+    what = "the read layout" if len(parts) == 1 else "read layout and strandedness"
+    warned = set()
     for tool in [str(x) for x in (section.get("TOOLS") or {})] or [None]:
         if step == "PEAKS" and tool in DE_PEAK_TOOLS:
             continue
@@ -2921,15 +2929,29 @@ def _check_set_layout(config: dict, step: str, groups: dict) -> None:
                     f"{', '.join(conds)}: {','.join(x or 'unstranded' for x in key)}"
                     for key, conds in seen.items()
                 )
+                if name is None:
+                    # no SET: as before the sets, the first condition decides
+                    first = os.sep.join(conditions[0])
+                    used = ",".join(x or "unstranded" for x in next(iter(seen)))
+                    msg = (
+                        f"{step}: the conditions without SET differ in SEQUENCING "
+                        + f"({detail}). {step} reads {what} from the first "
+                        + f"condition ({first}: {used}) for all of them, the other "
+                        + "conditions are processed with a layout that is not "
+                        + "theirs. Conditions that must not be analysed together "
+                        + "need their own SET in SETTINGS."
+                    )
+                    if msg not in warned:
+                        warned.add(msg)
+                        log.warning(logid + msg)
+                    continue
                 msg = (
-                    f"{step}: {_set_label(name)} "
-                    + ("differ" if name is None else "mixes conditions that differ")
-                    + f" in SEQUENCING ({detail}). {step} reads "
-                    + f"{'the read layout' if len(parts) == 1 else 'read layout and strandedness'}"
+                    f"{step}: {_set_label(name)} mixes conditions that differ"
+                    + f" in SEQUENCING ({detail}). {step} reads {what}"
                     + " from one condition for all of them. Conditions that must "
                     + "not be analysed together need their own SET in SETTINGS."
                 )
-                log.error(scriptname + ".Params_check_analysis_sets: " + msg)
+                log.error(logid + msg)
                 raise mu.ConfigError(msg)
 
 
@@ -3001,9 +3023,12 @@ def check_analysis_sets(config: dict) -> dict:
           as a key of SETTINGS (check_set_names),
         - per post-processing step in WORKFLOWS: conditions with and without
           ``SET`` that take part in the step (step_sets); conditions of one set,
-          or of a config without ``SET``, that differ in REFERENCE, in ANNOTATION
-          where the step reads it, or in read layout and strandedness where the
-          step reads them from one condition; ANNOTATION or BLACKLIST of the
+          or of a config without ``SET``, that differ in REFERENCE or in
+          ANNOTATION where the step reads it; conditions of one set that differ
+          in read layout and strandedness where the step reads them from one
+          condition (a config without ``SET`` gets a warning for that and runs
+          with the layout of its first condition, as before the sets);
+          ANNOTATION or BLACKLIST of the
           step level used by sets of different genomes; DE.POSTDE with sets of
           different genomes; a control of another genome than its IP; a set
           without a group of a comparison of DE, DEU, DAS or DTU

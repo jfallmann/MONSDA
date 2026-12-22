@@ -385,13 +385,59 @@ def test_read_layout_of_the_step_counts_not_the_one_of_settings():
     mp.check_analysis_sets(config)
 
 
-def test_strandedness_is_compared_where_the_step_reads_it():
+def _layout_warnings(caplog):
+    return [x.getMessage() for x in caplog.records
+            if x.levelno == logging.WARNING and "differ in SEQUENCING" in x.getMessage()]
+
+
+def test_strandedness_is_compared_where_the_step_reads_it(caplog):
+    """Inside a set a layout that differs stops MONSDA. A config without SET ran before the
+    sets existed, with the layout of its first condition for all conditions: it still
+    does, and gets a warning that names the step, the conditions and the layout used."""
     config = with_step(cfg(), "TRACKS")
     config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "single,rf"
-    mp.check_analysis_sets(config)  # ucsc.smk reads the pairedness only
+    with caplog.at_level(logging.WARNING):
+        mp.check_analysis_sets(config)  # ucsc.smk reads the pairedness only
+    assert _layout_warnings(caplog) == []
     with_step(config, "COUNTING", tool="countreads")
-    with pytest.raises(mu.ConfigError, match=r"COUNTING.*without SET.*rf"):
+    with caplog.at_level(logging.WARNING):
+        assert set(mp.check_analysis_sets(config).values()) == {None}
+    hits = _layout_warnings(caplog)
+    assert len(hits) == 1, hits
+    assert "COUNTING: the conditions without SET differ in SEQUENCING" in hits[0]
+    assert f"{ID}/wt: single,unstranded; {ID}/ko: single,rf" in hits[0]
+    assert f"COUNTING reads read layout and strandedness from the first condition ({ID}/wt: single,unstranded)" in hits[0]
+    assert "need their own SET in SETTINGS" in hits[0]
+    assert not [x for x in caplog.records if x.levelno >= logging.ERROR]
+    # the same conditions in one set: a ConfigError, as it was
+    caplog.clear()
+    for cond in ("wt", "ko"):
+        config["SETTINGS"][ID][cond]["SET"] = "a"
+    with pytest.raises(mu.ConfigError, match=r"COUNTING: the analysis set 'a' mixes conditions that differ in SEQUENCING.*rf"):
         mp.check_analysis_sets(config)
+
+
+def test_read_layout_without_set_is_a_warning_for_every_step_that_reads_it(caplog):
+    """TRACKS reads the pairedness from one condition: single-end next to paired-end without
+    SET was a run with the layout of the first condition and stays one."""
+    config = with_step(cfg(), "TRACKS")
+    config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "paired"
+    with caplog.at_level(logging.WARNING):
+        mp.check_analysis_sets(config)
+    hits = _layout_warnings(caplog)
+    assert len(hits) == 1, hits
+    assert hits[0].endswith(
+        f"TRACKS: the conditions without SET differ in SEQUENCING ({ID}/wt: single; {ID}/ko: paired). TRACKS reads "
+        f"the read layout from the first condition ({ID}/wt: single) for all of them, the other conditions are "
+        "processed with a layout that is not theirs. Conditions that must not be analysed together need their own "
+        "SET in SETTINGS.")
+    # the MACS tools resolve the layout per sample: no warning for PEAKS alone
+    caplog.clear()
+    del config["TRACKS"]
+    config["WORKFLOWS"] = "MAPPING,PEAKS"
+    with caplog.at_level(logging.WARNING):
+        mp.check_analysis_sets(config)
+    assert _layout_warnings(caplog) == []
 
 
 # --------------------------------------------------------------------------- #
