@@ -69,13 +69,32 @@ def cfg(tools=None, peaktool=None, counton="peaks", comparable=None, peaks=True)
     return config
 
 
-def _fastq(tmp_path, monkeypatch, conds=("A", "B")):
-    """Run directory with the FASTQ files of the samples, the samples are searched there."""
+INPUT_NAMES = {"A": ["ip1", "ip2"], "B": ["ip1", "ip2"], "C": ["in1", "in2"]}
+
+
+def cfg_inputs():
+    """A and B hold the IPs, their inputs are the samples of C: no entry in PEAKS, none in DE."""
+    config = cfg(comparable={"A/ip1": "C/in1", "A/ip2": "C/in1", "B/ip1": "C/in2", "B/ip2": "C/in2"})
+    for cond, group in (("A", "g"), ("B", "h")):
+        config["SETTINGS"][cond]["SAMPLES"] = list(INPUT_NAMES[cond])
+        config["SETTINGS"][cond]["GROUPS"] = [group, group]
+    config["SETTINGS"]["C"] = copy.deepcopy(config["SETTINGS"]["A"])
+    config["SETTINGS"]["C"]["SAMPLES"] = list(INPUT_NAMES["C"])
+    config["SETTINGS"]["C"]["GROUPS"] = ["c_in", "c_in"]
+    config["MAPPING"]["C"] = copy.deepcopy(config["MAPPING"]["A"])
+    return config
+
+
+def _fastq(tmp_path, monkeypatch, conds=("A", "B"), names=None):
+    """Run directory with the FASTQ files of the samples, the samples are searched there.
+
+    names: the samples of each condition if they are not NAMES for A and B.
+    """
     tmp_path.mkdir(parents=True, exist_ok=True)
     monkeypatch.chdir(tmp_path)
-    for cond in conds:
+    for cond in tuple(names) if names else conds:
         (tmp_path / "FASTQ" / cond).mkdir(parents=True, exist_ok=True)
-        for name in NAMES:
+        for name in (names or {}).get(cond, NAMES):
             (tmp_path / "FASTQ" / cond / f"{name}.fastq.gz").touch()
 
 
@@ -209,9 +228,10 @@ def test_control_from_a_condition_skipped_for_peaks_is_excluded(tmp_path, monkey
     assert "DE.COUNTON is 'peaks' but" in str(err.value)
     assert "B/ip1" in str(err.value) and "B/ip2" in str(err.value) and "DE.EXCLUDE" in str(err.value)
     assert "B/in1" not in str(err.value) and "A/ip1" not in str(err.value)
-    # without the DE entry of B only its control is left of B, and that is no DE sample
+    # without the DE entry of B its IPs are still no controls: the condition needs one
     del config["DE"]["B"]
-    assert sorted(mp.get_samples_postprocess(config, "DE")) == ["A/in1", "A/ip1", "A/ip2"]
+    with pytest.raises(mu.ConfigError, match="condition B has no entry in DE.*B/ip1, B/ip2"):
+        mp.get_samples_postprocess(config, "DE")
 
 
 def test_sample_excluded_from_peaks_cannot_be_a_de_sample(tmp_path, monkeypatch):
@@ -222,6 +242,305 @@ def test_sample_excluded_from_peaks_cannot_be_a_de_sample(tmp_path, monkeypatch)
         mp.get_samples_postprocess(config, "DE")
     config["DE"]["EXCLUDE"] = ["ip2"]
     assert sorted(mp.get_samples_postprocess(config, "DE")) == ["A/ip1", "B/ip1"]
+
+
+def cfg_nested():
+    """Three levels, two branches with a leaf of the same name: P/A/t1 and P/B/t1."""
+    config = cfg()
+    for key in ("SETTINGS", "MAPPING", "PEAKS", "DE"):
+        section = config[key]
+        section["P"] = {"A": {"t1": section.pop("A")}, "B": {"t1": section.pop("B")}}
+    return config
+
+
+NESTED_NAMES = {"P/A/t1": NAMES, "P/B/t1": NAMES}
+
+
+def test_sample_of_a_nested_tree_is_counted_once(tmp_path, monkeypatch):
+    """The conditions of such a tree come twice from the key sets of SETTINGS (older than
+    DE on peaks and the same for the other steps). In peak mode a sample that is listed
+    twice would be two columns of the count table: every replicate counted double."""
+    config = cfg_nested()
+    assert len(mp.sequencing_keysets(config)) > 2  # the cause, not changed here
+    _fastq(tmp_path, monkeypatch, names=NESTED_NAMES)
+    expected = ["P/A/t1/ip1", "P/A/t1/ip2", "P/B/t1/ip1", "P/B/t1/ip2"]
+    assert mp.get_samples_postprocess(config, "DE") == expected
+    assert mp.check_de_peak_samples(config) == expected
+    twice = ["A/ip1", "A/ip2", "A/ip1", "B/ip2", "A/ip2"]
+    assert mp.de_peak_samples(twice, cfg(), settings=True) == ["A/ip1", "A/ip2", "B/ip2"]
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch, names=NESTED_NAMES).items():
+        assert sub["SAMPLES"] == expected, tool
+
+
+# --------------------------------------------------------------------------- #
+# Comparisons: only groups with a counted sample
+# --------------------------------------------------------------------------- #
+
+
+def _nocomp(**kwargs):
+    config = cfg(**kwargs)
+    del config["DE"]["COMPARABLE"]
+    return config
+
+
+def _pairs(compstr):
+    return sorted(x.split(":")[0] for x in compstr.split(","))
+
+
+def test_de_peak_groups_are_the_groups_of_the_given_samples():
+    config = cfg()
+    assert mp.de_peak_groups(["A/ip1", "A/ip2", "B/ip1"], config) == ["g", "h"]
+    assert mp.de_peak_groups(["B/in1", "A/ip2"], config) == ["g", "h_in"]
+    assert mp.de_peak_groups([], config) == []
+
+
+def test_default_comparison_is_built_from_the_counted_groups(tmp_path, monkeypatch):
+    """No DE.COMPARABLE: all-vs-all over the groups of the samples that are counted. The
+    groups of the controls (g_in, h_in) have no column in the count table."""
+    for tool, (_text, sub) in _generate(_nocomp(), tmp_path, monkeypatch).items():
+        assert sorted(sub["SAMPLES"]) == ["A/ip1", "A/ip2", "B/ip1", "B/ip2"], tool
+        assert mp.comparable_as_string(sub, "DE") == "g-vs-h:g-vs-h,h-vs-g:h-vs-g", tool
+
+
+def test_default_comparison_leaves_out_groups_of_excluded_samples(tmp_path, monkeypatch):
+    config = _nocomp()
+    config["SETTINGS"]["A"]["GROUPS"] = ["g", "g2", "g_in"]
+    config["SETTINGS"]["B"]["GROUPS"] = ["h", "h2", "h_in"]
+    config["DE"]["EXCLUDE"] = ["ip2"]
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch).items():
+        assert mp.comparable_as_string(sub, "DE") == "g-vs-h:g-vs-h,h-vs-g:h-vs-g", tool
+
+
+def test_default_comparison_of_the_whole_config_in_peak_mode():
+    """Without SAMPLES (not a sub-config) the samples SETTINGS lists are taken."""
+    assert mp.comparable_as_string(_nocomp(), "DE") == "g-vs-h:g-vs-h,h-vs-g:h-vs-g"
+
+
+def test_default_comparison_in_gene_mode_is_unchanged(tmp_path, monkeypatch):
+    """Gene mode counts the controls too, all groups of SETTINGS are compared as before."""
+    groups = ["g", "g_in", "h", "h_in"]
+    expected = sorted(f"{a}-vs-{b}" for a in groups for b in groups if a != b)
+    assert _pairs(mp.comparable_as_string(_nocomp(counton=None), "DE")) == expected
+    for tool, (_text, sub) in _generate(_nocomp(counton=None), tmp_path, monkeypatch).items():
+        assert _pairs(mp.comparable_as_string(sub, "DE")) == expected, tool
+
+
+def test_explicit_comparison_is_kept(tmp_path, monkeypatch):
+    for tool, (_text, sub) in _generate(cfg(), tmp_path, monkeypatch).items():
+        assert mp.comparable_as_string(sub, "DE") == "A-vs-B:g-vs-h", tool
+
+
+@pytest.mark.parametrize("sides", [[["g"], ["g_in"]], [["h_in"], ["h"]], [["g"], ["nogroup"]]])
+def test_comparison_with_a_group_without_counted_sample_is_refused(tmp_path, monkeypatch, sides):
+    """The R step stops on a group that is no column of the count table, after the mapping,
+    the peak calling and the counting. MONSDA says so before it starts."""
+    config = cfg()
+    config["DE"]["COMPARABLE"] = {"A-vs-B": [["g"], ["h"]], "ip-vs-input": sides}
+    bad = [x for side in sides for x in side if x not in ("g", "h")][0]
+    # from the config alone, at the start of main
+    with pytest.raises(mu.ConfigError) as err:
+        mp.check_de_counton(config)
+    assert "DE.COUNTON is 'peaks' but" in str(err.value)
+    assert "comparison ip-vs-input" in str(err.value) and f"group {bad}" in str(err.value)
+    assert "A-vs-B" not in str(err.value)
+    # and with the samples found in FASTQ
+    _fastq(tmp_path, monkeypatch)
+    for check in (mp.check_de_peak_samples, lambda c: mp.get_samples_postprocess(c, "DE")):
+        with pytest.raises(mu.ConfigError, match=f"comparison ip-vs-input .*group {bad}"):
+            check(config)
+
+
+def test_comparison_with_the_group_of_an_excluded_sample_is_refused():
+    config = cfg()
+    config["SETTINGS"]["B"]["GROUPS"] = ["h", "h2", "h_in"]
+    config["DE"]["COMPARABLE"] = {"x": [["g"], ["h2"]]}
+    assert mp.check_de_counton(config) == "peaks"
+    config["DE"]["EXCLUDE"] = ["ip2"]
+    with pytest.raises(mu.ConfigError, match="comparison x .*group h2"):
+        mp.check_de_counton(config)
+
+
+def test_comparison_with_a_control_group_is_fine_in_gene_mode(tmp_path, monkeypatch):
+    config = cfg(counton=None)
+    config["DE"]["COMPARABLE"] = {"ip-vs-input": [["g"], ["g_in"]]}
+    assert mp.check_de_counton(config) == "genes"
+    _fastq(tmp_path, monkeypatch)
+    assert len(mp.get_samples_postprocess(config, "DE")) == 6
+
+
+def test_one_counted_group_without_comparable_is_refused(tmp_path, monkeypatch):
+    """All-vs-all over one group is no comparison, the R step would have nothing to write."""
+    config = _nocomp()
+    config["SETTINGS"]["B"]["GROUPS"] = ["g", "g", "g_in"]
+    with pytest.raises(mu.ConfigError, match="DE.COUNTON is 'peaks' but .*nothing to compare.* g"):
+        mp.check_de_counton(config)
+    _fastq(tmp_path, monkeypatch)
+    with pytest.raises(mu.ConfigError, match="nothing to compare"):
+        mp.get_samples_postprocess(config, "DE")
+    # gene mode keeps its behaviour
+    config["DE"].pop("COUNTON")
+    assert mp.check_de_counton(config) == "genes"
+
+
+def test_unresolved_control_is_left_to_the_sample_check():
+    """Controls are resolved with the samples found in FASTQ, as for PEAKS: from the config
+    alone a control that does not resolve is no error of this check."""
+    config = cfg(comparable={"ip1": "nosuchsample"})
+    assert mp.check_de_counton(config) == "peaks"
+
+
+# --------------------------------------------------------------------------- #
+# Conditions without an entry in DE
+# --------------------------------------------------------------------------- #
+
+
+def test_control_only_condition_needs_no_de_entry(tmp_path, monkeypatch):
+    """The inputs sit in a condition of their own, without PEAKS and without DE entry: DE is
+    generated for the other conditions, the condition of the inputs is left out."""
+    config = cfg_inputs()
+    assert mp.check_de_counton(config) == "peaks"
+    generated = _generate(config, tmp_path, monkeypatch, names=INPUT_NAMES)
+    assert sorted(mp.check_de_peak_samples(config)) == ["A/ip1", "A/ip2", "B/ip1", "B/ip2"]
+    for tool, (text, sub) in generated.items():
+        assert sorted(sub["SAMPLES"]) == ["A/ip1", "A/ip2", "B/ip1", "B/ip2"], tool
+        assert sorted(sub["SETTINGS"]) == ["A", "B"], tool
+        assert sorted(k for k in sub["DE"] if k in "ABC") == ["A", "B"], tool
+        assert "CONTROLSAMPLES" not in sub, tool
+        assert "rule featurecount_unique:" in text, tool
+
+
+def test_control_only_condition_first_in_settings(tmp_path, monkeypatch):
+    """header.smk reads the DE entry of the first condition of the sub-config."""
+    config = cfg_inputs()
+    config["SETTINGS"] = {k: config["SETTINGS"][k] for k in ("C", "A", "B")}
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch, names=INPUT_NAMES).items():
+        assert list(sub["SETTINGS"]) == ["A", "B"], tool
+        first = mu.keysets_from_dict(sub["SETTINGS"], "SAMPLES")[0]
+        assert tool in mu.sub_dict(sub["DE"], first), tool
+
+
+def test_excluded_samples_need_no_de_entry_either(tmp_path, monkeypatch):
+    config = cfg_inputs()
+    config["SETTINGS"]["C"]["SAMPLES"] = ["in1", "in2", "x1"]
+    config["SETTINGS"]["C"]["GROUPS"] = ["c_in", "c_in", "x"]
+    config["DE"]["EXCLUDE"] = ["x1"]
+    names = dict(INPUT_NAMES, C=["in1", "in2", "x1"])
+    assert mp.check_de_counton(config) == "peaks"
+    for tool, (_text, sub) in _generate(config, tmp_path, monkeypatch, names=names).items():
+        assert sorted(sub["SETTINGS"]) == ["A", "B"], tool
+
+
+def test_condition_with_counted_samples_needs_a_de_entry(tmp_path, monkeypatch):
+    """C/x1 is no control and not excluded: it would be counted, so C needs a DE entry."""
+    config = cfg_inputs()
+    config["SETTINGS"]["C"]["SAMPLES"] = ["in1", "in2", "x1"]
+    config["SETTINGS"]["C"]["GROUPS"] = ["c_in", "c_in", "x"]
+    names = dict(INPUT_NAMES, C=["in1", "in2", "x1"])
+    with pytest.raises(mu.ConfigError) as err:
+        mp.check_de_counton(config)
+    assert "DE.COUNTON is 'peaks' but the condition C has no entry in DE" in str(err.value)
+    assert "C/x1" in str(err.value) and "C/in1" not in str(err.value)
+    assert "DE.EXCLUDE" in str(err.value)
+    _fastq(tmp_path, monkeypatch, names=names)
+    for check in (mp.check_de_peak_samples, lambda c: mp.get_samples_postprocess(c, "DE")):
+        with pytest.raises(mu.ConfigError, match="condition C has no entry in DE.*C/x1"):
+            check(config)
+    # the conditions DE is generated for are checked the same way
+    with pytest.raises(mu.ConfigError, match="condition C has no entry in DE"):
+        mp.de_peak_conditions(config, [["A"], ["B"], ["C"]])
+
+
+def test_de_peak_conditions_keeps_the_conditions_with_an_entry(tmp_path, monkeypatch, caplog):
+    config = cfg_inputs()
+    _fastq(tmp_path, monkeypatch, names=INPUT_NAMES)
+    with caplog.at_level("INFO"):
+        assert mp.de_peak_conditions(config, [("C",), ("A",), ("B",)]) == [("A",), ("B",)]
+    assert [r for r in caplog.records if "condition C has no entry in DE" in r.getMessage()]
+    assert mp.de_peak_conditions(cfg(), [["A"], ["B"]]) == [["A"], ["B"]]
+
+
+def test_gene_mode_does_not_ask_for_the_peak_conditions(tmp_path, monkeypatch):
+    """Only peak mode leaves a condition without DE entry out, gene mode is as on main."""
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("de_peak_conditions called in gene mode")
+
+    monkeypatch.setattr(mp, "de_peak_conditions", never)
+    assert sorted(_generate(cfg(counton=None), tmp_path, monkeypatch)) == ["deseq2", "edger"]
+
+
+# --------------------------------------------------------------------------- #
+# Keys of the top level of DE
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "path,where",
+    [
+        (["A", "deseq2", "OPTIONS", "COUNTON"], "DE.A.deseq2.OPTIONS.COUNTON"),
+        (["B", "edger", "COUNTON"], "DE.B.edger.COUNTON"),
+        (["A", "COUNTON"], "DE.A.COUNTON"),
+        (["A", "PEAKTOOL"], "DE.A.PEAKTOOL"),
+    ],
+)
+@pytest.mark.parametrize("counton", [None, "peaks"])
+@pytest.mark.parametrize("nextflow", [False, True])
+def test_counton_below_the_top_level_is_refused(path, where, counton, nextflow):
+    """Read by nothing there: DE would count on genes, inputs included, without a message."""
+    if counton == "peaks" and nextflow:
+        pytest.skip("peak mode is refused for Nextflow anyway")
+    config = cfg(counton=counton)
+    node = config["DE"]
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = "peaks" if path[-1] == "COUNTON" else "macs3"
+    with pytest.raises(mu.ConfigError) as err:
+        mp.check_de_counton(config, nextflow=nextflow)
+    assert where in str(err.value) and "would be ignored" in str(err.value)
+    assert "DE.COUNTON" in str(err.value) and "DE.PEAKTOOL" in str(err.value)
+
+
+def test_key_level_check_reads_only_config_keys():
+    """A comparison or a cutoff may be named like the keys."""
+    config = cfg()
+    config["DE"]["COMPARABLE"] = {"COUNTON": [["g"], ["h"]]}
+    config["DE"]["CUTOFFS"]["PEAKTOOL"] = "1"
+    assert mp.check_de_counton(config) == "peaks"
+    # not a step of the run: nothing is checked
+    config = cfg(counton=None)
+    config["DE"]["A"]["COUNTON"] = "peaks"
+    config["WORKFLOWS"] = "MAPPING,PEAKS"
+    assert mp.check_de_counton(config) == "genes"
+
+
+# --------------------------------------------------------------------------- #
+# An IP that is the control of another IP
+# --------------------------------------------------------------------------- #
+
+
+def test_ip_used_as_control_is_dropped_with_a_warning(tmp_path, monkeypatch, caplog):
+    """ip1 has a control and is the control of ip2: PEAKS does not call it, DE does not count
+    it. One comparison loses a replicate, that is worth more than an INFO line."""
+    _fastq(tmp_path, monkeypatch)
+    config = cfg(comparable={"ip1": "in1", "ip2": "ip1"})
+    mp._DE_PEAK_WARNED.clear()
+    with caplog.at_level("WARNING"):
+        assert sorted(mp.get_samples_postprocess(config, "DE")) == ["A/ip2", "B/ip2"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "is the control of" in r.getMessage()]
+    assert len(warnings) == 2, warnings
+    assert any("A/ip1" in x and "A/ip2" in x and "A/in1" in x for x in warnings)
+    assert any("B/ip1" in x and "B/ip2" in x for x in warnings)
+    # named once, the samples are asked for several times while DE is generated
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        mp.get_samples_postprocess(config, "DE")
+    assert not [r for r in caplog.records if "is the control of" in r.getMessage()]
+    # a plain control gives no warning
+    mp._DE_PEAK_WARNED.clear()
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        mp.get_samples_postprocess(cfg(), "DE")
+    assert not [r for r in caplog.records if "is the control of" in r.getMessage()]
 
 
 # --------------------------------------------------------------------------- #
@@ -374,9 +693,9 @@ def test_run_stops_at_startup_for_a_de_sample_without_peaks(tmp_path, monkeypatc
 # --------------------------------------------------------------------------- #
 
 
-def _generate(config, tmp_path, monkeypatch):
+def _generate(config, tmp_path, monkeypatch, names=None):
     """Generate the Snakemake sub-workflows of DE, returns {tool: (text, sub-config)}."""
-    _fastq(tmp_path, monkeypatch)
+    _fastq(tmp_path, monkeypatch, names=names)
     # the templates of the checkout or of the installed package, whichever the tests run against
     monkeypatch.setattr(mw, "workflowpath", str(REPO / "workflows"))
     monkeypatch.setattr(mw, "envpath", str(REPO / "envs") + os.sep)

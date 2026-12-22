@@ -3513,7 +3513,121 @@ def _peak_called_conditions(config: dict, tool: str) -> list:
     return ret
 
 
-def de_peak_samples(samples: list, config: dict) -> list:
+# samples already named in a warning of de_peak_samples, DE asks for its samples several times
+_DE_PEAK_WARNED = set()
+
+
+def _de_has_entry(config: dict, condition) -> bool:
+    """True if the condition has an entry in DE"""
+    de = config.get("DE")
+    return bool(mu.dict_inst(de)) and len(mu.get_from_dict(de, list(condition))) > 0
+
+
+def de_peak_groups(samples: list, config: dict) -> list:
+    """groups of the samples DE on consensus peaks counts
+
+    The groups the count table has a column for. The controls of the peak
+    calling and the samples in DE.EXCLUDE are not counted, a group that only
+    they belong to is not part of it (see peak_groups for the lookup).
+
+    Parameters
+    ----------
+    samples : list
+        the DE samples, e.g. SAMPLES of the sub-config of the DE step
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    list
+        the group labels, sorted, each one once
+    """
+    groups = peak_groups([_peak_sample(x, config) for x in samples], config)
+    return sorted({x for x in groups if x})
+
+
+def _check_de_conditions(config: dict, controls: set, discover, conditions=None) -> list:
+    """conditions without an entry in DE, none of them may hold a sample to count
+
+    A condition whose samples are all controls of the peak calling (or in
+    DE.EXCLUDE) needs no entry in DE: nothing of it is counted, DE is generated
+    without it. Returns these conditions.
+    """
+    logid = scriptname + ".Params_de_peak_samples: "
+    skipped = list()
+    for condition in sequencing_keysets(config) if conditions is None else conditions:
+        if _de_has_entry(config, condition):
+            continue
+        left = [
+            x
+            for x in discover(config, [condition], "DE")
+            if _peak_sample(x, config) not in controls
+        ]
+        if left:
+            msg = (
+                f"DE.COUNTON is 'peaks' but the condition {os.sep.join(condition)} "
+                + f"has no entry in DE and its sample(s) {', '.join(left)} are no "
+                + "controls of the peak calling, they would have to be counted. "
+                + "Please add a DE entry for the condition or list the samples "
+                + "in DE.EXCLUDE."
+            )
+            log.error(logid + msg)
+            raise mu.ConfigError(msg)
+        skipped.append(condition)
+    return skipped
+
+
+def _check_de_comparisons(config: dict, samples: list) -> None:
+    """the comparisons of DE on consensus peaks need a counted sample for every group
+
+    The R step stops on a group that is no column of the count table, after
+    the mapping, the peak calling and the counting.
+    """
+    logid = scriptname + ".Params_de_peak_samples: "
+    lead = "DE.COUNTON is 'peaks' but "
+    hint = (
+        "the controls of the peak calling and the samples in DE.EXCLUDE are "
+        + "not counted"
+    )
+    groups = de_peak_groups(samples, config)
+    comparable = config["DE"].get("COMPARABLE")
+    msg = None
+    if not comparable:
+        if len(groups) < 2:
+            have = (
+                f"are all of the group {groups[0]}"
+                if groups
+                else "have no group in SETTINGS"
+            )
+            msg = (
+                lead
+                + "DE has no COMPARABLE and there is nothing to compare: the "
+                + f"counted samples {have} ({hint}). Please check GROUPS in "
+                + "SETTINGS or set DE.COMPARABLE."
+            )
+    elif mu.dict_inst(comparable):
+        problems = list()
+        for name, sides in comparable.items():
+            for side in sides if isinstance(sides, (list, tuple)) else []:
+                for group in side if isinstance(side, (list, tuple)) else [side]:
+                    if str(group) not in groups:
+                        problems.append(
+                            f"the comparison {name} of DE.COMPARABLE names the "
+                            + f"group {group}"
+                        )
+        if problems:
+            msg = (
+                lead
+                + "; ".join(dict.fromkeys(problems))
+                + f", which has no counted sample: {hint}. Groups with counted "
+                + f"samples: {', '.join(groups) if groups else 'none'}"
+            )
+    if msg:
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+
+
+def de_peak_samples(samples: list, config: dict, settings: bool = False) -> list:
     """DE samples for DE on consensus peaks
 
     The controls (inputs) of the peak calling are no DE samples. Every other
@@ -3522,23 +3636,37 @@ def de_peak_samples(samples: list, config: dict) -> list:
     PEAKS step: for the samples of the conditions with an entry for the tool,
     searched in the samples of all conditions.
 
+    What is left are the samples that are counted. A condition without an
+    entry in DE must not hold one of them, and the comparisons of DE have to
+    work with their groups: every group of DE.COMPARABLE needs a counted
+    sample, and without DE.COMPARABLE (all against all, see
+    comparable_as_string) there have to be two groups.
+
     Parameters
     ----------
     samples : list
         samples of the DE step, DE.EXCLUDE applied
     config : dict
         the whole config with its PEAKS section
+    settings : bool, optional
+        True before the FASTQ files are in place: the samples of the PEAKS run
+        are taken as SETTINGS lists them. What needs the samples found in
+        FASTQ is then left to the call without it: a control that does not
+        resolve and a DE sample without called peaks are no error
 
     Returns
     -------
     list
-        samples without the controls, order and form as given
+        samples without the controls, order and form as given, each sample
+        once
 
     Raises
     ------
     ConfigError
-        if the peak tool cannot be resolved, or a sample that is no control
-        is not called in the PEAKS run
+        if the peak tool cannot be resolved, a sample that is no control is
+        not called in the PEAKS run, a condition without an entry in DE holds
+        a sample that is no control, a comparison names a group without a
+        counted sample, or there is nothing to compare
     """
     logid = scriptname + ".Params_de_peak_samples: "
     lead = "DE.COUNTON is 'peaks' but "
@@ -3551,15 +3679,22 @@ def de_peak_samples(samples: list, config: dict) -> list:
         )
         log.error(logid + msg)
         raise mu.ConfigError(msg)
-    pool = get_condition_samples(config, sequencing_keysets(config), "PEAKS")
-    called = get_condition_samples(
-        config, _peak_called_conditions(config, tool), "PEAKS"
-    )
-    controls = get_peak_controls(config, called, pool) if called else set()
+    discover = _settings_samples if settings else get_condition_samples
+    pool = discover(config, sequencing_keysets(config), "PEAKS")
+    called = discover(config, _peak_called_conditions(config, tool), "PEAKS")
+    try:
+        controls = get_peak_controls(config, called, pool) if called else set()
+    except mu.ConfigError:
+        if settings:
+            return list(samples)
+        raise
     ips = {_peak_sample(x, config) for x in called} - controls
+    # each sample once: in a condition tree with a leaf name below two branches
+    # the samples are listed twice, and would be counted twice
+    samples = list(dict.fromkeys(samples))
     keep = [x for x in samples if _peak_sample(x, config) not in controls]
     missing = sorted({_peak_sample(x, config) for x in keep} - ips)
-    if missing:
+    if missing and not settings:
         msg = (
             lead
             + f"no peaks are called with {tool} for the DE sample(s) "
@@ -3569,14 +3704,84 @@ def de_peak_samples(samples: list, config: dict) -> list:
         )
         log.error(logid + msg)
         raise mu.ConfigError(msg)
+    _check_de_conditions(config, controls, discover)
+    if keep:
+        _check_de_comparisons(config, keep)
     dropped = [x for x in samples if x not in keep]
-    if dropped:
+    if dropped and not settings:
         log.info(
             logid
             + "Controls of the peak calling are no DE samples: "
             + ", ".join(dropped)
         )
+        # an IP that is the control of another IP: PEAKS does not call it, its
+        # group is counted with one sample less
+        names = {_peak_sample(x, config): x for x in called}
+        for name in sorted({_peak_sample(x, config) for x in dropped} & set(names)):
+            if name in _DE_PEAK_WARNED:
+                continue
+            own = resolve_peak_control(names[name], config, pool)
+            if not own:
+                continue
+            _DE_PEAK_WARNED.add(name)
+            users = sorted(
+                k
+                for k, v in names.items()
+                if k != name and resolve_peak_control(v, config, pool) == name
+            )
+            log.warning(
+                logid
+                + f"{name} is the control of {', '.join(users)} in PEAKS and has a "
+                + f"control of its own ({own}). As a control it is not called with "
+                + f"{tool} and is no DE sample, its group is counted without it."
+            )
     return keep
+
+
+def de_peak_conditions(config: dict, conditions: list) -> list:
+    """conditions the DE step on consensus peaks is generated for
+
+    Those with an entry in DE. A condition without one is left out if all its
+    samples are controls of the peak calling or listed in DE.EXCLUDE, e.g. the
+    inputs in a condition of their own: nothing of it is counted.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config with its PEAKS section
+    conditions : list
+        conditions of the run
+
+    Returns
+    -------
+    list
+        the conditions with an entry in DE, as given and in the given order
+
+    Raises
+    ------
+    ConfigError
+        if a condition without an entry in DE holds a sample that is no
+        control and not excluded, naming the condition
+    """
+    logid = scriptname + ".Params_de_peak_conditions: "
+    left = [x for x in conditions if not _de_has_entry(config, x)]
+    if left:
+        tool = resolve_peak_env(config)
+        pool = get_condition_samples(config, sequencing_keysets(config), "PEAKS")
+        called = get_condition_samples(
+            config, _peak_called_conditions(config, tool), "PEAKS"
+        )
+        controls = get_peak_controls(config, called, pool) if called else set()
+        for condition in _check_de_conditions(
+            config, controls, get_condition_samples, left
+        ):
+            log.info(
+                logid
+                + f"DE.COUNTON is 'peaks': the condition {os.sep.join(condition)} "
+                + "has no entry in DE, its samples are controls of the peak "
+                + "calling or excluded. DE is generated without it."
+            )
+    return [x for x in conditions if x not in left]
 
 
 def check_de_counton(config: dict, nextflow: bool = False) -> str:
@@ -3597,10 +3802,14 @@ def check_de_counton(config: dict, nextflow: bool = False) -> str:
     Raises
     ------
     ConfigError
-        for a value of DE.COUNTON that cannot be read, and in peak mode for a
-        Nextflow run, without PEAKS before DE in WORKFLOWS, without a MACS
-        tool to take the peaks from (resolve_peak_env), with DE.POSTDE
-        enabled, or with another COUNTTOOL than featureCounts
+        for COUNTON or PEAKTOOL below the top level of DE, where nothing
+        reads them, for a value of DE.COUNTON that cannot be read, and in peak
+        mode for a Nextflow run, without PEAKS before DE in WORKFLOWS, without
+        a MACS tool to take the peaks from (resolve_peak_env), with DE.POSTDE
+        enabled, with another COUNTTOOL than featureCounts, and for what
+        de_peak_samples finds in the samples SETTINGS lists: a condition
+        without an entry in DE that holds a sample to count, a comparison
+        that names a group without a counted sample, nothing to compare
     """
     logid = scriptname + ".Params_check_de_counton: "
     lead = "DE.COUNTON is 'peaks' but "
@@ -3608,6 +3817,15 @@ def check_de_counton(config: dict, nextflow: bool = False) -> str:
     de = config.get("DE")
     if "DE" not in workflows or not mu.dict_inst(de):
         return "genes"
+    misplaced = _de_misplaced_keys(de, ["DE"])
+    if misplaced:
+        msg = (
+            f"{', '.join(misplaced)} would be ignored: COUNTON and PEAKTOOL are "
+            + "keys of the top level of DE (DE.COUNTON, DE.PEAKTOOL), DE would "
+            + "count on genes"
+        )
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
     mode = de_counton(config)
     if mode != "peaks":
         return mode
@@ -3654,14 +3872,42 @@ def check_de_counton(config: dict, nextflow: bool = False) -> str:
                 )
                 log.error(logid + msg)
                 raise mu.ConfigError(msg)
-    if not de.get("COMPARABLE"):
-        log.warning(
-            logid
-            + "DE.COUNTON is 'peaks' and DE has no COMPARABLE: all groups of "
-            + "SETTINGS are compared, also those of the controls of the peak "
-            + "calling, which are not counted. Please set DE.COMPARABLE."
-        )
+    if mu.dict_inst(config.get("SETTINGS")):
+        # conditions and comparisons, with the samples SETTINGS lists: the FASTQ
+        # files do not have to be in place for that
+        try:
+            de_peak_samples(_de_settings_samples(config), config, settings=True)
+        except mu.ConfigError:
+            raise
+        except Exception as err:
+            # a config this check cannot read is left to the DE step, as before
+            log.debug(logid + f"samples and comparisons not checked: {err!r}")
     return mode
+
+
+def _de_misplaced_keys(node: dict, path: list) -> list:
+    """COUNTON and PEAKTOOL below the top level of DE, as dotted paths
+
+    Only the top level is read (de_counton, resolve_peak_env). In the entry of
+    a condition or among the OPTIONS of a tool the keys would do nothing and DE
+    would count on genes without a message. The names of comparisons, cutoffs
+    and tools and the POSTDE section are no config keys of this kind.
+    """
+    found = list()
+    for key, value in node.items():
+        if len(path) > 1 and key in ("COUNTON", "PEAKTOOL"):
+            found.append(".".join(path + [str(key)]))
+        elif mu.dict_inst(value) and not (
+            len(path) == 1 and key in ("COMPARABLE", "CUTOFFS", "POSTDE", "TOOLS")
+        ):
+            found.extend(_de_misplaced_keys(value, path + [str(key)]))
+    return found
+
+
+def _de_settings_samples(config: dict) -> list:
+    """DE samples as SETTINGS lists them: conditions with an entry in DE, DE.EXCLUDE applied"""
+    conditions = [x for x in sequencing_keysets(config) if _de_has_entry(config, x)]
+    return _settings_samples(config, conditions, "DE")
 
 
 def check_de_peak_samples(config: dict) -> list:
@@ -3985,7 +4231,9 @@ def comparable_as_string(config: dict, subwork: str) -> str:
     Returns
     -------
     str
-        DE comparables
+        DE comparables. Without COMPARABLE all groups against all: the
+        groups of SETTINGS, for DE on consensus peaks (DE.COUNTON 'peaks') the
+        groups of the counted samples, see de_peak_groups
     """
     logid = scriptname + ".comparable_as_string: "
     log.debug(logid + "this is the config: " + str(config))
@@ -4008,13 +4256,27 @@ def comparable_as_string(config: dict, subwork: str) -> str:
         log.warning(
             logid + "no comparables found in " + subwork + ". Compare All vs. All."
         )
-        groups_by_condition = list(mu.yield_from_dict("GROUPS", config))
-        log.debug(logid + "Groups by condition: " + str(groups_by_condition))
-        flattened = sorted(
-            set(val for sublist in groups_by_condition for val in sublist)
-        )
-        log.debug(logid + "Flattened groups: " + str(flattened))
-        combined = list(set(itertools.permutations(flattened, 2)))
+        if subwork == "DE" and de_counton(config) == "peaks":
+            # DE on consensus peaks counts neither the controls of the peak
+            # calling nor the samples in DE.EXCLUDE: all against all over the
+            # groups that have a column in the count table. SAMPLES of the
+            # sub-config are the counted samples.
+            samples = config.get("SAMPLES")
+            if samples is None:
+                samples = de_peak_samples(
+                    _de_settings_samples(config), config, settings=True
+                )
+            flattened = de_peak_groups(samples, config)
+            log.debug(logid + "Groups of the counted samples: " + str(flattened))
+            combined = list(itertools.permutations(flattened, 2))
+        else:
+            groups_by_condition = list(mu.yield_from_dict("GROUPS", config))
+            log.debug(logid + "Groups by condition: " + str(groups_by_condition))
+            flattened = sorted(
+                set(val for sublist in groups_by_condition for val in sublist)
+            )
+            log.debug(logid + "Flattened groups: " + str(flattened))
+            combined = list(set(itertools.permutations(flattened, 2)))
         log.debug(logid + "Combined groups: " + str(combined))
         complist = []
         for key, value in combined:
