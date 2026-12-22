@@ -189,7 +189,7 @@ A postprocessing step analyses all conditions with an entry for it together: one
   * A condition that only holds inputs needs no entry in ```PEAKS``` and no ```SET```; its samples can be the control of IPs of several sets. Every set filters its own copy.
   * ```COMPARABLE``` of ```DE``` holds for every set, so each set needs the groups of every comparison.
   * ```PEAKS```, ```TRACKS``` and ```DE``` with ```"COUNTON": "peaks"``` are adapted to sets. The other postprocessing steps are generated once per set with a warning that this is not verified.
-  * Also without ```SET``` MONSDA now stops at startup if the conditions that a postprocessing step analyses together differ in ```REFERENCE``` or ```ANNOTATION```, or in ```SEQUENCING``` where the step reads the layout from one condition. Such a run used the values of its first condition for all of them.
+  * Also without ```SET``` MONSDA now stops at startup if the conditions that a postprocessing step analyses together differ in ```REFERENCE``` or ```ANNOTATION```. Such a run used the values of its first condition for all of them. Conditions that differ in ```SEQUENCING``` where the step reads the layout from one condition are an error inside a set and a warning without ```SET```: such a config runs as before, with the layout of its first condition for all of them.
   * Results of a run without sets stay in ```<STEP>/<combination>/<tool>/``` when ```SET``` is added later and are not reused. Remove them or use a new run directory.
 
 ```configs/tutorial_chipseq_sets.json``` is a complete example with two targets that share their inputs and a second genome.

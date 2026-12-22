@@ -268,10 +268,14 @@ analysed together (several ChIP targets, two genomes, two experiments).
   <STEP>`; tell the user.
 - **Also without `SET`:** MONSDA stops at startup (`SETTINGS invalid: ...`) if
   the conditions a post-processing step analyses together differ in
-  `REFERENCE` or `ANNOTATION`, or in `SEQUENCING` where the step takes the
-  layout from one condition (not MACS PEAKS, not DE on peaks). The fix is a
-  `SET` per group of conditions that belong together. A MAPPING-only config is
-  not affected.
+  `REFERENCE` or `ANNOTATION`. The fix is a `SET` per group of conditions that
+  belong together. A MAPPING-only config is not affected.
+- **`SEQUENCING` that differs** where the step takes the layout from one
+  condition (not MACS PEAKS, not DE on peaks): an error inside a set
+  (`... mixes conditions that differ in SEQUENCING`), only a warning without
+  `SET` (`<STEP>: the conditions without SET differ in SEQUENCING ...`). Such
+  a config runs as before, with the layout of its first condition for all
+  conditions; tell the user and offer a `SET` per layout.
 - **Existing run directory:** results made without sets stay in
   `<STEP>/<combination>/<tool>/` and are not reused when `SET` is added; the
   sets write to `<tool>-<set>/` and the post-processing runs again. Remove the
@@ -474,9 +478,9 @@ warning of the validator) or several conditions, another `COUNTTOOL` than
 featureCounts, a condition without `DE` entry that holds samples to
 count, a comparison of `DE.COMPARABLE` that names a group without a counted
 sample, samples that get the same label, and what the conditions of one run
-have to share (`REFERENCE`, `ANNOTATION`, read layout, the groups of a
-comparison in every set, the `FILTER` of a shared control). A validator run
-without errors is therefore no substitute for `monsda --save`.
+have to share (`REFERENCE`, `ANNOTATION`, the read layout inside a set, the
+groups of a comparison in every set, the `FILTER` of a shared control). A
+validator run without errors is therefore no substitute for `monsda --save`.
 
 ## Fastest path: samplesheet instead of hand-written SETTINGS
 

@@ -141,7 +141,8 @@ def check_peaks_comparable(config, leaves, errors, warnings):
 # Left to `monsda --save`: what needs the samples found in FASTQ, what
 # compares options between conditions, equal sample labels, the samples and
 # groups of a DE on peaks, and what the conditions of one run have to share
-# (REFERENCE, ANNOTATION, read layout, the groups of a comparison per set).
+# (REFERENCE, ANNOTATION, read layout inside a set, the groups of a comparison
+# per set).
 # ---------------------------------------------------------------------------
 
 MACS_TOOLS = ("macs2", "macs3")
