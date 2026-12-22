@@ -2714,9 +2714,12 @@ def nf_fetch_params(
         if ANNOPEAK:
             ANNOTATION = ANNOPEAK
         else:
+            # by default GTF format will be used, GFF if GTF is empty as in header.smk
             ANNOTATION = (
-                ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
-            )  # by default GTF forma
+                ANNO.get("GTF")
+                if "GTF" in ANNO and ANNO.get("GTF") != ""
+                else ANNO.get("GFF")
+            )
         # downstream steps consume the MAPPING output, so default to its pairedness
         PSEQ = mp.step_sequencing(
             config, "PEAKS", SETUP, mp.env_bin_from_config(config, "PEAKS")[1]
@@ -2756,6 +2759,20 @@ def nf_fetch_params(
             retconf["PEAKSAMPLES"] = ",".join(pairing)
             # one track hub for all conditions, same ID as in the Snakemake template
             retconf["PEAKHUB"] = mp.peak_hub_id(pairsamples, config)
+            # ChIP QC, opt-in as in peakqc.smk: without the switch neither
+            # parameter is set and the template runs no QC
+            qcmeta = nf_peak_qc(
+                pairsamples,
+                mp.samplecond(PEAKSAMPLES, config),
+                config,
+                PEAKSENV,
+                controlpool,
+                rundedup,
+                ANNOTATION,
+            )
+            if qcmeta is not None:
+                retconf["PEAKCHIPQC"] = "enabled"
+                retconf["PEAKQCMETA"] = shlex.quote(json.dumps(qcmeta))
             # FILTER, BLACKLIST, read layout and MACS format of the BAMs of the
             # run, resolved per sample as in the rules of the Snakemake templates
             retconf["PEAKBAMS"] = shlex.quote(
@@ -2766,6 +2783,7 @@ def nf_fetch_params(
                         PEAKSENV,
                         controlpool,
                         NF_PEAKTYPES_DEDUP if rundedup else NF_PEAKTYPES,
+                        qcmeta["filteronly"] if qcmeta else (),
                     )
                 )
             )
@@ -3257,7 +3275,9 @@ NF_PEAKTYPES_DEDUP = NF_PEAKTYPES + ("sorted_dedup", "sorted_unique_dedup")
 
 
 @check_run
-def nf_peak_bams(ips: list, config: dict, toolenv: str, pool: list, types) -> dict:
+def nf_peak_bams(
+    ips: list, config: dict, toolenv: str, pool: list, types, others=()
+) -> dict:
     """What the Nextflow MACS templates need to know about the BAMs of a PEAKS run.
 
     The rules FilterPeakBam and FindPeaks of the Snakemake templates ask
@@ -3279,6 +3299,9 @@ def nf_peak_bams(ips: list, config: dict, toolenv: str, pool: list, types) -> di
         samples of the run with the samples that are only searched for controls
     types : iterable
         BAM types of the run
+    others : iterable, optional
+        samples whose BAMs are filtered although they are neither an IP nor
+        the control of one, see nf_peak_qc
 
     Returns
     -------
@@ -3289,21 +3312,26 @@ def nf_peak_bams(ips: list, config: dict, toolenv: str, pool: list, types) -> di
         BAMPE). Empty values are left out.
     """
     bams = OrderedDict()
+
+    def add(sample):
+        if not sample or sample in bams:
+            return
+        entry = OrderedDict(
+            filter=mp.peak_filter(sample, config, toolenv),
+            blacklist=mp.peak_blacklist(sample, config),
+            layout=mp.peak_sequencing(sample, config, toolenv, pool),
+        )
+        bams[sample] = OrderedDict((k, v) for k, v in entry.items() if v)
+
     for ip in ips:
-        control = mp.resolve_peak_control(ip, config, pool)
-        for sample in (ip, control):
-            if not sample or sample in bams:
-                continue
-            entry = OrderedDict(
-                filter=mp.peak_filter(sample, config, toolenv),
-                blacklist=mp.peak_blacklist(sample, config),
-                layout=mp.peak_sequencing(sample, config, toolenv, pool),
-            )
-            bams[sample] = OrderedDict((k, v) for k, v in entry.items() if v)
+        add(ip)
+        add(mp.resolve_peak_control(ip, config, pool))
         bams[ip]["format"] = OrderedDict(
             (bamtype, mp.peak_bam_format(ip, bamtype, config, toolenv, pool))
             for bamtype in types
         )
+    for sample in others:
+        add(sample)
     return bams
 
 
@@ -3409,6 +3437,133 @@ def nf_peak_idr(samples: list, config: dict, toolenv: str, pool: list):
             "IP samples, the tables stay empty"
         )
     return OrderedDict(pairs=pairs)
+
+
+# tool options of the ChIP QC that are used in one call for all samples of the
+# QC (peak_qc_run_option) and the ones that follow the condition of a sample
+# (peak_qc_option), as the rules of peakqc.smk read them
+NF_PEAKQC_RUN_OPTIONS = ("FINGERPRINT", "CORRELATION", "CORRPLOT", "MULTI")
+NF_PEAKQC_SAMPLE_OPTIONS = ("PRESEQ", "CROSSCORR")
+
+
+@check_run
+def nf_peak_qc(
+    samples: list,
+    ips: list,
+    config: dict,
+    toolenv: str,
+    pool: list,
+    rundedup,
+    annotation,
+):
+    """What the Nextflow processes of the ChIP QC need to know about a PEAKS run.
+
+    peakqc.smk works this out with MONSDA.Params when the Snakemake
+    sub-workflow starts (PEAKQCTYPE, PEAKQCSAMPLES, PEAKQCLABELS, PEAKQCANNO,
+    PEAKQCANNOFMT, PEAKQCEXTEND and the tool options of the rules that run
+    once) and in the rules that run per sample (read layout and tool options
+    of the condition of the sample). The same calls are made here at
+    generation time, the template reads the result as the parameter
+    PEAKQCMETA. The IP samples and their labels (PEAKIPS, PEAKLABELS) are
+    those of the consensus peak set, see nf_peak_consensus.
+
+    Parameters
+    ----------
+    samples : list
+        samples of the PEAKS step, IP samples and controls, as for set_pairing
+    ips : list
+        samples peaks are called for, in samplecond form
+    config : dict
+        sub-config of the PEAKS run
+    toolenv : str
+        peak caller the options are read for
+    pool : list
+        samples of the run with the samples that are only searched for controls
+    rundedup
+        true if the run has deduplicated BAMs
+    annotation
+        annotation of the PEAKS step as nf_fetch_params resolved it
+
+    Returns
+    -------
+    dict or None
+        None if the QC is not switched on. Otherwise type (BAM type of the
+        QC), samples (IP samples and controls, sorted) and labels (one per
+        sample), extend (--extendReads if every sample is paired-end), anno
+        (absolute path of the annotation) and annofmt (-gtf or -gff3) if the
+        run has an annotation, run (tool options of the calls for all
+        samples; PROFILE and ANNOTATE only with an annotation), sample
+        (sample key -> paired and the tool options PRESEQ, CROSSCORR and, for
+        an IP sample of a run with annotation, ANNOTATE) and filteronly
+        (samples of the QC that are neither an IP nor the control of one,
+        their BAMs are filtered for the QC only). Empty values are left out
+        of run and sample.
+
+    Raises
+    ------
+    ConfigError
+        if CHIPQC is neither true nor false, two samples get the same label,
+        a tool option is not a string or an option of a call for all samples
+        differs between conditions
+    """
+    if not mp.peak_chipqc(config):
+        return None
+    qctype = "sorted_unique_dedup" if rundedup else "sorted_unique"
+    ips = sorted(set(ips))
+    qcsamples = sorted(set(ips) | set(mp.get_peak_controls(config, samples, pool)))
+    labels = mp.peak_labels(qcsamples)
+    anno = (
+        os.path.abspath(annotation)
+        if annotation and isinstance(annotation, str)
+        else None
+    )
+    log.info(
+        "PEAKQC: BAM type "
+        + qctype
+        + ", samples: "
+        + str(labels)
+        + ", annotation: "
+        + str(anno)
+    )
+    meta = OrderedDict(type=qctype, samples=qcsamples, labels=labels)
+    meta["extend"] = (
+        "--extendReads" if mp.peak_all_paired(qcsamples, config, toolenv, pool) else ""
+    )
+    run = OrderedDict(
+        (key, mp.peak_qc_run_option(qcsamples, config, toolenv, key))
+        for key in NF_PEAKQC_RUN_OPTIONS
+    )
+    if anno:
+        meta["anno"] = anno
+        meta["annofmt"] = (
+            "-gff3"
+            if re.search(r"\.gff3?(\.gz)?$", anno, flags=re.IGNORECASE)
+            else "-gtf"
+        )
+        run["PROFILE"] = mp.peak_qc_run_option(qcsamples, config, toolenv, "PROFILE")
+        run["ANNOTATE"] = mp.peak_qc_run_option(ips, config, toolenv, "ANNOTATE")
+    else:
+        log.warning(
+            "PEAKQC: no annotation, the profile over genes and the annotation of "
+            "the peaks are left out"
+        )
+    meta["run"] = OrderedDict((k, v) for k, v in run.items() if v)
+    persample = OrderedDict()
+    for sample in qcsamples:
+        entry = OrderedDict()
+        if mp.peak_sequencing(sample, config, toolenv, pool) == "paired":
+            entry["paired"] = True
+        for key in NF_PEAKQC_SAMPLE_OPTIONS:
+            entry[key] = mp.peak_qc_option(sample, config, toolenv, key)
+        if anno and sample in ips:
+            entry["ANNOTATE"] = mp.peak_qc_option(sample, config, toolenv, "ANNOTATE")
+        entry = OrderedDict((k, v) for k, v in entry.items() if v)
+        if entry:
+            persample[sample] = entry
+    meta["sample"] = persample
+    called = set(ips) | {mp.resolve_peak_control(x, config, pool) for x in ips}
+    meta["filteronly"] = [x for x in qcsamples if x not in called]
+    return meta
 
 
 @check_run

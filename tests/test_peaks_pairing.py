@@ -1561,12 +1561,230 @@ def test_chipqc_samples_include_the_control_of_a_skipped_condition(tmp_path, mon
     assert mp.peak_qc_run_option(["A/ip1", "A/ip2", "A/in1", "B/in1"], sub, "macs3", "CROSSCORR") == "-s=-100:5:600"
 
 
-def test_nextflow_generation_ignores_the_chipqc_key(tmp_path, monkeypatch):
-    """Nextflow has no ChIP QC yet, the step level key must not break its generation."""
+QC_PROCESSES = [
+    "PeakQC_samtools", "PeakQC_preseq", "PeakQC_crosscorr", "PeakQC_bigwig", "PeakQC_fingerprint",
+    "PeakQC_correlation", "PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus",
+    "PeakQC_tables", "PeakQC_multiqc",
+]
+
+
+def _assert_qc_is_what_snakemake_resolves(job, tool="macs3"):
+    """peakqc.smk resolves the BAM type of the QC, its samples and labels, the read layouts
+    and the tool options on the sub-config, when the sub-workflow starts and in its rules.
+    PEAKQCMETA has to hold these answers; without CHIPQC neither parameter is set."""
+    sub = json.loads(Path(job[1]).read_text())
+    pool = sub["SAMPLES"] + sub.get("CONTROLSAMPLES", [])
+    if not mp.peak_chipqc(sub):
+        assert "PEAKCHIPQC" not in job[3] and "PEAKQCMETA" not in job[3]
+        return None
+    assert job[3]["PEAKCHIPQC"] == "enabled"
+    meta = _nf_json(job, "PEAKQCMETA")
+    ips = sorted(set(mp.samplecond(mp.set_pairing(sub["SAMPLES"], sub, pool), sub)))
+    samples = sorted(set(ips) | set(mp.get_peak_controls(sub, sub["SAMPLES"], pool)))
+    anno = meta.get("anno")
+    assert sorted(meta) == sorted(["type", "samples", "labels", "extend", "run", "sample", "filteronly"]
+                                  + (["anno", "annofmt"] if anno else []))
+    assert meta["type"] == ("sorted_unique_dedup" if sub.get("RUNDEDUP") == "enabled" else "sorted_unique")
+    assert meta["samples"] == samples and meta["labels"] == mp.peak_labels(samples)
+    assert meta["extend"] == ("--extendReads" if mp.peak_all_paired(samples, sub, tool, pool) else "")
+    # the options of the calls for all samples; PROFILE and ANNOTATE only with an annotation,
+    # ANNOTATE of the consensus set is the one of the IP samples
+    run = {k: mp.peak_qc_run_option(samples, sub, tool, k)
+           for k in ["FINGERPRINT", "CORRELATION", "CORRPLOT", "MULTI"] + (["PROFILE"] if anno else [])}
+    if anno:
+        run["ANNOTATE"] = mp.peak_qc_run_option(ips, sub, tool, "ANNOTATE")
+    assert meta["run"] == {k: v for k, v in run.items() if v}
+    persample = {}
+    for sample in samples:
+        entry = {"paired": True} if mp.peak_sequencing(sample, sub, tool, pool) == "paired" else {}
+        for key in ["PRESEQ", "CROSSCORR"] + (["ANNOTATE"] if anno and sample in ips else []):
+            if mp.peak_qc_option(sample, sub, tool, key):
+                entry[key] = mp.peak_qc_option(sample, sub, tool, key)
+        if entry:
+            persample[sample] = entry
+    assert meta["sample"] == persample
+    # a sample of the QC that FindPeaks does not read; every sample of the QC has the
+    # settings of its BAMs, FilterPeakBam needs them
+    called = set(ips) | {mp.resolve_peak_control(x, sub, pool) for x in ips}
+    assert meta["filteronly"] == [x for x in samples if x not in called]
+    assert set(samples) <= set(_nf_json(job, "PEAKBAMS"))
+    # the IP samples of the tables are the ones of the consensus peak set
+    assert _nf_json(job, "PEAKCONSENSUS")["samples"] == ips
+    return meta
+
+
+@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("value,expected", [(True, True), ("yes", True), (False, False), (None, False)])
+def test_nextflow_generation_chipqc_is_opt_in(tmp_path, monkeypatch, caplog, tool, value, expected):
+    """The switch is the step level key CHIPQC of PEAKS, as for Snakemake. With it the
+    template gets PEAKCHIPQC and what peakqc.smk resolves with MONSDA.Params (PEAKQCMETA),
+    without it neither parameter: the processes are part of the workflow and are not
+    called."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, tool=tool, drop=None)
+    cfg["PEAKS"]["A"][tool]["OPTIONS"].update({
+        "CROSSCORR": "-s=-100:5:600", "PRESEQ": "-seg_len 100", "ANNOTATE": "-gid", "FINGERPRINT": "--skipZeros",
+        "MULTI": "--title 'ChIP QC'"})
+    cfg["PEAKS"]["B"][tool]["OPTIONS"].update({"FINGERPRINT": "--skipZeros", "PROFILE": "-b 500"})
+    if value is not None:
+        cfg["PEAKS"]["CHIPQC"] = value
+    caplog.clear()
+    with caplog.at_level("INFO", logger=mw.log.name):
+        jobs = _skip_generate("nf", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    meta = _assert_qc_is_what_snakemake_resolves(jobs[0], tool)
+    messages = [r.getMessage() for r in caplog.records if r.getMessage().startswith("PEAKQC: ")]
+    annotation = str(tmp_path / "GENOMES" / "ref.gtf.gz")
+    if expected:
+        persample = {"PRESEQ": "-seg_len 100", "CROSSCORR": "-s=-100:5:600"}
+        assert meta == {
+            "type": "sorted_unique", "samples": ["A/in1", "A/ip1", "A/ip2", "B/in1", "B/ip1", "B/ip2"],
+            "labels": ["A_in1", "A_ip1", "A_ip2", "B_in1", "B_ip1", "B_ip2"], "extend": "",
+            "anno": annotation, "annofmt": "-gtf",
+            # a condition without the option follows the other one
+            "run": {"FINGERPRINT": "--skipZeros", "MULTI": "--title 'ChIP QC'", "PROFILE": "-b 500", "ANNOTATE": "-gid"},
+            # the options of the condition of the sample, ANNOTATE for an IP sample
+            "sample": {"A/in1": persample, "A/ip1": dict(persample, ANNOTATE="-gid"), "A/ip2": dict(persample, ANNOTATE="-gid")},
+            "filteronly": [],
+        }
+        # the line peakqc.smk writes when the Snakemake sub-workflow starts
+        assert messages == [
+            "PEAKQC: BAM type sorted_unique, samples: ['A_in1', 'A_ip1', 'A_ip2', 'B_in1', 'B_ip1', 'B_ip2'], "
+            f"annotation: {annotation}"], messages
+    else:
+        assert meta is None and messages == []
+    text = Path(jobs[0][0]).read_text()
+    # the include is resolved at generation, the processes are part of the workflow once
+    assert "peakqc.nf" not in text
+    for process in QC_PROCESSES:
+        assert text.count(f"process {process}{{") == 1, process
+    assert text.count("workflow PEAKQC{") == 1
+    assert re.search(r"if \(params\.gPEAKCHIPQC\)\{\s+PEAKQC\(FilterPeakBam\.out\.bam, ", text), text[-1500:]
+    assert "params.gPEAKCHIPQC = get_always('PEAKCHIPQC') ?: null" in text
+    # the names of the parameters are not rewritten with the globals of the template
+    assert "peak_run_meta('PEAKQCMETA')" in text and "PEAKQCMETA" not in re.findall(r"params\.g(\w+)", text)
+    # the envs of the processes are found
+    for env in ("samtools", "preseq", "phantompeakqualtools", "deeptools", "homer", "base", "qc"):
+        assert f'conda "{REPO / "envs"}{os.sep}{env}.yaml"' in text.split("process PeakQC_samtools{")[1], env
+
+
+def _qc_meta_of(tmp_path, monkeypatch, tweak=None, comparable=None):
+    """PEAKQCMETA of the Nextflow PEAKS job of _skip_cfg with CHIPQC after tweak(cfg)."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"} if comparable is None else comparable, drop=None)
+    cfg["PEAKS"]["CHIPQC"] = True
+    if tweak:
+        tweak(cfg)
+    jobs = _skip_generate("nf", cfg, tmp_path)
+    assert jobs and len(jobs) == 1, jobs
+    return _assert_qc_is_what_snakemake_resolves(jobs[0]), jobs[0]
+
+
+def test_nextflow_generation_qc_follows_the_read_layout(tmp_path, monkeypatch):
+    """preseq -P and bamCoverage --extendReads for a paired-end sample; plotFingerprint
+    reads all BAMs in one call and gets --extendReads only if every sample is paired-end."""
+    meta, _ = _qc_meta_of(tmp_path / "mixed", monkeypatch,
+                          lambda cfg: cfg["SETTINGS"]["B"].update({"SEQUENCING": "paired"}))
+    assert meta["extend"] == ""
+    assert meta["sample"] == {x: {"paired": True} for x in ("B/in1", "B/ip1", "B/ip2")}
+
+    def paired(cfg):
+        for cond in ("A", "B"):
+            cfg["SETTINGS"][cond]["SEQUENCING"] = "paired"
+
+    meta, _ = _qc_meta_of(tmp_path / "paired", monkeypatch, paired)
+    assert meta["extend"] == "--extendReads"
+    assert meta["sample"] == {x: {"paired": True} for x in meta["samples"]} and len(meta["samples"]) == 6
+
+
+def test_nextflow_generation_qc_without_annotation(tmp_path, monkeypatch, caplog):
+    """Without annotation the profile and the annotation of the peaks are left out, as in
+    peakqc.smk: no annotation in PEAKQCMETA and neither PROFILE nor ANNOTATE, also if they
+    are set."""
+    def tweak(cfg):
+        for cond in ("A", "B"):
+            cfg["SETTINGS"][cond]["ANNOTATION"] = {"GTF": "", "GFF": ""}
+            cfg["PEAKS"][cond]["macs3"]["OPTIONS"].update({"PROFILE": "-b 500", "ANNOTATE": "-gid", "MULTI": "--title x"})
+
+    caplog.clear()
+    with caplog.at_level("INFO", logger=mw.log.name):
+        meta, _ = _qc_meta_of(tmp_path, monkeypatch, tweak)
+    assert "anno" not in meta and "annofmt" not in meta
+    assert meta["run"] == {"MULTI": "--title x"} and meta["sample"] == {}
+    messages = [r.getMessage() for r in caplog.records if r.getMessage().startswith("PEAKQC: ")]
+    assert messages[0].endswith(", annotation: None")
+    # the warning of peakqc.smk
+    assert messages[1:] == ["PEAKQC: no annotation, the profile over genes and the annotation of the peaks are left out"]
+
+
+@pytest.mark.parametrize("gtf,gff,peaks,expected,fmt", [
+    ("GENOMES/ref.gtf.gz", "GENOMES/ref.gff.gz", None, "GENOMES/ref.gtf.gz", "-gtf"),
+    # GFF if there is no GTF, as the Snakemake header
+    ("", "GENOMES/ref.gff.gz", None, "GENOMES/ref.gff.gz", "-gff3"),
+    ("", "GENOMES/ref.GFF3", None, "GENOMES/ref.GFF3", "-gff3"),
+    # the annotation of the PEAKS step wins
+    ("GENOMES/ref.gtf.gz", "GENOMES/ref.gff.gz", "GENOMES/other.gff3.gz", "GENOMES/other.gff3.gz", "-gff3"),
+    ("", "GENOMES/ref.gff.gz", "GENOMES/other.gtf", "GENOMES/other.gtf", "-gtf"),
+])
+def test_nextflow_generation_qc_annotation_is_the_one_of_snakemake(tmp_path, monkeypatch, gtf, gff, peaks, expected, fmt):
+    """ANNOTATION of the Snakemake header: PEAKS.ANNOTATION, else GTF of the sample
+    settings, GFF if GTF is empty. HOMER gets -gff3 for a GFF file and -gtf otherwise. The
+    path is absolute, the task of Nextflow runs in a directory of its own."""
+    def tweak(cfg):
+        for cond in ("A", "B"):
+            cfg["SETTINGS"][cond]["ANNOTATION"] = {"GTF": gtf, "GFF": gff}
+        if peaks:
+            cfg["PEAKS"]["ANNOTATION"] = peaks
+
+    meta, job = _qc_meta_of(tmp_path, monkeypatch, tweak)
+    assert meta["anno"] == str(tmp_path / expected) and meta["annofmt"] == fmt
+    # PEAKQCANNO and PEAKQCANNOFMT of peakqc.smk, from ANNOTATION of header.smk
+    header = (REPO / "workflows" / "header.smk").read_text()
+    assert ("    if ANNOPEAK and ANNOPEAK != '':\n        ANNOTATION = ANNOPEAK\n    else:\n"
+            "        ANNOTATION = ANNO.get('GTF') if 'GTF' in ANNO and ANNO.get('GTF') != '' else ANNO.get('GFF')") in header
+    qc = (REPO / "workflows" / "peakqc.smk").read_text()
+    assert "PEAKQCANNO = ANNOTATION if ANNOTATION and isinstance(ANNOTATION, str) else None" in qc
+    assert re.search(r"\.gff3?(\.gz)?$", expected, flags=re.IGNORECASE) if fmt == "-gff3" else True
+    # the path the other processes of the step get
+    assert job[3]["PEAKANNO"] == meta["anno"]
+
+
+def test_nextflow_generation_qc_filters_the_bams_of_a_control_no_ip_uses(tmp_path, monkeypatch):
+    """B/in1 is the control of A/in1, which is itself only a control: no peaks are called
+    with it. get_peak_controls reads the whole pool, so Snakemake runs the QC for it and
+    filters its BAMs for that. Nextflow names it in filteronly and resolves the settings of
+    its BAMs, as for every other BAM that is filtered."""
+    def tweak(cfg):
+        cfg["PEAKS"]["B"]["macs3"]["OPTIONS"]["FILTER"] = "-q 30"
+
+    comparable = {"A/ip1": "A/in1", "A/ip2": "A/in1", "A/in1": "B/in1"}
+    meta, job = _qc_meta_of(tmp_path, monkeypatch, tweak, comparable)
+    assert job[3]["PEAKSAMPLES"] == "A/ip1:A/in1,A/ip2:A/in1,B/ip1,B/ip2"
+    assert meta["samples"] == ["A/in1", "A/ip1", "A/ip2", "B/in1", "B/ip1", "B/ip2"]
+    assert meta["filteronly"] == ["B/in1"]
+    bams = _nf_json(job, "PEAKBAMS")
+    assert bams["B/in1"] == {"filter": "-q 30", "layout": "single"}
+    assert "format" not in bams["B/in1"] and "format" in bams["B/ip1"]
+    # without the QC the sample is not filtered
+    cfg = _skip_cfg(tmp_path / "off", monkeypatch, comparable, drop=None)
+    jobs = _skip_generate("nf", cfg, tmp_path / "off")
+    assert _assert_qc_is_what_snakemake_resolves(jobs[0]) is None
+    assert sorted(_nf_json(jobs[0], "PEAKBAMS")) == ["A/in1", "A/ip1", "A/ip2", "B/ip1", "B/ip2"]
+
+
+def test_nf_peak_qc_reads_the_deduplicated_bams_of_a_run_with_dedup(tmp_path, monkeypatch):
+    """PEAKQCTYPE of peakqc.smk: sorted_unique_dedup with DEDUP, sorted_unique without."""
     cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
     cfg["PEAKS"]["CHIPQC"] = True
     jobs = _skip_generate("nf", cfg, tmp_path)
-    assert jobs and len(jobs) == 1, jobs
+    sub = json.loads(Path(jobs[0][1]).read_text())
+    pool = sub["SAMPLES"]
+    ips = mp.samplecond(mp.set_pairing(pool, sub, pool), sub)
+    assert mw.nf_peak_qc(pool, ips, sub, "macs3", pool, None, None)["type"] == "sorted_unique"
+    assert mw.nf_peak_qc(pool, ips, sub, "macs3", pool, "enabled", None)["type"] == "sorted_unique_dedup"
+    sub["PEAKS"]["CHIPQC"] = False
+    assert mw.nf_peak_qc(pool, ips, sub, "macs3", pool, "enabled", None) is None
+    sub["PEAKS"]["CHIPQC"] = "maybe"
+    with pytest.raises(mu.ConfigError, match="CHIPQC"):
+        mw.nf_peak_qc(pool, ips, sub, "macs3", pool, "enabled", None)
 
 
 # --------------------------------------------------------------------------- #

@@ -3,8 +3,8 @@
 Snakemake is the reference. These checks read the templates only (no snakemake, no
 nextflow, no tool): the set of rules and processes, the script of a process against the
 shell of its rule, the paths that are written and published, and where the per sample
-settings come from. ``test_peaks_nf_run.py`` and ``test_peaks_nf_consensus_idr.py`` run
-the processes.
+settings come from. ``test_peaks_nf_run.py``, ``test_peaks_nf_consensus_idr.py`` and
+``test_peaks_nf_qc.py`` run the processes.
 
 A Snakemake rule of the PEAKS step without a Nextflow process fails
 ``test_every_snakemake_rule_has_a_nextflow_process`` unless it is listed in
@@ -29,12 +29,8 @@ TOOLS = ["macs2", "macs3"]
 # genome preparation, shared with other steps and not part of the comparison
 SHARED = {"manipulate_genome.smk", "manipulate_genome.nf"}
 
-# rules of the Snakemake PEAKS step that have no Nextflow process yet
-NF_PENDING = {
-    "PeakQC_samtools", "PeakQC_preseq", "PeakQC_crosscorr", "PeakQC_bigwig", "PeakQC_fingerprint",
-    "PeakQC_correlation", "PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus",
-    "PeakQC_tables", "PeakQC_multiqc",
-}
+# rules of the Snakemake PEAKS step that have no Nextflow process yet: none
+NF_PENDING = set()
 
 
 def _read(name):
@@ -127,10 +123,10 @@ def test_every_snakemake_rule_has_a_nextflow_process(tool):
     nf = [f"{tool}.nf"] + _nf_includes(tool)
     # guard against patterns that silently find nothing
     assert smk[1:] == ["peakfilter.smk", "peakconsensus.smk", "peakidr.smk", "peakqc.smk"], smk
-    assert nf[1:] == ["peakfilter.nf", "peakconsensus.nf", "peakidr.nf"], nf
+    assert nf[1:] == ["peakfilter.nf", "peakconsensus.nf", "peakidr.nf", "peakqc.nf"], nf
     rules = set().union(*(_rules(x) for x in smk))
     processes = set().union(*(_processes(x) for x in nf))
-    assert {"FilterPeakBam", "FindPeaks", "GenerateTrack"} <= rules, rules
+    assert {"FilterPeakBam", "FindPeaks", "GenerateTrack", "PeakQC_multiqc"} <= rules, rules
     assert processes - rules == set(), "process without a rule"
     missing = rules - processes
     assert missing - NF_PENDING == set(), "Snakemake rule without a Nextflow process"
@@ -160,13 +156,16 @@ def test_includes_are_resolved_for_the_peaks_templates():
         assert 'include { FilterPeakBam } from "peakfilter.nf"' in lines, tool
         assert 'include { PeakConsensus } from "peakconsensus.nf"' in lines, tool
         assert 'include { PeakIDR; PeakIDRSummary } from "peakidr.nf"' in lines, tool
+        assert 'include { PEAKQC } from "peakqc.nf"' in lines, tool
         for line in lines:
             assert (WORKFLOWS / line.split()[-1].strip('"')).is_file(), line
         # peakidr.nf uses the functions of peakconsensus.nf, the order of Snakemake
         assert lines.index('include { PeakConsensus } from "peakconsensus.nf"') < lines.index(
             'include { PeakIDR; PeakIDRSummary } from "peakidr.nf"'), tool
+        # and so does peakqc.nf, which also uses peak_filter_inputs of peakfilter.nf
+        assert lines[-1] == 'include { PEAKQC } from "peakqc.nf"', tool
     # no include inside the included file, those are not resolved
-    for name in ("peakfilter.nf", "peakconsensus.nf", "peakidr.nf"):
+    for name in ("peakfilter.nf", "peakconsensus.nf", "peakidr.nf", "peakqc.nf"):
         assert not re.search(r"^include ", _read(name), flags=re.M), name
 
 
@@ -297,7 +296,9 @@ def test_filterpeakbam_runs_for_every_ip_and_control_once():
     assert "checkIfExists: true" in body
     for tool in TOOLS:
         macs = _read(f"{tool}.nf")
-        assert "FilterPeakBam(peak_filter_inputs(PEAKSAMPLES.toList(), PEAKTYPES))" in macs, tool
+        # peak_qc_filter_inputs: nothing without the QC, see test_peakqc_samples_are_the_ones_of_snakemake
+        assert ("FilterPeakBam(peak_filter_inputs(PEAKSAMPLES.toList(), PEAKTYPES).mix(peak_qc_filter_inputs()))"
+                in macs), tool
         assert "FindPeaks(peak_call_inputs(PEAKSAMPLES.toList(), PEAKTYPES, FilterPeakBam.out.bam).map{" in macs, tool
 
 
@@ -370,7 +371,8 @@ def test_findpeaks_variables_are_the_params_of_the_rule(tool):
     assert f'if (filename == "${{name_of(sample)}}_peak_${{type}}.bed.gz")      "{_nf_path(peak)}"' in process
     assert f'else if (filename.endsWith(".log"))        "{_nf_path(log)}"' in process
     assert 'else        "PEAKS/${SCOMBO}/${cond_of(sample)}/${filename}"' in process
-    assert 'path "*_peak_${type}_*", optional: true, emit: macs' in process
+    # keyed by sample and BAM type, the QC picks the reports of MACS from it (_peaks.xls)
+    assert 'tuple val(sample), val(type), path("*_peak_${type}_*"), optional: true, emit: macs' in process
     assert "threads: 1" in rule and "cpus 1" in process
 
 
@@ -671,6 +673,655 @@ def test_no_job_on_fewer_files_than_expected():
     assert "return tuple(type, names.collect{ name -> got[name] })" in body
     links = text.split("def peak_stage_links(paths, staged){")[1].split("\n}")[0]
     assert "if (paths.size() != found.size()){" in links and "throw new Exception(" in links
+
+
+# --------------------------------------------------------------------------- #
+# ChIP QC: the rules of peakqc.smk
+# --------------------------------------------------------------------------- #
+
+QC_RULES = [
+    "PeakQC_samtools", "PeakQC_preseq", "PeakQC_crosscorr", "PeakQC_bigwig", "PeakQC_fingerprint",
+    "PeakQC_correlation", "PeakQC_profile", "PeakQC_annotate", "PeakQC_annotate_consensus",
+    "PeakQC_tables", "PeakQC_multiqc",
+]
+
+# The log of a failed task on stderr. Four rules set a trap on EXIT themselves, which
+# removes their temporary directory and would replace the one of the setup: in the
+# process that trap does both.
+QC_TMPD_TRAP = (
+    "trap 'rm -rf \"$tmpd\"' EXIT",
+    "trap 'rc=\\$?; rm -rf \"\\$tmpd\"; if [[ \\$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT",
+)
+
+# HOMER runs in a directory of its own and gets the genome by its absolute path,
+# params.fa of the rule
+QC_GENOME = 'genome="\\$PWD/${fa}"; '
+
+QC_ANNOTATE_MAP = [
+    QC_TMPD_TRAP,
+    ("{input.pk}", "${pk}"),
+    # the staged annotation is read
+    ("gzip -cdf {params.anno}", "gzip -cdf ${af}"),
+    ("{params.fa}", '"\\$genome"'),
+    ("{params.fmt}", "${fmt}"),
+    ("{params.apara}", "${opts}"),
+    ("{output.anno}", "${oa}"),
+    ("{log}", "${ol}"),
+]
+
+# process -> (first output its directory is made for, TMP of the rule, text after the
+# links, placeholders of the rule and what the process puts there)
+QC_SCRIPTS = {
+    "PeakQC_samtools": ("of", False, "", [
+        ("{input.bam}", "${ib}"),
+        ("{output.flagstat}", "${of}"),
+        ("{output.idxstats}", "${oi}"),
+        ("{output.stats}", "${ot}"),
+        ("{log}", "${ol}"),
+    ]),
+    "PeakQC_preseq": ("oc", False, "", [
+        ("{params.paired}", "${paired}"),
+        ("{output.lc}", "${oc}"),
+        ("{params.ppara}", "${opts}"),
+        ("{input.bam}", "${ib}"),
+        ("{log}", "${ol}"),
+    ]),
+    "PeakQC_crosscorr": ("os", True, "", [
+        ("{input.bam}", "${ib}"),
+        ("{output.pdf}", "${op}"),
+        ("{output.spp}", "${os}"),
+        ("{params.cpara}", "${opts}"),
+        ("{log}", "${ol}"),
+    ]),
+    "PeakQC_bigwig": ("ow", False, "", [
+        ("{input.bam}", "${ib}"),
+        ("{output.bw}", "${ow}"),
+        ("{params.pext}", "${extend}"),
+        ("{threads}", "${task.cpus}"),
+        ("{log}", "${ol}"),
+    ]),
+    "PeakQC_fingerprint": ("ow", False, "", [
+        ("{params.labels}", "${labels}"),
+        ("{input.bams}", "${fl}"),
+        ("{output.raw}", "${ow}"),
+        ("{output.metrics}", "${om}"),
+        ("{output.pdf}", "${op}"),
+        ("{params.pext}", "${extend}"),
+        ("{threads}", "${task.cpus}"),
+        ("{params.fpara}", "${opts}"),
+        ("{log}", "${ol}"),
+    ]),
+    "PeakQC_correlation": ("on", False, "", [
+        ("{params.labels}", "${labels}"),
+        ("{input.bams}", "${fl}"),
+        ("{output.npz}", "${on}"),
+        ("{output.tab}", "${ot}"),
+        ("{output.pdf}", "${op}"),
+        ("{threads}", "${task.cpus}"),
+        ("{params.cpara}", "${opts}"),
+        ("{params.ppara}", "${plot}"),
+        ("{log}", "${ol}"),
+    ]),
+    "PeakQC_profile": ("om", True, "", [
+        QC_TMPD_TRAP,
+        # the staged annotation is read, the message names the path of the config
+        ("gzip -cdf {params.anno}", "gzip -cdf ${af}"),
+        ("{params.anno}", "${anno}"),
+        ("{params.labels}", "${labels}"),
+        ("{input.bw}", "${fl}"),
+        ("{output.mat}", "${om}"),
+        ("{output.tab}", "${ot}"),
+        ("{output.pdf}", "${op}"),
+        ("{threads}", "${task.cpus}"),
+        ("{params.ppara}", "${opts}"),
+        ("{log}", "${ol}"),
+    ]),
+    "PeakQC_annotate": ("oa", True, QC_GENOME, QC_ANNOTATE_MAP),
+    "PeakQC_annotate_consensus": ("oa", True, QC_GENOME, QC_ANNOTATE_MAP),
+    "PeakQC_tables": ("of", True, "", [
+        QC_TMPD_TRAP,
+        ("rm -f {output}", "rm -f ${outs}"),
+        ("{params.labels}", "${labels}"),
+        ("{input.bams}", "${bl}"),
+        ("{input.peaks}", "${pl}"),
+        ("{input.homer}", "${hl}"),
+        ("{params.bins}", "${BINS}"),
+        ("{output.frip}", "${of}"),
+        ("{output.peakcount}", "${oc}"),
+        ("{output.anno}", "${oa}"),
+        ("{log}", "${ol}"),
+    ]),
+    "PeakQC_multiqc": ("oh", False, "", [
+        # the rule works in the directory of the results and drops the copies of an earlier
+        # run there. The task works on a directory of its own, where there are none, and
+        # drops the published ones as well
+        ("rm -f $SCAN/idr_*_mqc.tsv", 'rm -f \\$SCAN/idr_*_mqc.tsv "${top}"/\\$SCAN/idr_*_mqc.tsv'),
+        ("rm -f QC/$x", 'rm -f QC/\\$x "${top}"/QC/\\$x'),
+        ("{output.html}", "${oh}"),
+        ("{wildcards.combo}", "${SCOMBO}"),
+        ("{input.idr}", "${il}"),
+        ("{input.peaks}", "${pl}"),
+        ("{params.mpara}", "${opts}"),
+        ("{params.qctype}", "${type}"),
+        ("{log}", "${ol}"),
+    ]),
+}
+
+# process -> (key of its output, name of the output channel, outputs of the rule and the
+# variables of the script that hold their paths)
+QC_OUTPUTS = {
+    "PeakQC_samtools": ("val(sample), val(type)", "qc", [("flagstat", "of"), ("idxstats", "oi"), ("stats", "ot")]),
+    "PeakQC_preseq": ("val(sample)", "qc", [("lc", "oc")]),
+    "PeakQC_crosscorr": ("val(sample), val(type)", "qc", [("spp", "os"), ("pdf", "op")]),
+    "PeakQC_bigwig": ("val(sample), val(type)", "qc", [("bw", "ow")]),
+    "PeakQC_fingerprint": ("val(type)", "qc", [("raw", "ow"), ("metrics", "om"), ("pdf", "op")]),
+    "PeakQC_correlation": ("val(type)", "qc", [("npz", "on"), ("tab", "ot"), ("pdf", "op")]),
+    "PeakQC_profile": ("val(type)", "qc", [("mat", "om"), ("tab", "ot"), ("pdf", "op")]),
+    "PeakQC_annotate": ("val(sample), val(type)", "qc", [("anno", "oa")]),
+    "PeakQC_annotate_consensus": ("val(type)", "anno", [("anno", "oa")]),
+    "PeakQC_tables": ("val(type)", "qc", [("frip", "of"), ("peakcount", "oc")]),
+}
+
+QC_FILTERED = "PEAKS/${SCOMBO}/FILTERED/${sample}_mapped_${type}.bam"
+QC_PEAK = "PEAKS/${SCOMBO}/${sample}_peak_${type}.bed.gz"
+
+
+def _qc_setup(out, tmp=False, extra=""):
+    """_setup() with the directory TMP of the rules that write temporary files."""
+    return _setup(out).replace("mkdir -p ", "mkdir -p TMP " if tmp else "mkdir -p ") + extra
+
+
+def _qc_section(rule, name):
+    """One section of a rule of peakqc.smk: what follows 'input:', 'output:', ..."""
+    parts = re.split(r"^\s+(input|output|log|conda|container|threads|params|shell):", "\n" + rule, flags=re.M)
+    found = dict(zip(parts[1::2], parts[2::2]))
+    assert list(found)[-1] == "shell", list(found)
+    return found[name]
+
+
+def _qc_entries(rule, name):
+    """The entries 'name = expression' of a section of a rule, in their order."""
+    entries = []
+    for line in _qc_section(rule, name).splitlines():
+        line = line.strip().rstrip(",")
+        if line:
+            entries.append(tuple(line.split(" = ", 1)))
+    assert entries and all(len(x) == 2 for x in entries), (name, entries)
+    return entries
+
+
+def _qc_path(expr):
+    """A path of peakqc.smk in the notation of the Nextflow template:
+    "QC/PEAKS/{combo}/{file}_"+PEAKQCTYPE+".bw" is QC/PEAKS/${SCOMBO}/${sample}_${type}.bw,
+    PEAKENV of the Snakemake header is PEAKSENV."""
+    text = expr.strip().replace('"+PEAKQCTYPE+"', "{type}").replace('"+PEAKENV+"', "\x00")
+    assert re.fullmatch(r'"[^"+]+"', text), expr
+    return _nf_path(text[1:-1]).replace("\x00", "${PEAKSENV}")
+
+
+def _qc_expand(expr, samples):
+    """The pattern of an expand() over 'samples' and the BAM type of the QC, in the
+    notation of the Nextflow template."""
+    found = re.fullmatch(r'expand\("([^"]+)", combo=combo, file=(\w+), type=PEAKQCTYPE\)', expr)
+    assert found and found.group(2) == samples, expr
+    return _nf_path(found.group(1))
+
+
+def _qc_publish(*dirs):
+    lines = [r'if \(filename\.startsWith\("%s"\)\)\s+filename\s+' % re.escape(x) for x in dirs + ("LOGS/${SCOMBO}/",)]
+    return (r'publishDir "\$\{workflow\.workDir\}/\.\./" , mode: \'link\',\s+saveAs: \{filename ->\s+'
+            + "else ".join(lines) + r"\}")
+
+
+def _qc_text():
+    return "\n".join(comment_remover(_read("peakqc.nf").splitlines()))
+
+
+def _qc_workflow():
+    return _qc_text().split("workflow PEAKQC{")[1]
+
+
+def test_peakqc_rules_are_the_ones_of_this_file():
+    """Guard for the tables of this section: every rule of peakqc.smk is compared."""
+    assert sorted(_rules("peakqc.smk")) == sorted(QC_RULES) == sorted(QC_SCRIPTS)
+    assert sorted(_processes("peakqc.nf")) == sorted(QC_RULES)
+    assert sorted(QC_OUTPUTS) == sorted(set(QC_RULES) - {"PeakQC_multiqc"})
+    # the order of the template is the order of the rules
+    text = _read("peakqc.nf")
+    assert [text.index(f"process {x}{{") for x in QC_RULES] == sorted(text.index(f"process {x}{{") for x in QC_RULES)
+
+
+@pytest.mark.parametrize("name", QC_RULES)
+def test_peakqc_scripts_are_the_shells_of_the_rules(name):
+    out, tmp, extra, mapping = QC_SCRIPTS[name]
+    shell = _smk_shell("peakqc.smk", name)
+    # a rule with temporary files, and only such a rule, gets the directory TMP
+    assert ("TMP" in shell) == tmp, name
+    assert _nf_script("peakqc.nf", name) == _qc_setup(out, tmp, extra) + _translate(shell, mapping)
+
+
+def test_peakqc_annotation_rules_share_their_shell():
+    """One table of placeholders for the two HOMER rules: their shells are the same."""
+    assert _smk_shell("peakqc.smk", "PeakQC_annotate") == _smk_shell("peakqc.smk", "PeakQC_annotate_consensus")
+    assert _nf_script("peakqc.nf", "PeakQC_annotate") == _nf_script("peakqc.nf", "PeakQC_annotate_consensus")
+    # a temporary directory is removed on EXIT in exactly the rules whose trap is replaced
+    for name in QC_RULES:
+        assert ("trap '" in _smk_shell("peakqc.smk", name)) == (QC_TMPD_TRAP in QC_SCRIPTS[name][3]), name
+
+
+@pytest.mark.parametrize("name", sorted(QC_OUTPUTS))
+def test_peakqc_outputs_and_logs_are_the_ones_of_the_rule(name):
+    key, emit, variables = QC_OUTPUTS[name]
+    rule = _smk_rule("peakqc.smk", name)
+    process = _nf_process("peakqc.nf", name)
+    outputs = _qc_entries(rule, "output")
+    if name == "PeakQC_tables":
+        # the third table only with an annotation, an optional output of its own
+        assert outputs.pop() == ("anno", '["QC/PEAKS/{combo}/annotation_mqc.tsv"] if PEAKQCANNO else []')
+        anno = "QC/PEAKS/${SCOMBO}/annotation_mqc.tsv"
+        assert f"def oa = meta.anno ? \"{anno}\" : ''" in process
+        assert f'path "{anno}", optional: true, emit: anno' in process
+        # {output} of the shell
+        assert "def outs = [of, oc, oa].findAll{ entry -> entry }.join(' ')" in process
+    assert [x[0] for x in outputs] == [x[0] for x in variables]
+    paths = [_qc_path(x[1]) for x in outputs]
+    for (_, var), path in zip(variables, paths):
+        assert f'def {var} = "{path}"' in process, var
+    assert f"tuple {key}, " + ", ".join(f'path("{x}")' for x in paths) + f", emit: {emit}" in process
+    # a file of a sample keeps the path of the sample, a file of the run sits in the directory
+    where = "PEAKS/${SCOMBO}/CONSENSUS/" if name == "PeakQC_annotate_consensus" else "QC/PEAKS/${SCOMBO}/"
+    persample = key.startswith("val(sample)")
+    for path in paths:
+        assert path.startswith(where + ("${sample}" if persample else "")) and ("${sample}" in path) == persample, path
+    log = _qc_path(_qc_section(rule, "log"))
+    assert log.startswith("LOGS/${SCOMBO}/" + ("${sample}/" if persample else "") + "PEAKS/${PEAKSENV}/peakqc_"), log
+    assert f'def ol = "{log}"' in process and f'path "{log}", emit: log' in process
+    # published under the name they have in the task
+    assert re.search(_qc_publish(where), process), process
+
+
+@pytest.mark.parametrize("name", QC_RULES)
+def test_peakqc_envs_and_threads_are_the_ones_of_the_rule(name):
+    rule = _smk_rule("peakqc.smk", name)
+    process = _nf_process("peakqc.nf", name)
+    env = re.search(r'"(\w+)\.yaml"', _qc_section(rule, "conda")).group(1)
+    assert (WORKFLOWS.parent / "envs" / f"{env}.yaml").is_file(), env
+    assert f'conda "{env}.yaml"' in process
+    assert f'container: "oras://jfallmann/monsda:{env}"' in rule
+    assert f'container "oras://jfallmann/monsda:"+"{env}"' in process
+    # MAXTHREAD of the Snakemake header is THREADS of header.nf
+    threads = _qc_section(rule, "threads").strip()
+    assert {"1": "cpus 1", "MAXTHREAD": "cpus THREADS"}[threads] in process, threads
+    assert "\nTHREADS = get_always('MAXTHREAD')\n" in _read("header.nf")
+    # the deepTools calls are the ones with threads
+    assert (threads == "MAXTHREAD") == (env == "deeptools"), name
+
+
+def test_peakqc_inputs_are_the_files_of_the_rules():
+    """The files a rule reads, at the paths of the rule below the work directory of the
+    task (peak_stage_links)."""
+    rules = {x: _smk_rule("peakqc.smk", x) for x in QC_RULES}
+    inputs = {x: dict(_qc_entries(rules[x], "input")) for x in QC_RULES}
+    process = {x: _nf_process("peakqc.nf", x) for x in QC_RULES}
+    # one sample: the filtered BAM of the QC type, with its index where the tool reads it
+    for name, index in (("PeakQC_samtools", True), ("PeakQC_crosscorr", False), ("PeakQC_bigwig", True)):
+        assert _qc_path(inputs[name]["bam"]) == QC_FILTERED, name
+        assert sorted(inputs[name]) == (["bai", "bam"] if index else ["bam"]), name
+        assert f'def ib = "{QC_FILTERED}"' in process[name], name
+        links = "peak_stage_links([ib, ib+'.bai'], [bam, bai])" if index else "peak_stage_links([ib], bam)"
+        assert f"def links = {links}" in process[name], name
+        if index:
+            assert _qc_path(inputs[name]["bai"]) == QC_FILTERED + ".bai", name
+    # preseq reads the unique reads with their duplicates, whatever the type of the QC
+    unique = "PEAKS/${SCOMBO}/FILTERED/${sample}_mapped_sorted_unique.bam"
+    assert _qc_path(inputs["PeakQC_preseq"]["bam"]) == unique and list(inputs["PeakQC_preseq"]) == ["bam"]
+    assert f'def ib = "{unique}"' in process["PeakQC_preseq"]
+    assert "def links = peak_stage_links([ib], bam)" in process["PeakQC_preseq"]
+    assert "val(type)" not in process["PeakQC_preseq"]
+    # all samples of the QC in one call
+    for name in ("PeakQC_fingerprint", "PeakQC_correlation"):
+        assert _qc_expand(inputs[name]["bams"], "PEAKQCSAMPLES") == QC_FILTERED, name
+        assert _qc_expand(inputs[name]["bais"], "PEAKQCSAMPLES") == QC_FILTERED + ".bai", name
+        assert f'def ib = meta.samples.collect{{ sample -> "{QC_FILTERED}" }}' in process[name], name
+        assert ("def links = peak_stage_links(ib, bams)+peak_stage_links(ib.collect{ entry -> entry+'.bai' }, bais)"
+                in process[name]), name
+        assert "def fl = ib.join(' ')" in process[name] and "def labels = meta.labels.join(' ')" in process[name], name
+    track = _qc_expand(inputs["PeakQC_profile"]["bw"], "PEAKQCSAMPLES")
+    assert track == _qc_path(dict(_qc_entries(rules["PeakQC_bigwig"], "output"))["bw"])
+    assert f'def iw = meta.samples.collect{{ sample -> "{track}" }}' in process["PeakQC_profile"]
+    assert "def links = peak_stage_links(iw, bws)" in process["PeakQC_profile"]
+    assert "def fl = iw.join(' ')" in process["PeakQC_profile"]
+    # HOMER: the peak file of the sample or the consensus set, the unzipped genome
+    assert _qc_path(inputs["PeakQC_annotate"]["pk"]) == QC_PEAK
+    consensus = _qc_path(inputs["PeakQC_annotate_consensus"]["pk"])
+    assert consensus == "PEAKS/${SCOMBO}/CONSENSUS/consensus_${type}.bed.gz"
+    for name, peak in (("PeakQC_annotate", QC_PEAK), ("PeakQC_annotate_consensus", consensus)):
+        assert inputs[name]["fa"] == "rules.UnzipGenome.output.fa", name
+        assert "fa = lambda wildcards, input: os.path.abspath(str(input.fa))" in rules[name], name
+        assert f'def pk = "{peak}"' in process[name] and "def links = peak_stage_links([pk], peak)" in process[name], name
+        assert "path(peak, stageAs: 'peak/*'), path(fa), path(annotation, stageAs: 'annotation/*')" in process[name], name
+        assert "def af = annotation.toString()" in process[name], name
+    # the tables: BAM, peaks and annotation of every IP sample, in the order of the labels
+    tables = inputs["PeakQC_tables"]
+    assert _qc_expand(tables["bams"], "PEAKIPS") == QC_FILTERED and _qc_expand(tables["peaks"], "PEAKIPS") == QC_PEAK
+    assert tables["homer"].endswith(" if PEAKQCANNO else []")
+    homer = _qc_expand(tables["homer"][:-len(" if PEAKQCANNO else []")], "PEAKIPS")
+    assert homer == _qc_path(dict(_qc_entries(rules["PeakQC_annotate"], "output"))["anno"])
+    text = process["PeakQC_tables"]
+    assert f'def ib = meta.samples.collect{{ sample -> "{QC_FILTERED}" }}' in text
+    assert f'def pk = meta.samples.collect{{ sample -> "{QC_PEAK}" }}' in text
+    assert f'def ih = meta.anno ? meta.samples.collect{{ sample -> "{homer}" }} : []' in text
+    assert "def links = peak_stage_links(ib, bams)+peak_stage_links(pk, peaks)+peak_stage_links(ih, homer)" in text
+    assert "def bl = ib.join(' ')" in text and "def pl = pk.join(' ')" in text and "def hl = ih.join(' ')" in text
+
+
+def test_peakqc_multiqc_reads_the_qc_files_of_the_run():
+    """The rule reads QC/PEAKS/{combo} of the results. The task builds that directory
+    below its work directory from the QC files of the tasks of this run, at the paths they
+    have there, and runs the shell of the rule on it. What the rule copies into the
+    directory of the results (table of the IDR step, reports of MACS) is published."""
+    rule = _smk_rule("peakqc.smk", "PeakQC_multiqc")
+    process = _nf_process("peakqc.nf", "PeakQC_multiqc")
+    inputs = dict(_qc_entries(rule, "input"))
+    assert list(inputs) == ["qc", "peaks", "idr"] and inputs["qc"] == "PEAKQCFILES"
+    assert _qc_expand(inputs["peaks"], "PEAKIPS") == QC_PEAK
+    assert inputs["idr"] == 'expand("PEAKS/{combo}/IDR/idr_{type}_mqc.tsv", combo=combo, type=PEAKQCTYPE) if PEAKIDR else []'
+    table = "PEAKS/${SCOMBO}/IDR/idr_${type}_mqc.tsv"
+    assert f'tuple val(type), path("{table}"), emit: table' in _nf_process("peakidr.nf", "PeakIDRSummary")
+    assert f'def idrs = meta.idr ? ["{table}"] : []' in process and "def il = idrs.join(' ')" in process
+    assert f'def pk = meta.samples.collect{{ sample -> "{QC_PEAK}" }}' in process and "def pl = pk.join(' ')" in process
+    # x=${p%.bed.gz}_peaks.xls of the shell
+    written = QC_PEAK[:-len(".bed.gz")] + "_peaks.xls"
+    assert "x=${{p%.bed.gz}}_peaks.xls" in rule
+    assert f'def xls = meta.reports.collect{{ sample -> "{written}" }}' in process
+    assert ("def links = peak_stage_links(meta.files, qc)+peak_stage_links(idrs, idr)+peak_stage_links(xls, macs)"
+            in process)
+    assert ("tuple val(type), val(meta), path(qc, stageAs: 'qc/?/*'), path(idr, stageAs: 'idr/?/*'), "
+            "path(macs, stageAs: 'macs/?/*')") in process
+    # the report, as the rule names it; MULTI must not rename it (-n after the option)
+    assert _qc_entries(rule, "output") == [("html", 'report("QC/Multi/PEAKS/{combo}/multiqc_report.html", category="QC")')]
+    html = "QC/Multi/PEAKS/${SCOMBO}/multiqc_report.html"
+    log = _qc_path(_qc_section(rule, "log"))
+    assert log == "LOGS/${SCOMBO}/PEAKS/${PEAKSENV}/peakqc_multiqc.log"
+    assert f'def oh = "{html}"' in process and f'path "{html}", emit: html' in process
+    assert f'def ol = "{log}"' in process and f'path "{log}", emit: log' in process
+    # what the shell writes besides: the data of the report (-z) and the copies in SCAN
+    shell = _smk_shell("peakqc.smk", "PeakQC_multiqc")
+    assert "SCAN=QC/PEAKS/{wildcards.combo}" in shell and "cp -f $f $SCAN/" in shell and "cp -f $x QC/$x" in shell
+    assert " -z -o $OUT " in shell and '"data_dir_name: multiqc_data"' in shell
+    assert 'path "QC/Multi/PEAKS/${SCOMBO}/multiqc_data.zip", optional: true, emit: data' in process
+    assert 'path "QC/PEAKS/${SCOMBO}/idr_*_mqc.tsv", optional: true, emit: idr' in process
+    assert 'path "QC/PEAKS/${SCOMBO}/**_peaks.xls", optional: true, emit: macs' in process
+    # the directory of the results, as for the files of MACS in FindPeaks
+    assert 'def top = "${workflow.workDir}/.."' in process
+    assert re.search(_qc_publish("QC/Multi/PEAKS/${SCOMBO}/", "QC/PEAKS/${SCOMBO}/"), process), process
+    # the directory: every QC file of the run at the path it has below the work directory
+    # of the task that wrote it, which is the path of its rule
+    text = _qc_text()
+    path = text.split("def peak_qc_task_path(found){")[1].split("\n}")[0]
+    assert "def below = workflow.workDir.relativize(found)" in path
+    assert "return below.subpath(2, below.getNameCount()).toString()" in path and "throw new Exception(" in path
+    report = text.split("def peak_qc_report_inputs(qc, ips, qcfiles, idrtables, macs){")[1].split("\n}")[0]
+    assert "[peak_qc_task_path(entry), entry]" in report and ".toSorted{ a, b -> a[0] <=> b[0] }" in report
+    assert "idrtables.filter{ type, table -> type == qc.type }" in report
+    assert "macs.filter{ sample, type, written -> type == qc.type }" in report
+    assert "entry.getName().endsWith('_peaks.xls')" in report
+    assert ("def meta = [files: files.collect{ entry -> entry[0] }, samples: ips, reports: xls.collect{ entry -> entry[0] }, "
+            "idr: idr ? true : false, opts: qc.run.MULTI ?: '']") in report
+    # the files the rule waits for are the outputs of the processes the report waits for
+    workflow = _qc_workflow()
+    assert ("qcfiles = PeakQC_samtools.out.qc.mix(PeakQC_preseq.out.qc, PeakQC_crosscorr.out.qc, PeakQC_bigwig.out.qc, "
+            "PeakQC_fingerprint.out.qc, PeakQC_correlation.out.qc, annofiles, PeakQC_tables.out.qc, "
+            "PeakQC_tables.out.anno)") in workflow
+    assert "annofiles = PeakQC_profile.out.qc.mix(PeakQC_annotate.out.qc)" in workflow
+    assert "PeakQC_multiqc(peak_qc_report_inputs(qc, ips, qcfiles, idrtables, macs))" in workflow
+    smk = _read("peakqc.smk")
+    files = smk.split("PEAKQCFILES = (")[1].split("rule PeakQC_multiqc:")[0]
+    waited = set()
+    for pattern, names, values in re.findall(r'expand\("QC/PEAKS/\{combo\}/([^"]+)", combo=combo[^\n]*?(ext|table)=\[([^\]]+)\]\)', files):
+        for value in re.findall(r"'([^']+)'", values):
+            waited.add(_nf_path(pattern.replace("{" + names + "}", value)))
+    waited |= {_nf_path(x) for x in re.findall(r'expand\("QC/PEAKS/\{combo\}/([^"]+)", combo=combo(?:, file=\w+)?(?:, type=PEAKQCTYPE)?\)', files)}
+    written = set()
+    for name in set(QC_OUTPUTS) - {"PeakQC_annotate_consensus"}:
+        written |= {_qc_path(x[1])[len("QC/PEAKS/${SCOMBO}/"):] for x in _qc_entries(_smk_rule("peakqc.smk", name), "output")
+                    if not x[1].startswith("[")}
+    written.add("annotation_mqc.tsv")
+    # the rule does not wait for the plot of the cross-correlation, the report does not read it
+    assert written - waited == {"${sample}_${type}.spp.pdf"}, (written - waited, waited - written)
+    assert waited - written == set()
+    # the annotated consensus sets are a target of the run and no file of that directory
+    assert 'expand("PEAKS/{combo}/CONSENSUS/consensus_{type}.annotatePeaks.txt", combo=combo, type=PEAKQCTYPES)' in files
+
+
+def test_peakqc_settings_come_from_params_py():
+    """BAM type, samples, labels, annotation, read layouts and tool options of the QC:
+    Snakemake asks MONSDA.Params when the sub-workflow starts and in the rules, Nextflow
+    gets the answers of the same functions as the parameter PEAKQCMETA (nf_peak_qc). What
+    a task needs is its input meta: with -resume a changed option runs it again."""
+    smk = _read("peakqc.smk")
+    source = "".join(inspect.getsource(mw.nf_peak_qc).split())
+
+    def same(snakemake, python):
+        assert snakemake in smk, snakemake
+        assert "".join(python.split()) in source, python
+
+    same("PEAKQCTYPE = 'sorted_unique_dedup' if rundedup else 'sorted_unique'",
+         'qctype = "sorted_unique_dedup" if rundedup else "sorted_unique"')
+    same("PEAKQCSAMPLES = sorted(set(PEAKIPS) | set(get_peak_controls(config, PEAKPOOL, PEAKCONTROLPOOL)))",
+         "qcsamples = sorted(set(ips) | set(mp.get_peak_controls(config, samples, pool)))")
+    same("PEAKQCLABELS = peak_labels(PEAKQCSAMPLES)", "labels = mp.peak_labels(qcsamples)")
+    same("PEAKQCANNO = ANNOTATION if ANNOTATION and isinstance(ANNOTATION, str) else None",
+         "anno = (os.path.abspath(annotation) if annotation and isinstance(annotation, str) else None)")
+    same(r"PEAKQCANNOFMT = '-gff3' if PEAKQCANNO and re.search(r'\.gff3?(\.gz)?$', PEAKQCANNO, flags=re.IGNORECASE) else '-gtf'",
+         r'"-gff3" if re.search(r"\.gff3?(\.gz)?$", anno, flags=re.IGNORECASE) else "-gtf"')
+    same("PEAKQCEXTEND = '--extendReads' if peak_all_paired(PEAKQCSAMPLES, config, PEAKENV, PEAKCONTROLPOOL) else ''",
+         '"--extendReads" if mp.peak_all_paired(qcsamples, config, toolenv, pool) else ""')
+    # options of the calls for all samples
+    for key, name in (("FINGERPRINT", "fpara"), ("CORRELATION", "cpara"), ("CORRPLOT", "ppara"), ("PROFILE", "ppara"),
+                      ("MULTI", "mpara")):
+        assert f"{name} = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, '{key}')" in smk, key
+    assert mw.NF_PEAKQC_RUN_OPTIONS == ("FINGERPRINT", "CORRELATION", "CORRPLOT", "MULTI")
+    same("peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'MULTI')",
+         "(key, mp.peak_qc_run_option(qcsamples, config, toolenv, key)) for key in NF_PEAKQC_RUN_OPTIONS")
+    same("ppara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'PROFILE')",
+         'run["PROFILE"] = mp.peak_qc_run_option(qcsamples, config, toolenv, "PROFILE")')
+    # ANNOTATE of the consensus set: all IP samples have to agree, not the controls
+    same("apara = peak_qc_run_option(PEAKIPS, config, PEAKENV, 'ANNOTATE')",
+         'run["ANNOTATE"] = mp.peak_qc_run_option(ips, config, toolenv, "ANNOTATE")')
+    # options and read layout of one sample
+    same("paired = lambda wildcards: '-P' if peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL) == 'paired' else ''",
+         'if mp.peak_sequencing(sample, config, toolenv, pool) == "paired": entry["paired"] = True')
+    same("pext = lambda wildcards: '--extendReads' if peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL) == 'paired' else ''",
+         "for sample in qcsamples:")
+    for key, name in (("PRESEQ", "ppara"), ("CROSSCORR", "cpara"), ("ANNOTATE", "apara")):
+        assert f"{name} = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, '{key}')" in smk, key
+    assert mw.NF_PEAKQC_SAMPLE_OPTIONS == ("PRESEQ", "CROSSCORR")
+    assert "".join("for key in NF_PEAKQC_SAMPLE_OPTIONS: entry[key] = mp.peak_qc_option(sample, config, toolenv, key)".split()) in source
+    assert "".join('if anno and sample in ips: entry["ANNOTATE"] = mp.peak_qc_option(sample, config, toolenv, "ANNOTATE")'.split()) in source
+    # PEAKPOOL, PEAKCONTROLPOOL, PEAKIPS, rundedup and ANNOTATION of the Snakemake side
+    fetch = "".join(inspect.getsource(mw.nf_fetch_params).split())
+    assert ("qcmeta=nf_peak_qc(pairsamples,mp.samplecond(PEAKSAMPLES,config),config,PEAKSENV,controlpool,rundedup,"
+            "ANNOTATION,)") in fetch
+    # the annotation of the run: PEAKS.ANNOTATION, else GTF of the sample settings, GFF if
+    # there is no GTF, in both engines
+    assert "    if ANNOPEAK and ANNOPEAK != '':\n        ANNOTATION = ANNOPEAK\n    else:\n" in _read("header.smk")
+    assert "ifANNOPEAK:ANNOTATION=ANNOPEAKelse:" in fetch
+    assert 'ANNOTATION=(ANNO.get("GTF")if"GTF"inANNOandANNO.get("GTF")!=""elseANNO.get("GFF"))' in fetch
+    assert "ANNOTATION = ANNO.get('GTF') if 'GTF' in ANNO and ANNO.get('GTF') != '' else ANNO.get('GFF')" in _read("header.smk")
+
+    # in the template: nothing of it is worked out again, no option or config key is read
+    text = _qc_text()
+    for name in ("sample_params", "condparams", "SEQUENCING", "PEAKPAIRED", "replaceAll", "gff", "RUNDEDUP"):
+        assert name not in text, name
+    assert not re.search(r"\bsample_meta\(", text)
+    assert re.findall(r"get_always\(([^)]*)\)", text) == []
+    assert sorted(set(re.findall(r"peak_run_meta\('(\w+)'\)", text))) == ["PEAKCONSENSUS", "PEAKQCMETA"]
+    known = text.split("def peak_qc_meta(){")[1].split("\n}")[0]
+    assert "def known = peak_run_meta('PEAKQCMETA')" in known
+    assert ("return [type: known.type, samples: known.samples as List, labels: known.labels as List, "
+            "extend: known.extend ?: '',") in known
+    persample = text.split("def peak_qc_sample_meta(qc, sample, key = null){")[1].split("\n}")[0]
+    assert "def known = qc.sample[sample.toString()] ?: [:]" in persample
+    assert "return [paired: known.paired ? true : false, opts: key ? (known[key] ?: '') : '']" in persample
+    # what the script of a process reads of its input meta, and nothing else
+    used = {
+        "PeakQC_samtools": [],
+        "PeakQC_preseq": ["opts", "paired"],
+        "PeakQC_crosscorr": ["opts"],
+        "PeakQC_bigwig": ["paired"],
+        "PeakQC_fingerprint": ["extend", "labels", "opts", "samples"],
+        "PeakQC_correlation": ["labels", "opts", "plot", "samples"],
+        "PeakQC_profile": ["anno", "labels", "opts", "samples"],
+        "PeakQC_annotate": ["annofmt", "opts"],
+        "PeakQC_annotate_consensus": ["annofmt", "opts"],
+        "PeakQC_tables": ["anno", "labels", "samples"],
+        "PeakQC_multiqc": ["files", "idr", "opts", "reports", "samples"],
+    }
+    for name in QC_RULES:
+        process = _nf_process("peakqc.nf", name)
+        assert sorted(set(re.findall(r"\bmeta\.(\w+)", process))) == used[name], name
+        assert ("val(meta)" in process) == bool(used[name]), name
+        for lookup in ("peak_run_meta", "peak_qc_meta", "peak_qc_sample_meta", "get_always"):
+            assert lookup not in process, (name, lookup)
+        assert not re.search(r"\bqc\.(?!yaml)", process), name
+    assert "def paired = meta.paired ? '-P' : ''" in _nf_process("peakqc.nf", "PeakQC_preseq")
+    assert "def extend = meta.paired ? '--extendReads' : ''" in _nf_process("peakqc.nf", "PeakQC_bigwig")
+    assert "def extend = meta.extend ?: ''" in _nf_process("peakqc.nf", "PeakQC_fingerprint")
+    assert "def fmt = meta.annofmt" in _nf_process("peakqc.nf", "PeakQC_annotate")
+    assert "def anno = meta.anno" in _nf_process("peakqc.nf", "PeakQC_profile")
+    # the workflow hands every process the values of its rule
+    workflow = _qc_workflow()
+    for line in (
+        "tuple(sample, peak_qc_sample_meta(qc, sample, 'PRESEQ'), bam)",
+        "tuple(sample, type, peak_qc_sample_meta(qc, sample, 'CROSSCORR'), bam)",
+        "tuple(sample, type, peak_qc_sample_meta(qc, sample), bam, bai)",
+        "[samples: qc.samples, labels: qc.labels, extend: qc.extend, opts: qc.run.FINGERPRINT ?: '']",
+        "[samples: qc.samples, labels: qc.labels, opts: qc.run.CORRELATION ?: '', plot: qc.run.CORRPLOT ?: '']",
+        "[samples: qc.samples, labels: qc.labels, anno: qc.anno, opts: qc.run.PROFILE ?: '']",
+        "[annofmt: qc.annofmt, opts: peak_qc_sample_meta(qc, sample, 'ANNOTATE').opts]",
+        "[annofmt: qc.annofmt, opts: qc.run.ANNOTATE ?: '']",
+        "[samples: ips, labels: iplabels, anno: qc.anno ? true : false]",
+    ):
+        assert workflow.count(line) == 1, line
+
+
+def test_peakqc_samples_are_the_ones_of_snakemake():
+    """The rules per sample run for the IP samples and their controls (PEAKQCSAMPLES), the
+    annotation and the tables for the IP samples (PEAKIPS, PEAKLABELS of the consensus
+    set), all on the BAM type of the QC; preseq on sorted_unique."""
+    smk = _read("peakqc.smk")
+    files = smk.split("PEAKQCFILES = (")[1].split("rule PeakQC_multiqc:")[0]
+    assert ("file=PEAKQCSAMPLES, type=PEAKQCTYPE, ext=['flagstat', 'idxstats', 'stats', 'spp.out', 'bw'])" in files)
+    assert 'expand("QC/PEAKS/{combo}/{file}.lc_extrap.txt", combo=combo, file=PEAKQCSAMPLES)' in files
+    assert ('expand("QC/PEAKS/{combo}/{file}_peak_{type}.annotatePeaks.txt", combo=combo, file=PEAKIPS, type=PEAKQCTYPE)'
+            in files)
+    assert "labels = ' '.join(PEAKLABELS)" in _smk_rule("peakqc.smk", "PeakQC_tables")
+    for name in ("PeakQC_fingerprint", "PeakQC_correlation", "PeakQC_profile"):
+        assert "labels = ' '.join(PEAKQCLABELS)" in _smk_rule("peakqc.smk", name), name
+    workflow = _qc_workflow()
+    assert "qc = peak_qc_meta()" in workflow
+    assert "ips = peak_run_meta('PEAKCONSENSUS').samples as List" in workflow
+    assert "iplabels = peak_run_meta('PEAKCONSENSUS').labels as List" in workflow
+    assert "PEAKIPS = sorted(set(samplecond(PEAKSAMPLES, config)))" in _read("peakconsensus.smk")
+    assert "PEAKLABELS = peak_labels(PEAKIPS)" in _read("peakconsensus.smk")
+    assert "bams = peak_qc_bams(filtered, qc.samples, qc.type)" in workflow
+    assert "PeakQC_samtools(bams)" in workflow
+    assert "PeakQC_preseq(peak_qc_bams(filtered, qc.samples, 'sorted_unique').map{" in workflow
+    assert "PeakQC_crosscorr(bams.map{" in workflow and "PeakQC_bigwig(bams.map{" in workflow
+    # one call for all samples: the files in the order of the labels, a missing one stops the run
+    assert ("allbams = peak_files_by_type(qctype, bams.map{ sample, type, bam, bai -> tuple(type, sample, [bam, bai]) }, "
+            "qc.samples, 'PEAKQC BAMs')") in workflow
+    assert "PeakQC_fingerprint(allbams.map{" in workflow and "PeakQC_correlation(allbams.map{" in workflow
+    assert ("PeakQC_profile(peak_files_by_type(qctype, PeakQC_bigwig.out.qc.map{ sample, type, bw -> tuple(type, sample, bw) }, "
+            "qc.samples, 'PEAKQC signal tracks').map{") in workflow
+    assert ("ipbams = peak_files_by_type(qctype, peak_qc_bams(filtered, ips, qc.type).map{ sample, type, bam, bai -> "
+            "tuple(type, sample, bam) }, ips, 'PEAKQC BAMs of the tables')") in workflow
+    assert ("ippeaks = peak_files_by_type(qctype, peaks.filter{ sample, type, peak -> type == qc.type }.map{ sample, type, peak -> "
+            "tuple(type, sample, peak) }, ips, 'PEAKQC peaks of the tables')") in workflow
+    assert ("homer = peak_files_by_type(qctype, PeakQC_annotate.out.qc.map{ sample, type, anno -> tuple(type, sample, anno) }, "
+            "ips, 'PEAKQC annotation of the tables')") in workflow
+    assert "PeakQC_annotate(peaks.filter{ sample, type, peak -> type == qc.type }.combine(genome).map{" in workflow
+    # the consensus set of every BAM type of the run is annotated, PEAKQCTYPES
+    assert ("PEAKQCTYPES = ['sorted', 'sorted_unique', 'sorted_dedup', 'sorted_unique_dedup'] if rundedup else "
+            "['sorted', 'sorted_unique']") in smk
+    assert "PeakQC_annotate_consensus(consensus.combine(genome).map{ type, bed, saf, gtf, tab, fa ->" in workflow
+    text = _qc_text()
+    bams = text.split("def peak_qc_bams(filtered, samples, type){")[1].split("\n}")[0]
+    assert ("return filtered.filter{ sample, bamtype, bam, bai -> bamtype == type && wanted.contains(sample.toString()) }"
+            in bams)
+    # a control of the pool that no IP of the run uses is a sample of the QC in Snakemake
+    # (get_peak_controls reads the pool): its BAMs are filtered for the QC, the BAM type of
+    # the QC and the one preseq reads
+    source = "".join(inspect.getsource(mw.nf_peak_qc).split())
+    assert "called=set(ips)|{mp.resolve_peak_control(x,config,pool)forxinips}" in source
+    assert 'meta["filteronly"]=[xforxinqcsamplesifxnotincalled]' in source
+    fetch = "".join(inspect.getsource(mw.nf_fetch_params).split())
+    assert 'NF_PEAKTYPES_DEDUPifrundedupelseNF_PEAKTYPES,qcmeta["filteronly"]ifqcmetaelse(),' in fetch
+    assert "for sample in others:\n        add(sample)" in inspect.getsource(mw.nf_peak_bams)
+    inputs = text.split("def peak_qc_filter_inputs(){")[1].split("\n}")[0]
+    assert "if (!PEAKCHIPQC){\n        return Channel.empty()\n    }" in inputs
+    assert "return peak_filter_inputs(qc.filteronly, [qc.type, 'sorted_unique'].unique())" in inputs
+
+
+def test_chipqc_is_opt_in_in_both_engines():
+    """PEAKS.CHIPQC switches the QC on. In Snakemake the rules are below 'if PEAKCHIPQC:'
+    and their files are targets of themall only then; Nextflow sets the parameters
+    PEAKCHIPQC and PEAKQCMETA only then and calls the workflow PEAKQC only with them."""
+    smk = _read("peakqc.smk")
+    assert smk.count("\nif PEAKCHIPQC:\n") == 1
+    assert smk.index("\nif PEAKCHIPQC:\n") < min(smk.index(f"rule {x}:") for x in QC_RULES)
+    assert not re.search(r"^rule ", smk, flags=re.M)
+    assert "if not mp.peak_chipqc(config):\n        return None" in inspect.getsource(mw.nf_peak_qc)
+    fetch = inspect.getsource(mw.nf_fetch_params)
+    assert ('            if qcmeta is not None:\n'
+            '                retconf["PEAKCHIPQC"] = "enabled"\n'
+            '                retconf["PEAKQCMETA"] = shlex.quote(json.dumps(qcmeta))\n') in fetch
+    assert fetch.count('"PEAKCHIPQC"') == 1 and fetch.count('"PEAKQCMETA"') == 1
+    for tool in TOOLS:
+        smkmacs = _read(f"{tool}.smk")
+        assert "PEAKCHIPQC = peak_chipqc(config)" in smkmacs, tool
+        assert smkmacs.count("lambda wildcards: PEAKQCTARGETS if PEAKCHIPQC else []") == 4, tool
+        macs = _read(f"{tool}.nf")
+        assert "\nPEAKCHIPQC = get_always('PEAKCHIPQC') ?: null\n" in macs, tool
+        assert (
+            "    if (PEAKCHIPQC){\n"
+            "        PEAKQC(FilterPeakBam.out.bam, FindPeaks.out.peak, FindPeaks.out.macs, PeakConsensus.out.consensus, "
+            "PEAKIDR ? PeakIDRSummary.out.table : Channel.empty(), UnzipGenome.out.unzipped)\n"
+            "    }\n") in macs, tool
+        assert macs.count("PEAKQC(") == 1 and "PeakQC_" not in macs, tool
+    # the parameter of the QC is no global of a template: MONSDA would write params.g<name>
+    # for it everywhere, see nf_paramize
+    assert "PEAKQCMETA" not in re.findall(r"^(\w+) = ", _read("macs3.nf") + _read("header.nf"), flags=re.M)
+    workflow = _qc_text().split("workflow PEAKQC{")[1]
+    assert re.search(r"take:\s+filtered\s+peaks\s+macs\s+consensus\s+idrtables\s+genome\s+main:", workflow)
+    assert "emit:\n    report = PeakQC_multiqc.out.html" in workflow
+
+
+def test_peakqc_profile_and_annotation_need_an_annotation():
+    """Without annotation Snakemake has no rule for the profile and for HOMER, the tables
+    get no HOMER files and write no third table. Nextflow calls the three processes only
+    with qc.anno, which nf_peak_qc sets only for a run with annotation."""
+    smk = _read("peakqc.smk")
+    annotated = smk.split("\n    if PEAKQCANNO:\n")[1].split("\n    rule PeakQC_tables:")[0]
+    assert sorted(re.findall(r"^        rule (\w+):", annotated, flags=re.M)) == [
+        "PeakQC_annotate", "PeakQC_annotate_consensus", "PeakQC_profile"]
+    assert len(re.findall(r"^    rule (\w+):", smk, flags=re.M)) == len(QC_RULES) - 3
+    source = inspect.getsource(mw.nf_peak_qc)
+    assert '    if anno:\n        meta["anno"] = anno\n        meta["annofmt"] = (' in source
+    assert "PEAKQC: no annotation, the profile over genes and the annotation of " in source
+    assert "log.warning('PEAKQC: no annotation, the profile over genes and the annotation of the peaks are left out')" in smk
+    workflow = _qc_workflow()
+    block = workflow.split("    if (qc.anno){\n")[1]
+    with_anno, without = block.split("    } else {\n")
+    without = without.split("\n    }\n")[0]
+    assert "annotation = file(qc.anno, checkIfExists: true)" in with_anno
+    for name in ("PeakQC_profile(", "PeakQC_annotate(", "PeakQC_annotate_consensus("):
+        assert workflow.count(name) == 1 and with_anno.count(name) == 1, name
+    assert "homer = Channel.fromList(qctype).map{ type -> tuple(type, []) }" in without
+    assert "annofiles = Channel.empty()" in without
+    assert ("PeakQC_tables(ipbams.join(ippeaks).join(homer).map{ type, found, called, annotated ->"
+            in workflow.split("    } else {\n")[1])
 
 
 # --------------------------------------------------------------------------- #

@@ -19,11 +19,15 @@ PEAKTYPES = RUNDEDUP == 'enabled' ? ['sorted', 'sorted_unique', 'sorted_dedup', 
 // IDR between the replicates of a group, set with "IDR": true at the top level of PEAKS,
 // as PEAKIDR in the Snakemake template
 PEAKIDR = get_always('PEAKIDR') ?: null
+// ChIP QC, set with "CHIPQC": true at the top level of PEAKS, as PEAKCHIPQC in the
+// Snakemake template
+PEAKCHIPQC = get_always('PEAKCHIPQC') ?: null
 
 include { UnzipGenome; UnzipGenome_no_us } from "manipulate_genome.nf"
 include { FilterPeakBam } from "peakfilter.nf"
 include { PeakConsensus } from "peakconsensus.nf"
 include { PeakIDR; PeakIDRSummary } from "peakidr.nf"
+include { PEAKQC } from "peakqc.nf"
 
 // All per sample processes carry the sample key '<condition path>/<sample>' and the BAM
 // type, the publish paths are the ones of the Snakemake template with
@@ -56,7 +60,7 @@ process FindPeaks{
 
     output:
     tuple val(sample), val(type), path("*_peak_${type}.bed.gz"), emit: peak
-    path "*_peak_${type}_*", optional: true, emit: macs
+    tuple val(sample), val(type), path("*_peak_${type}_*"), optional: true, emit: macs
     path "*.log", emit: log
 
     script:
@@ -298,11 +302,12 @@ workflow PEAKS{
     main:
 
     // PEAKSAMPLES entries are "ip" or "ip:control" sample keys. The mapped BAMs of every IP
-    // and every control are filtered first, peaks are called on the filtered BAMs
+    // and every control are filtered first, peaks are called on the filtered BAMs. The QC
+    // can ask for the BAMs of a sample that is neither (peak_qc_filter_inputs)
     genomefile = Channel.fromPath(REF)
 
     UnzipGenome(genomefile)
-    FilterPeakBam(peak_filter_inputs(PEAKSAMPLES.toList(), PEAKTYPES))
+    FilterPeakBam(peak_filter_inputs(PEAKSAMPLES.toList(), PEAKTYPES).mix(peak_qc_filter_inputs()))
     FindPeaks(peak_call_inputs(PEAKSAMPLES.toList(), PEAKTYPES, FilterPeakBam.out.bam).map{ sample, type, bam, ctl, control ->
         tuple(sample, type, sample_params('macs2', 'FINDPEAKS', sample), sample_meta('PEAKBAMS', sample).format[type], bam, ctl, control)
     })
@@ -320,6 +325,10 @@ workflow PEAKS{
     if (PEAKIDR){
         PeakIDR(peak_idr_inputs(PEAKTYPES, FindPeaks.out.peak))
         PeakIDRSummary(peak_idr_tables(PEAKTYPES, PeakIDR.out.idr))
+    }
+    // ChIP QC and its MultiQC report, only if switched on
+    if (PEAKCHIPQC){
+        PEAKQC(FilterPeakBam.out.bam, FindPeaks.out.peak, FindPeaks.out.macs, PeakConsensus.out.consensus, PEAKIDR ? PeakIDRSummary.out.table : Channel.empty(), UnzipGenome.out.unzipped)
     }
 
     emit:

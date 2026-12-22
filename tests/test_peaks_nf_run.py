@@ -254,6 +254,10 @@ def _source(tool):
     # the two calls as the workflow of the template makes them
     calls = re.search(r"\n(    FilterPeakBam\(.*?\n    \}\)\n)", macs, flags=re.S).group(1)
     assert calls.count("\n") == 4 and "FindPeaks(peak_call_inputs(" in calls, calls
+    # without the ChIP QC, whose template is no part of this workflow: it adds the BAMs of
+    # samples that are neither IP nor control, see test_peaks_nf_qc.py
+    assert calls.count(".mix(peak_qc_filter_inputs())") == 1, calls
+    calls = calls.replace(".mix(peak_qc_filter_inputs())", "")
     workflow = "\nworkflow {\n" + calls + "}\n"
     return PREFIX.replace("TOOL", tool) + helpers + (WORKFLOWS / "peakfilter.nf").read_text() + find + workflow
 
