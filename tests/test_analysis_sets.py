@@ -247,18 +247,22 @@ def test_step_where_no_condition_with_a_set_takes_part_is_unnamed():
 
 
 def test_step_reference_follows_the_header():
-    """PEAKS reads the condition level before the tool level, TRACKS the tool level first."""
+    """PEAKS reads the condition level before the tool level, TRACKS the tool level first.
+    ANNOTATION of the step level is read, REFERENCE of the step level is not: the sub-config
+    of a run does not hold it (test_a_named_set_that_mixes_genomes_stops)."""
     config = with_step(cfg(), "TRACKS")
     cond = [ID, "wt"]
     assert mp.step_reference(config, "PEAKS", cond, "macs3") == ("GENOMES/ref.fa.gz", "GENOMES/ref.gtf.gz")
     config["PEAKS"]["REFERENCE"] = "GENOMES/step.fa.gz"
     config["PEAKS"]["ANNOTATION"] = "GENOMES/step.gtf.gz"
-    assert mp.step_reference(config, "PEAKS", cond, "macs3") == ("GENOMES/step.fa.gz", "GENOMES/step.gtf.gz")
+    assert mp.step_reference(config, "PEAKS", cond, "macs3") == ("GENOMES/ref.fa.gz", "GENOMES/step.gtf.gz")
     config["PEAKS"][ID]["wt"]["macs3"]["REFERENCE"] = "GENOMES/tool.fa.gz"
     assert mp.step_reference(config, "PEAKS", cond, "macs3")[0] == "GENOMES/tool.fa.gz"
     config["PEAKS"][ID]["wt"]["REFERENCE"] = "GENOMES/cond.fa.gz"
     assert mp.step_reference(config, "PEAKS", cond, "macs3")[0] == "GENOMES/cond.fa.gz"
-    assert mp.step_reference(config, "PEAKS", [ID, "ko"], "macs3")[0] == "GENOMES/step.fa.gz"
+    assert mp.step_reference(config, "PEAKS", [ID, "ko"], "macs3")[0] == "GENOMES/ref.fa.gz"
+    config["TRACKS"]["REFERENCE"] = "GENOMES/step.fa.gz"
+    assert mp.step_reference(config, "TRACKS", cond, "ucsc")[0] == "GENOMES/ref.fa.gz"
     config["TRACKS"][ID]["wt"]["REFERENCE"] = "GENOMES/cond.fa.gz"
     config["TRACKS"][ID]["wt"]["ucsc"]["REFERENCE"] = "GENOMES/tool.fa.gz"
     assert mp.step_reference(config, "TRACKS", cond, "ucsc")[0] == "GENOMES/tool.fa.gz"
@@ -292,10 +296,22 @@ def test_two_genomes_in_two_sets_are_fine():
     mp.check_analysis_sets(config)
 
 
-def test_a_named_set_that_mixes_genomes_stops():
+def test_a_named_set_that_mixes_genomes_stops(tmp_path, monkeypatch):
+    """Also with a REFERENCE at the level of the step: the sub-config of a run does not hold
+    that key, the run reads the genomes of SETTINGS, and the check judges by what the run
+    reads (the lookups of header.smk on the generated sub-config)."""
     config = cfg(sets={"wt": "a", "ko": "a"})
     config["SETTINGS"][ID]["ko"]["REFERENCE"] = "GENOMES/other.fa.gz"
     with pytest.raises(mu.ConfigError, match=r"PEAKS.*analysis set 'a'.*REFERENCE"):
+        mp.check_analysis_sets(config)
+    config["PEAKS"]["REFERENCE"] = "GENOMES/step.fa.gz"
+    ((_text, sub),) = _generate(config, "PEAKS", tmp_path, monkeypatch).values()
+    for cond in ("wt", "ko"):
+        pconf = sub["PEAKS"][ID][cond]
+        ref = pconf.get("REFERENCE", pconf["macs3"].get("REFERENCE", sub["PEAKS"].get("REFERENCE")))
+        assert ref is None
+        assert mp.step_reference(config, "PEAKS", [ID, cond], "macs3")[0] == sub["SETTINGS"][ID][cond]["REFERENCE"]
+    with pytest.raises(mu.ConfigError, match=r"PEAKS.*analysis set 'a'.*REFERENCE.*E/wt: REFERENCE GENOMES/ref.fa.gz"):
         mp.check_analysis_sets(config)
 
 

@@ -2702,7 +2702,11 @@ def _step_reference(config: dict, step: str, condition, tool=None) -> tuple:
     settings = settings if mu.dict_inst(settings) else {}
     tool = str(tool).split("_")[0] if tool else None
     levels = _REFERENCE_LEVELS.get(step, _REFERENCE_LEVELS_DEFAULT)
-    ref, reflevel = _step_level(config, step, condition, tool, "REFERENCE", levels)
+    # the sub-config of a run holds the entries of its conditions and, of the
+    # level of the step, the keys create_subworkflow carries (ANNOTATION is one
+    # of them, REFERENCE is not): a REFERENCE there never reaches the header
+    reflevels = tuple(x for x in levels if x != "step")
+    ref, reflevel = _step_level(config, step, condition, tool, "REFERENCE", reflevels)
     if not ref:
         ref, reflevel = settings.get("REFERENCE"), "SETTINGS"
     annolevels = ("condition",) if step in ("CIRCS", "FUSIONS") else levels
@@ -2725,6 +2729,10 @@ def step_reference(config: dict, step: str, condition, tool=None) -> tuple:
     (CIRCS and FUSIONS read ANNOTATION at the level of the condition only).
     Without a value there REFERENCE of SETTINGS, and of ANNOTATION of SETTINGS
     the GTF, the GFF if that is empty.
+
+    REFERENCE at the level of the step is not looked at: the header reads that
+    level of the sub-config of the run, which does not hold the key, so the
+    run uses the value of SETTINGS. This function returns what the run uses.
 
     Parameters
     ----------
