@@ -254,6 +254,14 @@ analysed together (several ChIP targets, two genomes, two experiments).
   each set filters (with the `FILTER` of its IPs) and QCs its own copy; (b)
   inputs inside the condition of their IPs belong to that set. A control of a
   condition with another `REFERENCE` than its IP is an error.
+- **Inputs with their own `FILTER`:** give the condition of the inputs a
+  `PEAKS` entry (`PEAKS.<ID>.<inputs>.<tool>.OPTIONS.FILTER`) and still no
+  `SET`. A condition whose samples are all controls of IPs of other
+  conditions is in no set, with or without entry; every set then filters its
+  copy with that `FILTER`. Nothing else of that entry is read, so it needs no
+  other option. Never give such a condition a `SET` of its own:
+  `PEAKS: the analysis set '<set>' holds no IP sample ...` (the validator does
+  not check this, `monsda --save` does).
 - **`COMPARABLE` is global:** `DE.COMPARABLE` (also DEU/DAS/DTU) is handed to
   every set unchanged, so every set needs samples of every group a comparison
   names: use the same group labels in all sets, or an empty `COMPARABLE`.

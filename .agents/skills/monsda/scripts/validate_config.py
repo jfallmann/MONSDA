@@ -298,8 +298,67 @@ def condition_sets(config, leaves, errors):
     return names
 
 
+def peak_samples(peaks, leaves):
+    """{condition path: its samples with their path} without those in PEAKS.EXCLUDE."""
+    exclude = {str(x) for x in (peaks.get("EXCLUDE") or []) if isinstance(x, str)}
+    samples = {}
+    for path, leaf in leaves:
+        for sample in leaf.get("SAMPLES") or []:
+            name = str(sample).replace(" ", "")
+            qualified = "/".join(tuple(path) + (name,))
+            if name not in exclude and qualified not in exclude:
+                samples.setdefault(tuple(path), []).append(qualified)
+    return samples
+
+
+def peak_control_use(peaks, leaves):
+    """Which samples PEAKS.COMPARABLE makes controls: ({control: its IP samples}, resolved).
+
+    As MONSDA resolves a control with the samples of SETTINGS: a name with its
+    condition path as given, a bare name in the condition of the IP, else the
+    only sample of that name in another condition. resolved is False if a
+    control does not resolve to one sample (MONSDA then asks for its path).
+    """
+    samples = peak_samples(peaks, leaves)
+    pool = [x for group in samples.values() for x in group]
+    users, resolved = {}, True
+    for path, _leaf in leaves:
+        comp = effective_comparable(peaks, path)
+        if not has_entry(peaks, path) or not isinstance(comp, dict):
+            continue
+        for ip in samples.get(tuple(path), []):
+            entry = None
+            for key, value in comp.items():
+                if str(key) == ip:
+                    entry = value
+                    break
+                if "/" not in str(key) and str(key) == ip.rsplit("/", 1)[-1]:
+                    entry = value
+            if entry is None:
+                continue
+            entry = str(entry)
+            found = [
+                x
+                for x in pool
+                if x != ip
+                and (x == entry or ("/" not in entry and x.rsplit("/", 1)[-1] == entry))
+            ]
+            own = [x for x in found if x.rsplit("/", 1)[0] == ip.rsplit("/", 1)[0]]
+            if "/" not in entry and own:
+                found = own[:1]
+            if len(found) != 1:
+                resolved = False
+                continue
+            users.setdefault(found[0], []).append(ip)
+    return users, resolved
+
+
 def check_analysis_sets(config, steps, leaves, errors, warnings):
-    """SET in SETTINGS: names, and per step conditions with a SET either all or none."""
+    """SET in SETTINGS: names, and per step conditions with a SET either all or none.
+
+    PEAKS: a condition without SET whose samples are all controls of IP samples
+    of other conditions is in no set, also with an entry in PEAKS.
+    """
     names = condition_sets(config, leaves, errors)
     if names is None:
         return None
@@ -313,6 +372,17 @@ def check_analysis_sets(config, steps, leaves, errors, warnings):
                 groups.setdefault(names[tuple(path)], []).append(path)
         if not groups:
             continue
+        others, resolved = {}, True
+        if step == "PEAKS" and None in groups and len(groups) > 1:
+            users, resolved = peak_control_use(section, leaves)
+            ips = {x for group in users.values() for x in group}
+            samples = peak_samples(section, leaves)
+            for path in groups.pop(None):
+                mine = samples.get(tuple(path), [])
+                rest = [x for x in mine if x not in users or x in ips]
+                if not mine or rest:
+                    others[tuple(path)] = rest
+                    groups.setdefault(None, []).append(path)
         if None in groups and len(groups) > 1:
             without = ", ".join("/".join(x) for x in groups[None])
             having = ", ".join(
@@ -321,13 +391,31 @@ def check_analysis_sets(config, steps, leaves, errors, warnings):
                 if name is not None
                 for c in conds
             )
-            fail(
+            msg = (
                 f"{step}: the condition(s) {without} have no SET in SETTINGS, the "
                 f"condition(s) {having} have one. The conditions that take part in "
                 "a step (have an entry for it) need a SET either all or none: "
-                f"conditions without one would be analysed as one more run of {step}",
-                errors,
+                f"conditions without one would be analysed as one more run of {step}"
+                ". Please give them a SET, or take their entry out of "
+                f"{step} if they are not to be analysed."
             )
+            if not resolved:
+                msg += (
+                    " A condition that only holds controls of the peak calling "
+                    "needs no SET, but that cannot be decided here, a control of "
+                    "PEAKS.COMPARABLE does not resolve to one sample"
+                )
+            elif step == "PEAKS":
+                detail = "; ".join(
+                    f"{'/'.join(x)}: {', '.join(others.get(tuple(x)) or ['none'])}"
+                    for x in groups[None]
+                )
+                msg += (
+                    " Only a condition whose samples are all controls of IP samples "
+                    "of other conditions (PEAKS.COMPARABLE) needs no SET; samples "
+                    f"that are no such control: {detail}"
+                )
+            fail(msg, errors)
             return None
         verified = step in ("PEAKS", "TRACKS")
         if step == "DE":

@@ -2612,6 +2612,11 @@ def step_sets(config: dict, step: str, conditions: list = None) -> dict:
     without an entry is in no set, whatever its ``SET``: it is never a
     sub-workflow of its own, its samples can be controls (PEAKS).
 
+    PEAKS: a condition without ``SET`` that only holds controls of the IP
+    samples of other conditions (control_only_conditions) is in no set either,
+    also with an entry in PEAKS. The entry gives its controls their own FILTER
+    (peak_control_filters), every set filters its copy of them.
+
     Parameters
     ----------
     config : dict
@@ -2642,6 +2647,12 @@ def step_sets(config: dict, step: str, conditions: list = None) -> dict:
     for condition in conditions:
         if _step_has_entry(config, step, condition):
             groups.setdefault(names[tuple(condition)], list()).append(condition)
+    others, unresolved = dict(), None
+    if step == "PEAKS" and None in groups and len(groups) > 1:
+        only, others, unresolved = _control_only(config)
+        left = [x for x in groups.pop(None) if x not in only]
+        if left:
+            groups[None] = left
     if None in groups and len(groups) > 1:
         without = ", ".join(os.sep.join(x) for x in groups[None])
         having = ", ".join(
@@ -2655,10 +2666,114 @@ def step_sets(config: dict, step: str, conditions: list = None) -> dict:
             + f"condition(s) {having} have one. The conditions that take part in "
             + "a step (have an entry for it) need a SET either all or none: "
             + f"conditions without one would be analysed as one more run of {step}"
+            + ". Please give them a SET, or take their entry out of "
+            + f"{step} if they are not to be analysed."
         )
+        if unresolved is not None:
+            msg += (
+                " A condition that only holds controls of the peak calling "
+                + "needs no SET, but that cannot be decided here, a control of "
+                + f"PEAKS.COMPARABLE does not resolve: {unresolved}"
+            )
+        elif step == "PEAKS":
+            detail = "; ".join(
+                f"{os.sep.join(x)}: {', '.join(others.get(tuple(x)) or ['none'])}"
+                for x in groups[None]
+            )
+            msg += (
+                " Only a condition whose samples are all controls of IP samples "
+                + "of other conditions (PEAKS.COMPARABLE) needs no SET; samples "
+                + f"that are no such control: {detail}"
+            )
         log.error(scriptname + ".Params_step_sets: " + msg)
         raise mu.ConfigError(msg)
     return groups
+
+
+def _peak_control_use(config: dict) -> tuple:
+    """which samples PEAKS uses as controls, with the samples SETTINGS lists
+
+    The IP samples are those of the conditions with an entry in PEAKS, their
+    controls are searched in the samples of all conditions
+    (resolve_peak_control).
+
+    Returns
+    -------
+    tuple
+        ({control: its IP samples}, the first error of a control that does
+        not resolve or None), samples in samplecond form
+    """
+    conditions = sequencing_keysets(config)
+    pool = _settings_samples(config, conditions, "PEAKS")
+    called = [x for x in conditions if _step_has_entry(config, "PEAKS", x)]
+    users, unresolved = dict(), None
+    for sample in _settings_samples(config, called, "PEAKS"):
+        try:
+            control = resolve_peak_control(sample, config, pool)
+        except mu.ConfigError as err:
+            unresolved = unresolved or err
+            continue
+        except Exception as err:
+            # a config the lookup cannot read stops no startup check here, the
+            # checks of PEAKS and the sub-workflow report it
+            unresolved = unresolved or f"{type(err).__name__}: {err}"
+            continue
+        if control:
+            users.setdefault(control, list()).append(sample)
+    return users, unresolved
+
+
+def _control_only(config: dict) -> tuple:
+    """control_only_conditions, with what speaks against the other conditions
+
+    Returns
+    -------
+    tuple
+        (the control-only conditions as lists, {condition as tuple: its
+        samples that are no control of an IP of another condition}, the first
+        error of a control that does not resolve or None)
+    """
+    users, unresolved = _peak_control_use(config)
+    ips = {x for group in users.values() for x in group}
+    only, others = list(), dict()
+    for condition in sequencing_keysets(config):
+        samples = _settings_samples(config, [condition], "PEAKS")
+        rest = [x for x in samples if x not in users or x in ips]
+        if samples and not rest:
+            only.append(list(condition))
+        else:
+            others[tuple(condition)] = rest
+    return only, others, unresolved
+
+
+def control_only_conditions(config: dict) -> list:
+    """conditions that only hold controls of the peak calling
+
+    Every sample of such a condition (those in PEAKS.EXCLUDE aside) is the
+    control of an IP sample in ``PEAKS.COMPARABLE`` and none of them has a
+    control of its own, so the IP samples are of other conditions. Typical:
+    the inputs of several targets in a condition of their own.
+
+    No peaks are called for such a condition. Next to analysis sets it needs
+    no ``SET`` and belongs to no set, with or without an entry in PEAKS
+    (step_sets); a named set that holds nothing else is refused
+    (_check_set_controls).
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+
+    Returns
+    -------
+    list
+        the conditions as lists, in the order of SETTINGS. Resolved with the
+        samples SETTINGS lists; an IP sample whose control does not resolve
+        is left out
+    """
+    if not mu.dict_inst(config.get("PEAKS")):
+        return list()
+    return _control_only(config)[0]
 
 
 def analysis_sets(config: dict, step: str, conditions: list) -> list:
@@ -3142,6 +3257,45 @@ def _check_set_comparisons(config: dict, step: str, groups: dict) -> None:
                 raise mu.ConfigError(msg)
 
 
+def _check_set_controls(config: dict, step: str, groups: dict) -> None:
+    """no analysis set of PEAKS that only holds the controls of other sets
+
+    A sample is a control inside the run of the set of its IP. A set of its
+    own for the inputs of other sets holds no IP: its run would call peaks on
+    the inputs. A condition that only holds controls needs no ``SET``
+    (control_only_conditions), with an entry in PEAKS its controls get their
+    own FILTER.
+    """
+    if step != "PEAKS" or None in groups:
+        return
+    users, _ = _peak_control_use(config)
+    ips = {x for group in users.values() for x in group}
+    names = check_set_names(config)
+    for name, conditions in groups.items():
+        samples = _settings_samples(config, conditions, step)
+        if not samples or any(x not in users or x in ips for x in samples):
+            continue
+        using = sorted(
+            {
+                str(names.get(tuple(ip.split(os.sep)[:-1])))
+                for x in samples
+                for ip in users[x]
+            }
+        )
+        where = ", ".join(os.sep.join(x) for x in conditions)
+        msg = (
+            f"PEAKS: {_set_label(name)} holds no IP sample: its samples "
+            + f"({', '.join(samples)}) are the controls of IP samples of the "
+            + f"analysis set(s) {', '.join(repr(x) for x in using)}, and its run "
+            + "would call peaks on these controls. A condition that only holds "
+            + f"controls needs no SET: please take SET out of SETTINGS of {where}. "
+            + "Its entry in PEAKS can stay, every set that uses the controls "
+            + "then filters its copy of them with the FILTER of that entry."
+        )
+        log.error(scriptname + ".Params_check_analysis_sets: " + msg)
+        raise mu.ConfigError(msg)
+
+
 # the checks of check_analysis_sets per post-processing step, and what each one verifies
 _SET_CHECKS = (
     (
@@ -3156,7 +3310,37 @@ _SET_CHECKS = (
         _check_set_comparisons,
         "the groups of the comparisons in every analysis set",
     ),
+    (
+        _check_set_controls,
+        "that no analysis set of PEAKS only holds the controls of other sets",
+    ),
 )
+
+
+def _note_control_only_entries(config: dict, step: str, groups: dict, names: dict):
+    """say what the PEAKS entry of a condition that only holds controls is used for
+
+    Next to analysis sets such a condition without ``SET`` is in no set
+    (step_sets): no peaks are called for it, and of its entry only FILTER is
+    read, for the copy of its controls that every set filters. The other
+    options of the entry are read by nothing, so this is said once at startup.
+    """
+    if step != "PEAKS" or None in groups:
+        return
+    noted = [
+        os.sep.join(x)
+        for x in control_only_conditions(config)
+        if names.get(tuple(x)) is None and _step_has_entry(config, step, x)
+    ]
+    if noted:
+        log.info(
+            scriptname
+            + ".Params_check_analysis_sets: "
+            + f"PEAKS: the condition(s) {', '.join(noted)} have no SET and only "
+            + "hold controls of the peak calling: no peaks are called for them, "
+            + "and of their entry in PEAKS only FILTER is used, for the copy of "
+            + "the controls that each analysis set filters"
+        )
 
 
 def check_analysis_sets(config: dict) -> dict:
@@ -3190,7 +3374,8 @@ def check_analysis_sets(config: dict) -> dict:
           there, see _check_set_layout); ANNOTATION or BLACKLIST of the
           step level used by sets of different genomes; DE.POSTDE with sets of
           different genomes; a control of another genome than its IP; a set
-          without a group of a comparison of DE, DEU, DAS or DTU
+          without a group of a comparison of DE, DEU, DAS or DTU; a set of
+          PEAKS that only holds the controls of the IP samples of other sets
 
     Notes
     -----
@@ -3218,6 +3403,7 @@ def check_analysis_sets(config: dict) -> dict:
                 + f"generated once per set ({', '.join(str(x) for x in groups)}), "
                 + "but it is not adapted to sets and was not run with them"
             )
+        _note_control_only_entries(config, step, groups, names)
         for check, what in _SET_CHECKS:
             try:
                 check(config, step, groups)
@@ -3737,13 +3923,15 @@ def peak_control_filters(
     for control, values in found.items():
         if len(set(values.values())) > 1:
             detail = ", ".join(f"{k}: {v!r}" for k, v in sorted(values.items()))
+            key = ".".join(["PEAKS"] + control.split(os.sep)[:-1] + [tool, "OPTIONS", "FILTER"])
             msg = (
                 f"PEAKS: the control {control} has no entry for {tool} and takes "
                 + f"the FILTER of its IP samples, which differ in {_set_label(setname)} "
                 + f"({detail}). One run filters one copy of a control: please give "
                 + "these conditions the same FILTER, give the condition of the "
-                + f"control an entry for {tool} with its own FILTER, or put the "
-                + "conditions into different analysis sets (SET in SETTINGS)."
+                + f"control an entry for {tool} with its own FILTER ({key}; a "
+                + "condition that only holds controls needs no SET for it), or put "
+                + "the conditions into different analysis sets (SET in SETTINGS)."
             )
             log.error(scriptname + ".Params_peak_control_filters: " + msg)
             raise mu.ConfigError(msg)

@@ -219,8 +219,64 @@ def test_mixed_config_is_refused_per_step():
     with pytest.raises(mu.ConfigError, match=r"PEAKS.*E/ko.*no SET") as err:
         mp.step_sets(config, "PEAKS")
     assert "E/wt" in str(err.value)
+    # the remedy, and why the condition is none that needs no SET
+    assert str(err.value).endswith(
+        "Please give them a SET, or take their entry out of PEAKS if they are not to be analysed. Only a condition "
+        "whose samples are all controls of IP samples of other conditions (PEAKS.COMPARABLE) needs no SET; samples "
+        f"that are no such control: {ID}/ko: {ID}/ko/ip1, {ID}/ko/ip2")
     with pytest.raises(mu.ConfigError, match="PEAKS"):
         mp.check_analysis_sets(config)
+
+
+def test_control_only_condition_with_an_entry_needs_no_set(tmp_path, monkeypatch, caplog):
+    """The inputs of all sets in a condition of their own, with a PEAKS entry for their own
+    FILTER and without SET: in no set, every set filters its copy of them with that FILTER,
+    and the sub-configs are those of the form without the entry apart from that FILTER."""
+    plain = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))
+    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}), peaks_entry=True)
+    config["PEAKS"][ID]["inp"]["macs3"]["OPTIONS"]["FILTER"] = "-q 20"
+    assert mp.control_only_conditions(config) == [[ID, "inp"]] == mp.control_only_conditions(plain)
+    assert mp.step_sets(config, "PEAKS") == {"a": [[ID, "wt"]], "b": [[ID, "ko"]]}
+    # what the entry is used for is said once: its other options are read by nothing
+    for case, said in ((plain, 0), (config, 1)):
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            mp.check_analysis_sets(case)
+        notes = [x.getMessage() for x in caplog.records if "only FILTER is used" in x.getMessage()]
+        assert len(notes) == said and all(f"PEAKS: the condition(s) {ID}/inp have no SET and only hold controls" in x for x in notes)
+    mp.check_peak_options(config)
+    before = _generate(plain, "PEAKS", tmp_path / "plain", monkeypatch)
+    after = _generate(config, "PEAKS", tmp_path / "entry", monkeypatch)
+    assert sorted(after) == sorted(before) == ["set-a_star_PEAKS_macs3_subsnake.smk", "set-b_star_PEAKS_macs3_subsnake.smk"]
+    for name in after:
+        (text, sub), (oldtext, oldsub) = after[name], before[name]
+        assert text == oldtext
+        assert sub.pop("CONTROLFILTER") == {"macs3": {f"{ID}/inp/in1": "-q 20", f"{ID}/inp/in2": "-q 20"}}
+        assert oldsub.pop("CONTROLFILTER") == {"macs3": {f"{ID}/inp/in1": FILTER, f"{ID}/inp/in2": FILTER}}
+        assert sub == oldsub
+    # a key at the level of the condition is named, it was hidden behind the rule of all or none
+    config["PEAKS"][ID]["inp"] = {"FILTER": "-q 20"}
+    mp.check_analysis_sets(config)
+    with pytest.raises(mu.ConfigError, match=rf"^PEAKS\.{ID}\.inp\.FILTER would be ignored"):
+        mp.check_peak_options(config)
+
+
+def test_set_that_only_holds_the_controls_of_other_sets_stops():
+    """A SET of their own for the inputs: the run of that set would call peaks on them."""
+    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b", "inp": "inputs"}), peaks_entry=True)
+    with pytest.raises(mu.ConfigError) as err:
+        mp.check_analysis_sets(config)
+    assert str(err.value).startswith(
+        f"PEAKS: the analysis set 'inputs' holds no IP sample: its samples ({ID}/inp/in1, {ID}/inp/in2) are the "
+        "controls of IP samples of the analysis set(s) 'a', 'b'")
+    assert f"please take SET out of SETTINGS of {ID}/inp. Its entry in PEAKS can stay" in str(err.value)
+    # in the set of one of its targets the inputs are controls of that run
+    config["SETTINGS"][ID]["inp"]["SET"] = "a"
+    mp.check_analysis_sets(config)
+    # and without an entry in PEAKS a SET of the inputs has no effect
+    config["SETTINGS"][ID]["inp"]["SET"] = "inputs"
+    del config["PEAKS"][ID]["inp"]
+    mp.check_analysis_sets(config)
 
 
 def test_control_that_does_not_resolve_is_the_message_of_de_on_peaks():
@@ -545,7 +601,7 @@ def test_check_that_breaks_is_named_and_stops_no_run(monkeypatch, caplog, name):
 
     broken.__name__ = name
     assert [f.__name__ for f, _ in mp._SET_CHECKS] == [
-        "_check_set_references", "_check_set_layout", "_check_set_comparisons"]
+        "_check_set_references", "_check_set_layout", "_check_set_comparisons", "_check_set_controls"]
     monkeypatch.setattr(mp, "_SET_CHECKS", tuple((broken if f.__name__ == name else f, what)
                                                  for f, what in mp._SET_CHECKS))
     config = with_step(cfg(sets={"wt": "a", "ko": "a"}), "TRACKS")
@@ -693,6 +749,8 @@ def test_one_control_with_two_filters_inside_a_set_stops():
     with pytest.raises(mu.ConfigError, match=r"control E/inp/in1.*analysis set 'a'.*-q 10") as err:
         mp.check_peak_options(config)
     assert FILTER in str(err.value)
+    # the remedy names the key, and that it takes no SET
+    assert f"(PEAKS.{ID}.inp.macs3.OPTIONS.FILTER; a condition that only holds controls needs no SET for it)" in str(err.value)
     # in two sets each one filters its own copy
     config["SETTINGS"][ID]["ko"]["SET"] = "b"
     mp.check_peak_options(config)

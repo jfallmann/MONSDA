@@ -1284,8 +1284,9 @@ Nextflow, and stops with ``PEAKS config invalid: <message>``:
      - ``PEAKS: the control <control> has no entry for <tool> and takes the FILTER of its IP
        samples, which differ in <run> (<values>). One run filters one copy of a control:
        please give these conditions the same FILTER, give the condition of the control an entry
-       for <tool> with its own FILTER, or put the conditions into different analysis sets (SET in
-       SETTINGS).``
+       for <tool> with its own FILTER (PEAKS.<condition>.<tool>.OPTIONS.FILTER; a condition that
+       only holds controls needs no SET for it), or put the conditions into different analysis
+       sets (SET in SETTINGS).``
    * - ``CONSENSUS`` differs between conditions
      - ``PEAKS CONSENSUS of <tool> differs between conditions (<values>), but one consensus peak
        set is built for all conditions of the run. Please set the same minreps for all of them``

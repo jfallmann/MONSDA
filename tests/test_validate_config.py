@@ -332,6 +332,16 @@ def test_condition_without_entry_needs_no_set(tmp_path, rundir):
     mutate(config)
     assert _monsda_error(config) is None
 
+    def with_entry(config):
+        """and with an entry in PEAKS for their own FILTER they need no SET either"""
+        config["PEAKS"]["Ecoli"]["input"] = {"macs3": {"OPTIONS": {"FILTER": "-q 20"}}}
+
+    code, out = _run(tmp_path, rundir, with_entry, example=SETS_EXAMPLE)
+    assert code == 0, out
+    config = _base(SETS_EXAMPLE)
+    with_entry(config)
+    assert _monsda_error(config) is None
+
 
 def test_step_that_is_not_verified_with_sets_is_a_warning(tmp_path, rundir):
     def mutate(config):

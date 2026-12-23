@@ -226,6 +226,12 @@ set would silently be one more run. A condition without an entry for the step ne
 for it. In the example ``Ecoli/input`` has no entry in ``PEAKS`` and ``DE``: it holds only the
 inputs of the two targets and is in no set.
 
+One exception in ``PEAKS``: a condition that only holds controls (every sample of it is the
+control of an IP sample of another condition in ``PEAKS.COMPARABLE``) needs no ``SET`` also
+when it has an entry in ``PEAKS``, see the shared controls below. Do not give such a condition
+a ``SET`` of its own: a set that only holds the controls of other sets has no IP, MONSDA stops
+with ``PEAKS: the analysis set '<set>' holds no IP sample: ...``.
+
 .. rubric:: What a set scopes
 
 Each set gets its own run of a step, with its own results:
@@ -281,6 +287,15 @@ are two layouts, both are used in the example below.
   of the IPs it belongs to in that set, and runs its QC on that copy. The copies are below
   ``PEAKS/<combination>/<tool>-<set>/FILTERED/<condition of the control>/``. Two sets may filter
   differently. Within one set the IPs of one control need the same ``FILTER``.
+
+  If the inputs need a ``FILTER`` of their own, give their condition an entry for the peak caller
+  that holds it (``PEAKS.<condition of the inputs>.<tool>.OPTIONS.FILTER``) and still no ``SET``.
+  A condition that only holds controls is in no set with or without such an entry, no peaks are
+  called for it, and every set filters its copy of the inputs with that ``FILTER`` instead of
+  the one of its IPs. Nothing else of that entry is read; MONSDA says so at startup (``PEAKS: the
+  condition(s) <conditions> have no SET and only hold controls of the peak calling: no peaks are
+  called for them, and of their entry in PEAKS only FILTER is used, for the copy of the controls
+  that each analysis set filters``).
 * **Inputs in the condition of their IPs** (``Bsub/aerobic``). Nothing is shared, the inputs
   belong to the set of their condition.
 
@@ -342,7 +357,17 @@ A config that only maps (no postprocessing step in ``WORKFLOWS``) is not affecte
      - ``<STEP>: the condition(s) <conditions> have no SET in SETTINGS, the condition(s)
        <conditions> have one. The conditions that take part in a step (have an entry for it)
        need a SET either all or none: conditions without one would be analysed as one more run
-       of <STEP>``
+       of <STEP>. Please give them a SET, or take their entry out of <STEP> if they are not to
+       be analysed.`` For PEAKS followed by the samples of these conditions that are no control
+       of an IP sample of another condition (a condition that only holds controls needs no
+       ``SET``)
+   * - a set of PEAKS only holds controls of the IP samples of other sets (the inputs got a
+       ``SET`` of their own and an entry in ``PEAKS``)
+     - ``PEAKS: the analysis set '<set>' holds no IP sample: its samples (<samples>) are the
+       controls of IP samples of the analysis set(s) <sets>, and its run would call peaks on
+       these controls. A condition that only holds controls needs no SET: please take SET out of
+       SETTINGS of <condition>. Its entry in PEAKS can stay, every set that uses the controls
+       then filters its copy of them with the FILTER of that entry.``
    * - the conditions of one run differ in ``REFERENCE``, or in ``ANNOTATION`` for a step that
        reads it (not for DE on consensus peaks). Also without ``SET``
      - ``<STEP>: the analysis set '<set>' mixes conditions that differ in REFERENCE or ANNOTATION
