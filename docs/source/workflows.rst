@@ -888,9 +888,10 @@ the peak caller and the set, e.g. ``bwa-picard/macs3-Ecoli-Fnr``. Two keys say w
   of ``samtools view`` that select reads, e.g. ``-q 30 -F 1804``: a mapping quality of at least
   30, and no read that is unmapped, has an unmapped mate, is a secondary alignment, failed the
   quality check or is marked as duplicate. Arguments that change what ``samtools view`` writes
-  (``-c``, ``-o``, ``-U`` ...) are no filter, the rule then stops with
-  ``ERROR: no valid BAM after filtering <bam>, FILTER has to select reads and must not change what
-  samtools view writes (-c, -o, -U ...)``.
+  are no filter: ``-c`` (``--count``), ``-o`` (``--output``) and ``-U`` (``--unoutput``,
+  ``--output-unselected``) stop MONSDA at startup, see `Startup checks of PEAKS`_. Whatever
+  else leaves no valid BAM stops the rule with ``ERROR: no valid BAM after filtering <bam>,
+  FILTER has to select reads and must not change what samtools view writes``.
 * ``BLACKLIST`` is the path of one BED file, gzipped or not, with the regions to exclude. Every
   alignment that overlaps one of them is removed (``bedtools intersect -v``). The key stands at
   the top level of ``PEAKS`` (``PEAKS.BLACKLIST``, for all conditions) or at the level of a
@@ -929,6 +930,15 @@ outputs from narrowPeak to broadPeak. MACS writes its files to
 ``<sample>_peak_<type>.bed.gz`` is a link to the gzipped narrowPeak or broadPeak file. The rule
 removes the files MACS wrote for the sample in an earlier run first, so a new run after a change
 of the config, for example from narrow to broad peaks, needs no cleaning by hand.
+
+The rule gives ``callpeak`` the BAM of the sample, its control, the format and the name and
+directory of the output. ``FINDPEAKS`` must not set them again: MACS takes the value it reads
+last, another name or directory leaves the following rules without their files after the peaks
+were called, and another format reads a paired-end sample as single reads. MONSDA therefore stops
+at startup for ``-t`` (``--treatment``), ``-c`` (``--control``, the control is set with
+``PEAKS.COMPARABLE``), ``-n`` (``--name``), ``--outdir`` and ``-f`` (``--format``, the format
+follows ``SEQUENCING``) in ``FINDPEAKS``, also for a long flag that is abbreviated, see
+`Startup checks of PEAKS`_.
 
 For single-end data MACS estimates the fragment size from the data and needs enough paired peaks
 for that. On a small genome or with few binding sites it cannot build this model. The rule then
@@ -1301,9 +1311,20 @@ Nextflow, and stops with ``PEAKS config invalid: <message>``:
      - ``PEAKS COMPARABLE holds a cycle of controls: <a> -> <b> -> <a> (sample -> its control).
        A control is not called as an IP, so peaks would be called for none of them: please check
        which of these samples is the input.``
+   * - ``FINDPEAKS`` sets an argument of the rule: ``-t``, ``--treatment``, ``-c``,
+       ``--control``, ``-n``, ``--name``, ``--outdir``, ``-f``, ``--format``
+     - ``PEAKS FINDPEAKS of <tool> for the condition <condition> sets <flag>, which the rule of
+       the peak calling sets itself: <what to use instead>. Please remove <flag> from
+       FINDPEAKS.``
    * - ``FILTER`` is no string
      - ``PEAKS FILTER of <tool> for sample <sample> has to be a string of samtools view
        arguments, got <type>: <value>``
+   * - ``FILTER`` holds ``-c``, ``--count``, ``-o``, ``--output``, ``-U``, ``--unoutput`` or
+       ``--output-unselected``
+     - ``PEAKS FILTER of <tool> for sample <sample> holds <flag>: FILTER selects reads with
+       arguments of samtools view, the BAM is written by the filter rule. <flag> makes samtools
+       view write something else (a count, another file, a second file with the reads that were
+       not selected), please remove it.``
    * - ``BLACKLIST`` is no string
      - ``PEAKS BLACKLIST has to be the path of one BED file, got <type>: <value>``
    * - ``CONSENSUS`` is not ``minreps=<number>`` with a number of at least 1

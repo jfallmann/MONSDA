@@ -12,7 +12,8 @@ from MONSDA.Params import peak_filter, peak_blacklist, peak_sequencing
 # a file with nothing else holds none. bedtools skips these lines as well.
 # A filter that leaves no read gives a BAM with the header only, samtools and bedtools write
 # it themselves. No valid BAM after filtering is an error: FILTER then holds an argument that
-# changes what samtools view writes (-c, -o ...), not one that selects reads.
+# changes what samtools view writes, not one that selects reads. MONSDA refuses -c, -o and
+# -U in FILTER at startup (peak_filter), the check of the BAM here stays for what is left.
 # Paired-end samples (peak_sequencing, the layout of the condition of the sample) keep whole
 # pairs only: FILTER and the blacklist remove single alignments, so every alignment whose
 # mate alignment is not left in the BAM is removed as well. That is decided for each pair of
@@ -52,7 +53,7 @@ rule FilterPeakBam:
             "if [[ -n \"$miss\" ]]; then echo \"WARNING: blacklist chromosomes that are not in the BAM header, nothing is removed for them: $miss\" >> {log}; fi; "
             "samtools view -b {params.filter} {input.bam} 2>> {log} | bedtools intersect -v -abam stdin -b {input.blacklist} > {output.bam} 2>> {log}; "
             "else samtools view -b {params.filter} {input.bam} > {output.bam} 2>> {log}; fi; "
-            "if ! samtools quickcheck {output.bam} 2>> {log}; then echo \"ERROR: no valid BAM after filtering {input.bam}, FILTER has to select reads and must not change what samtools view writes (-c, -o, -U ...)\" | tee -a {log} >&2; exit 1; fi; "
+            "if ! samtools quickcheck {output.bam} 2>> {log}; then echo \"ERROR: no valid BAM after filtering {input.bam}, FILTER has to select reads and must not change what samtools view writes\" | tee -a {log} >&2; exit 1; fi; "
             "if [[ \"{params.layout}\" == paired ]]; then "
             "tmpd=$(mktemp -d -p TMP filterpeakbam.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
             "samtools view {output.bam} 2>> {log} | awk -F '\\t' -v OFS='\\t' '{{print $1, $2, $3, $4, $7, $8, $9, NR}}' "

@@ -3882,6 +3882,122 @@ def get_pairing(
     return retstr
 
 
+def _option_flags(value: str, switches: str) -> list:
+    """the flags a string of command line arguments sets, as the tool reads them
+
+    A long flag (``--name``, ``--name=value``) is returned without its value. A
+    word with one dash is read letter by letter, as getopt and argparse do:
+    ``-Bq 0.05`` sets ``-B`` and ``-q``. ``switches`` are the letters of the
+    short flags that take no value, the first other letter takes the rest of
+    the word as its value. A word that starts with a dash and a digit or a dot
+    is a number, the value of the flag before it (``--shift -100``).
+    """
+    try:
+        words = shlex.split(value)
+    except ValueError:
+        words = value.split()
+    flags = list()
+    for word in words:
+        if word.startswith("--"):
+            if len(word) > 2:
+                flags.append(word.split("=", 1)[0])
+        elif len(word) > 1 and word[0] == "-" and not (word[1].isdigit() or word[1] == "."):
+            for letter in word[1:]:
+                flags.append("-" + letter)
+                if letter not in switches:
+                    break
+    return flags
+
+
+def _reserved_flag(flag: str, short: tuple, long: tuple) -> bool:
+    """True if a flag (see _option_flags) is one of the given short or long flags
+
+    A long flag also in a shortened form (``--out`` for ``--outdir``), which
+    getopt and argparse accept.
+    """
+    if not flag.startswith("--"):
+        return flag in short
+    return any(name.startswith(flag) for name in long)
+
+
+# short flags of samtools view that take no value
+_SAMTOOLS_VIEW_SWITCHES = "bC1uhHcpPXMBS?"
+# arguments of samtools view that change what it writes instead of selecting reads
+_PEAK_FILTER_RESERVED = (
+    ("-c", "-o", "-U"),
+    ("--count", "--output", "--unoutput", "--output-unselected"),
+)
+# short flags of macs callpeak that take no value
+_MACS_SWITCHES = "Bh"
+# arguments of macs callpeak that the rule FindPeaks sets itself, and what sets them
+_FINDPEAKS_RESERVED = (
+    (
+        ("-t",),
+        ("--treatment",),
+        "the BAM of the sample is given by MONSDA, peaks are called for every "
+        "sample of SETTINGS that is no control",
+    ),
+    (
+        ("-c",),
+        ("--control",),
+        "the control of a sample is set with PEAKS.COMPARABLE",
+    ),
+    (
+        ("-n",),
+        ("--name", "--outdir"),
+        "name and directory of the output are fixed by MONSDA, the rules after "
+        "the peak calling read these files",
+    ),
+    (
+        ("-f",),
+        ("--format",),
+        "the format follows SEQUENCING of the sample (BAMPE for paired-end "
+        "reads, BAM for single-end reads)",
+    ),
+)
+
+
+def check_findpeaks(sample: str, config: dict, tool: str) -> None:
+    """the tool option FINDPEAKS of a MACS tool must not set what the rule sets
+
+    The rule FindPeaks gives macs callpeak the BAM (``-t``), the control
+    (``-c``), the name and directory of the output (``-n``, ``--outdir``) and
+    the format (``-f``). FINDPEAKS comes after them and MACS takes the value
+    it reads last: another name or directory leaves the rule without the files
+    it expects, after the peak call, and another format reads a paired-end
+    sample as single reads without a message.
+
+    Parameters
+    ----------
+    sample : str
+        a sample of the condition, in samplecond form
+    config : dict
+        config json file parsed by snakemake.common.configfile
+    tool : str
+        peak caller the option is read for, macs2 or macs3
+
+    Raises
+    ------
+    ConfigError
+        if FINDPEAKS of the condition of the sample holds one of these flags
+    """
+    tool = str(tool).split("_")[0]
+    value = _peak_option(sample, config, tool, "FINDPEAKS")
+    if not isinstance(value, str):
+        return
+    for flag in _option_flags(value, _MACS_SWITCHES):
+        for short, long, what in _FINDPEAKS_RESERVED:
+            if _reserved_flag(flag, short, long):
+                condition = os.sep.join(conditiononly(sample, config))
+                msg = (
+                    f"PEAKS FINDPEAKS of {tool} for the condition {condition} sets "
+                    f"{flag}, which the rule of the peak calling sets itself: "
+                    f"{what}. Please remove {flag} from FINDPEAKS."
+                )
+                log.error(scriptname + ".Params_check_findpeaks: " + msg)
+                raise mu.ConfigError(msg)
+
+
 # samples already named in the warning of peak_filter, the rules ask several times
 _PEAK_FILTER_WARNED = set()
 
@@ -3914,7 +4030,9 @@ def peak_filter(sample: str, config: dict, tool: str) -> str:
     Raises
     ------
     ConfigError
-        if FILTER is not a string
+        if FILTER is not a string, or holds an argument that changes what
+        samtools view writes (``-c``, ``-o``, ``-U``): with ``-U`` the rule
+        would not even stop, the BAM is valid and a second file is written
     """
     logid = scriptname + ".Params_peak_filter: "
     tool = str(tool).split("_")[0]
@@ -3942,6 +4060,17 @@ def peak_filter(sample: str, config: dict, tool: str) -> str:
             f"PEAKS FILTER of {tool} for sample {sample} has to be a string of "
             f"samtools view arguments, got {type(value).__name__}: {value}"
         )
+    for flag in _option_flags(value, _SAMTOOLS_VIEW_SWITCHES):
+        if _reserved_flag(flag, *_PEAK_FILTER_RESERVED):
+            msg = (
+                f"PEAKS FILTER of {tool} for sample {sample} holds {flag}: FILTER "
+                "selects reads with arguments of samtools view, the BAM is "
+                f"written by the filter rule. {flag} makes samtools view write "
+                "something else (a count, another file, a second file with the "
+                "reads that were not selected), please remove it."
+            )
+            log.error(logid + msg)
+            raise mu.ConfigError(msg)
     return value.strip()
 
 
@@ -5844,7 +5973,12 @@ def check_peak_options(config: dict) -> None:
         tool options outside the OPTIONS of the tool, BLACKLIST inside a tool
         entry, the switches IDR and CHIPQC below the step), a FILTER or
         BLACKLIST that is no
-        string, a CONSENSUS that cannot be read, tool options that have to
+        string, a FILTER that changes what samtools view writes, a FINDPEAKS
+        that sets what the peak calling rule sets itself (check_findpeaks), a
+        COMPARABLE that is no mapping, has a key that matches no sample, a
+        control that is no sample or cannot be told from others, a list as
+        value, a sample as its own control or a cycle of controls, a
+        CONSENSUS that cannot be read, tool options that have to
         agree between conditions and do not (CONSENSUS; with CHIPQC the options
         in PEAK_RUN_OPTIONS and ANNOTATE, of these PROFILE and ANNOTATE only if
         the run has an annotation and with it the rules that read them; with
@@ -5999,8 +6133,13 @@ def _check_peak_tool_options(
     called = _de_peak_called(config, tool, _settings_samples, conditions)
     if not called:
         return
+    checked = set()
     for sample in called:
         peak_filter(sample, config, tool)
+        condition = os.path.dirname(_peak_sample(sample, config))
+        if condition not in checked:
+            checked.add(condition)
+            check_findpeaks(sample, config, tool)
     # Who is a control, with the samples SETTINGS lists. The sub-workflow
     # resolves the controls with the samples found in FASTQ, and those are
     # among the samples of SETTINGS: a key that matches none of them, a control

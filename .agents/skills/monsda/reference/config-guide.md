@@ -196,7 +196,9 @@ Each step listed in `WORKFLOWS` needs:
     condition's samples.
   - `--broad` in `FINDPEAKS` (set per condition, both engines) switches that
     condition to broadPeak outputs. The MACS input format (`BAMPE`/`BAM`)
-    follows the `SEQUENCING` resolved for `PEAKS`.
+    follows the `SEQUENCING` resolved for `PEAKS`. `FINDPEAKS` must not hold
+    what the rule sets itself: `-t`, `-c` (use `COMPARABLE`), `-n`/`--name`,
+    `--outdir`, `-f`/`--format` (use `SEQUENCING`) stop MONSDA at startup.
   - A condition without an entry for `macs2` or `macs3` under `PEAKS` is
     skipped for that tool (decided per tool, logged at generation): not called
     by that tool, not in that tool's hub, but its samples can still be named
@@ -364,8 +366,8 @@ CONSENSUS is a tool option (PEAKS.<condition>.<tool>.OPTIONS.CONSENSUS)`.
 
 | Option | Passed to | Between conditions |
 |---|---|---|
-| `FINDPEAKS` | `macs2/macs3 callpeak` (`--broad` gives broadPeak) | may differ |
-| `FILTER` | `samtools view`, e.g. `-q 30 -F 1804`; must select reads, not change the output (`-c`, `-o`, `-U` stop the rule) | may differ |
+| `FINDPEAKS` | `macs2/macs3 callpeak` (`--broad` gives broadPeak); `-t`, `-c`, `-n`/`--name`, `--outdir`, `-f`/`--format` are set by the rule and stop MONSDA at startup | may differ |
+| `FILTER` | `samtools view`, e.g. `-q 30 -F 1804`; must select reads, not change the output (`-c`, `-o`, `-U` and their long forms stop MONSDA at startup) | may differ |
 | `CONSENSUS` | not a command line: `minreps=<n>`, n >= 1, default `minreps=2` (replicates of a group that need the peak; a group smaller than n keeps all its peaks) | must agree |
 | `IDR` | `idr`, needs `PEAKS.IDR` | agree within a group |
 | `PRESEQ`, `CROSSCORR` | `preseq lc_extrap`, `run_spp.R` | may differ |
@@ -487,7 +489,11 @@ set `VERSION` to the installed version):
 `PEAKS.TOOLS`, `COUNTON`/`PEAKTOOL` below the `DE` top level; every ChIP key of
 `PEAKS` at a level where nothing reads it (tool options outside `OPTIONS`,
 `IDR`/`CHIPQC` below the step, `BLACKLIST` inside a tool entry); `IDR`/`CHIPQC`
-values, `FILTER`/`CONSENSUS` form, QC and IDR option types;
+values, `FILTER`/`CONSENSUS` form, QC and IDR option types; the control
+assignment of `PEAKS.COMPARABLE` (key or control that matches no sample, a bare
+control name that fits several conditions, a sample as its own control, a
+cycle; the errors of MONSDA in its words); arguments in `FINDPEAKS` and
+`FILTER` that the rules set themselves;
 `MAPPING.UNIQUEPAIRS` (value `"on"`/`"off"`, level); `SET` in `SETTINGS` (name,
 `SETTINGS.SET`, names that differ only in case, conditions of a step with and
 without `SET`); `DE.EXCLUDE` (unknown entry is a warning, a group left without

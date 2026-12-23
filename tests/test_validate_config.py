@@ -419,6 +419,44 @@ def test_a_control_assignment_that_cannot_resolve_is_an_error(tmp_path, rundir, 
     assert _monsda_error(config) in out
 
 
+def _option(key, value):
+    def mutate(config):
+        _opts(config)[key] = value
+    return mutate
+
+
+@pytest.mark.parametrize("mutate,match", [
+    (_option("FINDPEAKS", "-g 4.6e6 -n mypeaks"), "PEAKS FINDPEAKS of macs3 for the condition Ecoli/WT sets -n,"),
+    (_option("FINDPEAKS", "-g 4.6e6 --out results"), "sets --out, which the rule of the peak calling sets itself"),
+    (_option("FINDPEAKS", "-Bf BAM"), "sets -f,"),
+    (_option("FILTER", "-q 30 -U rest.bam"), "PEAKS FILTER of macs3 for sample Ecoli/WT/WT_ip1 holds -U:"),
+    (_option("FILTER", "-hc"), "holds -c:"),
+])
+def test_arguments_the_rules_set_themselves_are_errors(tmp_path, rundir, mutate, match):
+    """FINDPEAKS must not set BAM, control, name, directory and format of the peak call,
+    FILTER nothing that changes what samtools view writes: the words of MONSDA"""
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 1, out
+    assert match in out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) in out
+
+
+def test_arguments_of_the_tools_that_only_look_like_them_pass(tmp_path, rundir):
+    """a negative number is a value, and a flag that is no reserved one stays"""
+
+    def mutate(config):
+        _opts(config)["FINDPEAKS"] = "-g 4.6e6 --nomodel --shift -100 --extsize 200 --call-summits"
+        _opts(config)["FILTER"] = "-q 30 -F 1804 --min-MQ 5"
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 0, out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) is None
+
+
 def test_options_are_checked_for_the_samples_that_use_them(tmp_path, rundir):
     """MONSDA reads IDR for replicate pairs, PROFILE and ANNOTATE only with an annotation"""
 

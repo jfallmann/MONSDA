@@ -2180,6 +2180,11 @@ def test_check_peak_options_rejects_step_level_values(tmp_path, monkeypatch, key
     ({"A": {"CONSENSUS": "minreps=0"}}, None, "PEAKS CONSENSUS of macs3 for condition A"),
     ({"A": {"CONSENSUS": "minreps=2"}, "B": {"CONSENSUS": "minreps=3"}}, None, "CONSENSUS of macs3 differs"),
     ({"A": {"FILTER": {"-q": 30}}}, None, "PEAKS FILTER of macs3"),
+    # arguments that make samtools view write something else than the selected reads: -U
+    # leaves a valid BAM and a second file, the rule would go on
+    ({"A": {"FILTER": "-q 30 -U rest.bam"}}, None, "PEAKS FILTER of macs3 for sample A/ip1 holds -U"),
+    ({"A": {"FILTER": "-cq 30"}}, None, "PEAKS FILTER of macs3 for sample A/ip1 holds -c"),
+    ({"A": {"FILTER": "--output=x.bam -F 4"}}, None, "PEAKS FILTER of macs3 for sample A/ip1 holds --output"),
     ({"A": {"MULTI": "--title A"}, "B": {"MULTI": "--title B"}}, "CHIPQC", "PEAKS MULTI of macs3 differs"),
     ({"A": {"CORRPLOT": "--corMethod pearson"}, "B": {"CORRPLOT": "x"}}, "CHIPQC", "PEAKS CORRPLOT of macs3 differs"),
     ({"A": {"ANNOTATE": "-gid"}, "B": {"ANNOTATE": "-size 200"}}, "CHIPQC", "PEAKS ANNOTATE of macs3 differs"),
@@ -2479,6 +2484,35 @@ def test_check_peak_samples_resolves_the_controls_with_the_samples_found_in_fast
     # nothing to check on without PEAKS in the run
     cfg["WORKFLOWS"] = "MAPPING"
     assert mp.check_peak_samples(cfg) is None
+
+
+@pytest.mark.parametrize("tool,value,match", [
+    ("macs3", "-g 1 -n mine", "sets -n, .*fixed by MONSDA"),
+    ("macs3", "--name=mine -g 1", "sets --name, .*fixed by MONSDA"),
+    ("macs3", "-g 1 --outdir out", "sets --outdir, .*fixed by MONSDA"),
+    ("macs3", "-t x.bam -g 1", "sets -t, .*SETTINGS"),
+    ("macs3", "-g 1 -Bc ctl.bam", r"sets -c, .*PEAKS\.COMPARABLE"),
+    ("macs3", "--format BAMPE", "sets --format, .*SEQUENCING"),
+    ("macs2", "-g 1 -f BAMPE", "FINDPEAKS of macs2 for the condition A sets -f, .*SEQUENCING"),
+    # arguments of callpeak that only look like the ones the rule sets itself
+    ("macs3", "-g 4.6e6 --nomodel --extsize 200 --shift -100 -p 1e-3 --call-summits --cutoff-analysis "
+              "--tsize 50 --fix-bimodal --nolambda -B --keep-dup auto", None),
+    ("macs2", "-g 1 --broad --broad-cutoff 0.1", None),
+])
+def test_check_peak_options_refuses_findpeaks_arguments_of_the_rule(tmp_path, monkeypatch, tool, value, match):
+    """-t, -c, -n, --outdir and -f of callpeak are set by the rule FindPeaks, and MACS takes
+    the value that comes last, the one of FINDPEAKS: other file names than the next rules
+    read, or a paired sample read as single reads. Computed in Python, so for both engines."""
+    cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, tool=tool, drop=None)
+    cfg["PEAKS"]["A"][tool]["OPTIONS"]["FINDPEAKS"] = value
+    # another peak caller has arguments of its own with these names
+    cfg["PEAKS"]["TOOLS"]["scyphy"] = "Piranha"
+    cfg["PEAKS"]["A"]["scyphy"] = {"OPTIONS": {"FINDPEAKS": "-l 0.6 -t 1 -w 5 -r 0.8 -c 3 -a 3"}}
+    if match is None:
+        assert mp.check_peak_options(cfg) is None
+        return
+    with pytest.raises(mu.ConfigError, match=match):
+        mp.check_peak_options(cfg)
 
 
 def test_startup_calls_the_peak_check():

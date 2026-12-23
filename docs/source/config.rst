@@ -524,10 +524,12 @@ arguments:
      - Arguments for
      - Between conditions
    * - ``FINDPEAKS``
-     - ``macs2 callpeak`` or ``macs3 callpeak``
+     - ``macs2 callpeak`` or ``macs3 callpeak``. Not ``-t``, ``-c``, ``-n``, ``--outdir`` and
+       ``-f``, which the rule sets (error at startup)
      - may differ
    * - ``FILTER``
-     - ``samtools view``, selects the reads peaks are called on, e.g. ``-q 30 -F 1804``
+     - ``samtools view``, selects the reads peaks are called on, e.g. ``-q 30 -F 1804``. Not
+       ``-c``, ``-o`` and ``-U``, which change what is written (error at startup)
      - may differ
    * - ``CONSENSUS``
      - not a command line: ``minreps=<number>``, the number of replicates of a group that need a

@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 
 KNOWN_WORKFLOW_STEPS = {
@@ -158,6 +159,36 @@ PEAK_QC_OPTIONS = (
 )
 TRUE_WORDS = ("true", "yes", "on", "1")
 FALSE_WORDS = ("", "false", "no", "off", "0")
+# short flags of samtools view and of macs callpeak that take no value
+SAMTOOLS_VIEW_SWITCHES = "bC1uhHcpPXMBS?"
+MACS_SWITCHES = "Bh"
+# arguments of samtools view that change what it writes instead of selecting reads
+PEAK_FILTER_RESERVED = (
+    ("-c", "-o", "-U"),
+    ("--count", "--output", "--unoutput", "--output-unselected"),
+)
+# arguments of macs callpeak that the rule of the peak calling sets itself, and what sets them
+FINDPEAKS_RESERVED = (
+    (
+        ("-t",),
+        ("--treatment",),
+        "the BAM of the sample is given by MONSDA, peaks are called for every "
+        "sample of SETTINGS that is no control",
+    ),
+    (("-c",), ("--control",), "the control of a sample is set with PEAKS.COMPARABLE"),
+    (
+        ("-n",),
+        ("--name", "--outdir"),
+        "name and directory of the output are fixed by MONSDA, the rules after "
+        "the peak calling read these files",
+    ),
+    (
+        ("-f",),
+        ("--format",),
+        "the format follows SEQUENCING of the sample (BAMPE for paired-end "
+        "reads, BAM for single-end reads)",
+    ),
+)
 
 # post-processing steps that are generated once per analysis set
 SET_STEPS = ("COUNTING", "TRACKS", "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS")
@@ -570,6 +601,38 @@ def check_peak_blacklist(peaks, leaves, base, errors, warnings):
             warnings.append(f"PEAKS BLACKLIST file not found: {value} (condition {where})")
 
 
+def option_flags(value, switches):
+    """The flags a string of command line arguments sets, as the tool reads them.
+
+    A long flag comes without its value (--name=value). A word with one dash is
+    read letter by letter (-Bq 0.05 sets -B and -q): switches are the short
+    flags without a value, the first other letter takes the rest of the word.
+    A dash followed by a digit or a dot is a number (--shift -100).
+    """
+    try:
+        words = shlex.split(value)
+    except ValueError:
+        words = value.split()
+    flags = []
+    for word in words:
+        if word.startswith("--"):
+            if len(word) > 2:
+                flags.append(word.split("=", 1)[0])
+        elif len(word) > 1 and word[0] == "-" and not (word[1].isdigit() or word[1] == "."):
+            for letter in word[1:]:
+                flags.append("-" + letter)
+                if letter not in switches:
+                    break
+    return flags
+
+
+def reserved_flag(flag, short, long):
+    """A flag is one of the given ones, a long flag also in a shortened form (--out)."""
+    if not flag.startswith("--"):
+        return flag in short
+    return any(name.startswith(flag) for name in long)
+
+
 def peak_called(peaks, leaves, tool):
     """Samples peaks are called for with the tool: (path, name, qualified, COMPARABLE).
 
@@ -678,6 +741,31 @@ def check_peak_tool_options(
                 f"got {type(filt).__name__}: {filt!r}",
                 errors,
             )
+        elif isinstance(filt, str):
+            first = next(x[2] for x in called if x[0] == tuple(path))
+            for flag in option_flags(filt, SAMTOOLS_VIEW_SWITCHES):
+                if reserved_flag(flag, *PEAK_FILTER_RESERVED):
+                    fail(
+                        f"PEAKS FILTER of {tool} for sample {first} holds {flag}: FILTER "
+                        "selects reads with arguments of samtools view, the BAM is "
+                        f"written by the filter rule. {flag} makes samtools view write "
+                        "something else (a count, another file, a second file with the "
+                        "reads that were not selected), please remove it.",
+                        errors,
+                    )
+                    break
+        find = options.get("FINDPEAKS")
+        if isinstance(find, str):
+            for flag in option_flags(find, MACS_SWITCHES):
+                what = [w for short, long, w in FINDPEAKS_RESERVED if reserved_flag(flag, short, long)]
+                if what:
+                    fail(
+                        f"PEAKS FINDPEAKS of {tool} for the condition {'/'.join(path)} sets "
+                        f"{flag}, which the rule of the peak calling sets itself: "
+                        f"{what[0]}. Please remove {flag} from FINDPEAKS.",
+                        errors,
+                    )
+                    break
         cons = options.get("CONSENSUS")
         if cons is not None and not (isinstance(cons, str) and not cons.strip()):
             match = (
