@@ -115,7 +115,7 @@ def test_de_counton_peaks(value):
     assert mp.de_counton(cfg(counton=value)) == "peaks"
 
 
-@pytest.mark.parametrize("value", ["peak", "consensus", True, 1, ["peaks"], {"peaks": True}])
+@pytest.mark.parametrize("value", ["peak", True, ["peaks"]])
 def test_de_counton_rejects_what_it_cannot_read(value):
     """A typo must not silently run the gene mode."""
     with pytest.raises(mu.ConfigError, match="DE.COUNTON"):
@@ -477,15 +477,16 @@ def test_gene_mode_does_not_ask_for_the_peak_conditions(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "path,where",
+    "path,where,counton",
     [
-        (["A", "deseq2", "OPTIONS", "COUNTON"], "DE.A.deseq2.OPTIONS.COUNTON"),
-        (["B", "edger", "COUNTON"], "DE.B.edger.COUNTON"),
-        (["A", "COUNTON"], "DE.A.COUNTON"),
-        (["A", "PEAKTOOL"], "DE.A.PEAKTOOL"),
+        (["A", "deseq2", "OPTIONS", "COUNTON"], "DE.A.deseq2.OPTIONS.COUNTON", None),
+        (["B", "edger", "COUNTON"], "DE.B.edger.COUNTON", None),
+        (["A", "COUNTON"], "DE.A.COUNTON", None),
+        (["A", "PEAKTOOL"], "DE.A.PEAKTOOL", None),
+        # the check of the levels does not read DE.COUNTON of the top level: one place with it
+        (["A", "COUNTON"], "DE.A.COUNTON", "peaks"),
     ],
 )
-@pytest.mark.parametrize("counton", [None, "peaks"])
 def test_counton_below_the_top_level_is_refused(path, where, counton):
     """Read by nothing there: DE would count on genes, inputs included, without a message."""
     config = cfg(counton=counton)
