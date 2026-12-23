@@ -494,7 +494,9 @@ def test_summary_rule_runs_where_snakemake_runs():
     assert shell.rstrip().endswith("2>&1 | tee -a {log} >&2")
 
 
-@pytest.mark.parametrize("name", ["macs2.smk", "macs3.smk"])
+# macs2.smk is macs3.smk up to the name of the tool and MACS3_NUM_THREADS, compared as whole
+# files in test_peaks_nf_parity.py (test_macs2_template_is_the_macs3_template)
+@pytest.mark.parametrize("name", ["macs3.smk"])
 def test_macs_templates_ask_for_the_summary(name):
     text = (WORKFLOWS / name).read_text()
     assert text.count('include: "peaksummary.smk"') == 1
@@ -509,7 +511,7 @@ def test_macs_templates_ask_for_the_summary(name):
         assert target.count('expand("PEAKS/{combo}/peak_summary.tsv", combo=combo),') == 1
 
 
-@pytest.mark.parametrize("name", ["macs2.smk", "macs3.smk"])
+@pytest.mark.parametrize("name", ["macs3.smk"])
 def test_findpeaks_warning_goes_to_the_log_and_the_error_stream(name):
     text = (WORKFLOWS / name).read_text()
     rule = text.split("rule FindPeaks:")[1].split("\nrule ")[0]
