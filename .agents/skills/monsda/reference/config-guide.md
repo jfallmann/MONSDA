@@ -550,6 +550,16 @@ read layout where the tool takes it once for a run, the groups of a
 comparison in every set, the `FILTER` of a shared control). A
 validator run without errors is therefore no substitute for `monsda --save`.
 
+`REFERENCE` and `ANNOTATION` files: the validator warns for every path of
+`SETTINGS` that does not exist. MONSDA looks only at the files a step of
+`WORKFLOWS` reads (reference: MAPPING, PEAKS, TRACKS, CIRCS; annotation:
+COUNTING with `countreads`, DE on genes, DEU, DAS, DTU, CIRCS, PEAKS with an
+`ANNOTATION` of its own or with `CHIPQC`; the `GFF` only without a `GTF`).
+One that is missing stops a run at startup (`Config invalid: File named in the
+config that does not exist: <path> (<key>; condition ...; read by ...)`) and is
+a `WARNING` with `--save`; a reference whose mapper index or `.chrom.sizes` is
+in place is a `WARNING` only.
+
 ## Fastest path: samplesheet instead of hand-written SETTINGS
 
 If the user can provide a CSV/TSV, skip writing `SETTINGS` by hand. Columns

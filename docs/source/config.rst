@@ -76,6 +76,19 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   ``MAPPING.TOOLS``, as the config templates up to 1.6.3 had it: the program of the environment is
   ``bwa-mem2``, the run would stop with ``command not found`` when the index is built. The
   message gives the entry to write, ``"bwa2": "bwa-mem2"``.
+* A 'REFERENCE' or 'ANNOTATION' file that a step of 'WORKFLOWS' reads and that does not exist
+  stops a run that MONSDA starts, before the first job: ``Config invalid: File named in the
+  config that does not exist: <path> (<key>; condition <condition>; read by <steps>). ...``.
+  With ``--save`` the same text is a ``WARNING``, since nothing runs yet and the file can still
+  be put in place. Paths are read as written, relative to the working directory. Checked are the
+  reference of MAPPING, PEAKS, TRACKS and CIRCS, and the annotation of COUNTING with
+  featureCounts (``countreads``), of DE on genes, DEU, DAS, DTU and CIRCS, and of PEAKS if it has
+  an 'ANNOTATION' of its own or runs the ChIP QC. The value is the one the step uses: its own
+  key before the one of 'SETTINGS', and of 'ANNOTATION' in 'SETTINGS' the ``GTF``, the ``GFF``
+  only without one. A file that none of these steps reads is not looked at, for example the
+  ``GFF`` next to a ``GTF``, or the annotation of a config that only maps. A reference that is
+  missing while the index of the mapper (MAPPING) or the file ``<reference>.chrom.sizes``
+  (PEAKS, TRACKS) is in place is a ``WARNING`` only: the run does not read the reference then.
 
 The *SEQUENCING* key can likewise be overridden per workflow step (and per tool within a step), following the same ``"paired"``/``"single"``/``"singlecell"`` plus optional strandedness syntax as under 'SETTINGS'. The lookup order is the same for every step and both engines: the value set for the tool of the step (inside the tool's own block) wins over the value set for the condition, which wins over the value set at step level. The global value from 'SETTINGS' remains in effect for QC, TRIMMING, DEDUP, and MAPPING unless a step defines its own *SEQUENCING* key. This is useful e.g. for QuantSeq-style 3' protocols, where read2 carries the UMI needed for DEDUP/UMI extraction but only read1 should actually be mapped and counted: set the global *SEQUENCING* to ``"paired,rf"`` so TRIMMING/DEDUP see both reads, set *SEQUENCING* under *MAPPING* and *COUNTING* to ``"single,rf"`` so mapping and counting only use read1, and set *SEQUENCING* under *QC* to ``"single,rf"`` when RustQC should treat the mapped BAM as single-end and use the same strand expectation. Steps downstream of MAPPING (PEAKS, TRACKS, COUNTING, CIRCS, FUSIONS, DE, DEU, DAS) fall back to the resolved MAPPING pairedness/strandedness rather than the global 'SETTINGS' value when they do not define their own override, since they consume the MAPPING output (e.g. their featureCounts calls). The post-processing sub-configs do not contain the MAPPING section, **MONSDA** therefore carries the resolved MAPPING value into them (key ``MAPPING_SEQUENCING``, set only if MAPPING defines a value). This means an override set under 'MAPPING' already propagates automatically to PEAKS, TRACKS, COUNTING, CIRCS, FUSIONS and DE/DEU/DAS, but it can also be overridden again specifically for one of these steps if needed. DTU is the exception: its default salmon-based quantification works from the trimmed FASTQ files directly, independent of MAPPING, so it falls back to the global 'SETTINGS' value instead.
 

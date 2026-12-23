@@ -1401,6 +1401,16 @@ def main():
         # that says what the scripts do without replicates, never an error
         mp.check_de_replicates(config)
 
+        # a REFERENCE or ANNOTATION file that a configured step reads and that does
+        # not exist stops a run; with --save nothing runs and the file can still be
+        # put in place: a warning. After the checks of the keys, which it relies on
+        try:
+            mp.check_reference_files(
+                config, run=not knownargs.save, workdir=knownargs.directory
+            )
+        except mu.ConfigError as err:
+            sys.exit("Config invalid: " + str(err))
+
         if any(
             x.strip() in mp.TABLE_STEPS for x in str(config.get("WORKFLOWS", "")).split(",")
         ):

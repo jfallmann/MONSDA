@@ -6616,6 +6616,195 @@ def check_peak_files(config: dict, run: bool = True) -> None:
     )
 
 
+# Steps whose workflows read REFERENCE or ANNOTATION whenever they run, with the
+# tools that do (None: every tool of the step). PEAKS and DE read ANNOTATION
+# in some modes only, see _reads_annotation. Templates that read a file only
+# in some cases (a counter or DTU that builds an index, STAR and STAR-Fusion,
+# rustqc) are not listed: a missing file is left to the engine there, as before.
+_REFERENCE_READERS = {"MAPPING": None, "PEAKS": None, "TRACKS": None, "CIRCS": None}
+_ANNOTATION_READERS = {
+    "COUNTING": ("countreads",),
+    "DE": None,
+    "DEU": None,
+    "DAS": None,
+    "DTU": None,
+    "CIRCS": None,
+    "PEAKS": None,
+}
+
+
+def _reads_annotation(config: dict, step: str, tool: str, level: str) -> bool:
+    """True if the workflow of the tool reads the annotation the step resolves
+
+    PEAKS annotates the peaks only with an ANNOTATION of its own (level is not
+    SETTINGS), and the profile of the ChIP QC of the MACS tools reads whatever
+    is resolved. DE on consensus peaks counts on the peaks, not on an annotation.
+    """
+    if step == "PEAKS":
+        return level != "SETTINGS" or (tool in DE_PEAK_TOOLS and peak_chipqc(config))
+    if step == "DE" and de_counton(config) == "peaks":
+        return False
+    tools = _ANNOTATION_READERS.get(step, ())
+    return tools is None or tool in tools
+
+
+def _reference_built(config: dict, step: str, condition, tool: str, ref: str) -> bool:
+    """True if what the step builds from REFERENCE is on disk, the file is then not read
+
+    MAPPING builds an index (INDEX of the condition, the tool or SETTINGS, else
+    ``INDICES/<mapper>.idx`` next to the reference), PEAKS and TRACKS the sizes
+    of the chromosomes next to the reference. An engine does not ask for an
+    input whose outputs exist.
+    """
+    if step == "MAPPING":
+        index = _step_level(config, step, condition, tool, "INDEX", ("condition", "tool"))[0]
+        if not index:
+            settings = config["SETTINGS"]
+            for k in condition:
+                settings = settings.get(k) if mu.dict_inst(settings) else None
+            index = settings.get("INDEX") if mu.dict_inst(settings) else None
+        if not index:
+            index = os.path.join(os.path.dirname(ref), "INDICES", f"{tool}.idx")
+        return os.path.exists(str(index).split(",")[0])
+    if step in ("PEAKS", "TRACKS"):
+        stem = ref.replace(".fa.gz", "").replace(".fa.bgz", "").removesuffix(".fa")
+        return os.path.exists(stem + ".chrom.sizes")
+    return False
+
+
+def check_reference_files(config: dict, run: bool = True, workdir: str = None) -> list:
+    """the REFERENCE and ANNOTATION files that a configured step reads have to exist
+
+    Nothing writes these files. A path that names no file stops the first
+    sub-workflow that reads it: the reference at the index of the mapper, after
+    the pre-processing, the annotation at the counting, after the mapping. The
+    values are those the header of a sub-workflow resolves (_step_reference:
+    the section of the step, then SETTINGS, of ANNOTATION the GTF and the GFF
+    only without one), for every condition and tool with an entry in a step of
+    WORKFLOWS that reads the file (_REFERENCE_READERS, _ANNOTATION_READERS).
+    A file that no such step reads is not looked at, e.g. a GFF next to a GTF
+    or the annotation of a config that only maps. A path is taken as it is
+    written, relative to the working directory or to workdir.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    run : bool, optional
+        True for a run that MONSDA starts itself: a missing file is an error.
+        False if the calls are only saved (--save): nothing runs, the file can
+        still be put in place, a warning names it
+    workdir : str, optional
+        the directory given with -d, the sub-workflows run there
+
+    Returns
+    -------
+    list
+        the paths that do not exist
+
+    Raises
+    ------
+    ConfigError
+        with run, if a file that a step reads does not exist. No error for a
+        reference whose index (MAPPING) or chromosome sizes (PEAKS, TRACKS)
+        are in place, that is a warning
+    """
+    logid = scriptname + ".Params_check_reference_files: "
+    if not mu.dict_inst(config.get("SETTINGS")):
+        return list()
+    bases = list(dict.fromkeys(("", workdir or "")))
+    missing, built = dict(), dict()  # path -> (its keys, conditions, steps that read it)
+    try:
+        conditions = sequencing_keysets(config)
+        for step in [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]:
+            section = config.get(step)
+            if not mu.dict_inst(section) or not (
+                step in _REFERENCE_READERS or step in _ANNOTATION_READERS
+            ):
+                continue
+            for condition in conditions:
+                node = section
+                for k in condition:
+                    node = node.get(k) if mu.dict_inst(node) else None
+                settings = mu.sub_dict(config["SETTINGS"], list(condition))
+                for tool in [str(x) for x in (section.get("TOOLS") or [])]:
+                    if not mu.dict_inst(node) or tool not in node:
+                        continue
+                    ref, anno, reflevel, annolevel = _step_reference(config, step, condition, tool)
+                    wanted = list()
+                    # the sub-config of a MAPPING run holds the entry of the tool, a
+                    # REFERENCE at the level of the condition is left to the engine
+                    if step in _REFERENCE_READERS and not (
+                        step == "MAPPING" and reflevel == "condition"
+                    ):
+                        wanted.append(("REFERENCE", ref, reflevel))
+                    if step in _ANNOTATION_READERS and _reads_annotation(config, step, tool, annolevel):
+                        kind = "ANNOTATION"
+                        if annolevel == "SETTINGS":
+                            default = settings.get("ANNOTATION") if mu.dict_inst(settings) else None
+                            kind += ".GTF" if mu.dict_inst(default) and default.get("GTF") else ".GFF"
+                        wanted.append((kind, anno, annolevel))
+                    for key, path, level in wanted:
+                        if not isinstance(path, str) or not path.strip():
+                            continue
+                        if any(os.path.exists(os.path.join(x, path)) for x in bases):
+                            continue
+                        where = {
+                            "SETTINGS": ["SETTINGS"] + list(condition),
+                            "condition": [step] + list(condition),
+                            "tool": [step] + list(condition) + [tool],
+                            "step": [step],
+                        }[level]
+                        target = (
+                            built
+                            if key == "REFERENCE" and _reference_built(config, step, condition, tool, path)
+                            else missing
+                        )
+                        found = target.setdefault(path, (dict(), dict(), dict()))
+                        found[0][".".join(where + [key])] = None
+                        found[1][os.sep.join(condition)] = None
+                        found[2][step] = None
+    except Exception as err:
+        # a config this check cannot read is left to the sub-workflows, as before
+        log.debug(logid + f"REFERENCE and ANNOTATION files not checked: {err!r}")
+        return list()
+
+    def listed(entries):
+        return "; ".join(
+            f"{path} ({', '.join(keys)}; condition{'s' if len(conds) > 1 else ''} "
+            + f"{', '.join(conds)}; read by {', '.join(steps)})"
+            for path, (keys, conds, steps) in entries.items()
+        )
+
+    # a reference that is missing for one step is not also named as built for another
+    built = {k: v for k, v in built.items() if k not in missing}
+    if built:
+        log.warning(
+            logid
+            + f"REFERENCE file{'s' if len(built) > 1 else ''} that "
+            + f"{'do' if len(built) > 1 else 'does'} not exist: {listed(built)}. What the "
+            + "steps build from the reference is in place (the index of the mapper, the "
+            + "sizes of the chromosomes), so the run does not read it as long as these "
+            + "files are kept."
+        )
+    if not missing:
+        return list(built)
+    several = len(missing) > 1
+    msg = (
+        f"File{'s' if several else ''} named in the config that "
+        + f"{'do' if several else 'does'} not exist: {listed(missing)}. Nothing writes "
+        + f"{'them' if several else 'it'}: please put the file{'s' if several else ''} "
+        + "in place or correct the path (relative to the working directory)."
+    )
+    if run:
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    log.warning(
+        logid + msg + " Nothing runs with --save; the saved calls stop without the file."
+    )
+    return list(missing) + list(built)
+
+
 def _peak_run_has_annotation(config: dict, tool: str) -> bool:
     """an annotation applies to the PEAKS run of a tool
 

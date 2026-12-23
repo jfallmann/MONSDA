@@ -253,3 +253,74 @@ def test_deu_is_warned_without_the_fallback_of_de():
     [deu] = mp.check_de_replicates(_config(mutate))
     assert deu.startswith("DEU: the group KO (Ecoli/KO/KO_ip1) has a single sample")
     assert "no fallback for DEU" in deu and "EDGER" not in deu
+
+
+# --- a REFERENCE or ANNOTATION file that does not exist ----------------------
+
+REFERENCE = "GENOMES/Ecoli/ecoli.fa.gz"
+
+
+def _de_on_genes(config):
+    """DE on genes and no ChIP QC: DE is the only step that reads the annotation"""
+    config["DE"].pop("COUNTON")
+    config["DE"].pop("PEAKTOOL")
+    config["PEAKS"]["CHIPQC"] = False
+
+
+@pytest.mark.parametrize("args,stops", [((), True), (("--nextflow",), True), (("--save",), False)])
+def test_missing_reference_stops_a_run_and_is_a_warning_with_save(rundir, monkeypatch, caplog, args, stops):
+    (rundir / REFERENCE).unlink()
+    with caplog.at_level("WARNING"):
+        message, reached = _start(rundir, monkeypatch, _config(), *args)
+    # key, path, condition and the steps that read the file
+    text = (
+        f"{REFERENCE} (SETTINGS.Ecoli.WT.REFERENCE, SETTINGS.Ecoli.KO.REFERENCE; "
+        "conditions Ecoli/WT, Ecoli/KO; read by MAPPING, PEAKS)"
+    )
+    assert len(_records(caplog, "ERROR" if stops else "WARNING", text)) == 1
+    assert reached is not stops
+    if stops:
+        assert message.startswith("Config invalid: File named in the config") and text in message
+    else:
+        assert message is None
+
+
+def test_annotation_is_checked_only_where_a_step_reads_it(rundir):
+    genomes = rundir / "GENOMES" / "Ecoli"
+    # the GFF is not read next to a GTF
+    (genomes / "ecoli.gff.gz").unlink()
+    assert mp.check_reference_files(_config()) == []
+    (genomes / "ecoli.gtf.gz").unlink()
+    # DE on consensus peaks and no ChIP QC: no step reads the annotation
+    no_qc = _config(lambda c: c["PEAKS"].__setitem__("CHIPQC", False))
+    assert mp.check_reference_files(no_qc) == []
+    # the profile of the ChIP QC reads it, and so does DE on genes
+    where = (
+        r"GENOMES/Ecoli/ecoli\.gtf\.gz \(SETTINGS\.Ecoli\.WT\.ANNOTATION\.GTF, "
+        r"SETTINGS\.Ecoli\.KO\.ANNOTATION\.GTF; conditions Ecoli/WT, Ecoli/KO; read by "
+    )
+    with pytest.raises(mu.ConfigError, match=where + r"PEAKS\)"):
+        mp.check_reference_files(_config())
+    with pytest.raises(mu.ConfigError, match=where + r"DE\)"):
+        mp.check_reference_files(_config(_de_on_genes))
+
+
+def test_a_file_the_run_finds_or_does_not_read_is_no_error(rundir, tmp_path_factory, monkeypatch, caplog):
+    # found relative to the directory given with -d
+    monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))
+    assert mp.check_reference_files(_config(), workdir=str(rundir)) == []
+    with pytest.raises(mu.ConfigError):
+        mp.check_reference_files(_config())
+    monkeypatch.chdir(rundir)
+    # the index of the mapper and the chromosome sizes are in place: nothing reads the reference
+    genomes = rundir / "GENOMES" / "Ecoli"
+    (rundir / REFERENCE).unlink()
+    (genomes / "INDICES" / "bwa.idx").mkdir(parents=True)
+    (genomes / "ecoli.chrom.sizes").write_text("")
+    with caplog.at_level("WARNING"):
+        assert set(mp.check_reference_files(_config())) == {REFERENCE}
+    assert len(_records(caplog, "WARNING", "is in place")) == 1
+    # without the sizes PEAKS has to build them from the reference
+    (genomes / "ecoli.chrom.sizes").unlink()
+    with pytest.raises(mu.ConfigError, match=r"read by PEAKS\)"):
+        mp.check_reference_files(_config())
