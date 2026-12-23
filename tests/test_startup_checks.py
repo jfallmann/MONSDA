@@ -229,6 +229,30 @@ def test_what_the_scripts_do_follows_the_samples_that_are_counted():
     assert "In WT-vs-KO both groups have a single sample" in on_genes
     assert "fixed BCV of 0.4" in on_genes and "DESEQ2.R stops there" in on_genes
 
+    def several_on_a_side(config):
+        genes(config)
+        config["DE"]["COMPARABLE"] = {"ip-vs-input": [["WT", "KO"], ["WT_input"]]}
+
+    # every group of a side is looked at, not the samples of the side together
+    [side] = mp.check_de_replicates(_config(several_on_a_side))
+    assert (
+        "the groups WT (Ecoli/WT/WT_ip1), KO (Ecoli/KO/KO_ip1) have a single sample and "
+        "take part in the comparison ip-vs-input"
+    ) in side
+    # what the scripts do is only said for one group on each side
+    assert "both groups" not in side and "only one group" not in side
+
+
+def test_the_warning_speaks_of_the_configured_scripts_only():
+    def mutate(config):
+        _de_exclude("WT_ip2", "KO_ip2")(config)
+        config["DE"]["TOOLS"]["edger"] = "Analysis/DE/EDGER_no_rep.R"
+
+    # the script for data without replicates next to DESEQ2.R: the warning stays
+    [msg] = mp.check_de_replicates(_config(mutate))
+    assert "No group of the run has replicates: Analysis/DE/DESEQ2.R stops in R" in msg
+    assert "EDGER.R" not in msg and "leave deseq2 out of TOOLS" in msg
+
 
 def test_no_warning_with_replicates_or_with_the_script_for_data_without(caplog):
     def no_rep(config):

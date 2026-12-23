@@ -6061,8 +6061,15 @@ def _single_sample_groups(config: dict, step: str) -> list:
     """the messages of check_de_replicates for one step"""
     section = config[step]
     tools = section.get("TOOLS") if mu.dict_inst(section.get("TOOLS")) else dict()
-    if tools and all(os.path.basename(str(x)) == NO_REP_SCRIPT for x in tools.values()):
+    scripts = [os.path.basename(str(x)) for x in tools.values()]
+    if scripts and all(x == NO_REP_SCRIPT for x in scripts):
         return list()
+    # what is said of a script is said of the configured ones, of both for
+    # scripts of the user
+    shipped = [x for x in ("EDGER.R", "DESEQ2.R") if x in scripts]
+    if not shipped and NO_REP_SCRIPT not in scripts:
+        shipped = ["EDGER.R", "DESEQ2.R"]
+    named = " and ".join(f"Analysis/DE/{x}" for x in shipped)
     conditions = [
         x for x in sequencing_keysets(config) if _step_has_entry(config, step, x)
     ]
@@ -6097,17 +6104,18 @@ def _single_sample_groups(config: dict, step: str) -> list:
                 f"{a}-vs-{b}": [[a], [b]]
                 for a, b in itertools.combinations(sorted(bygroup), 2)
             }
-        single, both, one = dict(), list(), list()
+        single, names, both, one = dict(), list(), list(), list()
         for name, sides in comparisons.items():
-            lone = [
-                side
-                for side in sides
-                if sum(len(bygroup.get(g, [])) for g in side) == 1
-            ]
-            for side in lone:
-                single["+".join(side)] = [x for g in side for x in bygroup.get(g, [])][0]
-            if lone:
-                (both if len(lone) == len(sides) else one).append(name)
+            groups = [g for side in sides for g in side]
+            lone = [g for g in groups if len(bygroup.get(g, [])) == 1]
+            if not lone:
+                continue
+            for group in lone:
+                single[group] = bygroup[group][0]
+            names.append(name)
+            # what the scripts do is known for one group on each side
+            if all(len(side) == 1 for side in sides):
+                (both if len(lone) == len(groups) else one).append(name)
         if not single:
             continue
         many = len(single) > 1
@@ -6117,7 +6125,7 @@ def _single_sample_groups(config: dict, step: str) -> list:
             + ", ".join(f"{g} ({s})" for g, s in single.items())
             + f" {'have' if many else 'has'} a single sample and "
             + f"{'take' if many else 'takes'} part in the "
-            + f"comparison{'s' if len(both + one) > 1 else ''} {', '.join(both + one)}. "
+            + f"comparison{'s' if len(names) > 1 else ''} {', '.join(names)}. "
             + f"{step} needs replicates, at least two samples in every group that is "
             + "compared. "
         )
@@ -6126,30 +6134,44 @@ def _single_sample_groups(config: dict, step: str) -> list:
                 f"MONSDA has no script for data without replicates and no fallback for {step}. "
             )
         else:
-            if not any(len(x) > 1 for x in bygroup.values()):
+            alone = len(shipped) == 1
+            if not shipped:
+                # a script of the user next to NO_REP_SCRIPT, nothing is known of it
+                pass
+            elif not any(len(x) > 1 for x in bygroup.values()):
                 msg += (
-                    "No group of the run has replicates: Analysis/DE/EDGER.R and "
-                    + "Analysis/DE/DESEQ2.R stop in R, after the counting. "
+                    f"No group of the run has replicates: {named} "
+                    + f"stop{'s' if alone else ''} in R, after the counting. "
                 )
             else:
                 if both:
+                    does = {
+                        "EDGER.R": "Analysis/DE/EDGER.R tests such a comparison with a "
+                        + "fixed BCV of 0.4 instead of an estimated dispersion (it stops "
+                        + "with controlgenes=)",
+                        "DESEQ2.R": "Analysis/DE/DESEQ2.R stops there",
+                    }
                     msg += (
                         f"In {', '.join(both)} both groups have a single sample: "
-                        + "Analysis/DE/EDGER.R tests such a comparison with a fixed BCV of "
-                        + "0.4 instead of an estimated dispersion (it stops with "
-                        + "controlgenes=), Analysis/DE/DESEQ2.R stops there. "
+                        + f"{', '.join(does[x] for x in shipped)}. "
                     )
                 if one:
                     msg += (
-                        f"In {', '.join(one)} only one group has a single sample: both "
-                        + "scripts test such a comparison as usual, with the dispersion "
-                        + "of the other group. "
+                        f"In {', '.join(one)} only one group has a single sample: {named} "
+                        + f"test{'s' if alone else ''} such a comparison as usual, with "
+                        + "the dispersion of the other group. "
                     )
-            msg += (
-                f'For data without replicates there is Analysis/DE/{NO_REP_SCRIPT}, which '
-                + 'tests with a fixed BCV: "TOOLS": {"edger": "Analysis/DE/'
-                + f'{NO_REP_SCRIPT}"}}. '
-            )
+            if NO_REP_SCRIPT in scripts:
+                msg += (
+                    f"Analysis/DE/{NO_REP_SCRIPT} of this config tests with a fixed BCV. "
+                    + "There is no such script for DESeq2: leave deseq2 out of TOOLS. "
+                )
+            else:
+                msg += (
+                    f'For data without replicates there is Analysis/DE/{NO_REP_SCRIPT}, which '
+                    + 'tests with a fixed BCV: "TOOLS": {"edger": "Analysis/DE/'
+                    + f'{NO_REP_SCRIPT}"}}. '
+                )
         ret.append(msg + NO_REP_DOCS)
     return ret
 

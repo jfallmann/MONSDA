@@ -548,11 +548,11 @@ Without replicates there is nothing to estimate it from, and the standard script
 
 MONSDA does not stop for a group with a single sample, it warns. When it starts, also with
 ``--save``, a ``WARNING`` names every group with a single sample that takes part in a comparison,
-its sample and the comparisons, and says what the scripts will do: ``DE: the group <group>
-(<sample>) has a single sample and takes part in the comparison <name>. ...``. The samples are
-those the step counts, without ``EXCLUDE`` and, for DE on consensus peaks, without the controls
-of the peak calling. There is no warning if ``Analysis/DE/EDGER_no_rep.R`` is the configured
-script. The run goes on: the steps before DE and the counting of the DE step run, and only then
+its sample and the comparisons, and says what the scripts named in ``TOOLS`` will do: ``DE: the
+group <group> (<sample>) has a single sample and takes part in the comparison <name>. ...``. The
+samples are those the step counts, without ``EXCLUDE`` and, for DE on consensus peaks, without the
+controls of the peak calling. Every group of a comparison is looked at on its own. There is no
+warning if ``Analysis/DE/EDGER_no_rep.R`` is the only configured script. The run goes on: the steps before DE and the counting of the DE step run, and only then
 the R script fails:
 
 * DESeq2 stops with ``The design matrix has the same number of samples and coefficients to fit,
