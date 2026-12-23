@@ -6,6 +6,7 @@ already shipped at least once, see the docstrings of the individual tests.
 """
 
 import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -300,6 +301,32 @@ def test_bwa_nf_builds_the_index_with_the_first_word_of_the_binary():
         generated = MONSDA.Workflows.nf_paramize(template)
         assert not re.search(r"^params\.g\w+ = params\.g\w+\.split\('_'\)", generated, flags=re.M), path.name
     assert checked > 10
+
+
+def test_nf_mapper_and_peak_templates_read_the_option_names_monsda_passes():
+    """MONSDA passes the options of a tool as --<tool>_params_<KEY>, the tool being its key
+    in TOOLS (nf_tool_params). bwa2.nf and bwameth.nf, copies of bwa.nf, read
+    bwa_params_INDEX and bwa_params_MAP, piranha.nf read peaks_PEAKS_params_*: the options
+    of the config never reached the tool under Nextflow, while Snakemake applies them
+    (tool_params(..., MAPPERENV) and tool_params(..., PEAKENV))."""
+    wrong, checked = [], 0
+    for path in sorted(WORKFLOWS.glob("*.nf")):
+        text = path.read_text()
+        step = next((s for s in ("MAPPING", "PEAKS") if f"get_always('{s}ENV')" in text), None)
+        read = sorted(set(re.findall(r"get_always\('(\w+?)_params_(\w+)'\)", text)))
+        if not step or not read:
+            continue
+        checked += 1
+        # the template of a tool is <tool>.nf, segemehl3bisulfite has segemehl3_bisulfite.nf
+        tool = path.stem.replace("_bisulfite", "bisulfite")
+        config = {
+            "SETTINGS": {"A": {"SAMPLES": ["s1"]}},
+            step: {"A": {tool: {"OPTIONS": {key: "-x" for _, key in read}}}},
+        }
+        passed = shlex.split(MONSDA.Workflows.nf_tool_params("A/s1", "A", config, step, tool, tool, None, None))
+        wrong += [f"{path.name}: {prefix}_params_{key}" for prefix, key in read if f"--{prefix}_params_{key}" not in passed]
+    assert not wrong, wrong
+    assert checked > 15
 
 
 def test_multiqc_report_keeps_its_name_in_both_engines():
