@@ -103,8 +103,9 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
   for the inputs of a PEAKS run, not for a sample that DE/DEU/DAS/DTU count
   on genes), the batch `1` and the type `std`. The validator warns. Samples
   with the same `GROUPS` label are the replicates of a group: DE needs at
-  least two in every compared group, and neither MONSDA nor the validator
-  checks that. DE without replicates is not recommended: for such data the
+  least two in every compared group. MONSDA does not stop for a compared
+  group with a single sample, it logs a `WARNING` at startup; the validator
+  does not check it. DE without replicates is not recommended: for such data the
   `DE` `TOOLS` entry is `"edger": "Analysis/DE/EDGER_no_rep.R"` with the DE
   option `bcv=<number>`, a workaround whose p-values and FDR are not valid
   statistics. Tell the user and get their confirmation before you write it,
@@ -442,7 +443,7 @@ called peaks (e.g. one in `PEAKS.EXCLUDE`) must be in `DE.EXCLUDE` as well.
 Groups are the `GROUPS` labels of the counted samples; empty `COMPARABLE`
 compares all against all of them, a comparison naming a group without a counted
 sample (e.g. the label of the inputs) is an error. Every compared group needs
-at least two IP samples; that is not checked at startup. With a single IP
+at least two IP samples; MONSDA only warns for it at startup. With a single IP
 sample in a compared group DE is not recommended, the workarounds give no
 valid statistics and need the user's confirmation, see
 `reference/workflows.md` ("DE without replicates"). Feature IDs are
@@ -555,6 +556,9 @@ have to share (`REFERENCE`, `ANNOTATION`, `SEQUENCING` inside a set and the
 read layout where the tool takes it once for a run, the groups of a
 comparison in every set, the `FILTER` of a shared control). A
 validator run without errors is therefore no substitute for `monsda --save`.
+Read its `WARNING` records as well: only MONSDA warns for a compared group
+with a single sample in DE, DEU, DAS and DTU (`<STEP>: the group <group>
+(<sample>) has a single sample ...`), the validator has no such check.
 
 `REFERENCE` and `ANNOTATION` files: the validator warns for every path of
 `SETTINGS` that does not exist. MONSDA looks only at the files a step of

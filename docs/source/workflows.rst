@@ -549,8 +549,10 @@ DE without replicates
    so their p-values and FDR are **not valid statistics**. They rank candidates for a follow-up
    and nothing more, a statement on significance needs replicates in both groups of a comparison.
 
-   Both say so where they are used: a block ``WARNING: DE WITHOUT REPLICATES`` in the log, an R
-   warning, and a file ``DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt``
+   MONSDA says so before anything runs: it logs a ``WARNING`` at startup for every compared group
+   with a single sample. The two scripts say so where they are used: a block
+   ``WARNING: DE WITHOUT REPLICATES`` in the log, an R warning, and a file
+   ``DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt``
    next to the result tables of every comparison that was tested this way, see **Where the
    warning shows** below.
 
@@ -560,13 +562,18 @@ Without replicates there is nothing to estimate it from, and the standard script
 (``Analysis/DE/DESEQ2.R`` and ``Analysis/DE/EDGER.R``) stop.
 
 MONSDA does not stop for a group with a single sample, it warns. When it starts, also with
-``--save``, a ``WARNING`` names every group with a single sample that takes part in a comparison,
-its sample and the comparisons, and says what the scripts named in ``TOOLS`` will do: ``DE: the
-group <group> (<sample>) has a single sample and takes part in the comparison <name>. ...``. The
-samples are those the step counts, without ``EXCLUDE`` and, for DE on consensus peaks, without the
-controls of the peak calling. Every group of a comparison is looked at on its own. There is no
-warning if ``Analysis/DE/EDGER_no_rep.R`` is the only configured script. The run goes on: the steps before DE and the counting of the DE step run, and only then
-the R script fails:
+``--save``, a ``WARNING`` on the console and in ``LOGS/MONSDA.log`` names every group with a
+single sample that takes part in a comparison, its sample and the comparisons, and says what the
+scripts named in ``TOOLS`` will do: ``DE: the group <group> (<sample>) has a single sample and
+takes part in the comparison <name>. ...``. It is one record per step, with analysis sets one per
+step and set. The samples are those the step counts, without ``EXCLUDE`` and, for DE on consensus
+peaks, without the controls of the peak calling. Every group of a comparison is looked at on its
+own. There is no warning if every compared group has two or more samples, and none if
+``Analysis/DE/EDGER_no_rep.R`` is the only configured script: that script then says itself what
+it does, see **Where the warning shows** below.
+
+The run goes on after the warning. If no group has replicates, the steps before DE and the
+counting of the DE step run, and only then the R script fails:
 
 * DESeq2 stops with ``The design matrix has the same number of samples and coefficients to fit,
   so estimation of dispersion is not possible``.
@@ -638,8 +645,12 @@ These p-values and the FDR computed from them are not valid statistics, do not r
 those of a design with replicates. A run without replicates is a
 pilot at best: it ranks candidates for a follow-up, a statement on significance needs replicates.
 
-**Where the warning shows.** The fallback of ``EDGER.R`` and ``EDGER_no_rep.R`` say in three
-places that their statistics are not valid:
+**Where the warning shows.** Before anything runs, MONSDA logs the ``WARNING`` of the startup
+described above. It is read from the config and names every compared group with a single sample,
+also if its comparison is then tested as usual (one sample against a group with replicates) or if
+the script stops. Which comparisons were tested with a fixed BCV is said by the scripts. The
+fallback of ``EDGER.R`` and ``EDGER_no_rep.R`` say in three places that their statistics are not
+valid:
 
 * In the log of the DE rule (with Snakemake ``LOGS/<combo>/edger_DE/DE/edger/run_edger.log``, with
   Nextflow the file ``log`` in the work directory of the task) and in the output of the script: a
@@ -660,7 +671,8 @@ file before you read a table. Nextflow does not remove the file of an earlier ru
 the same directory tests the comparison with replicates, remove the old results of the DE step
 before such a rerun.
 
-There is no such script and no such fallback for DEU, DAS and DTU.
+There is no such script and no such fallback for DEU, DAS and DTU. MONSDA warns at startup for a
+compared group with a single sample in these steps as well and says so.
 
 .. _de-on-peaks:
 
@@ -729,11 +741,12 @@ as does an empty ``COMPARABLE`` with fewer than two groups of counted samples.
 
 **Replicates.** As on genes, DE needs at least two counted samples, here IP samples, in every
 group that is compared. The controls of the peak calling are not counted and are no replicates of
-the IP samples. Nothing checks this at startup: with one IP sample per group the standard scripts
-stop in R, after the PEAKS run and the counting. DE without replicates is not recommended:
-:ref:`de-without-replicates` says what the scripts do then, how ``Analysis/DE/EDGER_no_rep.R``,
-the workaround for data without replicates, is selected, and why its p-values and FDR, like those
-of the fallback of ``EDGER.R``, are not valid statistics.
+the IP samples. MONSDA warns at startup for a compared group with a single IP sample and does not
+stop: with one IP sample per group the standard scripts stop in R, after the PEAKS run and the
+counting. DE without replicates is not recommended: :ref:`de-without-replicates` says what the
+warning names, what the scripts do then, how ``Analysis/DE/EDGER_no_rep.R``, the workaround for
+data without replicates, is selected, and why its p-values and FDR, like those of the fallback of
+``EDGER.R``, are not valid statistics.
 
 **Analysis sets.** With analysis sets (``SET`` in ``SETTINGS``, see :ref:`config-sets`) DE runs
 once per set, on the consensus peaks and the filtered BAMs of the PEAKS run of the same set, and
@@ -830,6 +843,9 @@ Snakemake notices the changed rule and counts again. With ``--rerun-triggers mti
        <samples> (listed in PEAKS.EXCLUDE, or the condition has no entry for <tool> in PEAKS),
        so there is no filtered BAM to count in. Please list them in DE.EXCLUDE or call peaks for
        them.``
+
+Not in this table, since MONSDA does not stop for it: a compared group with a single IP sample is
+a ``WARNING`` at startup, see **Replicates** above and :ref:`de-without-replicates`.
 
 PostDE (GO/GSEA/GSVA/decoupleR/dream)
 #####################################
@@ -1204,8 +1220,9 @@ print the lines of the rule only.
 
 These lines are the rows with a ``WARNING`` status. An IP that has no entry in
 ``PEAKS.COMPARABLE`` is not one of them: it was given what the config assigns, its row says
-``called without control: none assigned``. After the PEAKS step, look for that status in the
-table to find an IP whose entry is missing, for example because of a forgotten line.
+``called without control: none assigned``. MONSDA names these IPs in a ``WARNING`` when it
+starts, see `Samples, controls and replicates`_. After the PEAKS step, look for that status in
+the table to find an IP whose entry is missing, for example because of a forgotten line.
 
 The log of the step is ``LOGS/<combo>/PEAKS/<tool>/peaksummary.log``. With ``CHIPQC`` the table
 is the section "Peak calling" of the MultiQC report.
@@ -1725,8 +1742,9 @@ For a config that was written for 1.6.3 and gets the keys of this section:
   ``FILTER`` of that entry is used for them. See `Read filtering`_.
 * ``-F 1804`` in ``FILTER``, as in the examples, keeps supplementary alignments; ``-F 3852``
   removes them as well.
-* An IP without an entry in ``PEAKS.COMPARABLE`` is called without control and stops no run. Its
-  row in ``peak_summary.tsv`` says ``called without control: none assigned``, see
+* An IP without an entry in ``PEAKS.COMPARABLE`` is called without control and stops no run.
+  MONSDA names it in a ``WARNING`` at startup, and its row in ``peak_summary.tsv`` says
+  ``called without control: none assigned``, see `Samples, controls and replicates`_ and
   `Summary of the peak calls`_.
 * With ``umitools`` in DEDUP, two runs give BAMs with the same number of reads and other reads
   unless a seed is set, see the :ref:`note on umi_tools dedup <dedup-umitools-seed>`.

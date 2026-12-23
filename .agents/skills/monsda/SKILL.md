@@ -102,13 +102,16 @@ ranking only. Go on only if the user confirms that they want such a result.
   `COMPARABLE`, with it run `edger` only. A comparison of one sample against
   a group with replicates runs with the standard scripts, the dispersion then
   comes from that group alone: tell the user.
-- **Reading such a result:** the scripts print a block `WARNING: DE WITHOUT
-  REPLICATES` in the log and write
+- **Reading such a result:** three signs. MONSDA's startup `WARNING` above
+  names the groups with a single sample (from the config; none if
+  `EDGER_no_rep.R` is the only script in `DE.TOOLS`). The scripts print a
+  block `WARNING: DE WITHOUT REPLICATES` in the log and write
   `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
   next to the tables of every comparison tested with a fixed BCV. The tables
   and the summary report carry no such note: check for the file, and pass
   the warning on whenever you report from these tables.
-- DEU, DAS and DTU have no script and no fallback for data without replicates.
+- DEU, DAS and DTU have no script and no fallback for data without
+  replicates; the startup `WARNING` is logged for them as well and says so.
 
 Details: `reference/workflows.md` (section "DE without replicates").
 

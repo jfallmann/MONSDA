@@ -115,6 +115,10 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   reads the reference next to the index, and the index of another reference path is not the one
   of this run. The check does not look at the outputs, so a directory in which everything is
   done stops as well if a file the config names was removed.
+* A group of 'GROUPS' with a single sample that takes part in a comparison of DE, DEU, DAS or DTU
+  does not stop MONSDA. It is a ``WARNING``, in a run and with ``--save``, that names the group,
+  its sample and the comparisons: these steps need replicates, at least two samples in every
+  compared group. See :ref:`de-without-replicates` for what the scripts do with such a group.
 
 .. _config-samplesheet-demux:
 

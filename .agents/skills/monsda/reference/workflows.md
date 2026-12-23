@@ -33,9 +33,9 @@ for it, it logs one `WARNING` per step and analysis set at startup, also with
 `--save` (`DE: the group <group> (<sample>) has a single sample and takes part
 in the comparison <name>. ...`, with what the configured scripts will do; also
 for DEU, DAS, DTU; none if the only configured script is `EDGER_no_rep.R`).
-`validate_config.py`
-does not check it. With one sample per group generation and dry run pass, the
-steps before DE and the counting run, and the R script of the DE step stops.
+`validate_config.py` does not check it. With one sample per group generation
+and dry run pass, the steps before DE and the counting run, and the R script
+of the DE step stops.
 Ask for the replicates per group before building the config, and read the
 `WARNING` records of `monsda --save`.
 
@@ -74,14 +74,18 @@ only if the user confirms.
   chosen BCV (smaller BCV, more significant features): they and the FDR are
   not valid statistics. A pilot at best: a ranking of candidates. The same
   holds for the comparisons `EDGER.R` tests with its fallback.
-- Where the scripts say it: a block `WARNING: DE WITHOUT REPLICATES` in the
-  log (`EDGER.R`: first lines, at the comparison, last lines;
-  `EDGER_no_rep.R`: start and end), an R warning, and with both engines a
-  file `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
+- Where it is said: before the run in the startup `WARNING` of MONSDA above
+  (console and `LOGS/MONSDA.log`; it is read from the config and names groups,
+  also of a comparison that is then tested as usual or stops). What was
+  tested with a fixed BCV is said by the scripts: a block `WARNING: DE WITHOUT
+  REPLICATES` in the log (`EDGER.R`: first lines, at the comparison, last
+  lines; `EDGER_no_rep.R`: start and end), an R warning, and with both engines
+  a file `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
   per comparison tested with a fixed BCV. The tables and the summary report
   carry no such note: check for the file before you report from a DE table.
   Nextflow does not remove the file of an earlier run.
-- DEU, DAS and DTU have no such script and no such fallback.
+- DEU, DAS and DTU have no such script and no such fallback; the startup
+  `WARNING` says so for them.
 
 ## ChIP-seq with MACS (`PEAKS` with `macs2`/`macs3`, DE on peaks)
 
