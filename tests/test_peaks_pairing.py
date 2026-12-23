@@ -2515,6 +2515,28 @@ def test_check_peak_options_refuses_findpeaks_arguments_of_the_rule(tmp_path, mo
         mp.check_peak_options(cfg)
 
 
+def test_check_peak_files_names_a_blacklist_that_does_not_exist(tmp_path, monkeypatch, caplog):
+    """Nothing writes the blacklist, a run that MONSDA starts would stop at the filter of
+    PEAKS, after the mapping. With --save nothing runs and the file can still be put in
+    place: a warning."""
+    def tweak(cfg):
+        cfg["PEAKS"]["BLACKLIST"] = "GENOMES/bl.bed"
+        cfg["PEAKS"]["B"]["BLACKLIST"] = "GENOMES/b.bed"
+
+    cfg = _startup_cfg(tmp_path, monkeypatch, tweak)
+    (tmp_path / "GENOMES").mkdir(exist_ok=True)
+    (tmp_path / "GENOMES" / "bl.bed").write_text("chr1\t0\t10\n")
+    assert mp.check_peak_options(cfg) is None
+    with pytest.raises(mu.ConfigError, match=r"BLACKLIST file GENOMES/b\.bed \(condition B\) does not exist"):
+        mp.check_peak_files(cfg)
+    with caplog.at_level("WARNING"):
+        assert mp.check_peak_files(cfg, run=False) is None
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "GENOMES/b.bed" in warnings[0] and "GENOMES/bl.bed" not in warnings[0]
+    (tmp_path / "GENOMES" / "b.bed").write_text("chr1\t0\t10\n")
+    assert mp.check_peak_files(cfg) is None
+
+
 def test_startup_calls_the_peak_check():
     import inspect
 
@@ -2524,6 +2546,8 @@ def test_startup_calls_the_peak_check():
     # for Snakemake and Nextflow runs
     assert "mp.check_peak_options(config)\n" in text
     assert 'sys.exit("PEAKS config invalid: " + str(err))' in text
+    # a blacklist that does not exist stops a run, with --save it is a warning
+    assert "mp.check_peak_files(config, run=not knownargs.save)" in text
     # a wrong PEAKS.COMPARABLE is reported as what it is: PEAKS is checked before DE on peaks
     assert text.index("mp.check_peak_options(config)") < text.index("mp.check_de_counton(config)")
     # and once more with the samples found in FASTQ, before the first step of both engines

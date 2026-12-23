@@ -1254,6 +1254,9 @@ def main():
         # the peak calling too, a wrong PEAKS.COMPARABLE is a mistake in PEAKS
         try:
             mp.check_peak_options(config)
+            # a BLACKLIST file that does not exist stops a run; with --save
+            # nothing runs and the file can still be put in place: a warning
+            mp.check_peak_files(config, run=not knownargs.save)
         except mu.ConfigError as err:
             sys.exit("PEAKS config invalid: " + str(err))
 

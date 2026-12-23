@@ -6086,6 +6086,72 @@ def check_peak_samples(config: dict) -> None:
             raise mu.ConfigError(msg) from err
 
 
+def check_peak_files(config: dict, run: bool = True) -> None:
+    """the BLACKLIST files of a PEAKS run of a MACS tool have to exist
+
+    A blacklist is an input of the filter of every sample it applies to (IP
+    samples and their controls). Nothing writes it, so a file that is missing
+    at startup stops the PEAKS sub-workflow, in a full run after the mapping.
+    To be called after check_peak_options, which validates the keys.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    run : bool, optional
+        True for a run that MONSDA starts itself: a missing file is an error.
+        False if the calls are only saved (--save): nothing runs, the file can
+        still be put in place, a warning names it
+
+    Raises
+    ------
+    ConfigError
+        with run, if a BLACKLIST file that a PEAKS run reads does not exist
+    """
+    logid = scriptname + ".Params_check_peak_files: "
+    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    peaks = config.get("PEAKS")
+    if (
+        "PEAKS" not in workflows
+        or not mu.dict_inst(peaks)
+        or not mu.dict_inst(config.get("SETTINGS"))
+    ):
+        return
+    conditions = sequencing_keysets(config)
+    pool = _settings_samples(config, conditions, "PEAKS")
+    used = dict()  # blacklist -> conditions whose samples are filtered with it
+    for tool in [str(x) for x in (peaks.get("TOOLS") or []) if str(x) in DE_PEAK_TOOLS]:
+        called = _de_peak_called(config, tool, _settings_samples)
+        if not called:
+            continue
+        samples = {_peak_sample(x, config) for x in called}
+        samples |= get_peak_controls(config, called, pool)
+        for sample in sorted(samples):
+            blacklist = peak_blacklist(sample, config)
+            if blacklist:
+                used.setdefault(blacklist, dict())[os.path.dirname(sample)] = None
+    missing = [
+        f"{path} (condition{'s' if len(conds) > 1 else ''} {', '.join(conds)})"
+        for path, conds in used.items()
+        if not os.path.isfile(path)
+    ]
+    if not missing:
+        return
+    several = len(missing) > 1
+    msg = (
+        f"PEAKS BLACKLIST file{'s' if several else ''} {', '.join(missing)} "
+        f"{'do' if several else 'does'} not exist. The filter of the PEAKS step "
+        "reads the blacklist and nothing writes it: please put the file in "
+        "place or correct the path (relative to the working directory)."
+    )
+    if run:
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    log.warning(
+        logid + msg + " Nothing runs with --save; the saved PEAKS call stops without the file."
+    )
+
+
 def _peak_run_has_annotation(config: dict, tool: str) -> bool:
     """an annotation applies to the PEAKS run of a tool
 

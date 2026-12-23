@@ -349,7 +349,7 @@ files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
 
 | Key | Level | Value |
 |---|---|---|
-| `PEAKS.BLACKLIST` | `PEAKS` or a condition (any level of its path), deepest wins; inside a tool entry or its `OPTIONS` it is an error | one BED file, gzipped or not; alignments overlapping it are removed. Empty/missing: none |
+| `PEAKS.BLACKLIST` | `PEAKS` or a condition (any level of its path), deepest wins; inside a tool entry or its `OPTIONS` it is an error | one BED file, gzipped or not; alignments overlapping it are removed. Empty/missing: none. The file must exist: a run stops at startup without it, `--save` warns |
 | `PEAKS.IDR` | `PEAKS` only; on a condition or directly in a tool entry it is an error | `true`/`false` (default); also `yes,on,1`/`no,off,0`, anything else is an error |
 | `PEAKS.CHIPQC` | `PEAKS` only; on a condition or in a tool entry (also its `OPTIONS`) it is an error | same as `IDR`; QC plus one MultiQC report |
 | `DE.COUNTON` | `DE` top level only; below it an error | `"genes"` (default) or `"peaks"`; anything else is an error |
@@ -497,9 +497,9 @@ cycle; the errors of MONSDA in its words); arguments in `FINDPEAKS` and
 `MAPPING.UNIQUEPAIRS` (value `"on"`/`"off"`, level); `SET` in `SETTINGS` (name,
 `SETTINGS.SET`, names that differ only in case, conditions of a step with and
 without `SET`); `DE.EXCLUDE` (unknown entry is a warning, a group left without
-samples in gene mode an error); a missing `BLACKLIST` file (warning), IPs
-without a control in `COMPARABLE` (warning) and a step that is not verified
-with sets (warning).
+samples in gene mode an error); a missing `BLACKLIST` file (warning: MONSDA
+stops a run for it, with `--save` it warns as well), IPs without a control in
+`COMPARABLE` (warning) and a step that is not verified with sets (warning).
 
 It is never stricter than MONSDA: where MONSDA reads an option only for some
 samples and the script cannot tell, it warns (tool option `IDR` outside a

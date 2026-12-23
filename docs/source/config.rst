@@ -501,7 +501,8 @@ Keys of the ``PEAKS`` section:
      - ``PEAKS`` or a condition (any level of its path), the deepest level wins. Not inside the
        entry of a tool
      - path of one BED file, gzipped or not. Alignments that overlap one of its regions are
-       removed before the call. Empty or missing: no blacklist
+       removed before the call. Empty or missing: no blacklist. The file has to exist when the
+       run starts
    * - ``IDR``
      - ``PEAKS`` only
      - ``true`` or ``false`` (default). Runs idr for every pair of replicates

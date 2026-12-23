@@ -897,7 +897,9 @@ the peak caller and the set, e.g. ``bwa-picard/macs3-Ecoli-Fnr``. Two keys say w
   the top level of ``PEAKS`` (``PEAKS.BLACKLIST``, for all conditions) or at the level of a
   condition (``PEAKS.<condition>.BLACKLIST``; in a nested condition tree at any level of the
   path). The deepest level wins. It is not a tool option: inside the entry of a tool it is an
-  error at startup.
+  error at startup. The file has to exist when the run starts, nothing writes it: a run stops
+  at startup with ``PEAKS config invalid: PEAKS BLACKLIST file <path> (condition <condition>)
+  does not exist ...``. With ``--save`` nothing runs, the same text is a ``WARNING`` then.
 
 ``FILTER`` anywhere else is an error at startup as well: at the top level of ``PEAKS``, at the
 level of a condition, or directly in the entry of a tool outside of ``OPTIONS``
@@ -1327,6 +1329,11 @@ Nextflow, and stops with ``PEAKS config invalid: <message>``:
        not selected), please remove it.``
    * - ``BLACKLIST`` is no string
      - ``PEAKS BLACKLIST has to be the path of one BED file, got <type>: <value>``
+   * - the ``BLACKLIST`` file does not exist (a run MONSDA starts; with ``--save`` a
+       ``WARNING``)
+     - ``PEAKS BLACKLIST file <path> (condition <condition>) does not exist. The filter of the
+       PEAKS step reads the blacklist and nothing writes it: please put the file in place or
+       correct the path (relative to the working directory).``
    * - ``CONSENSUS`` is not ``minreps=<number>`` with a number of at least 1
      - ``PEAKS CONSENSUS of <tool> for condition <condition> has to be a string of the form
        minreps=<number of replicates, at least 1>, e.g. minreps=2, got <type>: <value>``

@@ -598,7 +598,11 @@ def check_peak_blacklist(peaks, leaves, base, errors, warnings):
                 errors,
             )
         elif not os.path.exists(resolve(base, value)):
-            warnings.append(f"PEAKS BLACKLIST file not found: {value} (condition {where})")
+            warnings.append(
+                f"PEAKS BLACKLIST file not found: {value} (condition {where}). If a "
+                "MACS run filters samples with it, MONSDA stops at startup without "
+                "the file (with --save it warns)"
+            )
 
 
 def option_flags(value, switches):
