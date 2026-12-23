@@ -3055,6 +3055,22 @@ def nf_fetch_params(
                 hubopts = mp.track_hub_options(config, "")
                 if hubopts:
                     retconf["TRACKSHUBOPTS"] = shlex.quote(hubopts)
+                if XENV == "ucsc":
+                    # what GenerateTrack of ucsc.smk resolves per sample: the tool
+                    # options of the condition of the sample for the hub call, and
+                    # the file that marks its tracks as listed in the hub of the
+                    # run (another one for a sample that several sets share)
+                    retconf["TRACKMETA"] = shlex.quote(
+                        json.dumps(
+                            {
+                                sample: {
+                                    "options": mp.track_options(config, sample),
+                                    "done": mp.track_done_flag(config, sample),
+                                }
+                                for sample in LONGSAMPLES
+                            }
+                        )
+                    )
             if XANNO:
                 ANNOTATION = XANNO
             else:

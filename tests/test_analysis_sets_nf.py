@@ -419,7 +419,8 @@ def test_tracks_is_generated_per_set(tmp_path, monkeypatch):
     assert "TRACKS/" + para["TRACKSHUB"] == mp.track_hub_uid(sub, para["SETS"]) == "TRACKS/set-b_"
     assert shlex.split(para["TRACKSHUBOPTS"]) == [mp.track_hub_options(sub, "")]
     assert mp.track_hub_options(sub, "") == "-b 'b' --hubshortlabel 'b' --hublonglabel 'TRACKS b'"
-    assert "--ucsc_params_UCSC '-n x '" in tpl
+    # the options of the hub call and the file that marks a track as listed, per sample
+    assert _packed(para, "TRACKMETA") == {f"{ID}/ko/{x}": {"options": "-n x", "done": "trackdone"} for x in NAMES["ko"]}
     assert nf["set-a_star_TRACKS_ucsc_subflow.nf"][2]["TRACKSHUB"] == "set-a_"
 
 
@@ -437,19 +438,29 @@ def test_tracks_of_the_inputs_are_part_of_every_set_that_uses_them(tmp_path, mon
         wanted = {f"{ID}/{c}/{x}" for c in (own, "inp") for x in NAMES[c]}
         assert set(para["LONGSAMPLES"].split(",")) == wanted
         assert para["TRACKSHUB"] == f"set-{name}_" and para["SCOMBO"] == f"star/ucsc-{name}"
+        done = {k: v["done"] for k, v in _packed(para, "TRACKMETA").items()}
+        assert done == {x: mp.track_done_flag(sub, x) for x in wanted}
+        assert done[f"{ID}/inp/in1"] == f"set-{name}.trackdone" and done[f"{ID}/{own}/ip1"] == "trackdone"
 
 
 def test_track_hub_of_the_template_comes_from_the_parameters():
-    """uid and options of GenerateTrack of ucsc.smk are track_hub_uid and track_hub_options;
-    the Nextflow template gets their results. The options of the tool come last and win."""
+    """uid and options of GenerateTrack of ucsc.smk are track_hub_uid, track_hub_options and
+    the tool options of the condition of the sample (key UCSC, else TRACKS); the Nextflow
+    template gets their results and makes the call of the Snakemake rule."""
     text = (REPO / "workflows" / "ucsc.nf").read_text()
     assert "TRACKSHUB = get_always('TRACKSHUB')" in text
     assert "TRACKSHUBOPTS = get_always('TRACKSHUBOPTS') ?: ''" in text
-    assert 'uid = TRACKSHUB ?: SETS.replace(File.separator, "_")' in text
-    assert "-g $REFDIR $TRACKSHUBOPTS $TRACKSPARAMS 2>> $ol" in text
+    assert 'def uid = "TRACKS/" + (TRACKSHUB ?: SETS.replace(File.separator, "_"))' in text
+    assert "-i $uid -e 1 -f STDIN -u '' -g $HUBGENOME $TRACKSHUBOPTS ${meta.options} && touch ${fw}.${meta.done}" in text
+    assert "HUBGENOME = get_always('REFDIR')" in text and "CONDITION" not in text
     source = "".join(inspect.getsource(mw.nf_fetch_params).split())
     assert 'retconf["TRACKSHUB"]=os.path.basename(mp.track_hub_uid(config,SETS))' in source
     assert 'hubopts=mp.track_hub_options(config,"")' in source
+    assert '"options":mp.track_options(config,sample)' in source and '"done":mp.track_done_flag(config,sample)' in source
+    config = tas.with_step(tas.cfg(), "TRACKS", options={"TRACKS": "-n old"})
+    assert mp.track_options(config, f"{ID}/wt/ip1") == "-n old"
+    config["TRACKS"][ID]["wt"]["ucsc"]["OPTIONS"]["UCSC"] = ""
+    assert mp.track_options(config, f"{ID}/wt/ip1") == "" and mp.track_options(config, f"{ID}/ko/ip1") == "-n old"
 
 
 # --------------------------------------------------------------------------- #

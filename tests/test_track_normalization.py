@@ -3,7 +3,6 @@ import gzip
 import importlib.util
 import json
 import os
-import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -132,13 +131,23 @@ def _smk(tmp_path, stranded, paired):
     return result
 
 
-def _nf(tmp_path, stranded, paired, memory=None):
-    from MONSDA.Workflows import nf_paramize, nf_tool_params
+def _nf(tmp_path, stranded, paired, memory=None, meta=None, work='work'):
+    """Run ucsc.nf. meta is TRACKMETA, what nf_fetch_params resolves per sample: the tool
+    options of its condition and the file that marks its tracks as listed in the hub."""
+    from MONSDA.Params import track_done_flag, track_options
+    from MONSDA.Workflows import nf_paramize
+    config = _track_config()
+    if meta is None:
+        meta = {x: {'options': track_options(config, f'combo/{x}'), 'done': track_done_flag(config, f'combo/{x}')}
+                for x in ('sample', 'empty')}
+    header = (WORKFLOWS / 'header.nf').read_text()
+    helpers = header[header.index('//Post-processing sub-workflows run once'):header.index('//Params from CL')]
     prefix = (
-        'def get_always(key) {\n    return params[key]\n}\n'
-        "SCOMBO = 'combo'\nCOMBO = 'combo'\nCONDITION = 'condition'\n"
-        "THREADS = 1\n"
-        "LONGSAMPLES = ['sample', 'empty']\n"
+        'def get_always(key) {\n    return params.containsKey(key) ? params[key] : null\n}\n'
+        + helpers +
+        "SCOMBO = 'combo/ucsc'\nCOMBO = 'combo'\n"
+        "THREADS = 1\nRUNDEDUP = null\n"
+        f"LONGSAMPLES = {json.dumps(list(meta))}\n"
         f"TRACKSSTRANDED = {json.dumps(stranded)}\n"
         f"TRACKSPAIRED = {json.dumps(paired)}\n"
     )
@@ -161,18 +170,15 @@ workflow {
         'include { UnzipGenome; UnzipGenome_no_us } from "manipulate_genome.nf"',
         (WORKFLOWS / 'manipulate_genome.nf').read_text())
     workflow.write_text(nf_paramize(prefix + template + suffix))
-    tp = shlex.split(nf_tool_params('combo/sample', 'combo', _track_config(),
-                                    'TRACKS', 'ucsc', 'ucsc', None, 'combo'))
     params = tmp_path / 'params.json'
     params.write_text(json.dumps(dict(
         BINS=str(SCRIPTS), TRACKSENV='ucsc', TRACKSBIN='ucsc',
-        REFERENCE='genome.fa.gz', REFDIR='.', SETS='combo',
-        ucsc_params_UCSC=tp[tp.index('--ucsc_params_UCSC') + 1], MAXTHREAD=1)))
+        REFERENCE='genome.fa.gz', REFDIR='.', SETS='combo', TRACKMETA=meta, MAXTHREAD=1)))
     # the template needs no process.memory: without one its sort calls take 4 GB
     nfconfig = tmp_path / 'nextflow.config'
     nfconfig.write_text(f"process {{ memory = '{memory}' }}\n" if memory else '')
     result = subprocess.run(['nextflow', 'run', str(workflow), '-params-file', str(params),
-                             '-c', str(nfconfig), '-work-dir', str(tmp_path / 'work')],
+                             '-c', str(nfconfig), '-work-dir', str(tmp_path / work)],
                             cwd=tmp_path, capture_output=True, text=True, timeout=300,
                             env={**os.environ, 'JAVA_TOOL_OPTIONS': '-XX:-UseContainerSupport'})
     assert result.returncode == 0, result.stdout + result.stderr
@@ -206,19 +212,16 @@ def _check_bigwig(path, expected, units):
         assert value == pytest.approx(coverage * 1e6 / units, rel=1e-6)
 
 
-def _check_tracks(trackdb, hub, root, prefix):
+def _check_tracks(trackdb, hub, root, prefix, samples=('sample', 'empty')):
     urls = [line.split(None, 1)[1] for line in trackdb.read_text().splitlines()
             if line.startswith('bigDataUrl ')]
-    expected = [f'{sample}_mapped_{variant}.{orient}.bw'
-                for sample in ('sample', 'empty')
+    expected = [f'{prefix}{sample}_mapped_{variant}.{orient}.bw'
+                for sample in samples
                 for variant in ('sorted', 'sorted_unique')
                 for orient in ('fw', 're')]
     assert hub.read_text().splitlines()[0] == f'hub {TRACK_HUB}'
-    assert sorted(Path(url).name for url in urls) == sorted(expected)
+    assert sorted(urls) == sorted(expected)
     for url in urls:
-        assert url.startswith('TRACKS/'), url
-        assert not url.startswith('/TRACKS/'), url
-        assert url.startswith(prefix), url
         assert (root / url).is_file(), url
 
 
@@ -268,10 +271,12 @@ def test_snakemake_restart_with_existing_beds(sandbox):
 ])
 @pytest.mark.engine
 def test_nextflow_normalization(sandbox, stranded, paired, plus, minus, uplus, uminus):
+    """The files of the Snakemake run at the paths of the Snakemake run: tracks, logs, the
+    files that mark a track as listed, and a hub with the paths relative to the run directory."""
     _require('nextflow', 'bedtools', 'samtools', 'bedGraphToBigWig')
     # one run without process.memory, one with
     _nf(sandbox, stranded, paired, memory=None if paired == 'paired' else '1 GB')
-    tracks = sandbox / 'TRACKS/combo/condition'
+    tracks = sandbox / 'TRACKS/combo'
     _check_bedg(tracks / 'sample_mapped_sorted.fw.norm.bedg.gz', plus, 7)
     _check_bedg(tracks / 'sample_mapped_sorted.re.norm.bedg.gz', minus, 7)
     _check_bedg(tracks / 'sample_mapped_sorted_unique.fw.norm.bedg.gz', uplus, 2)
@@ -281,45 +286,42 @@ def test_nextflow_normalization(sandbox, stranded, paired, plus, minus, uplus, u
     for orient in ('fw', 're'):
         assert _bedg(tracks / f'empty_mapped_sorted.{orient}.norm.bedg.gz') == []
         _check_bigwig(tracks / f'empty_mapped_sorted.{orient}.bw', [(0, 1, 0)], 1)
+        assert (tracks / f'sample_mapped_sorted.{orient}.bw.trackdone').is_file()
+    assert (sandbox / 'BED/combo/sample_mapped_sorted.bed.gz').is_file()
+    assert 'empty' in (sandbox / 'LOGS/combo/empty/TRACKS/ucsc/sorted_bedgtoucsc.log').read_text()
+    assert sorted(x.name for x in (sandbox / 'LOGS/combo/sample/TRACKS/ucsc').iterdir()) == sorted(
+        f'{x}.log' for t in ('sorted', 'sorted_unique')
+        for x in (f'bam2bed_{t}', f'{t}_ucscbedtobedgraph', f'{t}_ucscnormalizebedgraph', f'{t}_bedgtoucsc', f'track_{t}'))
     _check_tracks(sandbox / 'TRACKS/combotrackdb.txt', sandbox / 'TRACKS/combohub.txt',
-                  sandbox, 'TRACKS/combo/condition/')
+                  sandbox, 'TRACKS/combo/')
+    assert (sandbox / 'TRACKS/combogenomes.txt').read_text() == 'genome .\ntrackDb TRACKS/combotrackdb.txt\n'
 
 
-@pytest.mark.parametrize('params,expected', [
-    ({'ucsc_params_UCSC': '-b canonical', 'ucsc_TRACKS_params_UCSC': '-b legacy'}, '-b canonical'),
-    ({'ucsc_TRACKS_params_UCSC': '-b legacy'}, '-b legacy'),
-    ({}, ''),
-])
 @pytest.mark.engine
-def test_nextflow_trackparams_resolution(workdir, params, expected):
-    _require('nextflow')
-    sandbox = workdir  # needs no BAMs, so it must not depend on samtools
-    from MONSDA.Workflows import nf_paramize
-    line = next(ln for ln in (WORKFLOWS / 'ucsc.nf').read_text().splitlines()
-                if ln.startswith('TRACKSPARAMS'))
-    workflow = sandbox / 'resolve.nf'
-    workflow.write_text(nf_paramize(
-        'def get_always(key) {\n    return params.containsKey(key) ? params[key] : null\n}\n'
-        + line + '\n'
-        '''
-process resolve {
-    publishDir 'resolved', mode: 'copy'
-    output:
-    path 'resolved.txt'
-    script:
-    """
-    printf '%s' '${params.gTRACKSPARAMS}' > resolved.txt
-    """
-}
-workflow {
-    resolve()
-}
-'''))
-    paramsfile = sandbox / 'resolve_params.json'
-    paramsfile.write_text(json.dumps(params))
-    result = subprocess.run(['nextflow', 'run', str(workflow), '-params-file', str(paramsfile),
-                             '-work-dir', str(sandbox / 'resolve_work')],
-                            cwd=sandbox, capture_output=True, text=True, timeout=300,
-                            env={**os.environ, 'JAVA_TOOL_OPTIONS': '-XX:-UseContainerSupport'})
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (sandbox / 'resolved/resolved.txt').read_text() == expected
+def test_nextflow_sample_of_the_same_name_and_shared_tracks(sandbox):
+    """Two conditions with a sample of the same name are two sets of files and two entries of
+    the hub. The tracks of a sample that several analysis sets share are marked per set, and a
+    run that finds them published lists them in its hub without building them again."""
+    _require('nextflow', 'bedtools', 'samtools', 'bedGraphToBigWig')
+    for variant in ('sorted', 'sorted_unique'):
+        for cond in ('wt', 'inp'):
+            target = sandbox / f'MAPPED/combo/{cond}/sample_mapped_{variant}.bam'
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(sandbox / f'MAPPED/combo/sample_mapped_{variant}.bam', target)
+    meta = {'wt/sample': {'options': TRACK_OPTIONS, 'done': 'trackdone'},
+            'inp/sample': {'options': TRACK_OPTIONS, 'done': 'set-x.trackdone'}}
+    _nf(sandbox, 'fr', 'single', meta=meta)
+    tracks = sandbox / 'TRACKS/combo'
+    assert (tracks / 'wt/sample_mapped_sorted.fw.bw.trackdone').is_file()
+    assert (tracks / 'inp/sample_mapped_sorted.fw.bw.set-x.trackdone').is_file()
+    assert (sandbox / 'LOGS/combo/inp/sample/TRACKS/ucsc/track_sorted.set-x.log').is_file()
+    assert (sandbox / 'LOGS/combo/wt/sample/TRACKS/ucsc/track_sorted.log').is_file()
+    _check_tracks(sandbox / 'TRACKS/combotrackdb.txt', sandbox / 'TRACKS/combohub.txt',
+                  sandbox, 'TRACKS/combo/', samples=('wt/sample', 'inp/sample'))
+    # the run of another set: the shared tracks are there and are only listed
+    own, shared = (sandbox / f'BED/combo/{x}/sample_mapped_sorted.bed.gz' for x in ('wt', 'inp'))
+    before = own.stat().st_ino, shared.stat().st_ino
+    result = _nf(sandbox, 'fr', 'single', meta=meta, work='work2')
+    assert own.stat().st_ino != before[0] and shared.stat().st_ino == before[1], result.stdout
+    _check_tracks(sandbox / 'TRACKS/combotrackdb.txt', sandbox / 'TRACKS/combohub.txt',
+                  sandbox, 'TRACKS/combo/', samples=('wt/sample', 'inp/sample'))

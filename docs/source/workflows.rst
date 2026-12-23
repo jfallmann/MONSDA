@@ -728,12 +728,27 @@ the hub set another name. A hub holds the tracks of the conditions of its set, s
 two genomes never share a hub. A condition without ``SET`` that only holds the inputs of the
 peak calling may have an entry in ``TRACKS`` next to the sets: its tracks are built once and
 listed in the hub of every set that uses one of them as a control, see :ref:`config-sets`.
-With Snakemake a file ``<track>.bw.trackdone`` marks a track as listed in the hub of its run,
-for these shared tracks it is ``<track>.bw.set-<set>.trackdone``, one per set. With Snakemake the tracks of a sample are written to
-``TRACKS/<combination>/<condition>/`` with and without sets. With Nextflow they are published
-below ``TRACKS/<combination>/ucsc/<condition>/``, with sets below
-``TRACKS/<combination>/ucsc-<set>/<condition>/``, where ``<condition>`` is the first condition of
-the run for all samples.
+A file ``<track>.bw.trackdone`` marks a track as listed in the hub of its run, for these shared
+tracks it is ``<track>.bw.set-<set>.trackdone``, one per set.
+
+Both engines write the same files, with and without sets: the tracks of a sample to
+``TRACKS/<combination>/<condition>/``, its BED files to ``BED/<combination>/<condition>/`` and
+the logs to ``LOGS/<combination>/<condition>/<sample>/TRACKS/ucsc/``. The options of the hub
+call (``GenerateTrackDb.py``) are the tool options of the condition of the sample, key
+``UCSC`` and without it key ``TRACKS``. The hub files hold the paths of the tracks and of the
+genome directory relative to the run directory.
+
+.. note::
+    Nextflow runs of earlier versions published the tracks and BED files of all samples below
+    ``TRACKS/<combination>/ucsc/<condition>/`` and ``BED/<combination>/ucsc/<condition>/``
+    (``ucsc-<set>`` with sets) with the first condition of the run for every sample, so two
+    conditions with a sample of the same name stopped the run. They published no log of the
+    step, read the options of the hub call only under the key ``UCSC`` and wrote the absolute
+    path of the genome directory to the hub files.
+    Files of such a run stay where they are, a new run builds the tracks at the paths above.
+    A Nextflow run of a set that finds the shared tracks of a condition without ``SET``
+    published and not older than their BAM file lists them in its hub without building them
+    again.
 
 
 PEAKS

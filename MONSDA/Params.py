@@ -4533,6 +4533,25 @@ def track_hub_options(config: dict, options: str) -> str:
     ).strip()
 
 
+def track_options(config: dict, sample: str) -> str:
+    """tool options of the hub call of ucsc for a sample (arguments of GenerateTrackDb.py)
+
+    ``OPTIONS.UCSC`` of the entry of ucsc for the condition of the sample, and
+    ``OPTIONS.TRACKS`` if the entry has no key ``UCSC``: the lookup of
+    ``track_options`` of ``ucsc.smk``. The Nextflow template gets the result
+    per sample (``TRACKMETA``, nf_fetch_params).
+
+    Parameters
+    ----------
+    config : dict
+        sub-config of the TRACKS run
+    sample : str
+        sample in samplecond form (condition path plus name)
+    """
+    opts = tool_params(sample, None, config, "TRACKS", "ucsc")["OPTIONS"]
+    return str(opts["UCSC"] if "UCSC" in opts else opts.get("TRACKS", ""))
+
+
 def track_shared_flag(config: dict) -> Optional[str]:
     """ending of the file that marks a shared track as listed in the hub of a set
 
