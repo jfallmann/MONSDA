@@ -667,7 +667,7 @@ name groups with a counted sample (the controls of the peak calling and the samp
 :ref:`config-sets`.
 
 PostDE (GO/GSEA/GSVA/decoupleR/dream)
-=====================================
+-------------------------------------
 
 PostDE is an optional post-processing step that runs enrichment (GO/GSEA via gProfiler or clusterProfiler), gene-set variation analysis (GSVA) and regulatory inference (decoupler ULM/MLM, variancePartition dream) on the results of a DE analysis. It is **disabled by default** and only supported together with the **DE** workflow and the **deseq2**/**edger** DE tools (DEU/DTU/DAS are not supported).
 
@@ -708,7 +708,7 @@ It is configured inline in the main config under the ``DE`` key, as ``DE.POSTDE`
 The section is validated when the run starts and again when the DE sub-workflow is prepared; an invalid config aborts with a clear error. Relative resource paths are resolved against the **run working directory** (the directory you launch ``monsda`` from), not the config file's directory. Resource files are staged into the PostDE working directory (e.g. a background list becomes ``background_file.tsv``), so the staged run is reproducible and a changed threshold or file produces a new working directory.
 
 Options
--------
+~~~~~~~
 
 Top-level keys (all optional): ``padj`` (default 0.05), ``lfc`` (default 1), ``seed`` (default 1), ``min_size`` (default 10), ``max_size`` (default 500), one block per method, and ``background``. ``padj``/``lfc`` are the PostDE significance cutoffs used to define the significant gene sets for ORA; they are **independent of** the ``DE.CUTOFFS`` in the DE section. GSEA always consumes the **full ranked gene list** and is never filtered by ``padj``/``lfc``.
 
@@ -724,7 +724,7 @@ Per-method keys:
 Per-method ``background`` keys do not exist; the background is configured once, globally (see below).
 
 Background
-----------
+~~~~~~~~~~
 
 Without a ``background`` block every analysis runs once on the full tested gene set and results are written directly into the contrast directory. With a background set, **every** PostDE analysis (gProfiler, clusterProfiler/GSEA, GSVA, decoupleR, dream) is run twice: once on the full tested gene set and once restricted to the background, so the restricted results can be compared against the ground truth. Outputs then land in ``<contrast>/full/`` and ``<contrast>/background/``, next to a ``background_summary.json`` per contrast. Expect roughly **twice the runtime**.
 
@@ -740,7 +740,7 @@ An empty background is an error; a background smaller than 100 genes logs a warn
 For the restricted gProfiler run, ``domain_scope`` ``annotated``/``known`` is mapped to ``custom_annotated``/``custom`` automatically, since a custom universe requires a custom domain scope.
 
 Offline example (clusterProfiler + GSVA)
-----------------------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For offline runs (no gProfiler network access) use clusterProfiler/GSVA with a custom ``term2gene`` file. The file must have a header with exactly the columns ``term`` and ``gene``:
 
@@ -776,7 +776,7 @@ An optional ``term2name`` file has the header ``term`` and ``name``; a backgroun
     }
 
 Running PostDE
---------------
+~~~~~~~~~~~~~~
 
 From a populated project root (raw BAMs and a completed DE run are prerequisites, see the DE section of the :ref:`Workflow Overview<WFoverview>`), with ``DE.POSTDE`` enabled and the config ``VERSION`` matching the installed MONSDA version:
 
@@ -787,7 +787,7 @@ From a populated project root (raw BAMs and a completed DE run are prerequisites
 Add ``--nextflow`` to run the Nextflow engine or ``--save`` to keep intermediate files. The CLI flags ``-d``/``-j`` are supported by the existing runner (covered by the test suite).
 
 Environment
------------
+~~~~~~~~~~~
 
 The PostDE R code needs the ``postde`` conda environment (``envs/postde.yaml`` in the repository). A container recipe exists (``containers/apptainer/postde.def``) and builds from that environment file, but no image is published yet — prefer the conda route until a local/cluster container build is available.
 
