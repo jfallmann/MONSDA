@@ -129,6 +129,36 @@ if (!all(rownames(sampleData_all) %in% colnames(countData_all))) {
     stop("Count file does not correspond to the annotation file")
 }
 
+## The comparisons that take the fixed-BCV fallback further down are named here, before
+## anything is computed: the log says it in its first lines and not only where the
+## comparison is tested. Same samples and design as in the loop of the comparisons. Not
+## named: with control genes, where the spike-in branch stops such a comparison before the
+## fallback is reached, and for a run in which no group has replicates, which stops at the
+## dispersion of all conditions.
+expects_fallback <- function(contrast) {
+    if (spike != "" || no_residual_df(model.matrix(~ 0 + condition, data = sampleData_all))) {
+        return(FALSE)
+    }
+    tryCatch(suppressWarnings(suppressMessages({
+        meta <- select_contrast_samples(sampleData_all, countData_all, contrast$A, contrast$B)$sampleData
+        meta$condition <- relevel(meta$condition, ref = contrast$B)
+        no_residual_df(model.matrix(build_de_design(design_spec, meta, contrast$A, contrast$B, contrast$name), data = meta))
+    })), error = function(e) FALSE)
+}
+fallback_expected <- unlist(lapply(comparison, function(x) if (expects_fallback(x)) x$name))
+if (length(fallback_expected) > 0) {
+    warning_block(
+        paste0("DE WITHOUT REPLICATES, ", length(fallback_expected), " of ", length(comparison), " comparison(s) will be tested with a fixed BCV of ", FALLBACK_BCV),
+        c(
+            paste0("Comparison(s) without replicates, one sample per group: ", paste(fallback_expected, collapse = ", ")),
+            FIXED_BCV_STATEMENT,
+            "The details follow where the comparison is tested."
+        )
+    )
+}
+## the comparisons with a result table of the fallback, kept in the session file as well
+fixed_bcv_comparisons <- character(0)
+
 comparison_objs <- list()
 
 WD <- getwd()
@@ -465,9 +495,14 @@ for (contrast in comparison) {
     dev.off()
 
     no_rep <- no_residual_df(design)
+    marker <- fixed_bcv_marker_path(combi, contrast_name)
     if (no_rep) {
-        print(paste0("No residual degrees of freedom for contrast ", contrast_name, ": at least one group has no replicates, dispersion cannot be estimated from the data. Falling back to a fixed BCV of ", FALLBACK_BCV, " (edgeR exactTest) for this contrast."))
+        ## The test below is not changed by this, it is only said where nobody overlooks
+        ## it: block in the output and in the log, R warning, file next to the tables.
+        announce_fixed_bcv(contrast_name, sampleData, A, B, "fallback of EDGER.R, edgeR exactTest", FALLBACK_BCV, marker,
+            more = paste0("No residual degrees of freedom: the design of this comparison has ", nrow(design), " samples and rank ", qr(design)$rank, ", its dispersion cannot be estimated from the data. The other comparisons of this run are not affected."))
     } else {
+        clear_fixed_bcv_marker(marker)
         ## estimate Dispersion
         dge <- estimateDisp(dge, design, robust = TRUE)
     }
@@ -561,6 +596,10 @@ for (contrast in comparison) {
 
         # create results table
         write.table(as.data.frame(res), gzfile(paste("Tables/DE", "EDGER", combi, contrast_name, "table", "results.tsv.gz", sep = "_")), sep = "\t", quote = F, row.names = FALSE)
+        if (no_rep) {
+            ## from here on there is a result table of the fallback
+            fixed_bcv_comparisons <- c(fixed_bcv_comparisons, contrast_name)
+        }
 
         # create sorted results Tables
         tops <- topTags(qlf, n = nrow(qlf$table), sort.by = "logFC")
@@ -601,3 +640,16 @@ if (postde_enabled) {
 }
 
 save.image(file = paste("DE_EDGER", combi, "SESSION.gz", sep = "_"), version = NULL, ascii = FALSE, compress = "gzip", safe = TRUE)
+
+## the last lines of the log name the comparisons of the fallback once more, R itself does
+## not print the warnings of a run that has more than ten of them
+if (length(fixed_bcv_comparisons) > 0) {
+    warning_block(
+        paste0("DE WITHOUT REPLICATES, ", length(fixed_bcv_comparisons), " of ", length(comparison), " comparison(s) were tested with a fixed BCV of ", FALLBACK_BCV),
+        c(
+            paste0("Comparison(s): ", paste(fixed_bcv_comparisons, collapse = ", ")),
+            FIXED_BCV_STATEMENT,
+            paste0("Marker file(s) next to the result tables: ", paste(vapply(fixed_bcv_comparisons, function(x) fixed_bcv_marker_path(combi, x), character(1)), collapse = ", "))
+        )
+    )
+}

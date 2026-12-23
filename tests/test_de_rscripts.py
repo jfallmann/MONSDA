@@ -483,3 +483,276 @@ def test_deseq2_script_fits_with_the_fallback_and_guards_its_figures():
     assert text.count("figure_or_placeholder(\n") == 11
     # fewer than 30 features: no index beyond the table
     assert "[1:30]" not in text
+
+
+# --------------------------------------------------------------------------- #
+# DE without replicates: a test with a fixed BCV is said in the log and next
+# to the result tables
+# --------------------------------------------------------------------------- #
+
+MARKER = "WARNING_no_replicates_pvalues_not_valid.txt"
+NOT_VALID = (
+    "The dispersion is assumed and not estimated from the data, so the p-values "
+    "and the FDR are not valid statistics: they depend on the BCV that was chosen. "
+    "Use them for ranking and exploration only, a real test needs replicates."
+)
+
+
+def _between(text, start, end):
+    begin = text.index(start)
+    return text[begin : text.index(end, begin)]
+
+
+def _warned(stream):
+    """the lines of a log that start a warning block or are a warning line"""
+    return [x for x in stream.splitlines() if x.startswith("WARNING: ")]
+
+
+def test_edger_fallback_is_announced_and_computes_as_before():
+    text = (ANALYSIS / "DE" / "EDGER.R").read_text()
+    # the test of the fallback itself
+    assert "FALLBACK_BCV <- 0.4" in text
+    assert "qlf <- exactTest(dge, pair = c(B[1], A[1]), dispersion = FALLBACK_BCV^2, prior.count = 2)" in text
+    # where it is taken: marker file, block and R warning, and a comparison that
+    # is tested with an estimated dispersion drops the marker of an earlier run
+    taken = _between(text, "no_rep <- no_residual_df(design)", "## create file BCV-plot")
+    assert taken.count("announce_fixed_bcv(contrast_name, sampleData, A, B,") == 1
+    order = [taken.index(x) for x in ("announce_fixed_bcv(", "} else {", "clear_fixed_bcv_marker(marker)", "estimateDisp(")]
+    assert order == sorted(order)
+    # the line it printed named a condition the script does not test
+    assert "at least one group has no replicates" not in text
+
+
+def test_edger_no_rep_says_at_its_start_and_end_that_it_is_a_workaround():
+    lines = (ANALYSIS / "DE" / "EDGER_no_rep.R").read_text().splitlines()
+    calls = [i for i, x in enumerate(lines) if x.startswith("no_rep_notice(")]
+    assert [lines[i] for i in calls] == ["no_rep_notice()", "no_rep_notice(fixed_bcv_markers)"]
+    assert calls[0] < lines.index("### SCRIPT")
+    assert calls[1] > max(i for i, x in enumerate(lines) if x.startswith("save.image("))
+    assert sum("write_fixed_bcv_marker(marker, contrast_name, sampleData, A, B," in x for x in lines) == 1
+
+
+def test_marker_reaches_the_results_of_both_engines_and_is_no_table(tmp_path):
+    """The workflows do not declare the marker. Snakemake leaves what the script
+    writes into its output directory, the Nextflow processes collect and publish
+    by name: the name has to match what they take as a table of the run and must
+    not match what is filtered, read by the summary or shown in the snippet."""
+    import fnmatch
+    import sys
+
+    assert f'paste("Tables/DE", "EDGER", combi, contrast_name, "table", "{MARKER}", sep = "_")' in LIB.read_text()
+    name = f"DE_EDGER_star_wt-vs-ko_table_{MARKER}"
+    process = _between((REPO / "workflows" / "edger_DE.nf").read_text(), "process run_edger{", "process filter_significant{")
+    assert 'path "*_table*", emit: tbls' in process and fnmatch.fnmatchcase(name, "*_table*")
+    assert 'if (filename.indexOf("_table") > 0)' in process and name.index("_table") > 0
+    assert 'path "*_table_results*.tsv.gz", emit: result_tbls' in process
+    assert not fnmatch.fnmatchcase(name, "*_table_results*.tsv.gz")
+    peaks = (REPO / "workflows" / "edger_DE_peaks.nf").read_text()
+    assert 'path "DE/${SCOMBO}/Tables/DE_EDGER_*", emit: tables' in peaks and name.startswith("DE_EDGER_")
+    assert "/Tables/*.tsv.gz" in (REPO / "workflows" / "summary.nf").read_text() and not name.endswith(".tsv.gz")
+    # the Nextflow process hands every table it collected to the snippet
+    tables = "/x/DE/star/edger_DE/Tables"
+    table = f"{tables}/DE_EDGER_star_wt-vs-ko_table_results.tsv.gz"
+    figure = "/x/DE/star/edger_DE/Figures/DE_EDGER_star_wt-vs-ko_figure_MD.png"
+    snippets = []
+    for files in ([table, figure], [f"{tables}/{name}", table, figure], [table, figure, f"{tables}/{name}"]):
+        out = tmp_path / str(len(snippets)) / "edger_DE.Rmd"
+        done = subprocess.run(
+            [sys.executable, str(ANALYSIS / "RmdCreator.py"), "--files", *files, "--output", str(out), "--env", "edger_DE"],
+            cwd=tmp_path, capture_output=True, text=True,
+        )
+        assert done.returncode == 0 and out.is_file(), done.stderr
+        snippets.append(out.read_text())
+    assert snippets[0] == snippets[1] == snippets[2]
+    assert table in snippets[0] and "WARNING" not in snippets[0]
+
+
+@needs_r
+def test_fixed_bcv_announcement_is_block_warning_and_marker(tmp_path):
+    res = _run_r(
+        tmp_path,
+        """
+        meta <- data.frame(condition = factor(c("wt", "ko", "ko")), row.names = c("s1", "s2", "s3"))
+        dir.create(file.path(out, "Tables"))
+        setwd(out)
+        marker <- fixed_bcv_marker_path("star", "ko-vs-wt")
+        cat(">> marker", marker, "\\n")
+        cat(">> groups", describe_groups(meta, "ko", "wt"), "\\n")
+        msg <- announce_fixed_bcv("ko-vs-wt", meta, "ko", "wt", "fallback of EDGER.R, edgeR exactTest", 0.4, marker, more = "One more line.")
+        cat(">> message", msg, "\\n")
+        cat(">> marker_is", readLines(marker)[c(1, 3, 4, 5, 6)] == c(paste0("WARNING: ", msg), "Comparison: ko-vs-wt", "Groups: ko: 2 samples (s2, s3), wt: 1 sample (s1)", "Test: fallback of EDGER.R, edgeR exactTest with a fixed BCV of 0.4 (dispersion 0.16)", "One more line."), "\\n")
+        clear_fixed_bcv_marker(marker)
+        cat(">> cleared", !file.exists(marker), "\\n")
+        clear_fixed_bcv_marker(marker)
+        """,
+    )
+    assert res.returncode == 0, res.stderr
+    message = "DE without replicates, comparison ko-vs-wt (ko: 2 samples, wt: 1 sample): fallback of EDGER.R, edgeR exactTest with a fixed BCV of 0.4. " + NOT_VALID
+    assert _said(res) == [
+        f"marker Tables/DE_EDGER_star_ko-vs-wt_table_{MARKER}",
+        "groups ko: 2 samples, wt: 1 sample",
+        f"message {message}",
+        "marker_is TRUE TRUE TRUE TRUE TRUE",
+        "cleared TRUE",
+    ]
+    title = "WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison ko-vs-wt are NOT valid statistics"
+    # the block is in the output and in the log, between two bars
+    for stream in (res.stdout, res.stderr):
+        lines = stream.splitlines()
+        assert _warned(stream) == [title]
+        at = lines.index(title)
+        assert lines[at - 1] == "#" * 78 and "#" * 78 in lines[at + 1 :]
+        assert f"    Tables/DE_EDGER_star_ko-vs-wt_table_{MARKER}" in lines[at + 1 :]
+    # and R names it in its summary of warnings
+    assert "Warning message:\n" + message in res.stderr
+    assert res.stderr.count("Removing Tables/") == 1
+
+
+# the packages EDGER.R and EDGER_no_rep.R load, all of envs/edger_DE.yaml
+EDGER_PACKAGES = ("edgeR", "RUVSeq", "rtracklayer", "EnhancedVolcano", "BiocParallel", "dplyr", "png")
+
+
+def _r_has_all(pkgs):
+    if RSCRIPT is None:
+        return False
+    # installed is enough to ask for, loading them all takes seconds
+    names = ", ".join(f'"{x}"' for x in pkgs)
+    res = _rscript(["-e", f'cat(">>", all(nzchar(vapply(c({names}), function(x) system.file(package = x), character(1)))), "\\n")'])
+    return res.returncode == 0 and _said(res) == ["TRUE"]
+
+
+needs_edger = pytest.mark.skipif(
+    not _r_has_all(EDGER_PACKAGES),
+    reason="no Rscript with the packages of envs/edger_DE.yaml (see MONSDA_TEST_RSCRIPT)",
+)
+
+
+def _run_de_script(root, script, groups, comparisons, options=""):
+    """run a DE script as rule run_edger calls it, on a tiny experiment
+
+    ``groups`` maps a condition to its number of samples. The run directory has
+    the layout of a MONSDA run, the result is the finished process and the
+    directory of the tables.
+    """
+    import gzip
+    import random
+
+    rng = random.Random(11)
+    samples = [(f"{group}_{i + 1}", group) for group, n in groups.items() for i in range(n)]
+    up = set(list(groups)[::2])
+    rows = ["\t" + "\t".join(x[0] for x in samples)]
+    gtf = []
+    for k in range(300):
+        level = rng.randint(60, 900)
+        counts = []
+        for _, group in samples:
+            mean = level * (4 if k < 40 and group in up else 1)
+            counts.append(str(max(1, round(rng.gauss(mean, 0.15 * mean)))))
+        rows.append(f"gene{k + 1}\t" + "\t".join(counts))
+        gtf.append(f'chr1\ttest\tgene\t{2000 * k + 1}\t{2000 * k + 1000}\t.\t+\t.\tgene_id "gene{k + 1}"; gene_name "gene{k + 1}";')
+    (root / "COUNTS").write_text("\n".join(rows) + "\n")
+    (root / "genes.gtf").write_text("\n".join(gtf) + "\n")
+    with gzip.open(root / "ANNOTATION.gz", "wt") as fh:
+        fh.write("".join(f"{name}\t{group}\tpaired\t1\n" for name, group in samples))
+    for sub in ("Tables", "Figures"):
+        (root / "DE" / "star" / sub).mkdir(parents=True)
+    res = _rscript(
+        [ANALYSIS / script, "ANNOTATION.gz", "COUNTS", "genes.gtf", "DE/star", comparisons, "star", 1, options],
+        cwd=root,
+    )
+    return res, root / "DE" / "star" / "Tables"
+
+
+def _header(table):
+    import gzip
+
+    with gzip.open(table, "rt") as fh:
+        return fh.readline().rstrip("\n").split("\t")
+
+
+@pytest.fixture(scope="module")
+def edger_run(tmp_path_factory):
+    """EDGER.R on groups of 1, 1, 2 and 2 samples: one comparison without and
+    one with replicates in the same run"""
+    return _run_de_script(
+        tmp_path_factory.mktemp("edger"), "DE/EDGER.R", {"A": 1, "B": 1, "C": 2, "D": 2}, "AvsB:A-vs-B,DvsC:D-vs-C"
+    )
+
+
+@pytest.fixture(scope="module")
+def edger_no_rep_run(tmp_path_factory):
+    return _run_de_script(
+        tmp_path_factory.mktemp("edger_no_rep"), "DE/EDGER_no_rep.R", {"A": 1, "B": 1}, "AvsB:A-vs-B", "bcv=0.1"
+    )
+
+
+@needs_edger
+def test_edger_fallback_writes_the_warning_and_the_marker(edger_run):
+    res, tables = edger_run
+    assert res.returncode == 0, res.stderr[-3000:]
+    marker = tables / f"DE_EDGER_star_AvsB_table_{MARKER}"
+    assert marker.is_file()
+    text = marker.read_text().splitlines()
+    message = "DE without replicates, comparison AvsB (A: 1 sample, B: 1 sample): fallback of EDGER.R, edgeR exactTest with a fixed BCV of 0.4. " + NOT_VALID
+    assert text[0] == "WARNING: " + message
+    assert "Groups: A: 1 sample (A_1), B: 1 sample (B_1)" in text
+    # before the first comparison, where the fallback is taken and as the last
+    # lines, in the output and in the log (stderr, the log of the rule)
+    titles = [
+        "WARNING: DE WITHOUT REPLICATES, 1 of 2 comparison(s) will be tested with a fixed BCV of 0.4",
+        "WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison AvsB are NOT valid statistics",
+        "WARNING: DE WITHOUT REPLICATES, 1 of 2 comparison(s) were tested with a fixed BCV of 0.4",
+    ]
+    assert _warned(res.stdout) == titles and _warned(res.stderr) == titles
+    assert res.stderr.rstrip().splitlines()[-1] == "#" * 78
+    # the R warning, in the summary of the warnings of the run
+    assert message in res.stderr
+    # the result tables are the ones of every comparison: same files, same columns
+    names = {x.name for x in tables.iterdir() if "_AvsB_" in x.name} - {marker.name}
+    assert names == {f"DE_EDGER_star_AvsB_table_{x}.tsv.gz" for x in ("Normalized", "results", "resultsLogFCsorted", "resultsPValueSorted")}
+    assert _header(tables / "DE_EDGER_star_AvsB_table_results.tsv.gz") == _header(tables / "DE_EDGER_star_DvsC_table_results.tsv.gz")
+
+
+@needs_edger
+def test_edger_comparison_with_replicates_has_no_warning_and_no_marker(edger_run):
+    res, tables = edger_run
+    assert res.returncode == 0, res.stderr[-3000:]
+    assert (tables / "DE_EDGER_star_DvsC_table_results.tsv.gz").is_file()
+    assert [x.name for x in tables.iterdir() if "WARNING" in x.name] == [f"DE_EDGER_star_AvsB_table_{MARKER}"]
+    for stream in (res.stdout, res.stderr):
+        lines = stream.splitlines()
+        bars = [i for i, x in enumerate(lines) if x == "#" * 78]
+        assert len(bars) == 6
+        blocks = "\n".join("\n".join(lines[a : b + 1]) for a, b in zip(bars[::2], bars[1::2]))
+        assert "AvsB" in blocks and "DvsC" not in blocks
+    assert "DvsC" not in "\n".join(x for x in res.stderr.splitlines() if "replicates" in x or "BCV" in x)
+
+
+@needs_edger
+def test_edger_no_rep_writes_the_warning_and_the_marker(edger_no_rep_run):
+    res, tables = edger_no_rep_run
+    assert res.returncode == 0, res.stderr[-3000:]
+    marker = tables / f"DE_EDGER_star_AvsB_table_{MARKER}"
+    assert marker.is_file()
+    text = marker.read_text().splitlines()
+    assert text[0] == (
+        "WARNING: DE without replicates, comparison AvsB (A: 1 sample, B: 1 sample): EDGER_no_rep.R, "
+        "the workaround for data without replicates, with a fixed BCV of 0.1. " + NOT_VALID
+    )
+    # at the start and at the end, in the output and in the log; the comparison in between
+    title = "WARNING: DE WITHOUT REPLICATES, EDGER_no_rep.R is a workaround, its p-values and FDR are NOT valid statistics"
+    assert _warned(res.stdout) == [title, title]
+    assert _warned(res.stderr) == [
+        title,
+        f"WARNING: comparison AvsB is tested with a fixed BCV of 0.1, its p-values and FDR are not valid statistics, see Tables/{marker.name}",
+        title,
+    ]
+    # the R warning, after each of the two blocks; it names the BCV that was used
+    said = (
+        "EDGER_no_rep.R is a workaround for data without any replicate: every comparison is tested with "
+        "a fixed BCV of 0.1 (DE option bcv, default 0.2), no dispersion is estimated. " + NOT_VALID
+    )
+    assert res.stderr.count("Warning message:\n" + said) == 2
+    assert res.stderr.rstrip().endswith(said)
+    assert f"    Tables/{marker.name}" in res.stderr.splitlines()
+    assert _header(tables / "DE_EDGER_star_AvsB_table_results.tsv.gz") == ["Gene_ID", "Coordinates", "Gene", "logCPM", "log2FoldChange", "pvalue", "padj"]

@@ -642,6 +642,103 @@ build_de_design <- function(spec, meta, A, B, label = "", min_residual_df = 1) {
     out
 }
 
+## ---------------------------------------------------------------------------
+## DE with a fixed BCV: the fallback of EDGER.R for a comparison of two single
+## samples, and every comparison of EDGER_no_rep.R. The dispersion is then
+## assumed and not estimated, so the p-values and the FDR are not valid
+## statistics. Whoever reads the log or the result tables has to see that:
+## a marked block on stdout and on stderr (the log of the workflow rule is
+## stderr), an R warning, and a text file next to the result tables of the
+## comparison. The wording of all of them is defined here, once.
+## ---------------------------------------------------------------------------
+
+## The statement on the statistics, the same in every place.
+FIXED_BCV_STATEMENT <- "The dispersion is assumed and not estimated from the data, so the p-values and the FDR are not valid statistics: they depend on the BCV that was chosen. Use them for ranking and exploration only, a real test needs replicates."
+
+## The two groups of a comparison and their number of samples, "A: 1 sample,
+## B: 3 samples", with `ids = TRUE` followed by the samples themselves.
+describe_groups <- function(meta, A, B, ids = FALSE) {
+    one <- function(group) {
+        found <- rownames(meta)[meta$condition == group]
+        paste0(
+            group, ": ", length(found), if (length(found) == 1) " sample" else " samples",
+            if (ids) paste0(" (", paste(found, collapse = ", "), ")") else ""
+        )
+    }
+    paste(one(A), one(B), sep = ", ")
+}
+
+## The one line on a comparison that is tested with a fixed BCV: the text of
+## the R warning and the first line of the marker file. `test` names the path
+## that was taken, e.g. "fallback of EDGER.R, edgeR exactTest".
+fixed_bcv_message <- function(contrast_name, groups, test, bcv) {
+    paste0("DE without replicates, comparison ", contrast_name, " (", groups, "): ", test, " with a fixed BCV of ", bcv, ". ", FIXED_BCV_STATEMENT)
+}
+
+## The marker file of a comparison, relative to the output directory. It lies
+## next to the result tables and sorts with them. The name has "_table" in it,
+## which is what the Nextflow processes collect and publish, and neither
+## "results" nor "figure_", so the summary snippet does not take it for a table.
+fixed_bcv_marker_path <- function(combi, contrast_name) {
+    paste("Tables/DE", "EDGER", combi, contrast_name, "table", "WARNING_no_replicates_pvalues_not_valid.txt", sep = "_")
+}
+
+## A block nobody overlooks, on stdout and on stderr. Lines are wrapped, a file
+## name is never broken.
+warning_block <- function(title, lines) {
+    bar <- strrep("#", 78)
+    body <- unlist(lapply(lines, function(x) strwrap(x, width = 76, indent = 2, exdent = 4)))
+    block <- c(bar, paste0("WARNING: ", title), body, bar)
+    cat(block, sep = "\n")
+    message(paste(block, collapse = "\n"))
+    invisible(block)
+}
+
+## Write the marker file of a comparison that is tested with a fixed BCV. `more`
+## are further lines for it. Returns the one-line message and the facts on the
+## comparison, for the log.
+write_fixed_bcv_marker <- function(marker, contrast_name, meta, A, B, test, bcv, more = character(0)) {
+    msg <- fixed_bcv_message(contrast_name, describe_groups(meta, A, B), test, bcv)
+    facts <- c(
+        paste0("Comparison: ", contrast_name),
+        paste0("Groups: ", describe_groups(meta, A, B, ids = TRUE)),
+        paste0("Test: ", test, " with a fixed BCV of ", bcv, " (dispersion ", format(bcv^2, digits = 4), ")")
+    )
+    tables <- sub("WARNING_no_replicates_pvalues_not_valid.txt", "results*.tsv.gz", basename(marker), fixed = TRUE)
+    writeLines(c(
+        paste0("WARNING: ", msg),
+        "",
+        facts,
+        more,
+        "",
+        paste0("This holds for the result tables of this comparison (", tables, ", also with the prefixes Sig_, SigUP_ and SigDOWN_) and for its volcano plot.")
+    ), marker)
+    invisible(list(msg = msg, facts = facts))
+}
+
+## Say that a comparison is tested with a fixed BCV: the marker file, the block
+## and an R warning, which R repeats in its summary of warnings. Returns the
+## one-line message.
+announce_fixed_bcv <- function(contrast_name, meta, A, B, test, bcv, marker, more = character(0)) {
+    said <- write_fixed_bcv_marker(marker, contrast_name, meta, A, B, test, bcv, more)
+    warning_block(
+        paste0("DE WITHOUT REPLICATES, the p-values and the FDR of comparison ", contrast_name, " are NOT valid statistics"),
+        c(said$facts, FIXED_BCV_STATEMENT, more, paste0("Marker file next to the result tables: ", marker))
+    )
+    warning(said$msg, call. = FALSE)
+    invisible(said$msg)
+}
+
+## A comparison that is tested with an estimated dispersion carries no marker:
+## the one an earlier run left in the same output directory is removed.
+clear_fixed_bcv_marker <- function(marker) {
+    if (file.exists(marker)) {
+        message(paste0("Removing ", marker, " of an earlier run, this comparison is tested with an estimated dispersion"))
+        file.remove(marker)
+    }
+    invisible(NULL)
+}
+
 
 ## Spike-in derived size factors from the control gene counts alone, by the
 ## median of ratios against the geometric mean reference sample.
