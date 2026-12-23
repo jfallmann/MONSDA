@@ -541,6 +541,19 @@ Includes DE, DEU, DAS and DTU
 DE without replicates
 ---------------------
 
+.. warning::
+
+   DE without replicates is not recommended. The two ways MONSDA offers to get a result all the
+   same, the fallback of ``EDGER.R`` for a single comparison and the script
+   ``Analysis/DE/EDGER_no_rep.R``, are workarounds: the dispersion is assumed and not estimated,
+   so their p-values and FDR are **not valid statistics**. They rank candidates for a follow-up
+   and nothing more, a statement on significance needs replicates in both groups of a comparison.
+
+   Both say so where they are used: a block ``WARNING: DE WITHOUT REPLICATES`` in the log, an R
+   warning, and a file ``DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt``
+   next to the result tables of every comparison that was tested this way, see **Where the
+   warning shows** below.
+
 DE needs replicates: at least two samples in every group that is compared. DESeq2 and edgeR
 estimate the dispersion, the variation between the samples of one group, from the replicates.
 Without replicates there is nothing to estimate it from, and the standard scripts
@@ -565,15 +578,15 @@ With Snakemake the message is in the log of the rule, e.g.
 directory of the failed task, which Nextflow names in its error (for DE on consensus peaks
 Nextflow prints the log with the error).
 
-MONSDA offers two ways to get a result all the same. Both replace the estimated dispersion by a
-fixed one, read **What a fixed BCV means** below before using them.
+MONSDA offers two ways to get a result all the same. Both are workarounds that replace the
+estimated dispersion by a fixed one, read **What a fixed BCV means** below before using them.
 
 **A single comparison without replicates.** If other groups of the run have replicates, but the
 two groups of one comparison have one sample each, ``EDGER.R`` does not stop (precisely: if the
 design of the comparison leaves no residual degree of freedom). It tests this comparison with a
-fixed BCV of 0.4 and the exact test of edgeR (``exactTest``) and logs
-``No residual degrees of freedom for contrast <name>: ... Falling back to a fixed BCV of 0.4 (edgeR
-exactTest) for this contrast.`` The BCV and QLDisp figures of the comparison are placeholders and
+fixed BCV of 0.4 and the exact test of edgeR (``exactTest``) and says so in a block
+``WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison <name> are NOT valid
+statistics``. The BCV and QLDisp figures of the comparison are placeholders and
 the column ``stat`` of its tables is ``NA``. All other comparisons of the run are tested as usual.
 With ``controlgenes=`` there is no fallback, the script stops at this comparison. ``DESEQ2.R`` has
 no fallback either and stops at the comparison.
@@ -582,7 +595,8 @@ A comparison in which only one of the two groups has a single sample is tested a
 scripts: the dispersion is then estimated from the replicates of the other group.
 
 **No replicates at all.** For data without replicates MONSDA ships a second edgeR script,
-``Analysis/DE/EDGER_no_rep.R``. Name it in ``TOOLS`` in place of ``EDGER.R``. The key stays
+``Analysis/DE/EDGER_no_rep.R``. It is a workaround and not a test, its statistics are not valid,
+see the warning above. Name it in ``TOOLS`` in place of ``EDGER.R``. The key stays
 ``edger``, so the environment and the workflow are those of edgeR. There is no such script for
 DESeq2: leave ``deseq2`` out of ``TOOLS``.
 
@@ -619,12 +633,34 @@ same way for DE on consensus peaks (``"COUNTON": "peaks"``).
 
 **What a fixed BCV means.** The dispersion is not measured, it is assumed. The fold changes are
 those of the data, but the p-values follow from the assumed BCV: a smaller value gives more
-significant features, a larger one fewer, and nothing in the data says which value is right. Do
-not trust these p-values like those of a design with replicates. A run without replicates is a
+significant features, a larger one fewer, and nothing in the data says which value is right.
+These p-values and the FDR computed from them are not valid statistics, do not report them like
+those of a design with replicates. A run without replicates is a
 pilot at best: it ranks candidates for a follow-up, a statement on significance needs replicates.
 
-There is no such script and no such fallback for DEU, DAS and DTU. MONSDA warns at startup for a
-compared group with a single sample in these steps as well and says so.
+**Where the warning shows.** The fallback of ``EDGER.R`` and ``EDGER_no_rep.R`` say in three
+places that their statistics are not valid:
+
+* In the log of the DE rule (with Snakemake ``LOGS/<combo>/edger_DE/DE/edger/run_edger.log``, with
+  Nextflow the file ``log`` in the work directory of the task) and in the output of the script: a
+  block between two lines of ``#`` that starts with ``WARNING: DE WITHOUT REPLICATES``. ``EDGER.R``
+  prints it in the first lines of the log with the comparisons that will take the fallback, again
+  where such a comparison is tested, with its two groups, their samples and the fixed BCV, and as
+  the last lines of the log. ``EDGER_no_rep.R`` prints it at its start and at its end, with the
+  BCV it uses.
+* As an R warning with the same statement, which R lists with the warnings of the run.
+* Next to the result tables, with both engines: one file
+  ``Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`` for
+  every comparison that was tested with a fixed BCV. It names the comparison, its samples and the
+  BCV. A comparison that was tested with an estimated dispersion has no such file.
+
+The result tables themselves, the tables of the significant features filtered from them and the
+summary report carry no such note, they look like those of a test with replicates: look for the
+file before you read a table. Nextflow does not remove the file of an earlier run when a rerun in
+the same directory tests the comparison with replicates, remove the old results of the DE step
+before such a rerun.
+
+There is no such script and no such fallback for DEU, DAS and DTU.
 
 .. _de-on-peaks:
 
@@ -693,11 +729,11 @@ as does an empty ``COMPARABLE`` with fewer than two groups of counted samples.
 
 **Replicates.** As on genes, DE needs at least two counted samples, here IP samples, in every
 group that is compared. The controls of the peak calling are not counted and are no replicates of
-the IP samples. MONSDA warns at startup for a compared group with a single IP sample and does not
-stop: with one IP sample per group the standard scripts
-stop in R, after the PEAKS run and the counting. :ref:`de-without-replicates` says what the
-scripts do then and how ``Analysis/DE/EDGER_no_rep.R``, the script for data without replicates,
-is selected.
+the IP samples. Nothing checks this at startup: with one IP sample per group the standard scripts
+stop in R, after the PEAKS run and the counting. DE without replicates is not recommended:
+:ref:`de-without-replicates` says what the scripts do then, how ``Analysis/DE/EDGER_no_rep.R``,
+the workaround for data without replicates, is selected, and why its p-values and FDR, like those
+of the fallback of ``EDGER.R``, are not valid statistics.
 
 **Analysis sets.** With analysis sets (``SET`` in ``SETTINGS``, see :ref:`config-sets`) DE runs
 once per set, on the consensus peaks and the filtered BAMs of the PEAKS run of the same set, and
