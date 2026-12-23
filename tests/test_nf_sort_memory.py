@@ -52,8 +52,9 @@ def test_no_template_needs_process_memory():
     assert {x: _unguarded(x) for x in templates if _unguarded(x)} == {}
 
 
+# macs2.nf is macs3.nf up to the name of the tool and MACS3_NUM_THREADS, compared as a whole
+# file in test_peaks_nf_parity.py (test_macs2_template_is_the_macs3_template)
 @pytest.mark.parametrize("name,processes", [
-    ("macs2.nf", ["AddSequenceToPeak", "PeakToBedg", "NormalizeBedg"]),
     ("macs3.nf", ["AddSequenceToPeak", "PeakToBedg", "NormalizeBedg"]),
     ("ucsc.nf", ["BamToBed", "BedToBedg", "NormalizeBedg"]),
     ("ciri2.nf", ["ciri2"]),
