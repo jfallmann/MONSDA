@@ -569,6 +569,8 @@ def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypat
     assert done.returncode == 0, done.stdout + done.stderr
     report = (nf / "REPORTS/SUMMARY/SUMMARY.html").read_text().splitlines()
     assert "## DESEQ2 sigma  {.tabset} " in report and "## DESEQ2 b  {.tabset} " in report
+    # the log of the rendering is published where the rule make_rmd of Snakemake writes it
+    assert (nf / "LOGS/REPORTS/SUMMARY/SUMMARY/summary/make_rmd.log").is_file()
     # the figures and tables of both sets were staged, none replaced the one of the other set
     onfile = [x for x in published if re.search(r"/(Figures/.*\.(png|pdf)|Tables/.*\.tsv\.gz)$", x)]
     staged = [x for x in report if x.startswith("./figs/") or x.startswith("./tables/")]

@@ -17,7 +17,8 @@ process make_rmd{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename == 'SUMMARY.html')         "REPORTS/SUMMARY/SUMMARY.html"                               
-        else if (filename.indexOf("log") > 0)        "LOGS/SUMMARY/summary/make_rmd.log"
+        // the name of the log of the rule make_rmd of Snakemake
+        else if (filename == "log")        "LOGS/REPORTS/SUMMARY/SUMMARY/summary/make_rmd.log"
     }
 
     input:
