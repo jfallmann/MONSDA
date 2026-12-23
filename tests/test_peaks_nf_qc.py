@@ -801,10 +801,20 @@ def test_homer_without_output_stops_both_engines(tmp_path, bindir):
     # the task of the sample or of a consensus set can be the one that stops the run
     assert re.search(r"ERROR: annotatePeaks\.pl wrote no annotation for PEAKS/map/macs3/\S+\.bed\.gz", output), output
     assert "annotatePeaks.pl: -sizes not recognized" in output
-    # the temporary directory of the task is removed as by the rule
+    # the temporary directory of the task is removed as by the rule. A task that Nextflow
+    # ended because the other one had failed (no exit status of its own, or that of a
+    # signal) runs its clean-up as well, but Nextflow does not wait for it: the directory
+    # can still be there when Nextflow returns, so such a task is left out
+    checked = 0
     for script in _scripts(nf, "annotatePeaks.pl peaks.bed"):
+        status = script.parent / ".exitcode"
+        if not status.exists() or not status.read_text().strip().isdigit() or int(status.read_text()) > 128:
+            continue
+        checked += 1
         if (script.parent / "TMP").exists():
             assert list((script.parent / "TMP").iterdir()) == []
+    # the task that failed has an exit status of its own: the check is never empty
+    assert checked
     # nothing of the sample is published, and no report (the task of a consensus set without
     # peaks does not call HOMER and can have ended before)
     assert not (nf / _qc(tool, f"A/ip1_peak_{QCTYPE}.annotatePeaks.txt")).exists()
