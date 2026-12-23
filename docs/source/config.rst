@@ -324,7 +324,8 @@ Things to note in it:
   that key cannot be moved to the ID: ``PEAKS`` reads ``ANNOTATION`` and ``REFERENCE`` at the
   level of the step (``ANNOTATION`` only), in the entry of a condition (``PEAKS.Ecoli.Fnr``)
   and in that of its tool, and at the level of an ID above the conditions ``BLACKLIST`` only.
-  An ``ANNOTATION`` or ``REFERENCE`` there is named in a ``WARNING`` at startup and not used.
+  An ``ANNOTATION`` or ``REFERENCE`` there, and a ``REFERENCE`` at the level of the step, is
+  named in a ``WARNING`` at startup and not used.
   The example needs neither, its annotation is the one of ``SETTINGS``.
 * ``PEAKS.COMPARABLE`` at the level of the step lists the controls of all sets. Bare sample names
   work as long as they are unique; otherwise write them with the condition path.

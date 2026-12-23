@@ -283,9 +283,9 @@ analysed together (several ChIP targets, two genomes, two experiments).
   sets of different genomes is an error. `BLACKLIST` goes to the ID or
   condition level (`PEAKS.Ecoli.BLACKLIST`). `ANNOTATION` and `REFERENCE` of
   `PEAKS` go into the entry of each condition (`PEAKS.Ecoli.Fnr.ANNOTATION`)
-  or of its tool: at an ID above the conditions they are **not read**, MONSDA
-  only names them in a `WARNING` at startup and runs with the value of
-  `SETTINGS`. `DE.POSTDE` with DE sets of different genomes is an error.
+  or of its tool: at an ID above the conditions they are **not read**, and
+  neither is `PEAKS.REFERENCE` at the level of the step; MONSDA only names
+  them in a `WARNING` at startup and runs with the value of `SETTINGS`. `DE.POSTDE` with DE sets of different genomes is an error.
 - **Verified steps:** PEAKS, TRACKS and DE with `COUNTON: "peaks"`, both
   engines. COUNTING, DE on genes, DEU, DAS, DTU, CIRCS, FUSIONS are generated
   once per set with the warning `analysis sets are not yet verified for

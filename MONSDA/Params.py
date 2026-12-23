@@ -6030,17 +6030,21 @@ def check_peak_options(config: dict) -> None:
 
 
 def _warn_peak_unread_levels(config: dict, conditions: list) -> None:
-    """ANNOTATION and REFERENCE of PEAKS at a level between the step and a condition
+    """ANNOTATION and REFERENCE of PEAKS at a level the sub-workflow does not get
 
     The header of the sub-workflow reads both in the entry of the condition
     and in that of the tool, ANNOTATION also at the level of the step. A level
     above the conditions that is no condition itself, e.g. the ID above two
     conditions, is read for BLACKLIST only: the run takes the value of another
-    place or of SETTINGS, without a word. One warning names the keys.
+    place or of SETTINGS, without a word. The same holds for REFERENCE at the
+    level of the step, which is not carried into the sub-config of either
+    engine. One warning names the keys.
     """
     peaks = config["PEAKS"]
     known = {tuple(x) for x in conditions}
     found = dict()  # dotted key -> the key in the entry of a condition below it
+    if peaks.get("REFERENCE") and conditions:
+        found["PEAKS.REFERENCE"] = ".".join(["PEAKS"] + list(conditions[0]) + ["REFERENCE"])
     for condition in conditions:
         node = peaks
         for depth, key in enumerate(condition[:-1], 1):
@@ -6062,8 +6066,8 @@ def _warn_peak_unread_levels(config: dict, conditions: list) -> None:
         + f"{', '.join(found)} {'are' if several else 'is'} not read: PEAKS reads "
         + "ANNOTATION and REFERENCE in the entry of a condition (e.g. "
         + f"{next(iter(found.values()))}) or of its tool, and ANNOTATION at the "
-        + "level of the step (PEAKS.ANNOTATION). A level in between is read for "
-        + "BLACKLIST only. The run takes the value of one of these places or "
+        + "level of the step (PEAKS.ANNOTATION), REFERENCE not. A level in between "
+        + "is read for BLACKLIST only. The run takes the value of one of these places or "
         + f"of SETTINGS, please move the key{'s' if several else ''}."
     )
 

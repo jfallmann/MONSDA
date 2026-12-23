@@ -2556,6 +2556,14 @@ def test_check_peak_options_warns_for_annotation_at_a_level_peaks_does_not_read(
     assert len(warnings) == 1, warnings
     assert "PEAKS.A.ANNOTATION, PEAKS.A.REFERENCE" in warnings[0] and "not read" in warnings[0]
     assert "PEAKS.A.x.ANNOTATION" in warnings[0]
+    # REFERENCE at the level of the step does not reach the sub-workflow either
+    del cfg["PEAKS"]["A"]["ANNOTATION"], cfg["PEAKS"]["A"]["REFERENCE"]
+    cfg["PEAKS"]["REFERENCE"] = "GENOMES/step.fa.gz"
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert mp.check_peak_options(cfg) is None
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and warnings[0].split(": ", 1)[1].startswith("PEAKS.REFERENCE is not read"), warnings
 
 
 def test_startup_calls_the_peak_check():
