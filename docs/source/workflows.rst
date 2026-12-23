@@ -984,9 +984,9 @@ What is a replicate of what is set with ``GROUPS`` in ``SETTINGS``.
   starts: ``PEAKS: <n> IP samples have no entry in PEAKS.COMPARABLE and are called WITHOUT
   control with <tool>: <samples>``. An input that is the control of no IP is called as IP and is
   in that list. If no sample has a control, the warning says that instead (``PEAKS: no sample has
-  a control in PEAKS.COMPARABLE, all <n> samples of the step are called WITHOUT control``). When
-  the PEAKS workflow is generated, the log holds ``No control for sample <sample>, calling peaks
-  without input control`` for each of them.
+  a control in PEAKS.COMPARABLE, all <n> samples of the conditions with an entry for <tool> are
+  called WITHOUT control``). When the PEAKS workflow is generated, the log holds ``No control for
+  sample <sample>, calling peaks without input control`` for each of them.
 * A control whose filtered BAM holds no reads is treated like a missing control: the IP is called
   without ``-c``, and the log of the rule and the output of the run get
   ``WARNING: control <bam> has no reads, calling <ip bam> WITHOUT control``. An IP without reads

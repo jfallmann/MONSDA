@@ -187,6 +187,18 @@ def test_no_sample_with_a_control_is_one_warning_that_says_so(caplog):
     assert len(warnings) == 1, warnings
     assert "no sample has a control in PEAKS.COMPARABLE, all 8 samples" in warnings[0]
 
+    def mutate(config):
+        config["PEAKS"].pop("COMPARABLE")
+        config["PEAKS"]["Ecoli"].pop("KO")
+
+    # the samples of a condition without an entry are not called and not spoken of
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        mp.check_peak_options(_config(mutate))
+    [warning] = _records(caplog, "WARNING", "WITHOUT control")
+    assert "all 4 samples of the conditions with an entry for macs3 are called" in warning
+    assert "samples of the step" not in warning
+
 
 # --- a compared group with a single sample -----------------------------------
 

@@ -6491,8 +6491,9 @@ def _warn_peak_ips_without_control(tools: list, ips: list, without: list) -> Non
         log.warning(
             logid
             + f"PEAKS: no sample has a control in PEAKS.COMPARABLE, all {len(ips)} "
-            + f"samples of the step are called WITHOUT control with {', '.join(tools)}, "
-            + f"input samples as well. {remedy}"
+            + f"samples of the conditions with an entry for {', '.join(tools)} are "
+            + "called WITHOUT control. An input sample of such a condition is called "
+            + f"like an IP. {remedy}"
         )
         return
     one = len(without) == 1
