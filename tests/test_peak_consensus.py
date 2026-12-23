@@ -291,7 +291,7 @@ def test_reads_a_pipe(tmp_path, gzipped):
         ["chr1", "0", "50"], ["chr1", "100", "150"], ["chr1", "200", "250"]]
 
 
-@pytest.mark.parametrize("line,what", [
+MALFORMED = [
     ("\ufeffchr1\t100\t200", "byte order mark"),
     ("\t100\t200", "empty chromosome"),
     (" chr1\t100\t200", "blank before the chromosome"),
@@ -309,8 +309,13 @@ def test_reads_a_pipe(tmp_path, gzipped):
     ("chr1 100 200", "blanks instead of tabs"),
     ("chr1\t200\t200", "empty interval"),
     ("chr1\t200\t100", "end before start"),
-])
-@pytest.mark.parametrize("gzipped", [True, False])
+]
+
+
+# read_peaks unpacks the file before it looks at a line: every line in a plain file, one of
+# them in a gzipped file as well
+@pytest.mark.parametrize(
+    "line,what,gzipped", [x + (False,) for x in MALFORMED] + [("chr1\t200\t100", "end before start", True)])
 def test_cli_rejects_malformed_lines(tmp_path, line, what, gzipped):
     bad = tmp_path / ("bad.bed.gz" if gzipped else "bad.bed")
     content = ("chr1\t10\t20\n# comment\n" + line + "\n").encode("utf-8")
