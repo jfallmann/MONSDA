@@ -2297,7 +2297,6 @@ def _make_post_set(
     return jobs
 
 
-@check_run
 def _summary_snippets(lines, envlist):
     """lines of the summary report with the snippets of all combinations
 
@@ -2346,6 +2345,7 @@ def _summary_snippets(lines, envlist):
     return lines
 
 
+@check_run
 def make_summary(config, subdir, loglevel, combinations=None):
     logid = scriptname + ".Workflows_make_summary: "
 
