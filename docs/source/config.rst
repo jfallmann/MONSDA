@@ -509,7 +509,9 @@ Keys of the ``PEAKS`` section:
      - Value
    * - ``COMPARABLE``
      - ``PEAKS`` or a condition, the condition replaces the step level
-     - IP sample as key, its control as value, see above
+     - IP sample as key, its control as value, see above. An IP without an entry is called
+       without control and has the status ``called without control: none assigned`` in
+       ``peak_summary.tsv``
    * - ``EXCLUDE``
      - ``PEAKS``
      - list of samples to leave out, as bare name (every condition with a sample of that name)
@@ -546,8 +548,10 @@ arguments:
        ``-f``, which the rule sets (error at startup)
      - may differ
    * - ``FILTER``
-     - ``samtools view``, selects the reads peaks are called on, e.g. ``-q 30 -F 1804``. Not
-       ``-c``, ``-o`` and ``-U``, which change what is written (error at startup)
+     - ``samtools view``, selects the reads peaks are called on, e.g. ``-q 30 -F 1804``
+       (``-F 1804`` keeps supplementary alignments, ``-F 3852`` removes them as well). Not
+       ``-c``, ``-o`` and ``-U``, which change what is written (error at startup). Also
+       filters the control of the IP, see below
      - may differ
    * - ``CONSENSUS``
      - not a command line: ``minreps=<number>``, the number of replicates of a group that need a
@@ -588,6 +592,13 @@ analysis set, or of all conditions in a config without ``SET``; two sets can use
 options. Note that the name ``IDR``
 exists twice: at the top level of ``PEAKS`` it switches the analysis on, among the ``OPTIONS`` of
 a tool it holds arguments for idr.
+
+``FILTER`` and the controls: the control of an IP is filtered with the ``FILTER`` of that IP,
+with and without ``SET``, also if the inputs are in a condition of their own that has no entry
+for the peak caller. Only if the condition of the inputs has such an entry
+(``PEAKS.<condition of the inputs>.<tool>.OPTIONS.FILTER``), the ``FILTER`` of that entry is
+used for the inputs, and none if the entry has no ``FILTER``. See "Read filtering" in
+:ref:`chipseq-peaks`.
 
 The profile and the annotation of peaks of the QC use ``ANNOTATION`` of ``PEAKS`` if it is set
 (condition before tool entry before step level), otherwise the ``GTF`` of ``SETTINGS``, or its

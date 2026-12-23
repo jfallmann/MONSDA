@@ -445,6 +445,17 @@ Deduplicate reads by UMI or based on mapping position and CIGAR string
   | Picard tools  | A better duplication marking algorithm that handles all cases including clipped and gapped alignments.                                             | picard    | picard     | `picard <https://gatk.broadinstitute.org/hc/en-us/articles/360037052812-MarkDuplicates-Picard->`_  | BAM                  | BAM        |
   +---------------+----------------------------------------------------------------------------------------------------------------------------------------------------+-----------+------------+----------------------------------------------------------------------------------------------------+----------------------+------------+
 
+.. _dedup-umitools-seed:
+
+.. note::
+
+    ``umi_tools dedup`` keeps one read of every group of duplicates and picks it at random where
+    several are equally good. Two runs on the same BAM therefore agree in the number of reads
+    and differ in the reads themselves, so the results of the steps that read the deduplicated
+    BAMs can differ slightly between two runs. For BAMs that are the same in every run, set a
+    seed in the tool option ``DEDUP`` of ``umitools``, the arguments of ``umi_tools dedup``
+    (``DEDUP.<condition>.umitools.OPTIONS.DEDUP``): ``"DEDUP": "--random-seed 1"``.
+
 
 POSTPROCESSING
 ==============
@@ -881,6 +892,11 @@ filter the BAM of every IP and every control, call peaks on the filtered BAMs, a
 tracks to the peaks as before, build the consensus set, write the summary of the peak calls and,
 if switched on, run IDR and QC.
 
+These are several jobs per sample and BAM type. With Snakemake, a run that is started without
+an executor or profile runs them one after the other, because most rules ask for ``MAXTHREADS``
+threads and ``-j`` is capped at that value; see :ref:`slurm` for how every rule becomes a job
+of its own.
+
 A config can hold several experiments that must not share a consensus set, for example several
 targets or two genomes. They are kept apart with analysis sets (``SET`` in ``SETTINGS``): PEAKS
 then runs once per set, and every set gets its own consensus set, IDR, QC, MultiQC report and
@@ -955,7 +971,10 @@ What is a replicate of what is set with ``GROUPS`` in ``SETTINGS``.
   conditions, so every condition can hold its own ``input1``. A name with the condition path
   (``Ecoli/WT/WT_input1``) is taken as given.
 * An IP without an entry in ``COMPARABLE`` is called without a control. The log of MONSDA then
-  holds ``No control for sample <sample>, calling peaks without input control``.
+  holds ``No control for sample <sample>, calling peaks without input control``. That is a
+  valid config and stops no run, also when the entry was only forgotten: in
+  ``peak_summary.tsv`` such an IP has the status ``called without control: none assigned``,
+  see `Summary of the peak calls`_.
 * A control whose filtered BAM holds no reads is treated like a missing control: the IP is called
   without ``-c``, and the log of the rule and the output of the run get
   ``WARNING: control <bam> has no reads, calling <ip bam> WITHOUT control``. An IP without reads
@@ -1000,7 +1019,10 @@ the peak caller and the set, e.g. ``bwa-picard/macs3-Ecoli-Fnr``. Two keys say w
 * ``FILTER`` is a tool option (``PEAKS.<condition>.<tool>.OPTIONS.FILTER``). It holds arguments
   of ``samtools view`` that select reads, e.g. ``-q 30 -F 1804``: a mapping quality of at least
   30, and no read that is unmapped, has an unmapped mate, is a secondary alignment, failed the
-  quality check or is marked as duplicate. Arguments that change what ``samtools view`` writes
+  quality check or is marked as duplicate. ``-F 1804`` keeps supplementary alignments (flag
+  2048), ``-F 3852`` removes them as well; MACS leaves them out of the call either way, but
+  the QC and a DE on peaks read the same filtered BAMs.
+  Arguments that change what ``samtools view`` writes
   are no filter: ``-c`` (``--count``), ``-o`` (``--output``) and ``-U`` (``--unoutput``,
   ``--output-unselected``) stop MONSDA at startup, see `Startup checks of PEAKS`_. Whatever
   else leaves no valid BAM stops the rule with ``ERROR: no valid BAM after filtering <bam>,
@@ -1037,6 +1059,12 @@ Without both keys the filtered BAM is a link to the mapped BAM. Details:
   condition has one, otherwise with the ``FILTER`` of its IP samples. If these IP samples have
   different filters, MONSDA stops at startup, see `Startup checks of PEAKS`_. Every run filters
   its own copy of such a control, below its own ``FILTERED`` directory.
+
+  This does not depend on analysis sets. Also in a config without ``SET``, inputs in a
+  condition without an entry for the tool are filtered with the ``FILTER`` of their IPs, so
+  that IP and control are selected in the same way. For another filter, or none, give the
+  condition of the inputs an entry for the tool: the ``FILTER`` of that entry is then the one
+  of the inputs, and an entry without ``FILTER`` means no ``FILTER`` for them.
 * Of a paired-end sample only whole pairs are kept, see `Paired-end data`_.
 
 Peak calling
@@ -1123,6 +1151,11 @@ read, not the output of the sub-workflow: it is the same file for both engines, 
 holds the calls of a run in which the rule had nothing to do because the table was up to date.
 A run without such a call adds no line. The calls of ``JOBS/MONSDA.commands`` started by hand
 print the lines of the rule only.
+
+These lines are the rows with a ``WARNING`` status. An IP that has no entry in
+``PEAKS.COMPARABLE`` is not one of them: it was given what the config assigns, its row says
+``called without control: none assigned``. After the PEAKS step, look for that status in the
+table to find an IP whose entry is missing, for example because of a forgotten line.
 
 The log of the step is ``LOGS/<combo>/PEAKS/<tool>/peaksummary.log``. With ``CHIPQC`` the table
 is the section "Peak calling" of the MultiQC report.
@@ -1633,6 +1666,22 @@ no file name, for example a switch of ``DE.COUNTON``, is not noticed either.
 
 Results of a config without analysis sets stay where they are when ``SET`` is added later, see
 :ref:`config-sets`.
+
+For a config that was written for 1.6.3 and gets the keys of this section:
+
+* ``FILTER`` also filters the controls. The control of an IP is filtered with the ``FILTER`` of
+  that IP, with and without ``SET`` and also if the inputs are in a condition of their own,
+  unless the condition of the inputs has an entry for the peak caller in ``PEAKS``: then the
+  ``FILTER`` of that entry is used for them. See `Read filtering`_.
+* ``-F 1804`` in ``FILTER``, as in the examples, keeps supplementary alignments; ``-F 3852``
+  removes them as well.
+* An IP without an entry in ``PEAKS.COMPARABLE`` is called without control and stops no run. Its
+  row in ``peak_summary.tsv`` says ``called without control: none assigned``, see
+  `Summary of the peak calls`_.
+* With ``umitools`` in DEDUP, two runs give BAMs with the same number of reads and other reads
+  unless a seed is set, see the :ref:`note on umi_tools dedup <dedup-umitools-seed>`.
+* With Snakemake, a run without an executor or profile runs one rule that asks for
+  ``MAXTHREADS`` threads at a time, see :ref:`slurm`.
 
 CIRCS
 ###############
