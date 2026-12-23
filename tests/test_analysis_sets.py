@@ -416,59 +416,100 @@ def test_read_layout_of_the_step_counts_not_the_one_of_settings():
     mp.check_analysis_sets(config)
 
 
-def _layout_warnings(caplog):
-    return [x.getMessage() for x in caplog.records
-            if x.levelno == logging.WARNING and "differ in SEQUENCING" in x.getMessage()]
+def _layout_config(step, tool, layouts, sets=None, options=None):
+    """wt and ko with one tool of a step and SEQUENCING of SETTINGS as given (default single)."""
+    config = cfg(sets=sets)
+    if step != "PEAKS":
+        with_step(config, step, tool=tool, options=options)
+    elif tool != "macs3":
+        config["PEAKS"] = {"TOOLS": {tool: tool}, ID: {cond: {tool: {"OPTIONS": {}}} for cond in ("wt", "ko")}}
+    for cond, layout in layouts.items():
+        config["SETTINGS"][ID][cond]["SEQUENCING"] = layout
+    return config
 
 
-def test_strandedness_is_compared_where_the_step_reads_it(caplog):
-    """Inside a set a layout that differs stops MONSDA. A config without SET ran before the
-    sets existed, with the layout of its first condition for all conditions: it still
-    does, and gets a warning that names the step, the conditions and the layout used."""
-    config = with_step(cfg(), "TRACKS")
-    config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "single,rf"
-    with caplog.at_level(logging.WARNING):
-        mp.check_analysis_sets(config)  # ucsc.smk reads the pairedness only
-    assert _layout_warnings(caplog) == []
-    with_step(config, "COUNTING", tool="countreads")
-    with caplog.at_level(logging.WARNING):
-        assert set(mp.check_analysis_sets(config).values()) == {None}
-    hits = _layout_warnings(caplog)
-    assert len(hits) == 1, hits
-    assert "COUNTING: the conditions without SET differ in SEQUENCING" in hits[0]
-    assert f"{ID}/wt: single,unstranded; {ID}/ko: single,rf" in hits[0]
-    assert f"COUNTING reads read layout and strandedness from the first condition ({ID}/wt: single,unstranded)" in hits[0]
-    assert "need their own SET in SETTINGS" in hits[0]
-    assert not [x for x in caplog.records if x.levelno >= logging.ERROR]
-    # the same conditions in one set: a ConfigError, as it was
+def _layout_result(config, caplog):
+    """(the ConfigError or None, the warnings of the layout check)"""
     caplog.clear()
-    for cond in ("wt", "ko"):
-        config["SETTINGS"][ID][cond]["SET"] = "a"
-    with pytest.raises(mu.ConfigError, match=r"COUNTING: the analysis set 'a' mixes conditions that differ in SEQUENCING.*rf"):
-        mp.check_analysis_sets(config)
+    error = None
+    with caplog.at_level(logging.WARNING):
+        try:
+            mp.check_analysis_sets(config)
+        except mu.ConfigError as err:
+            error = str(err)
+    warnings = [x.getMessage().split(": ", 1)[1] for x in caplog.records
+                if x.levelno == logging.WARNING and " differ in " in x.getMessage()]
+    return error, warnings
 
 
-def test_read_layout_without_set_is_a_warning_for_every_step_that_reads_it(caplog):
-    """TRACKS reads the pairedness from one condition: single-end next to paired-end without
-    SET was a run with the layout of the first condition and stays one."""
-    config = with_step(cfg(), "TRACKS")
-    config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "paired"
-    with caplog.at_level(logging.WARNING):
-        mp.check_analysis_sets(config)
-    hits = _layout_warnings(caplog)
-    assert len(hits) == 1, hits
-    assert hits[0].endswith(
-        f"TRACKS: the conditions without SET differ in SEQUENCING ({ID}/wt: single; {ID}/ko: paired). TRACKS reads "
-        f"the read layout from the first condition ({ID}/wt: single) for all of them, the other conditions are "
-        "processed with a layout that is not theirs. Conditions that must not be analysed together need their own "
-        "SET in SETTINGS.")
-    # the MACS tools resolve the layout per sample: no warning for PEAKS alone
-    caplog.clear()
-    del config["TRACKS"]
-    config["WORKFLOWS"] = "MAPPING,PEAKS"
-    with caplog.at_level(logging.WARNING):
-        mp.check_analysis_sets(config)
-    assert _layout_warnings(caplog) == []
+PAIRED = f"differ in the read layout ({ID}/wt: single; {ID}/ko: paired)"
+STRANDED = f"differ in strandedness ({ID}/wt: unstranded; {ID}/ko: rf)"
+
+
+@pytest.mark.parametrize("step, tool, layouts, options, error, warning, inset", [
+    # featureCounts ends on the samples of the other read layout: stopped at startup
+    ("COUNTING", "countreads", {"ko": "paired"}, None, PAIRED, None, True),
+    ("DE", "deseq2", {"ko": "paired"}, None, PAIRED, None, True),
+    ("DTU", "dexseq", {"ko": "paired"}, None, PAIRED, None, True),
+    # one strandedness for all conditions of a run: it runs, a warning says so
+    ("COUNTING", "countreads", {"ko": "single,rf"}, None, None, STRANDED, True),
+    ("TRACKS", "ucsc", {"ko": "single,rf"}, None, None, STRANDED, True),
+    # ucsc reads the pairedness only in the rule of an rf library
+    ("TRACKS", "ucsc", {"ko": "paired"}, None, None, None, True),
+    ("TRACKS", "ucsc", {"wt": "single,rf", "ko": "paired,rf"}, None, PAIRED, None, True),
+    # 'unstranded' is no strandedness of its own
+    ("COUNTING", "countreads", {"ko": "single,unstranded"}, None, None, None, False),
+    # piranha reads the strandedness of SETTINGS and no pairedness
+    ("PEAKS", "piranha", {"ko": "paired,rf"}, None, None, STRANDED, True),
+    # tools that read no layout, or only in one mode
+    ("COUNTING", "oarfish", {"ko": "paired,rf"}, None, None, None, True),
+    ("DE", "deseq2", {"ko": "paired,rf"}, {"COUNTTOOL": "oarfish"}, None, None, True),
+    ("FUSIONS", "starfusion", {"ko": "paired"}, None, None, None, True),
+    ("FUSIONS", "starfusion", {"ko": "paired"}, {"FASTQ": "true"}, PAIRED, None, True),
+    # the MACS tools resolve the layout per sample
+    ("PEAKS", "macs3", {"ko": "paired,rf"}, None, None, None, False),
+])
+def test_read_layout_of_a_run(caplog, step, tool, layouts, options, error, warning, inset):
+    """Without SET: single-end next to paired-end stops where the tool cannot run it, another
+    strandedness is a warning, and what a tool does not read is not compared. The messages
+    name the conditions with their values and no 'first condition'. Inside a named set every
+    difference of SEQUENCING stops, also for a tool that does not read it."""
+    got, warnings = _layout_result(_layout_config(step, tool, layouts, options=options), caplog)
+    if error:
+        assert got.startswith(f"{step}: the conditions without SET (they are analysed together) {error}. {tool} takes")
+        assert got.endswith("need their own SET in SETTINGS.")
+    else:
+        assert got is None
+    if warning:
+        assert len(warnings) == 1, warnings
+        assert warnings[0].startswith(
+            f"{step}: the conditions without SET (they are analysed together) {warning}. {tool} takes the "
+            "strandedness once for all conditions of a run")
+    else:
+        assert warnings == []
+    assert "first condition" not in f"{got}{warnings}"
+    got, warnings = _layout_result(_layout_config(step, tool, layouts, {"wt": "a", "ko": "a"}, options), caplog)
+    assert warnings == []
+    if inset:
+        assert got.startswith(f"{step}: the analysis set 'a' mixes conditions that differ in SEQUENCING ({ID}/wt: ")
+    else:
+        assert got is None
+
+
+def test_read_layout_is_checked_for_every_mapper(caplog):
+    """A post-processing step runs once per mapper, and SEQUENCING of MAPPING can be set in the
+    entry of a mapper: the layout of each run is checked, and the mapper is named."""
+    for sets in ({"wt": "a", "ko": "a"}, None):
+        config = with_step(cfg(sets=sets), "TRACKS")
+        config["MAPPING"]["TOOLS"]["bowtie2"] = "bowtie2"
+        for cond in ("wt", "ko"):
+            config["MAPPING"][ID][cond]["bowtie2"] = {"OPTIONS": {}}
+        config["MAPPING"][ID]["ko"]["bowtie2"]["SEQUENCING"] = "single,rf"
+        got, warnings = _layout_result(config, caplog)
+        text = got if sets else warnings[0]
+        assert (got is None) == (sets is None) and len(warnings) == (0 if sets else 1)
+        assert f"({ID}/wt: unstranded; {ID}/ko: rf) with the mapper bowtie2. " in text.replace("single,", "")
+        assert not [x for x in caplog.records if "mapper of the post-processing run is unknown" in x.getMessage()]
 
 
 @pytest.mark.parametrize("name", ["_check_set_references", "_check_set_layout", "_check_set_comparisons"])

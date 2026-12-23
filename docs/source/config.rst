@@ -350,13 +350,19 @@ A config that only maps (no postprocessing step in ``WORKFLOWS``) is not affecte
        Conditions that must not be analysed together need their own SET in SETTINGS.`` Without
        sets the message starts ``<STEP>: the conditions without SET (they are analysed together)
        differ in ...``
-   * - the conditions of one set differ in ``SEQUENCING`` and the step takes the read layout
-       from one condition for all. Not checked for PEAKS with ``macs2`` and ``macs3`` and for DE
-       on consensus peaks, which resolve the layout per sample; TRACKS only compares single-end
-       against paired-end. Without ``SET`` this is a warning, see below
+   * - the conditions of one set differ in ``SEQUENCING`` (read layout or strandedness) as the
+       step resolves it. Not checked for PEAKS with ``macs2`` and ``macs3`` and for DE on
+       consensus peaks, which resolve the layout per sample. With several mappers every run is
+       checked and the message names the mapper if the layout depends on it
      - ``<STEP>: the analysis set '<set>' mixes conditions that differ in SEQUENCING (<values>).
        <STEP> reads read layout and strandedness from one condition for all of them. Conditions
        that must not be analysed together need their own SET in SETTINGS.``
+   * - without ``SET``: single-end next to paired-end conditions in a step whose tool takes the
+       read layout once for all conditions (see below)
+     - ``<STEP>: the conditions without SET (they are analysed together) differ in the read
+       layout (<values>). <tool> takes the read layout once for all conditions of a run:
+       single-end and paired-end data cannot be processed in one run. Conditions that must not
+       be analysed together need their own SET in SETTINGS.``
    * - ``ANNOTATION`` of a step or ``PEAKS.BLACKLIST`` at the level of the step is used by sets
        of different genomes
      - ``<STEP>.<KEY> at the level of the step is used by the analysis sets <sets>, which differ
@@ -388,14 +394,29 @@ made per set, see :ref:`chipseq-peaks`.
     the genome and the annotation of its first condition for all of them. Give the conditions
     that do not belong together their own ``SET``.
 
-    A config without ``SET`` whose conditions differ in ``SEQUENCING`` where the step reads the
-    layout from one of them (single-end next to paired-end conditions, or different
-    strandedness) is not stopped. It runs as before, with the layout of its first condition for
-    all conditions, and MONSDA warns at startup: ``<STEP>: the conditions without SET differ in
-    SEQUENCING (<values>). <STEP> reads read layout and strandedness from the first condition
-    (<condition>: <layout>) for all of them, the other conditions are processed with a layout
-    that is not theirs. Conditions that must not be analysed together need their own SET in
-    SETTINGS.`` Inside a named set the same difference is an error.
+    A postprocessing step takes ``SEQUENCING`` once for all conditions of a run. For a config
+    without ``SET`` MONSDA compares what the tool of the step reads:
+
+    * Single-end next to paired-end conditions stop MONSDA at startup where the run could not
+      be processed: COUNTING with ``countreads``, ``salmon``, ``kallisto`` or ``simpleaf``, DE,
+      DEU and DAS on genes (unless all conditions count with another ``COUNTTOOL`` than
+      featureCounts), DTU, FUSIONS with ``starfusion`` in FASTQ mode, and TRACKS if one of
+      the conditions is an ``rf`` library (the reads are flipped by mate). Such a run ended in
+      the counting or with missing input files before, after the mapping.
+    * Conditions that differ in strandedness are not stopped, the run uses one strandedness
+      for all of them. MONSDA warns at startup: ``<STEP>: the conditions without SET (they are
+      analysed together) differ in strandedness (<values>). <tool> takes the strandedness once
+      for all conditions of a run: the conditions with another value than the run takes are
+      processed with a strandedness that is not theirs. Conditions that must not be analysed
+      together need their own SET in SETTINGS.`` ``unstranded`` and no value are the same.
+    * What a tool does not read is not compared: the read layout for ``piranha``, ``peaks`` and
+      ``scyphy`` (they read the strandedness of ``SETTINGS`` only), nothing for ``oarfish``,
+      ``ciri2`` and ``starfusion`` in junction mode, and nothing for ``macs2`` and ``macs3``,
+      which resolve the layout per sample.
+
+    Inside a named set every difference in ``SEQUENCING`` is an error. Which condition gives
+    the value of a run is not the first one of the config, the messages therefore name the
+    conditions with their values only.
 
 .. rubric:: Adding sets to an existing run directory
 

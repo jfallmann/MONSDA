@@ -270,12 +270,17 @@ analysed together (several ChIP targets, two genomes, two experiments).
   the conditions a post-processing step analyses together differ in
   `REFERENCE` or `ANNOTATION`. The fix is a `SET` per group of conditions that
   belong together. A MAPPING-only config is not affected.
-- **`SEQUENCING` that differs** where the step takes the layout from one
-  condition (not MACS PEAKS, not DE on peaks): an error inside a set
-  (`... mixes conditions that differ in SEQUENCING`), only a warning without
-  `SET` (`<STEP>: the conditions without SET differ in SEQUENCING ...`). Such
-  a config runs as before, with the layout of its first condition for all
-  conditions; tell the user and offer a `SET` per layout.
+- **`SEQUENCING` that differs** inside one post-processing run (not MACS
+  PEAKS, not DE on peaks, they resolve it per sample): a run takes it once for
+  all its conditions. Inside a set every difference is an error
+  (`... mixes conditions that differ in SEQUENCING`). Without `SET`:
+  single-end next to paired-end conditions are an error where the tool reads
+  the read layout (`<STEP>: the conditions without SET (they are analysed
+  together) differ in the read layout ...`: COUNTING with countreads, salmon,
+  kallisto, simpleaf; DE, DEU, DAS on genes; DTU; starfusion in FASTQ mode;
+  TRACKS with an `rf` library), another strandedness is a warning (`... differ
+  in strandedness ...`) and the run uses one strandedness for all; tell the
+  user. The fix for both is a `SET` per layout, or a config per layout.
 - **Existing run directory:** results made without sets stay in
   `<STEP>/<combination>/<tool>/` and are not reused when `SET` is added; the
   sets write to `<tool>-<set>/` and the post-processing runs again. Remove the
@@ -478,8 +483,9 @@ warning of the validator) or several conditions, another `COUNTTOOL` than
 featureCounts, a condition without `DE` entry that holds samples to
 count, a comparison of `DE.COMPARABLE` that names a group without a counted
 sample, samples that get the same label, and what the conditions of one run
-have to share (`REFERENCE`, `ANNOTATION`, the read layout inside a set, the
-groups of a comparison in every set, the `FILTER` of a shared control). A
+have to share (`REFERENCE`, `ANNOTATION`, `SEQUENCING` inside a set and the
+read layout where the tool takes it once for a run, the groups of a
+comparison in every set, the `FILTER` of a shared control). A
 validator run without errors is therefore no substitute for `monsda --save`.
 
 ## Fastest path: samplesheet instead of hand-written SETTINGS

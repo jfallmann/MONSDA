@@ -2446,9 +2446,39 @@ _REFERENCE_LEVELS = {
     "FUSIONS": ("condition", "tool", "step"),
 }
 _REFERENCE_LEVELS_DEFAULT = ("tool", "condition", "step")
-# what of SEQUENCING a step reads for all conditions from the first one, both parts
-# for a step that is not listed
-_LAYOUT_PARTS = {"TRACKS": ("paired",)}
+# What of SEQUENCING the tools of a post-processing step take once for all
+# conditions of a run, as (parts, source) per tool. "step" is the value the step
+# resolves (step_layout: SEQUENCING of the step, of MAPPING, of SETTINGS),
+# "settings" the one of SETTINGS alone (the variables paired and stranded of the
+# header, a SEQUENCING of the step or of MAPPING does not change them). A tool
+# that is not listed takes both parts from the step (TRACKS: ucsc picks its
+# rule by strandedness and flips an rf library by mate). The MACS tools of
+# PEAKS resolve the layout per sample and are never compared. See
+# _layout_reads for what depends on the options of a tool.
+_LAYOUT_BOTH = ("paired", "stranded")
+_LAYOUT_DEFAULT = ((_LAYOUT_BOTH, "step"),)
+_LAYOUT_PARTS = {
+    "PEAKS": {
+        # pairedness is not read, strandedness picks the rule that makes the BED
+        "piranha": ((("stranded",), "settings"),),
+        "peaks": ((("stranded",), "settings"),),
+        "scyphy": ((("stranded",), "settings"),),
+    },
+    "COUNTING": {
+        # featureCounts with the layout of the step, the FASTQ counts with the
+        # one of SETTINGS
+        "countreads": ((_LAYOUT_BOTH, "step"), (("paired",), "settings")),
+        "salmon": ((_LAYOUT_BOTH, "settings"),),
+        "kallisto": ((_LAYOUT_BOTH, "settings"),),
+        "simpleaf": ((("paired",), "settings"),),
+        "oarfish": (),
+    },
+    "CIRCS": {"ciri2": ()},
+    # in FASTQ mode, nothing in junction mode
+    "FUSIONS": {"starfusion": ((("paired",), "settings"),)},
+}
+# strandedness with which ucsc reads the pairedness (the reads are flipped by mate)
+_LAYOUT_RF = ("rf", "ISR")
 
 
 def condition_set(config: dict, condition) -> Optional[str]:
@@ -2762,12 +2792,17 @@ def _settings_layout(config: dict, condition) -> tuple:
     return resolve_sequencing(value if isinstance(value, str) else None, "", "")
 
 
-def step_layout(config: dict, step: str, condition, tool=None) -> tuple:
+def step_layout(config: dict, step: str, condition, tool=None, mapper=None) -> tuple:
     """read layout and strandedness a post-processing step resolves for a condition
 
     As ``header.smk`` does for the first condition of a sub-workflow:
     ``SEQUENCING`` of the step (step_sequencing), then that of MAPPING for the
     condition, then the one of SETTINGS. DTU does not fall back to MAPPING.
+
+    A post-processing step runs once per mapper, and ``SEQUENCING`` of MAPPING
+    can be set in the entry of a mapper: ``mapper`` is the one of the run. Without
+    it mapping_sequencing takes the value the mappers agree on, or the one of
+    the condition or step level of MAPPING if they differ.
 
     Returns
     -------
@@ -2778,7 +2813,7 @@ def step_layout(config: dict, step: str, condition, tool=None) -> tuple:
     paired, stranded = _settings_layout(config, condition)
     if step != "DTU" and mu.dict_inst(config.get("MAPPING")):
         paired, stranded = resolve_sequencing(
-            mapping_sequencing(config, condition), paired, stranded
+            mapping_sequencing(config, condition, mapper), paired, stranded
         )
     return resolve_sequencing(
         step_sequencing(config, step, condition, tool), paired, stranded
@@ -2905,65 +2940,161 @@ def _check_set_references(config: dict, step: str, groups: dict) -> None:
         raise mu.ConfigError(msg)
 
 
+def _tool_option(config: dict, step: str, condition, tool, key: str):
+    """value of a key in OPTIONS of the entry of a tool for a condition, None without it"""
+    node = config.get(step)
+    for k in list(condition) + [tool]:
+        node = node.get(k) if mu.dict_inst(node) else None
+    options = node.get("OPTIONS") if mu.dict_inst(node) else None
+    return options.get(key) if mu.dict_inst(options) else None
+
+
+def _layout_reads(config: dict, step: str, tool, conditions: list, named: bool) -> tuple:
+    """what of SEQUENCING is compared for a tool: (parts, source) as in _LAYOUT_PARTS
+
+    Without ``SET`` what the tool takes once for all conditions of a run. Not
+    the layout for STAR-Fusion in junction mode (FASTQ mode: one condition
+    with the option is enough, the run takes the mode from one of them) and
+    for DE, DEU and DAS when no condition counts with featureCounts.
+
+    Inside a named set also all of SEQUENCING as the step resolves it, whatever
+    the tool reads: the set says that its conditions belong together.
+    """
+    reads = _LAYOUT_PARTS.get(step, {}).get(tool, _LAYOUT_DEFAULT)
+    if step == "FUSIONS" and tool == "starfusion":
+        modes = [_tool_option(config, step, x, tool, "FASTQ") for x in conditions]
+        if not any(str(x or "").lower() in ("1", "true", "yes") for x in modes):
+            reads = ()
+    if step in ("DE", "DEU", "DAS") and tool:
+        counttools = [_tool_option(config, step, x, tool, "COUNTTOOL") for x in conditions]
+        if all(x and x != "featureCounts" for x in counttools):
+            reads = ()
+    if named:
+        reads = _LAYOUT_DEFAULT + tuple(x for x in reads if x not in _LAYOUT_DEFAULT)
+    return reads
+
+
+def _layout_of(config: dict, step: str, condition, tool, mapper, source: str) -> tuple:
+    """(paired, stranded) of a condition from a source of _LAYOUT_PARTS, 'unstranded' is ''"""
+    if source == "settings":
+        paired, stranded = _settings_layout(config, condition)
+    else:
+        paired, stranded = step_layout(config, step, condition, tool, mapper)
+    return paired or "", "" if stranded == "unstranded" else stranded or ""
+
+
+def _layout_detail(layouts: dict, parts) -> str:
+    """the conditions by the value of the parts of SEQUENCING, '' if they all agree"""
+    seen = dict()
+    for condition, (paired, stranded) in layouts.items():
+        value = [paired] if "paired" in parts else []
+        value += [stranded or "unstranded"] if "stranded" in parts else []
+        seen.setdefault(",".join(value), list()).append(condition)
+    if len(seen) < 2:
+        return ""
+    return "; ".join(f"{', '.join(conds)}: {value}" for value, conds in seen.items())
+
+
 def _check_set_layout(config: dict, step: str, groups: dict) -> None:
     """read layout and strandedness of the conditions that a step analyses together
 
-    A sub-workflow takes SEQUENCING from its first condition for all of them.
-    The MACS tools of PEAKS and DE on consensus peaks resolve the layout per
-    sample and are not checked.
+    A sub-workflow takes SEQUENCING once for all its conditions, see
+    _LAYOUT_PARTS for what each tool reads and from where. The MACS tools of
+    PEAKS and DE on consensus peaks resolve the layout per sample and are not
+    checked. The step runs once per mapper and SEQUENCING of MAPPING can
+    depend on the mapper: every mapper of MAPPING.TOOLS is checked.
 
-    Conditions of one analysis set that differ are a ConfigError: the set says
-    that they belong together. A config without ``SET`` gets a warning only, it
-    ran before the sets existed, with the layout of its first condition for
-    all conditions, and still does.
+    - Conditions of one analysis set that differ are a ConfigError: the set
+      says that they belong together.
+    - Without ``SET``: single-end next to paired-end conditions are a
+      ConfigError where the tool reads the read layout, such a run cannot be
+      processed (TRACKS: only with an rf library, the one rule that reads the
+      pairedness). Conditions that differ in strandedness are a warning, the
+      run is processed with one strandedness for all.
+
+    Which condition gives the value of a run is not said: it is not simply the
+    first one of the config.
     """
     logid = scriptname + ".Params_check_analysis_sets: "
     section = config[step]
     if step == "DE" and _set_step_verified(config, step):
         return
-    parts = _LAYOUT_PARTS.get(step, ("paired", "stranded"))
-    what = "the read layout" if len(parts) == 1 else "read layout and strandedness"
+    mapping = config.get("MAPPING")
+    mappers = mapping.get("TOOLS") if mu.dict_inst(mapping) else None
+    mappers = [str(x) for x in mappers] if mu.dict_inst(mappers) else []
+    mappers = mappers if mappers and step != "DTU" else [None]
+    own = "Conditions that must not be analysed together need their own SET in SETTINGS."
     warned = set()
     for tool in [str(x) for x in (section.get("TOOLS") or {})] or [None]:
+        tool = tool.split("_")[0] if tool else None
         if step == "PEAKS" and tool in DE_PEAK_TOOLS:
             continue
+        who = tool or step
         for name, conditions in groups.items():
-            seen = dict()
-            for condition in conditions:
-                paired, stranded = step_layout(config, step, condition, tool)
-                key = tuple(
-                    x for x, part in ((paired, "paired"), (stranded, "stranded")) if part in parts
-                )
-                seen.setdefault(key, list()).append(os.sep.join(condition))
-            if len(seen) > 1:
-                detail = "; ".join(
-                    f"{', '.join(conds)}: {','.join(x or 'unstranded' for x in key)}"
-                    for key, conds in seen.items()
-                )
-                if name is None:
-                    # no SET: as before the sets, the first condition decides
-                    first = os.sep.join(conditions[0])
-                    used = ",".join(x or "unstranded" for x in next(iter(seen)))
-                    msg = (
-                        f"{step}: the conditions without SET differ in SEQUENCING "
-                        + f"({detail}). {step} reads {what} from the first "
-                        + f"condition ({first}: {used}) for all of them, the other "
-                        + "conditions are processed with a layout that is not "
-                        + "theirs. Conditions that must not be analysed together "
-                        + "need their own SET in SETTINGS."
+            for parts, source in _layout_reads(config, step, tool, conditions, name is not None):
+                runs = dict()  # layouts of the conditions -> the mappers that give them
+                for mapper in mappers if source == "step" else [None]:
+                    layouts = tuple(
+                        (os.sep.join(x), _layout_of(config, step, x, tool, mapper, source))
+                        for x in conditions
                     )
-                    if msg not in warned:
-                        warned.add(msg)
-                        log.warning(logid + msg)
-                    continue
-                msg = (
-                    f"{step}: {_set_label(name)} mixes conditions that differ"
-                    + f" in SEQUENCING ({detail}). {step} reads {what}"
-                    + " from one condition for all of them. Conditions that must "
-                    + "not be analysed together need their own SET in SETTINGS."
-                )
-                log.error(logid + msg)
-                raise mu.ConfigError(msg)
+                    runs.setdefault(layouts, list()).append(mapper)
+                for layouts, used in runs.items():
+                    layouts = dict(layouts)
+                    # named only where the mappers give different layouts
+                    mapped = f" with the mapper {', '.join(used)}" if len(runs) > 1 else ""
+                    where = "SEQUENCING of SETTINGS" if source == "settings" else "SEQUENCING"
+                    if name is not None:
+                        detail = _layout_detail(layouts, parts)
+                        if not detail:
+                            continue
+                        what = {
+                            ("paired",): "the read layout",
+                            ("stranded",): "the strandedness",
+                        }.get(tuple(parts), "read layout and strandedness")
+                        msg = (
+                            f"{step}: {_set_label(name)} mixes conditions that differ"
+                            + f" in {where} ({detail}){mapped}. {step} reads {what}"
+                            + f" from one condition for all of them. {own}"
+                        )
+                        log.error(logid + msg)
+                        raise mu.ConfigError(msg)
+                    only = (
+                        f" {who} reads SEQUENCING of SETTINGS, the one of {step} "
+                        + "or of MAPPING does not change it."
+                        if source == "settings"
+                        else ""
+                    )
+                    detail = _layout_detail(layouts, ("stranded",)) if "stranded" in parts else ""
+                    if detail:
+                        msg = (
+                            f"{step}: {_set_label(None)} differ in strandedness "
+                            + f"({detail}){mapped}. {who} takes the strandedness once "
+                            + "for all conditions of a run: the conditions with "
+                            + "another value than the run takes are processed with "
+                            + f"a strandedness that is not theirs.{only} {own}"
+                        )
+                        if msg not in warned:
+                            warned.add(msg)
+                            log.warning(logid + msg)
+                    detail = _layout_detail(layouts, ("paired",)) if "paired" in parts else ""
+                    flipped = any(x[1] in _LAYOUT_RF for x in layouts.values())
+                    if detail and (step != "TRACKS" or flipped):
+                        why = (
+                            "the reads of an rf library are flipped by mate, the "
+                            + "samples of the other read layout would get the wrong "
+                            + "strand"
+                            if step == "TRACKS"
+                            else "single-end and paired-end data cannot be processed "
+                            + "in one run"
+                        )
+                        msg = (
+                            f"{step}: {_set_label(None)} differ in the read layout "
+                            + f"({detail}){mapped}. {who} takes the read layout once "
+                            + f"for all conditions of a run: {why}.{only} {own}"
+                        )
+                        log.error(logid + msg)
+                        raise mu.ConfigError(msg)
 
 
 def _comparable_groups(comparable) -> list:
@@ -3053,10 +3184,10 @@ def check_analysis_sets(config: dict) -> dict:
           ``SET`` that take part in the step (step_sets); conditions of one set,
           or of a config without ``SET``, that differ in REFERENCE or in
           ANNOTATION where the step reads it; conditions of one set that differ
-          in read layout and strandedness where the step reads them from one
-          condition (a config without ``SET`` gets a warning for that and runs
-          with the layout of its first condition, as before the sets);
-          ANNOTATION or BLACKLIST of the
+          in read layout or strandedness, and in a config without ``SET``
+          single-end next to paired-end conditions where the tool takes the
+          read layout once for a run (another strandedness is a warning
+          there, see _check_set_layout); ANNOTATION or BLACKLIST of the
           step level used by sets of different genomes; DE.POSTDE with sets of
           different genomes; a control of another genome than its IP; a set
           without a group of a comparison of DE, DEU, DAS or DTU
