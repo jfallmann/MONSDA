@@ -18,7 +18,8 @@ from MONSDA.Params import get_peak_controls, peak_labels, peak_qc_option, peak_q
 #                        preseq stops for such a library and so does the rule); a library
 #                        preseq cannot extrapolate gives an empty file
 #   PeakQC_crosscorr     run_spp.R of phantompeakqualtools (NSC, RSC), tool option CROSSCORR; a
-#                        library run_spp.R fails for (a few hundred reads) gives empty files
+#                        library run_spp.R fails for (a handful of reads, reads of one strand
+#                        only) gives empty files. A few hundred reads do give a result
 #   PeakQC_bigwig        bamCoverage, CPM
 #   PeakQC_fingerprint   one plotFingerprint call for all samples, tool option FINGERPRINT
 #   PeakQC_correlation   read counts in bins for all samples (multiBamSummary bins, tool option

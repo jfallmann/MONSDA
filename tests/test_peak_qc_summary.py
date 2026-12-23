@@ -541,8 +541,9 @@ def _crosscorr_failure(tmp_path, message):
 
 @pytest.mark.parametrize("message", SPP_DATA_MESSAGES)
 def test_rule_crosscorr_failure_for_the_data_gives_empty_files(tmp_path, message):
-    """Run_spp.R stops on a library of a few hundred reads. As for preseq the files are
-    written empty and the log says so, the run goes on to the report."""
+    """Run_spp.R stops on a library it cannot work with (a handful of reads, reads of one
+    strand only). As for preseq the files are written empty and the log says so, the run
+    goes on to the report."""
     proc, bam, outputs, text = _crosscorr_failure(tmp_path, message)
     assert proc.returncode == 0, proc.stderr
     assert [x.read_text() for x in outputs] == ["", ""]
