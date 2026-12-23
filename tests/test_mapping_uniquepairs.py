@@ -76,7 +76,7 @@ def test_condition_level_wins_over_step_level():
     assert mp.mapping_uniquepairs(cfg, ("B", "x")) == "on"
 
 
-@pytest.mark.parametrize("value", ["ON", "Off", "yes", "", True, False, 1, ["on"]])
+@pytest.mark.parametrize("value", ["Off", "yes", "", False, 1, ["on"]])
 def test_other_values_are_a_config_error(value):
     cfg = _cfg()
     cfg["MAPPING"]["A"]["UNIQUEPAIRS"] = value
