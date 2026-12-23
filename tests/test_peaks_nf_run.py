@@ -33,7 +33,10 @@ pytestmark = pytest.mark.engine
 
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO / "workflows"
-TOOLS = ["macs2", "macs3"]
+# macs2.nf and macs2.smk are the templates of macs3 up to the name of the tool and
+# MACS3_NUM_THREADS, compared as whole files in test_peaks_nf_parity.py
+# (test_macs2_template_is_the_macs3_template): one run, for macs3
+TOOLS = ["macs3"]
 
 PREFIX = """def get_always(parameter){
     return params.containsKey(parameter) ? params[parameter] : null
