@@ -892,10 +892,12 @@ filter the BAM of every IP and every control, call peaks on the filtered BAMs, a
 tracks to the peaks as before, build the consensus set, write the summary of the peak calls and,
 if switched on, run IDR and QC.
 
-These are several jobs per sample and BAM type. With Snakemake, a run that is started without
-an executor or profile runs them one after the other, because most rules ask for ``MAXTHREADS``
-threads and ``-j`` is capped at that value; see :ref:`slurm` for how every rule becomes a job
-of its own.
+These are several jobs per sample and BAM type. Their rules ask for one thread each, so with
+Snakemake as many of them run at once as ``-j`` allows (at most ``MAXTHREADS``), also in a run
+that is started without an executor or profile. The four deepTools rules of the QC (signal
+track, fingerprint, correlation, profile) are the exception: each asks for ``MAXTHREADS``
+threads, as the rules of the mapping do, and such a rule runs alone in a run of that kind. See
+:ref:`slurm` for how every rule becomes a job of its own.
 
 A config can hold several experiments that must not share a consensus set, for example several
 targets or two genomes. They are kept apart with analysis sets (``SET`` in ``SETTINGS``): PEAKS
