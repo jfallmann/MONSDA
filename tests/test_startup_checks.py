@@ -306,25 +306,37 @@ def test_annotation_is_checked_only_where_a_step_reads_it(rundir):
         mp.check_reference_files(_config(_de_on_genes))
 
 
-def test_a_file_the_run_finds_or_does_not_read_is_no_error(rundir, tmp_path_factory, monkeypatch, caplog):
+def test_a_file_the_run_finds_is_no_error(rundir, tmp_path_factory, monkeypatch):
     # found relative to the directory given with -d
     monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))
     assert mp.check_reference_files(_config(), workdir=str(rundir)) == []
     with pytest.raises(mu.ConfigError):
         mp.check_reference_files(_config())
-    monkeypatch.chdir(rundir)
-    # the index of the mapper and the chromosome sizes are in place: nothing reads the reference
+
+
+def _mistyped_reference(config):
+    for condition in config["SETTINGS"]["Ecoli"].values():
+        condition["REFERENCE"] = "GENOMES/Ecoli/ecoli_typo.fa.gz"
+
+
+@pytest.mark.parametrize("mutate", [None, _mistyped_reference], ids=["removed", "mistyped"])
+def test_what_was_built_from_a_reference_does_not_replace_it(rundir, caplog, mutate):
+    """The genome directory was used before: the link to the last index of the mapper
+    and the chromosome sizes are there. The mapping rule names the reference as input,
+    and the index of a mistyped path is not the one that exists."""
     genomes = rundir / "GENOMES" / "Ecoli"
-    (rundir / REFERENCE).unlink()
     (genomes / "INDICES" / "bwa.idx").mkdir(parents=True)
     (genomes / "ecoli.chrom.sizes").write_text("")
+    if mutate is None:
+        (rundir / REFERENCE).unlink()
     with caplog.at_level("WARNING"):
-        assert set(mp.check_reference_files(_config())) == {REFERENCE}
-    assert len(_records(caplog, "WARNING", "is in place")) == 1
-    # without the sizes PEAKS has to build them from the reference
-    (genomes / "ecoli.chrom.sizes").unlink()
-    with pytest.raises(mu.ConfigError, match=r"read by PEAKS\)"):
-        mp.check_reference_files(_config())
+        with pytest.raises(mu.ConfigError, match=r"read by MAPPING, PEAKS\)"):
+            mp.check_reference_files(_config(mutate))
+        # with --save a warning, and nothing says that the run does not read the file
+        [path] = mp.check_reference_files(_config(mutate), run=False)
+    assert path.endswith(".fa.gz")
+    assert len(_records(caplog, "WARNING", "does not exist")) == 1
+    assert not _records(caplog, "WARNING", "is in place")
 
 
 # --- one config error, one ERROR record --------------------------------------

@@ -557,8 +557,9 @@ COUNTING with `countreads`, DE on genes, DEU, DAS, DTU, CIRCS, PEAKS with an
 `ANNOTATION` of its own or with `CHIPQC`; the `GFF` only without a `GTF`).
 One that is missing stops a run at startup (`Config invalid: File named in the
 config that does not exist: <path> (<key>; condition ...; read by ...)`) and is
-a `WARNING` with `--save`; a reference whose mapper index or `.chrom.sizes` is
-in place is a `WARNING` only.
+a `WARNING` with `--save`. A mapper index or other files built from the
+reference earlier do not replace it, the run stops for the missing file all the
+same.
 
 ## Fastest path: samplesheet instead of hand-written SETTINGS
 

@@ -6657,30 +6657,6 @@ def _reads_annotation(config: dict, step: str, tool: str, level: str) -> bool:
     return tools is None or tool in tools
 
 
-def _reference_built(config: dict, step: str, condition, tool: str, ref: str) -> bool:
-    """True if what the step builds from REFERENCE is on disk, the file is then not read
-
-    MAPPING builds an index (INDEX of the condition, the tool or SETTINGS, else
-    ``INDICES/<mapper>.idx`` next to the reference), PEAKS and TRACKS the sizes
-    of the chromosomes next to the reference. An engine does not ask for an
-    input whose outputs exist.
-    """
-    if step == "MAPPING":
-        index = _step_level(config, step, condition, tool, "INDEX", ("condition", "tool"))[0]
-        if not index:
-            settings = config["SETTINGS"]
-            for k in condition:
-                settings = settings.get(k) if mu.dict_inst(settings) else None
-            index = settings.get("INDEX") if mu.dict_inst(settings) else None
-        if not index:
-            index = os.path.join(os.path.dirname(ref), "INDICES", f"{tool}.idx")
-        return os.path.exists(str(index).split(",")[0])
-    if step in ("PEAKS", "TRACKS"):
-        stem = ref.replace(".fa.gz", "").replace(".fa.bgz", "").removesuffix(".fa")
-        return os.path.exists(stem + ".chrom.sizes")
-    return False
-
-
 def check_reference_files(config: dict, run: bool = True, workdir: str = None) -> list:
     """the REFERENCE and ANNOTATION files that a configured step reads have to exist
 
@@ -6692,8 +6668,18 @@ def check_reference_files(config: dict, run: bool = True, workdir: str = None) -
     only without one), for every condition and tool with an entry in a step of
     WORKFLOWS that reads the file (_REFERENCE_READERS, _ANNOTATION_READERS).
     A file that no such step reads is not looked at, e.g. a GFF next to a GTF
-    or the annotation of a config that only maps. A path is taken as it is
-    written, relative to the working directory or to workdir.
+    or the annotation of a config that only maps.
+
+    What a step has built from the file before does not replace it: the
+    mapping rules of the Snakemake templates name the reference as input next
+    to the index, and the name of the index of a run is a hash over the path
+    of the reference, so the index of another reference in the same directory
+    is not the one of this run. The check does not look at the outputs. A
+    directory in which every output exists is stopped as well if a file the
+    config names was removed.
+
+    A path is taken as it is written, relative to the working directory or to
+    workdir.
 
     Parameters
     ----------
@@ -6714,15 +6700,13 @@ def check_reference_files(config: dict, run: bool = True, workdir: str = None) -
     Raises
     ------
     ConfigError
-        with run, if a file that a step reads does not exist. No error for a
-        reference whose index (MAPPING) or chromosome sizes (PEAKS, TRACKS)
-        are in place, that is a warning
+        with run, if a file that a step reads does not exist
     """
     logid = scriptname + ".Params_check_reference_files: "
     if not mu.dict_inst(config.get("SETTINGS")):
         return list()
     bases = list(dict.fromkeys(("", workdir or "")))
-    missing, built = dict(), dict()  # path -> (its keys, conditions, steps that read it)
+    missing = dict()  # path -> (its keys, conditions, steps that read it)
     try:
         conditions = sequencing_keysets(config)
         for step in [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]:
@@ -6764,12 +6748,7 @@ def check_reference_files(config: dict, run: bool = True, workdir: str = None) -
                             "tool": [step] + list(condition) + [tool],
                             "step": [step],
                         }[level]
-                        target = (
-                            built
-                            if key == "REFERENCE" and _reference_built(config, step, condition, tool, path)
-                            else missing
-                        )
-                        found = target.setdefault(path, (dict(), dict(), dict()))
+                        found = missing.setdefault(path, (dict(), dict(), dict()))
                         found[0][".".join(where + [key])] = None
                         found[1][os.sep.join(condition)] = None
                         found[2][step] = None
@@ -6785,19 +6764,8 @@ def check_reference_files(config: dict, run: bool = True, workdir: str = None) -
             for path, (keys, conds, steps) in entries.items()
         )
 
-    # a reference that is missing for one step is not also named as built for another
-    built = {k: v for k, v in built.items() if k not in missing}
-    if built:
-        log.warning(
-            logid
-            + f"REFERENCE file{'s' if len(built) > 1 else ''} that "
-            + f"{'do' if len(built) > 1 else 'does'} not exist: {listed(built)}. What the "
-            + "steps build from the reference is in place (the index of the mapper, the "
-            + "sizes of the chromosomes), so the run does not read it as long as these "
-            + "files are kept."
-        )
     if not missing:
-        return list(built)
+        return list()
     several = len(missing) > 1
     msg = (
         f"File{'s' if several else ''} named in the config that "
@@ -6811,7 +6779,7 @@ def check_reference_files(config: dict, run: bool = True, workdir: str = None) -
     log.warning(
         logid + msg + " Nothing runs with --save; the saved calls stop without the file."
     )
-    return list(missing) + list(built)
+    return list(missing)
 
 
 def _peak_run_has_annotation(config: dict, tool: str) -> bool:
