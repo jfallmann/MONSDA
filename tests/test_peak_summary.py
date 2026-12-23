@@ -697,6 +697,12 @@ def test_monsda_repeats_the_peak_warnings_when_it_ends(tmp_path, monkeypatch, en
     cfg = pairing._skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
     cfg["VERSION"] = MONSDA.__version__
     (tmp_path / "config.json").write_text(json.dumps(cfg))
+    # a run stops at startup for a REFERENCE or ANNOTATION file that does not exist
+    for settings in cfg["SETTINGS"].values():
+        named = [settings.get("REFERENCE")] + list((settings.get("ANNOTATION") or {}).values())
+        for name in filter(None, named):
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).touch()
     events = []
 
     def run(*args, **kwargs):
