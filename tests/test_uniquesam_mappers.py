@@ -259,16 +259,61 @@ def test_pairs_mode_without_alignments(tmp_path, toolpath):
         assert body == []
 
 
-def test_pairs_mode_fails_on_an_unreadable_input(tmp_path, toolpath):
-    indir = tmp_path / 'MAPPED' / 'work'
-    indir.mkdir(parents=True)
-    (indir / 's1_mapped_sorted.sam.gz').write_bytes(b'no gzip')
-    result = subprocess.run(['bash', str(SCRIPT), 'MAPPED/work/s1_mapped_sorted.sam.gz', 'MAPPED/work/out.sam.gz', '1',
-                             'star', 'pairs'], cwd=tmp_path, capture_output=True, text=True,
-                            env=dict(os.environ, PATH=toolpath))
-    assert result.returncode != 0
-    assert 'could not work out the complete pairs' in result.stderr
-    assert sorted(p.name for p in indir.iterdir()) == ['out.sam.gz', 's1_mapped_sorted.sam.gz']
+def test_pairs_mode_compares_read_names_as_text(tmp_path, toolpath):
+    """Read names that look like numbers: awk compared them as numbers, so the single mates
+    7 and 7.0 and 7.00 (and integers that differ after the 15th digit) were one read name and
+    stayed as a complete pair."""
+    nh = ['NH:i:1']
+    records = [_aln('7.0', 65, 100, nh), _aln('7.00', 129, 110, nh), _aln('7', 129, 120, nh),
+               _aln('12345678901234567890', 65, 130, nh), _aln('12345678901234567891', 129, 140, nh),
+               _aln('007', 65, 150, nh), _aln('007', 129, 160, nh)]
+    rc, err, body = _run(tmp_path, toolpath, 'work', records, 'star', 'pairs')
+    assert rc == 0, err
+    assert body == [('007', 65), ('007', 129)]
+    assert 'unmapped): 5\n' in err
+
+
+def test_pairs_mode_needs_the_primary_alignment_of_both_mates(tmp_path, toolpath):
+    """A supplementary (2048) or secondary (256) alignment that passes the filter is no mate:
+    without the primary alignment of its read the pair goes, with it the pair stays and keeps
+    the alignments that passed."""
+    tp = ['tp:A:P']
+    minimap = [_aln('lost', 65, 100, tp, 20), _aln('lost', 2113, 500, tp, 60), _aln('lost', 129, 110, tp, 60),
+               _aln('kept', 65, 200, tp, 60), _aln('kept', 2113, 600, tp, 60), _aln('kept', 129, 210, tp, 60),
+               _aln('part', 65, 300, tp, 60), _aln('part', 2113, 700, tp, 20), _aln('part', 129, 310, tp, 60)]
+    rc, err, body = _run(tmp_path / 'minimap', toolpath, 'work', minimap, 'minimap', 'pairs')
+    assert rc == 0, err
+    assert body == [('kept', 65), ('kept', 2113), ('kept', 129), ('part', 65), ('part', 129)]
+    bwa = [_aln('lost', 65, 100, ['XA:Z:chr1,+500,10M,0;']), _aln('lost', 321, 500, ['NM:i:0']),
+           _aln('lost', 129, 110, ['NM:i:0']), _aln('kept', 65, 200, ['NM:i:0']), _aln('kept', 129, 210, ['NM:i:0'])]
+    rc, err, body = _run(tmp_path / 'bwa', toolpath, 'work', bwa, 'bwa', 'pairs')
+    assert rc == 0, err
+    assert body == [('kept', 65), ('kept', 129)]
+
+
+@pytest.mark.parametrize('mode,message', [('pairs', 'could not work out the complete pairs'),
+                                          ('reads', 'could not write the unique alignments')])
+def test_an_unreadable_or_truncated_input_fails(tmp_path, toolpath, mode, message):
+    """Reads mode ended with the exit status of pigz alone: half a gzip file gave a partial
+    unique file and exit status 0."""
+    import random
+
+    rng = random.Random(3)
+    whole = tmp_path / 'whole.sam.gz'
+    with gzip.open(whole, 'wt') as fh:
+        fh.write(HEADER + ''.join(_aln(f'r{i}', 65 + 64 * (i % 2), rng.randrange(1, 900), ['NH:i:1'])
+                                  for i in range(4000)))
+    data = whole.read_bytes()
+    for sub, content in (('nogzip', b'no gzip'), ('truncated', data[:len(data) // 2])):
+        indir = tmp_path / sub / 'MAPPED' / 'work'
+        indir.mkdir(parents=True)
+        (indir / 's1_mapped_sorted.sam.gz').write_bytes(content)
+        result = subprocess.run(['bash', str(SCRIPT), 'MAPPED/work/s1_mapped_sorted.sam.gz', 'MAPPED/work/out.sam.gz', '1',
+                                 'star', mode], cwd=tmp_path / sub, capture_output=True, text=True,
+                                env=dict(os.environ, PATH=toolpath))
+        assert result.returncode != 0, sub
+        assert message in result.stderr, sub
+        assert sorted(p.name for p in indir.iterdir()) == ['out.sam.gz', 's1_mapped_sorted.sam.gz']
 
 
 def test_pairs_mode_matches_a_reference_on_many_reads(tmp_path, toolpath):

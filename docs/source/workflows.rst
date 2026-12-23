@@ -373,6 +373,9 @@ Unique reads of paired-end data
 For paired-end data a pair is unique only if both mates are. An alignment that passes the selection
 above is removed as well if its mate does not pass it (it maps to several places, is unmapped or
 is not in the file). The unique BAM then holds complete pairs only, never a read without its mate.
+A mate counts with its primary alignment. A secondary or supplementary alignment that passes the
+selection stays in the unique BAM together with a complete pair and is removed when the primary
+alignment of its read or of the mate did not pass.
 Whether a condition is paired-end is the read layout MAPPING works with (``SEQUENCING`` in
 ``SETTINGS`` or in ``MAPPING``). Single-end data is not affected.
 
@@ -406,8 +409,11 @@ The key ``UNIQUEPAIRS`` of MAPPING switches this:
 
 With ``"on"`` the step reads the alignments twice and sorts the read names in between. Its two
 sorts use up to 1 GB of memory each and write their temporary files into a directory next to the
-output file (``MAPPED/...``), which is removed when the step ends. So the step takes longer than with ``"off"``
-and needs free space there. The number of alignments that were removed because of their mate is
+output file, which is removed when the step ends. With Snakemake that is below ``MAPPED/...``,
+with Nextflow it is the work directory of the task (below ``NextFlowWork/`` in the working
+directory of the run), because the output file is written there before it is published to
+``MAPPED``. So the step takes longer than with ``"off"`` and needs free space there. The number
+of alignments that were removed because of their mate is
 the last line of the log of the step, ``paired-end: alignments of uniquely mapped reads removed
 because the mate is not uniquely mapped (or the read itself is unmapped): <n>``. With Snakemake the
 log is ``LOGS/<combo>/<condition>/<sample>/MAPPING/samtools/uniqsam.log``, with Nextflow it is the
