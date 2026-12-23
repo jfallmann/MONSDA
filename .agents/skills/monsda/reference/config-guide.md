@@ -351,6 +351,8 @@ files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
   samples in one `WARNING` at startup (`PEAKS: <n> IP samples have no entry in
   PEAKS.COMPARABLE and are called WITHOUT control ...`, or `PEAKS: no sample
   has a control in PEAKS.COMPARABLE ...`). Read that list before a run.
+  After the PEAKS step the rows of such an IP in `peak_summary.tsv` have the
+  status `called without control: none assigned`.
 - `EXCLUDE` (`PEAKS.EXCLUDE`, `DE.EXCLUDE`, same for every step): an entry is
   the bare name (every condition with such a sample) or the name with its
   condition path (`Ecoli/KO/KO_ip2`, one sample). MONSDA's error messages name

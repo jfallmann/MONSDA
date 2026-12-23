@@ -987,7 +987,8 @@ What is a replicate of what is set with ``GROUPS`` in ``SETTINGS``.
   a control in PEAKS.COMPARABLE, all <n> samples of the conditions with an entry for <tool> are
   called WITHOUT control``). With Snakemake the log of the PEAKS run holds one more line for each
   of them, ``No control for sample <sample>, calling peaks without input control``, written when
-  the peak calling of the sample is planned.
+  the peak calling of the sample is planned. In ``peak_summary.tsv`` such an IP has the status
+  ``called without control: none assigned``, see `Summary of the peak calls`_.
 * A control whose filtered BAM holds no reads is treated like a missing control: the IP is called
   without ``-c``, and the log of the rule and the output of the run get
   ``WARNING: control <bam> has no reads, calling <ip bam> WITHOUT control``. An IP without reads
