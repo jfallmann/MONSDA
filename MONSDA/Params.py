@@ -6248,10 +6248,11 @@ def check_peak_options(config: dict) -> None:
     pool = _settings_samples(config, conditions, "PEAKS")
     # one PEAKS run per analysis set, the options of a run are checked per set
     runs = analysis_sets(config, "PEAKS", conditions)
+    ips, without = dict(), dict()  # IP samples of all runs, those without a control
     for tool in macs:
         for setname, setconds in runs:
             try:
-                _check_peak_tool_options(
+                found = _check_peak_tool_options(
                     config, tool, pool, idr, chipqc, setconds, setname
                 )
             except mu.ConfigError:
@@ -6259,6 +6260,46 @@ def check_peak_options(config: dict) -> None:
             except Exception as err:
                 # a config this check cannot read is left to the sub-workflow, as before
                 log.debug(logid + f"options of {tool} not checked: {err!r}")
+                continue
+            ips.update(dict.fromkeys(found[0] if found else []))
+            without.update(dict.fromkeys(found[1] if found else []))
+    _warn_peak_ips_without_control(macs, sorted(ips), sorted(without))
+
+
+def _warn_peak_ips_without_control(tools: list, ips: list, without: list) -> None:
+    """one warning for the IP samples that PEAKS.COMPARABLE gives no control
+
+    A peak call without control is allowed, but an entry that was forgotten
+    looks the same in the config: the sample is called without background, and
+    only the summary of the peak calls says so, after the run. ips are the
+    samples peaks are called for with a MACS tool (the controls are none of
+    them, nor the samples of a condition without an entry for the tool),
+    without those of them that have no control.
+    """
+    if not without:
+        return
+    logid = scriptname + ".Params_check_peak_options: "
+    remedy = (
+        "A call without control is allowed. If a control exists, assign it in "
+        "PEAKS.COMPARABLE (IP sample: control sample)."
+    )
+    if len(without) == len(ips):
+        log.warning(
+            logid
+            + f"PEAKS: no sample has a control in PEAKS.COMPARABLE, all {len(ips)} "
+            + f"samples of the step are called WITHOUT control with {', '.join(tools)}, "
+            + f"input samples as well. {remedy}"
+        )
+        return
+    one = len(without) == 1
+    log.warning(
+        logid
+        + f"PEAKS: {len(without)} IP sample{'' if one else 's'} "
+        + f"{'has' if one else 'have'} no entry in PEAKS.COMPARABLE and "
+        + f"{'is' if one else 'are'} called WITHOUT control with {', '.join(tools)}: "
+        + f"{', '.join(without)}. Every sample that is no control of another one "
+        + f"is called as IP, an input without an entry too. {remedy}"
+    )
 
 
 def _warn_peak_unread_levels(config: dict, conditions: list) -> None:
@@ -6472,6 +6513,9 @@ def _check_peak_tool_options(
 
     pool are the samples of all conditions. conditions and setname are those of
     an analysis set, without them the run covers all conditions.
+
+    Returns the IP samples of the run and those of them without a control
+    (two lists in samplecond form), None if no peaks are called in the run.
     """
     for sample in pool:
         peak_blacklist(sample, config)
@@ -6520,6 +6564,8 @@ def _check_peak_tool_options(
         for sample in qcsamples:
             for key in PEAK_SAMPLE_OPTIONS:
                 peak_qc_option(sample, config, tool, key)
+    # the IP samples of the run, and those of them COMPARABLE gives no control
+    return ips, [x for x in ips if not resolve_peak_control(x, config, pool)]
 
 
 @check_run

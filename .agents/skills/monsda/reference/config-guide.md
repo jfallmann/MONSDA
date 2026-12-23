@@ -347,9 +347,10 @@ files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
   there is no key that marks a sample as input, and `TYPES` is not read by
   PEAKS. A sample that is not a value of `COMPARABLE` is called as IP, also an
   input; without any `COMPARABLE` every sample is called as IP without control.
-  An IP without entry is called without control. That is no error, also when
-  the entry was only forgotten: its rows in `peak_summary.tsv` have the status
-  `called without control: none assigned`, check for it after the PEAKS step.
+  An IP without entry is called without control: no error, MONSDA names these
+  samples in one `WARNING` at startup (`PEAKS: <n> IP samples have no entry in
+  PEAKS.COMPARABLE and are called WITHOUT control ...`, or `PEAKS: no sample
+  has a control in PEAKS.COMPARABLE ...`). Read that list before a run.
 - `EXCLUDE` (`PEAKS.EXCLUDE`, `DE.EXCLUDE`, same for every step): an entry is
   the bare name (every condition with such a sample) or the name with its
   condition path (`Ecoli/KO/KO_ip2`, one sample). MONSDA's error messages name
@@ -359,8 +360,9 @@ files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
   `PEAKS.EXCLUDE`, (2) its key out of `PEAKS.COMPARABLE` (a key that matches
   no sample of the step stops MONSDA at startup, an excluded sample is none),
   (3) its input into `PEAKS.EXCLUDE` too, unless another IP uses it: MONSDA
-  says nothing here, but an input that is no value of `COMPARABLE` any more
-  is called as an IP and its "peaks" enter the consensus set, (4) with
+  does not stop here, but an input that is no value of `COMPARABLE` any more
+  is called as an IP and its "peaks" enter the consensus set (it is then in
+  the startup `WARNING` of the samples called without control), (4) with
   `DE.COUNTON: "peaks"` both samples into `DE.EXCLUDE` as well.
 - A control whose BAM has no reads after filtering (paired-end: no read pair
   MACS counts as fragment) is like no control: the IP is called without it,

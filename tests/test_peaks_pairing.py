@@ -2170,7 +2170,7 @@ def test_check_peak_options_accepts_a_full_config(tmp_path, monkeypatch, caplog)
     cfg = _startup_cfg(tmp_path, monkeypatch, tweak)
     with caplog.at_level("WARNING"):
         assert mp.check_peak_options(cfg) is None
-    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR") and "WITHOUT control" not in r.getMessage()]
 
 
 @pytest.mark.parametrize("key,value,match", [
@@ -2438,11 +2438,11 @@ def test_check_peak_options_warns_for_tools_without_the_chip_part(tmp_path, monk
         cfg["PEAKS"][cond]["piranha"] = {"OPTIONS": {"FINDPEAKS": ""}}
     with caplog.at_level("WARNING"):
         mp.check_peak_options(cfg)
-    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    assert not [r for r in caplog.records if r.levelname == "WARNING" and "WITHOUT control" not in r.getMessage()]
     cfg["PEAKS"]["CHIPQC"] = True
     with caplog.at_level("WARNING"):
         mp.check_peak_options(cfg)
-    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "WITHOUT control" not in r.getMessage()]
     assert len(warnings) == 1 and "CHIPQC only applies to macs2, macs3" in warnings[0] and "piranha" in warnings[0]
 
 
@@ -2548,7 +2548,7 @@ def test_check_peak_files_names_a_blacklist_that_does_not_exist(tmp_path, monkey
         mp.check_peak_files(cfg)
     with caplog.at_level("WARNING"):
         assert mp.check_peak_files(cfg, run=False) is None
-    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "WITHOUT control" not in r.getMessage()]
     assert len(warnings) == 1 and "GENOMES/b.bed" in warnings[0] and "GENOMES/bl.bed" not in warnings[0]
     (tmp_path / "GENOMES" / "b.bed").write_text("chr1\t0\t10\n")
     assert mp.check_peak_files(cfg) is None
@@ -2564,12 +2564,12 @@ def test_check_peak_options_warns_for_annotation_at_a_level_peaks_does_not_read(
     cfg["PEAKS"]["A"]["y"]["macs3"]["REFERENCE"] = "GENOMES/y.fa.gz"
     with caplog.at_level("WARNING"):
         assert mp.check_peak_options(cfg) is None
-    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    assert not [r for r in caplog.records if r.levelname == "WARNING" and "WITHOUT control" not in r.getMessage()]
     cfg["PEAKS"]["A"]["ANNOTATION"] = "GENOMES/a.gff.gz"
     cfg["PEAKS"]["A"]["REFERENCE"] = "GENOMES/a.fa.gz"
     with caplog.at_level("WARNING"):
         assert mp.check_peak_options(cfg) is None
-    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "WITHOUT control" not in r.getMessage()]
     assert len(warnings) == 1, warnings
     assert "PEAKS.A.ANNOTATION, PEAKS.A.REFERENCE" in warnings[0] and "not read" in warnings[0]
     assert "PEAKS.A.x.ANNOTATION" in warnings[0]
@@ -2579,7 +2579,7 @@ def test_check_peak_options_warns_for_annotation_at_a_level_peaks_does_not_read(
     caplog.clear()
     with caplog.at_level("WARNING"):
         assert mp.check_peak_options(cfg) is None
-    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "WITHOUT control" not in r.getMessage()]
     assert len(warnings) == 1 and warnings[0].split(": ", 1)[1].startswith("PEAKS.REFERENCE is not read"), warnings
 
 

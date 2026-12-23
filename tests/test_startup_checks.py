@@ -134,3 +134,54 @@ def test_validator_of_the_skill_refuses_the_wrong_binary_of_bwa2(rundir):
     assert 'Please write "bwa2": "bwa-mem2"' in out
     code, out = _validate(rundir, _config(_bwa2("bwa-mem2")))
     assert code == 0, out
+
+
+# --- an IP sample without control --------------------------------------------
+
+
+def _without_sample(config, condition, name):
+    leaf = config["SETTINGS"]["Ecoli"][condition]
+    idx = leaf["SAMPLES"].index(name)
+    for key in ("SAMPLES", "GROUPS"):
+        leaf[key].pop(idx)
+
+
+def _ko_ip2_without_entry(config):
+    # its input goes too: an input that is the control of no IP is called as IP itself
+    config["PEAKS"]["COMPARABLE"].pop("KO_ip2")
+    _without_sample(config, "KO", "KO_input2")
+
+
+def test_ip_without_entry_in_comparable_is_one_warning_and_no_stop(rundir, monkeypatch, caplog):
+    with caplog.at_level("WARNING"):
+        message, reached = _start(
+            rundir, monkeypatch, _config(_ko_ip2_without_entry), "--save"
+        )
+    assert message is None and reached
+    warnings = _records(caplog, "WARNING", "WITHOUT control")
+    assert len(warnings) == 1, warnings
+    assert "1 IP sample has no entry in PEAKS.COMPARABLE" in warnings[0]
+    # the IP, not the controls and not the IPs that have one
+    assert warnings[0].split("macs3: ")[1].split(". ")[0] == "Ecoli/KO/KO_ip2"
+
+
+def test_no_warning_for_controls_and_conditions_that_are_not_called(caplog):
+    with caplog.at_level("WARNING"):
+        mp.check_peak_options(_config())
+    assert not _records(caplog, "WARNING", "WITHOUT control")
+
+    def mutate(config):
+        _ko_ip2_without_entry(config)
+        config["PEAKS"]["Ecoli"].pop("KO")  # no peaks are called for KO
+
+    with caplog.at_level("WARNING"):
+        mp.check_peak_options(_config(mutate))
+    assert not _records(caplog, "WARNING", "WITHOUT control")
+
+
+def test_no_sample_with_a_control_is_one_warning_that_says_so(caplog):
+    with caplog.at_level("WARNING"):
+        mp.check_peak_options(_config(lambda c: c["PEAKS"].pop("COMPARABLE")))
+    warnings = _records(caplog, "WARNING", "WITHOUT control")
+    assert len(warnings) == 1, warnings
+    assert "no sample has a control in PEAKS.COMPARABLE, all 8 samples" in warnings[0]
