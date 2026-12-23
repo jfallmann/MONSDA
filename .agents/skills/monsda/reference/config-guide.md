@@ -140,6 +140,10 @@ Each step listed in `WORKFLOWS` needs:
 
 - `TOOLS`: map of `conda-env-name: executable-name` for every tool used in
   this step (env name usually equals the bioconda package, see `envs/`).
+  A binary name that is known to be wrong stops MONSDA at startup, also with
+  `--save` (`TOOLS config invalid: ...`), and is an error of
+  `scripts/validate_config.py`: `"bwa2": "bwa2-mem"` (templates up to 1.6.3),
+  the message gives the entry to write, `"bwa2": "bwa-mem2"`.
 - `ENV`/`BIN` at the condition level override the step-level default (useful
   to benchmark two installs of the same tool, or point at a local binary for
   tools without a conda package, e.g. `guppy`, `dorado`).

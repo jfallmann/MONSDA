@@ -2420,6 +2420,54 @@ def check_mapping_options(config: dict) -> None:
         raise
 
 
+# Binary names that are known to be wrong, {tool: {wrong: right}}: the env of the
+# tool has no such program and the run stops with "command not found" in the
+# first rule that calls it. The config templates up to 1.6.3 named bwa2-mem for
+# bwa2. A table of known mistakes, not a check of the binaries of the envs.
+WRONG_BINARIES = {"bwa2": {"bwa2-mem": "bwa-mem2"}}
+
+
+def check_tool_binaries(config: dict) -> None:
+    """a binary name in TOOLS that is known to be wrong stops MONSDA at startup
+
+    TOOLS of a step maps a tool to the binary the templates call. Only the
+    names of WRONG_BINARIES are looked for, in the steps WORKFLOWS lists: the
+    first word of the value is compared, arguments behind it are kept in the
+    replacement the message gives.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+
+    Raises
+    ------
+    ConfigError
+        for a binary of WRONG_BINARIES, the message gives the entry to write
+    """
+    logid = scriptname + ".Params_check_tool_binaries: "
+    problems = list()
+    for step in [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]:
+        section = config.get(step)
+        tools = section.get("TOOLS") if mu.dict_inst(section) else None
+        if not mu.dict_inst(tools):
+            continue
+        for tool, binary in tools.items():
+            words = str(binary).split()
+            right = WRONG_BINARIES.get(str(tool), dict()).get(words[0]) if words else None
+            if right:
+                problems.append(
+                    f'{step}.TOOLS has "{tool}": "{binary}", but the environment of '
+                    f"{tool} has no program {words[0]}, the run would stop with "
+                    f'"command not found". Please write "{tool}": '
+                    f'"{" ".join([right] + words[1:])}"'
+                )
+    if problems:
+        msg = "; ".join(problems)
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+
+
 # --------------------------------------------------------------------------- #
 # Analysis sets: SET in SETTINGS groups the conditions that are analysed together
 # --------------------------------------------------------------------------- #

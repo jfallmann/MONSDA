@@ -63,6 +63,32 @@ def check_installed_version(declared_version, errors, warnings):
         )
 
 
+# Binary names that are known to be wrong, {tool: {wrong: right}}, as in
+# MONSDA/Params.py (WRONG_BINARIES): the env of the tool has no such program.
+# The config templates up to 1.6.3 named bwa2-mem for bwa2.
+WRONG_BINARIES = {"bwa2": {"bwa2-mem": "bwa-mem2"}}
+
+
+def check_tool_binaries(config, steps, errors):
+    """TOOLS of a step in WORKFLOWS names a binary that is known to be wrong"""
+    for step in steps:
+        section = config.get(step)
+        tools = section.get("TOOLS") if isinstance(section, dict) else None
+        if not isinstance(tools, dict):
+            continue
+        for tool, binary in tools.items():
+            words = str(binary).split()
+            right = WRONG_BINARIES.get(str(tool), {}).get(words[0]) if words else None
+            if right:
+                fail(
+                    f'{step}.TOOLS has "{tool}": "{binary}", but the environment of '
+                    f"{tool} has no program {words[0]}, the run would stop with "
+                    f'"command not found". Please write "{tool}": '
+                    f'"{" ".join([right] + words[1:])}"',
+                    errors,
+                )
+
+
 def resolve(base, path):
     if not path:
         return None
@@ -1268,6 +1294,7 @@ def main():
                 f"{step!r} block with its TOOLS/OPTIONS",
                 errors,
             )
+    check_tool_binaries(config, steps, errors)
 
     version = config.get("VERSION")
     if version is not None:

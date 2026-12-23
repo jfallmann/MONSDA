@@ -1349,6 +1349,13 @@ def main():
                 + "\n  ".join(option_problems)
             )
 
+        # a binary name in TOOLS that is known to be wrong (mp.WRONG_BINARIES), the
+        # run would stop with "command not found" in the first rule that calls it
+        try:
+            mp.check_tool_binaries(config)
+        except mu.ConfigError as err:
+            sys.exit("TOOLS config invalid: " + str(err))
+
         # UNIQUEPAIRS of MAPPING, read when the MAPPING sub-workflow is generated
         try:
             mp.check_mapping_options(config)
