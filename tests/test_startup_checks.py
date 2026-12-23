@@ -389,6 +389,42 @@ def test_a_control_that_does_not_resolve_is_logged_once(rundir, monkeypatch, cap
     assert errors[0].endswith(message.split(": ", 1)[1])
 
 
+def _tracks_without_peaks(config):
+    config["WORKFLOWS"] = "MAPPING, DEDUP, TRACKS"
+    config["TRACKS"] = {"TOOLS": {"ucsc": "ucsc"}}
+    for species, conditions in config["SETTINGS"].items():
+        config["TRACKS"][species] = {
+            name: {"ucsc": {"OPTIONS": {"UCSC": ""}}}
+            for name, condition in conditions.items()
+            if isinstance(condition, dict) and "SAMPLES" in condition
+        }
+
+
+def test_a_control_that_does_not_resolve_is_logged_once_without_peaks(rundir, monkeypatch, caplog):
+    """TRACKS with analysis sets reads the controls of PEAKS.COMPARABLE for the conditions
+    without SET, also when PEAKS is not in WORKFLOWS. Nothing stops for a control that
+    does not resolve there, and one ERROR record names it."""
+
+    def mutate(config):
+        _tracks_without_peaks(config)
+        config["PEAKS"]["COMPARABLE"]["fnr_aer_ip1"] = "no_such_input"
+
+    with caplog.at_level("ERROR"):
+        message, reached = _start(rundir, monkeypatch, _config(mutate, SETS_EXAMPLE), "--save")
+    assert message is None and reached
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert "PEAKS COMPARABLE sets control no_such_input for sample Ecoli/Fnr/fnr_aer_ip1" in errors[0]
+    # every control resolves: no record
+    caplog.clear()
+    with caplog.at_level("ERROR"):
+        message, reached = _start(
+            rundir, monkeypatch, _config(_tracks_without_peaks, SETS_EXAMPLE), "--save"
+        )
+    assert message is None and reached
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
 # --- validator of the skill: a name of COMPARABLE that matches no sample ------
 
 

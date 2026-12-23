@@ -2778,12 +2778,14 @@ def step_sets(config: dict, step: str, conditions: list = None) -> dict:
     return groups
 
 
-def _peak_control_use(config: dict) -> tuple:
+def _peak_control_use(config: dict, quiet: bool = True) -> tuple:
     """which samples PEAKS uses as controls, with the samples SETTINGS lists
 
     The IP samples are those of the conditions with an entry in PEAKS, their
     controls are searched in the samples of all conditions
-    (resolve_peak_control).
+    (resolve_peak_control). A control that does not resolve is not logged
+    here, the lookup goes on without it: check_peak_options logs it once,
+    which is the only caller that sets quiet to False.
 
     Returns
     -------
@@ -2797,7 +2799,7 @@ def _peak_control_use(config: dict) -> tuple:
     users, unresolved = dict(), None
     for sample in _settings_samples(config, called, "PEAKS"):
         try:
-            control = resolve_peak_control(sample, config, pool, quiet=True)
+            control = resolve_peak_control(sample, config, pool, quiet=quiet)
         except mu.ConfigError as err:
             unresolved = unresolved or err
             continue
@@ -6396,6 +6398,8 @@ def check_peak_options(config: dict) -> None:
     workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
     peaks = config.get("PEAKS")
     if "PEAKS" not in workflows or not mu.dict_inst(peaks):
+        if "TRACKS" in workflows and mu.dict_inst(peaks):
+            _log_unresolved_track_controls(config)
         return
     tools = [str(x) for x in (peaks.get("TOOLS") or [])]
     macs = [x for x in tools if x in DE_PEAK_TOOLS]
@@ -6439,6 +6443,31 @@ def check_peak_options(config: dict) -> None:
             ips.update(dict.fromkeys(found[0] if found else []))
             without.update(dict.fromkeys(found[1] if found else []))
     _warn_peak_ips_without_control(macs, sorted(ips), sorted(without))
+
+
+def _log_unresolved_track_controls(config: dict) -> None:
+    """a control of PEAKS.COMPARABLE that does not resolve, in a run without PEAKS
+
+    TRACKS reads the controls of the peak calling when conditions with and
+    without ``SET`` take part: a condition that only holds controls is listed
+    in the hubs of the sets that use them (step_sets). The lookups there go on
+    without a control that does not resolve and do not log it. With PEAKS in
+    WORKFLOWS check_peak_options stops for it; without, the error is logged
+    here, once for a sample, and stops nothing.
+    """
+    try:
+        names = check_set_names(config)
+        sets = {
+            name
+            for condition, name in names.items()
+            if _step_has_entry(config, "TRACKS", list(condition))
+        }
+        if None in sets and len(sets) > 1:
+            _peak_control_use(config, quiet=False)
+    except Exception as err:
+        log.debug(
+            scriptname + f".Params_check_peak_options: controls of TRACKS not checked: {err!r}"
+        )
 
 
 def _warn_peak_ips_without_control(tools: list, ips: list, without: list) -> None:
