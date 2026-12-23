@@ -240,6 +240,17 @@ def de_peak_meta(){
     return [dir: known.dir, type: known.type, samples: known.samples as List, sample: known.sample ?: [:], reps: [file: known.reps.file, args: known.reps.args as List], compare: known.compare, comps: known.comps as List, spike: known.spike ? true : false, depara: known.depara ?: '', pv: known.pv, lfc: known.lfc]
 }
 
+// A file of the consensus peak set of the PEAKS run this DE run reads. Without it the run
+// stops while the workflow is built, also with -preview, and says why: a missing file of
+// another run is no "No such file or directory" of this one.
+def de_peak_file(de, name){
+    def found = file("${workflow.workDir}/../${de.dir}/CONSENSUS/${name}")
+    if (!found.exists()){
+        throw new Exception("DE on consensus peaks: ${de.dir}/CONSENSUS/${name} does not exist. The PEAKS run that writes ${de.dir} has to end before this run starts, also for a preview: please run the PEAKS call of JOBS/MONSDA.commands first")
+    }
+    return found
+}
+
 // What featurecount_unique needs to know about a sample: where the PEAKS run left its
 // files, the tool option QUANT of its condition and whether its filtered BAM holds read
 // pairs. A sample without an entry is an error, not a sample without options.
@@ -321,8 +332,8 @@ workflow DE{
     DESAMPLES = de.samples
     targets = de_targets(de.comps, de.spike)
     // DEPEAKSAF and DEPEAKGTF: files of the PEAKS run, a run without them stops here
-    saf = file("${workflow.workDir}/../${de.dir}/CONSENSUS/consensus_${de.type}.saf", checkIfExists: true)
-    gtf = file("${workflow.workDir}/../${de.dir}/CONSENSUS/consensus_${de.type}.gtf.gz", checkIfExists: true)
+    saf = de_peak_file(de, "consensus_${de.type}.saf")
+    gtf = de_peak_file(de, "consensus_${de.type}.gtf.gz")
 
     // DEPEAKBAM: the filtered BAM of every DE sample
     featurecount_unique(Channel.fromList(DESAMPLES).map{ sample ->

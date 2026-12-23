@@ -686,10 +686,13 @@ def test_no_job_on_other_files_than_the_ones_of_the_run(tool):
     to be there when the workflow starts, and the count table is built from the tables of
     exactly the DE samples, in their order."""
     workflow = _workflow(tool)
-    assert ('saf = file("${workflow.workDir}/../${de.dir}/CONSENSUS/consensus_${de.type}.saf", checkIfExists: true)'
-            in workflow)
-    assert ('gtf = file("${workflow.workDir}/../${de.dir}/CONSENSUS/consensus_${de.type}.gtf.gz", checkIfExists: true)'
-            in workflow)
+    assert 'saf = de_peak_file(de, "consensus_${de.type}.saf")' in workflow
+    assert 'gtf = de_peak_file(de, "consensus_${de.type}.gtf.gz")' in workflow
+    # a file that is missing stops the run with the reason, the PEAKS run to do first
+    body = _function(tool, "def de_peak_file(de, name){")
+    assert 'def found = file("${workflow.workDir}/../${de.dir}/CONSENSUS/${name}")' in body
+    assert "if (!found.exists()){" in body and "throw new Exception(" in body
+    assert "The PEAKS run that writes ${de.dir} has to end before this run starts" in body
     assert "featurecount_unique(Channel.fromList(DESAMPLES).map{ sample ->" in workflow
     assert "prepare_count_table(de_count_files(featurecount_unique.out.cts, DESAMPLES).map{ found ->" in workflow
     header = pk._read("header.nf")
