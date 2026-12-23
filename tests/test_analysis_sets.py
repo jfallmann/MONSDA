@@ -223,6 +223,29 @@ def test_mixed_config_is_refused_per_step():
         mp.check_analysis_sets(config)
 
 
+def test_control_that_does_not_resolve_is_the_message_of_de_on_peaks():
+    """Inputs of the same names below two IDs, named without their path: the controls of a
+    set do not resolve. That is the reason given, not a missing DE entry of the inputs, and
+    the example is the input of the ID of the IP."""
+    config = with_de(with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"})), conds=["wt", "ko"], comparable={})
+    config["PEAKS"]["COMPARABLE"] = {"ip1": "in1", "ip2": "in2"}
+    for cond in ("wt", "ko"):
+        config["SETTINGS"][ID][cond].update(SAMPLES=["ip1", "ip2"], GROUPS=[cond, cond])
+    for section in ("SETTINGS", "MAPPING", "PEAKS", "DE"):
+        config[section]["F"] = copy.deepcopy(config[section][ID])
+    for cond in ("wt", "ko"):
+        config["SETTINGS"]["F"][cond]["SET"] = "f" + cond
+    with pytest.raises(mu.ConfigError) as err:
+        mp.check_de_counton(config)
+    assert str(err.value).startswith(
+        "DE.COUNTON is 'peaks' but the controls of the peak calling of the analysis set 'a' cannot be resolved")
+    assert f"Control in1 of IP sample {ID}/wt/ip1 exists in several other conditions ({ID}/inp, F/inp)" in str(err.value)
+    assert "has no entry in DE" not in str(err.value)
+    pool = mp._settings_samples(config, conditions(config), "PEAKS")
+    with pytest.raises(mu.ConfigError, match=r"e\.g\. F/inp/in1$"):
+        mp.resolve_peak_control("F/wt/ip1", config, pool)
+
+
 def test_mixed_is_decided_per_step():
     """inp has no SET and no PEAKS entry: fine for PEAKS, not for TRACKS where it takes part."""
     config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))

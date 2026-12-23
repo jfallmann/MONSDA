@@ -656,6 +656,12 @@ Snakemake notices the changed rule and counts again. With ``--rerun-triggers mti
      - ``DE.COUNTON is 'peaks' but the condition <condition> has no entry in DE and its
        sample(s) <samples> are no controls of the peak calling, they would have to be counted.
        Please add a DE entry for the condition or list the samples in DE.EXCLUDE.``
+   * - with analysis sets: a control of ``PEAKS.COMPARABLE`` does not resolve to one sample,
+       e.g. inputs of the same name below two IDs that are named without their condition path
+     - ``DE.COUNTON is 'peaks' but the controls of the peak calling of the analysis set '<set>'
+       cannot be resolved, so the samples to count cannot be told from the controls: Control
+       <name> of IP sample <sample> exists in several other conditions (<conditions>) but not in
+       its own, please qualify it with its condition path in PEAKS COMPARABLE, e.g. <sample>``
    * - a comparison names a group without a counted sample. With analysis sets the message
        starts ``DE.COUNTON is 'peaks' but in the analysis set '<set>' the comparison ...`` and
        ends with ``DE.COMPARABLE holds for every analysis set: the groups of its comparisons have

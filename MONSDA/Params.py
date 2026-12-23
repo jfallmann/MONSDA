@@ -3353,10 +3353,17 @@ def resolve_peak_control(sample: str, config: dict, samples: list):
         return candidates[0]
     if len(candidates) > 1:
         conds = ", ".join(sorted(os.path.dirname(c) for c in candidates))
+        # the example is the candidate closest to the IP in the condition tree
+        # (the input of its own ID), not the first one found
+        ipkeys = ipname.split(os.sep)
+        example = max(
+            candidates,
+            key=lambda c: len(os.path.commonprefix([ipkeys, c.split(os.sep)])),
+        )
         msg = (
             f"Control {control} of IP sample {ipname} exists in several other "
             f"conditions ({conds}) but not in its own, please qualify it with "
-            f"its condition path in PEAKS COMPARABLE, e.g. {candidates[0]}"
+            f"its condition path in PEAKS COMPARABLE, e.g. {example}"
         )
         log.error(logid + msg)
         raise mu.ConfigError(msg)
@@ -4921,7 +4928,7 @@ def de_peak_samples(samples: list, config: dict, settings: bool = False) -> list
     samples = list(dict.fromkeys(samples))
     names = check_set_names(config)
     discover = _settings_samples if settings else get_condition_samples
-    keep, controls = list(), set()
+    keep, controls, unresolved = list(), set(), None
     for name, conditions in runs:
         prefixes = tuple(os.sep.join(x) + os.sep for x in conditions)
         mine = [x for x in samples if _peak_sample(x, config).startswith(prefixes)]
@@ -4930,13 +4937,28 @@ def de_peak_samples(samples: list, config: dict, settings: bool = False) -> list
             called = _de_peak_called(config, resolve_peak_env(config), discover, conditions)
             pool = discover(config, sequencing_keysets(config), "PEAKS")
             controls |= get_peak_controls(config, called, pool) if called else set()
-        except mu.ConfigError:
+        except mu.ConfigError as err:
             if not settings:
                 raise
+            unresolved = unresolved or (name, err)
     # conditions without SET hold no sample to count, e.g. the inputs of all sets
     unassigned = [list(c) for c, n in names.items() if n is None]
     if unassigned:
-        _check_de_conditions(config, controls, discover, unassigned)
+        try:
+            _check_de_conditions(config, controls, discover, unassigned)
+        except mu.ConfigError:
+            if unresolved is None:
+                raise
+            # the controls of a set did not resolve, so its inputs look like
+            # samples to count: the cause is the control, not a missing DE entry
+            name, err = unresolved
+            msg = (
+                "DE.COUNTON is 'peaks' but the controls of the peak calling of "
+                + f"{_set_label(name)} cannot be resolved, so the samples to "
+                + f"count cannot be told from the controls: {err}"
+            )
+            log.error(scriptname + ".Params_de_peak_samples: " + msg)
+            raise mu.ConfigError(msg) from err
     return [x for x in samples if x in keep]
 
 
