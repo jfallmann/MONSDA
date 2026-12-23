@@ -657,17 +657,28 @@ def test_monsda_says_nothing_about_a_run_that_was_called_as_planned(tmp_path, mo
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
-def test_monsda_reads_the_summary_after_each_peaks_run_of_both_engines():
-    import inspect
+@pytest.mark.parametrize("engine", ["snakemake", "nextflow"])
+def test_monsda_reads_the_summary_after_each_peaks_run_of_both_engines(tmp_path, monkeypatch, engine):
+    """A run of MAPPING and PEAKS with a job runner that only records: the table is read
+    once, for the PEAKS sub-workflow, right after its job has ended, and for no other step.
+    With --save no job runs and nothing is read."""
+    import json
 
     mr = pytest.importorskip("MONSDA.RunMONSDA")
+    import test_peaks_pairing as pairing
+
     assert tuple(mr.PEAK_SUMMARY_COLUMNS) == ps.COLUMNS
-    for run in (mr.run_snakemake, mr.run_nextflow):
-        text = inspect.getsource(run)
-        # after the job of the run has ended, not with --save
-        assert re.search(r"if not save:\s+log\.info\(logid \+ \"RUNNING \" \+ str\(job\)\)\s+jid = runjob\(job\)\s+"
-                         r"log\.debug\(logid \+ \"JOB CODE \" \+ str\(jid\)\)\s+if subwork == \"PEAKS\"[^\n]*:\s+"
-                         r"_report_peak_calls\(made, logid\)", text), run.__name__
-    # and once more as the last lines of MONSDA, also when a later step stopped it
-    text = inspect.getsource(mr.main)
-    assert re.search(r"finally:\s+_peak_warning_block\(logid\)", text)
+    cfg = pairing._skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
+    (tmp_path / "config.json").write_text(json.dumps(cfg))
+    events = []
+    monkeypatch.setattr(mr, "runjob", lambda job: events.append(("job", str(job))) or 0)
+    monkeypatch.setattr(mr, "_report_peak_calls", lambda made, logid: events.append(("table", made)))
+    run = mr.run_snakemake if engine == "snakemake" else mr.run_nextflow
+    run(str(tmp_path / "config.json"), ".", True, 2, None, "INFO", optionalargs=[])
+    assert [x[0] for x in events].count("table") == 1 and events[-1][0] == "table"
+    made, (kind, job) = events[-1][1], events[-2]
+    assert kind == "job" and str(made[0]) in job and "_PEAKS_macs3_" in os.path.basename(made[0])
+    assert len([x for x in events if x[0] == "job"]) > 1
+    events.clear()
+    run(str(tmp_path / "config.json"), ".", True, 2, None, "INFO", save=True, optionalargs=[])
+    assert events == []
