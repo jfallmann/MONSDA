@@ -23,6 +23,10 @@ smk_utils = pytest.importorskip("snakemake.utils")
 
 REPO = Path(__file__).resolve().parents[1]
 TOOLS = ["macs2", "macs3"]
+# The rule FindPeaks of macs2.smk is the one of macs3.smk without MACS3_NUM_THREADS
+# (test_findpeaks_rule_is_the_same_for_both_tools), so its shell is run for macs3. Both
+# tools stay where the input differs: the messages of MACS2 and MACS3 without a model.
+ONE_TOOL = ["macs3"]
 
 HEADER = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n"
 READS = HEADER + "r1\t0\tchr1\n"
@@ -158,7 +162,7 @@ def _macs_files(tmp_path):
     return sorted(x.name for x in (tmp_path / OUTDIR).iterdir())
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_calls_with_the_control(tmp_path, tool):
     proc, calls = _run(tmp_path, tool)
     assert proc.returncode == 0, proc.stderr
@@ -172,7 +176,7 @@ def test_findpeaks_shell_calls_with_the_control(tmp_path, tool):
     assert "INFO fake macs" in log and "WARNING" not in log
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_runs_a_second_time(tmp_path, tool):
     """The gzipped peak file of the first run is no declared output, it stayed
     and stopped gzip ("already exists; not overwritten") in every later run of the sample."""
@@ -185,7 +189,7 @@ def test_findpeaks_shell_runs_a_second_time(tmp_path, tool):
     assert "macs failed" not in (tmp_path / LOG).read_text()
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_removes_the_files_of_the_other_kind(tmp_path, tool):
     """narrowPeak, then --broad for the same sample: no narrowPeak and no summits are left
     next to the broadPeak, the other samples of the directory are not touched."""
@@ -201,7 +205,7 @@ def test_findpeaks_shell_removes_the_files_of_the_other_kind(tmp_path, tool):
         ["ip1_peak_sorted.bed.gz", f"{NAME}_peaks.broadPeak.gz", f"{NAME}_peaks.xls"] + other)
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_control_without_reads_is_no_control(tmp_path, tool):
     """MACS ends with a TypeError for a control without reads. The
     IP is called without -c, like a sample that has no control."""
@@ -218,7 +222,7 @@ def test_findpeaks_shell_control_without_reads_is_no_control(tmp_path, tool):
     assert _peaks(tmp_path) == "chr1\t1\t10\tpeak\n"
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_sample_without_control(tmp_path, tool):
     proc, calls = _run(tmp_path, tool, control=None)
     assert proc.returncode == 0, proc.stderr
@@ -226,7 +230,7 @@ def test_findpeaks_shell_sample_without_control(tmp_path, tool):
     assert "WARNING" not in (tmp_path / LOG).read_text() and proc.stderr == ""
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 @pytest.mark.parametrize("control", [READS, HEADER])
 def test_findpeaks_shell_ip_without_reads_gives_an_empty_peak_file(tmp_path, tool, control):
     """An IP without reads keeps giving an empty peak file, and the peaks of an earlier
@@ -242,7 +246,7 @@ def test_findpeaks_shell_ip_without_reads_gives_an_empty_peak_file(tmp_path, too
     assert _macs_files(tmp_path) == ["ip1_peak_sorted.bed.gz"]
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_bampe_calls_with_the_control(tmp_path, tool):
     """Paired-end sample: IP and control hold a fragment, so MACS gets both."""
     proc, calls = _run(tmp_path, tool, ip=PAIR, control=PAIR + NO_FRAGMENT.replace(HEADER, ""), mapmode="BAMPE")
@@ -251,7 +255,7 @@ def test_findpeaks_shell_bampe_calls_with_the_control(tmp_path, tool):
     assert "WARNING" not in (tmp_path / LOG).read_text() and proc.stderr == ""
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_bampe_control_without_fragments_is_no_control(tmp_path, tool):
     """MACS 3.1.0 and 2.2.9.1 end with a ZeroDivisionError on a BAMPE file they read no
     fragment from, also if it holds alignments. Such a control is left out like one without
@@ -264,7 +268,7 @@ def test_findpeaks_shell_bampe_control_without_fragments_is_no_control(tmp_path,
     assert _peaks(tmp_path) == "chr1\t1\t10\tpeak\n"
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 @pytest.mark.parametrize("control", [PAIR, NO_FRAGMENT])
 def test_findpeaks_shell_bampe_ip_without_fragments_gives_an_empty_peak_file(tmp_path, tool, control):
     proc, calls = _run(tmp_path, tool, ip=NO_FRAGMENT, control=control, mapmode="BAMPE")
@@ -275,7 +279,7 @@ def test_findpeaks_shell_bampe_ip_without_fragments_gives_an_empty_peak_file(tmp
     assert _macs_files(tmp_path) == ["ip1_peak_sorted.bed.gz"]
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_format_bam_looks_at_every_alignment(tmp_path, tool):
     """The same files read as BAM (a single-end sample): every alignment is a read, as before."""
     proc, calls = _run(tmp_path, tool, ip=NO_FRAGMENT, control=NO_FRAGMENT)
@@ -288,7 +292,7 @@ def test_findpeaks_shell_format_bam_looks_at_every_alignment(tmp_path, tool):
     assert (tmp_path / LOG).read_text() == f"File {IP} empty\n"
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_counts_fragments_as_the_summary_does(tool):
     """FindPeaks and the rule PeakSummary decide with the same samtools filter whether a
     BAMPE file has fragments: the status of the summary is what FindPeaks did."""
@@ -300,7 +304,7 @@ def test_findpeaks_shell_counts_fragments_as_the_summary_does(tool):
     assert "samtools view -c -f 3 -F 2956 " in summary
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_fails_if_the_peak_caller_fails(tmp_path, tool):
     proc, _ = _run(tmp_path, tool, env={"FAKE_FAIL": "1"})
     assert proc.returncode != 0
@@ -341,7 +345,7 @@ def test_findpeaks_shell_no_model_is_a_failure_that_names_the_remedy(tmp_path, t
     assert _macs_files(tmp_path) == []
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_shell_fails_if_the_peak_file_cannot_be_packed(tmp_path, tool):
     """MACS ended well but wrote no peak file of the kind the rule expects."""
     proc, _ = _run(tmp_path, tool, ppara="-g 1", env={"FAKE_OTHER_KIND": "1"})
