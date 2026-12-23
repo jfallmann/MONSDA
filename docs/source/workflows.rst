@@ -787,18 +787,15 @@ section says "the run", that is the run of one set, or the one run of a config w
     and with Nextflow (``--nextflow``): the keys, the startup checks, the result files and the
     log files are the same. Where this section says "rule", that is a process with Nextflow.
 
-    The processes of the MACS workflows that sort (``AddSequenceToPeak``, ``PeakToBedg``,
-    ``NormalizeBedg``) and those of ``TRACKS`` with ``ucsc`` give the sort the memory of the
-    process if the Nextflow configuration of the run sets one (``process.memory``, as
+    The processes that sort and set no memory of their own (those of the peak callers and of
+    ``TRACKS`` with ``ucsc``) give the sort the memory of the process if the Nextflow
+    configuration of the run sets one (``process.memory``, as
     ``profile_nextflow/nextflow.config`` of the repository does), and 4 GB if it sets none, like
-    the Snakemake rules without a memory resource. A run of this section needs no
-    ``process.memory``.
+    the Snakemake rules without a memory resource. No Nextflow run needs a ``process.memory``.
 
     The other peak callers (``peaks``, ``piranha``, ``scyphy``) do not read the keys of this
     section with either engine. A warning names ``BLACKLIST``, ``IDR`` and ``CHIPQC`` if they are
-    set and such a tool is listed in ``TOOLS``. With Nextflow their workflows still need a
-    ``process.memory`` in the configuration of the run, their sort processes stop without one
-    (``Cannot get property 'giga' on null object``).
+    set and such a tool is listed in ``TOOLS``.
 
 Further tools used by this part, each in its own conda environment:
 
@@ -1488,8 +1485,6 @@ further sequencing mostly yields duplicates.
 Known limits
 ------------
 
-* Nextflow needs a memory setting for the processes of the MACS workflows, see the note at the
-  top of this part.
 * HOMER reads the ``exon`` lines of a GTF. In an annotation that describes its protein coding
   genes with ``CDS`` lines only, as RefSeq does for bacterial genomes, it finds few genes and most
   peaks come out as ``Intergenic``. The tool option ``ANNOTATE`` cannot change that.

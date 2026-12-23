@@ -1,13 +1,13 @@
-"""No Nextflow run of the ChIP-seq path needs ``process.memory``.
+"""No Nextflow run needs ``process.memory``.
 
 A process that reads ``task.memory`` without a ``memory`` directive stops a run whose
 Nextflow config sets no ``process.memory`` (``Cannot get property 'giga' on null object``).
 The Snakemake rules of the same steps take the memory of their sort calls from
-``get_sortmem`` of ``header.smk``, which gives 4 GB without a memory resource. The
-templates a ChIP-seq run can reach do the same: the memory of the task if one is set, else
-4 GB.
+``get_sortmem`` of ``header.smk``, which gives 4 GB without a memory resource. Every
+template does the same: a process that reads ``task.memory`` either sets a ``memory``
+directive of its own or falls back, the memory of the task if one is set, else 4 GB.
 
-The first tests read the templates only. The last one runs the line of the templates in a
+The first tests read the templates only. The last ones run the line of the templates in a
 small Nextflow workflow, without and with ``process.memory``.
 """
 
@@ -23,21 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / "workflows"
 
 SORTMEM = "def sortmem = task.memory ? (Math.ceil(task.memory.giga as double) as int) : 4"
-
-# templates a ChIP-seq run can reach: QC and MultiQC, MAPPING, DEDUP, the PEAKS chain of the
-# MACS tools, DE on consensus peaks, TRACKS with ucsc, the summary, and what all runs share
-CHIP_PATH = sorted(
-    ["header.nf", "footer.nf", "manipulate_genome.nf", "mapping.nf", "macs2.nf", "macs3.nf", "peakfilter.nf",
-     "peakconsensus.nf", "peakidr.nf", "peaksummary.nf", "peakqc.nf", "deseq2_DE_peaks.nf", "edger_DE_peaks.nf",
-     "ucsc.nf", "multiqc.nf", "multiqc_rustqc.nf", "premultiqc.nf", "summary.nf", "bwa.nf", "bwa2.nf",
-     "bowtie2.nf", "picard_dedup.nf", "umitools_dedup.nf", "umicollapse_dedup.nf", "fgumi_dedup.nf"]
-    + [x.name for x in WORKFLOWS.glob("fastqc*.nf")] + [x.name for x in WORKFLOWS.glob("rastqc*.nf")]
-    + ["rustqc.nf", "trimgalore.nf", "cutadapt.nf", "fastp.nf", "bbduk.nf"])
-
-# templates outside the ChIP-seq path that still read task.memory in a process without a
-# memory directive, with the number of such processes. Known and not changed here: a run
-# of them needs process.memory. The list can only shrink.
-NEEDS_PROCESS_MEMORY = {"ciri2.nf": 1, "peaks.nf": 7, "piranha.nf": 7, "scyphy.nf": 12}
 
 
 def _processes(name):
@@ -59,21 +44,24 @@ def _unguarded(name):
     return found
 
 
-def test_chip_path_templates_exist():
-    missing = [x for x in CHIP_PATH if not (WORKFLOWS / x).is_file()]
-    assert not missing, missing
-    assert {"macs2.nf", "macs3.nf", "ucsc.nf", "mapping.nf", "deseq2_DE_peaks.nf"} <= set(CHIP_PATH)
-
-
-@pytest.mark.parametrize("name", CHIP_PATH)
-def test_chip_path_needs_no_process_memory(name):
-    assert _unguarded(name) == [], name
+def test_no_template_needs_process_memory():
+    """All templates: none has a process that reads task.memory, sets no memory directive
+    and has no fallback."""
+    templates = sorted(x.name for x in WORKFLOWS.glob("*.nf"))
+    assert {"macs3.nf", "ucsc.nf", "mapping.nf", "peaks.nf", "scyphy.nf", "ciri2.nf", "countreads.nf"} <= set(templates)
+    assert {x: _unguarded(x) for x in templates if _unguarded(x)} == {}
 
 
 @pytest.mark.parametrize("name,processes", [
     ("macs2.nf", ["AddSequenceToPeak", "PeakToBedg", "NormalizeBedg"]),
     ("macs3.nf", ["AddSequenceToPeak", "PeakToBedg", "NormalizeBedg"]),
     ("ucsc.nf", ["BamToBed", "BedToBedg", "NormalizeBedg"]),
+    ("ciri2.nf", ["ciri2"]),
+    ("peaks.nf", ["BamToBed", "ExtendBed", "BedToBedg", "PreprocessPeaks", "FindPeaks", "PeakToBedg", "NormalizeBedg"]),
+    ("piranha.nf", ["BamToBed", "ExtendBed", "BedToBedg", "PreprocessPeaks", "FindPeaks", "PeakToBedg", "NormalizeBedg"]),
+    ("scyphy.nf", ["RemoveSoftclip", "BamToBed", "ExtendBed", "RevExtendBed", "BedToBedg", "BedToBedgPeak",
+                   "PreprocessPeaks", "FindPeaks", "AddSequenceToPeak", "PeakToBedg", "NormalizeBedg",
+                   "NormalizePeakBedg"]),
 ])
 def test_sort_memory_falls_back_as_get_sortmem_does(name, processes):
     """The memory of the task if the run sets one (unchanged for such a run), else the
@@ -84,22 +72,13 @@ def test_sort_memory_falls_back_as_get_sortmem_does(name, processes):
         body = bodies[process]
         assert [x.strip() for x in body.splitlines() if "task.memory" in x] == [SORTMEM], (name, process)
         assert not re.search(r"^\s*memory\s", body, flags=re.M), (name, process)
-        assert "-S ${sortmem}G" in body, (name, process)
+        if name in ("macs2.nf", "macs3.nf", "ucsc.nf"):
+            assert "-S ${sortmem}G" in body, (name, process)
     assert [p for p, body in _processes(name) if "task.memory" in body] == processes
     # the fallback of the Snakemake side
     header = (WORKFLOWS / "header.smk").read_text()
     sortmem = header.split("def get_sortmem(w, resources):")[1].split("\nif ")[0]
     assert sortmem.rstrip().endswith("return 4  # 4 GB")
-
-
-def test_templates_outside_the_chip_path_that_need_process_memory():
-    found = {}
-    for path in sorted(WORKFLOWS.glob("*.nf")):
-        hits = _unguarded(path.name)
-        if hits:
-            found[path.name] = len(hits)
-    assert found == NEEDS_PROCESS_MEMORY
-    assert not set(found) & set(CHIP_PATH)
 
 
 RUN = '''
@@ -137,7 +116,7 @@ def test_sort_memory_with_and_without_process_memory(tmp_path, config, expected)
     memory of the task as before, also where that is less than 4 GB."""
     if not shutil.which("nextflow"):
         pytest.skip("nextflow not on PATH")
-    for name in ("macs2.nf", "macs3.nf", "ucsc.nf"):
+    for name in ("macs2.nf", "macs3.nf", "ucsc.nf", "ciri2.nf", "peaks.nf", "piranha.nf", "scyphy.nf"):
         assert SORTMEM in (WORKFLOWS / name).read_text(), name
     workflow = tmp_path / "sorted.nf"
     workflow.write_text(RUN % SORTMEM)
