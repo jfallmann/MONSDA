@@ -330,6 +330,13 @@ files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
   condition path (`Ecoli/KO/KO_ip2`, one sample). MONSDA's error messages name
   samples with their path, that form can be copied into the list. A
   `DE.EXCLUDE` entry that matches no sample is a warning at startup.
+- Taking one IP out of a run needs four edits: (1) the sample into
+  `PEAKS.EXCLUDE`, (2) its key out of `PEAKS.COMPARABLE` (a key that matches
+  no sample of the step stops MONSDA at startup, an excluded sample is none),
+  (3) its input into `PEAKS.EXCLUDE` too, unless another IP uses it: MONSDA
+  says nothing here, but an input that is no value of `COMPARABLE` any more
+  is called as an IP and its "peaks" enter the consensus set, (4) with
+  `DE.COUNTON: "peaks"` both samples into `DE.EXCLUDE` as well.
 - A control whose BAM has no reads after filtering (paired-end: no read pair
   MACS counts as fragment) is like no control: the IP is called without it,
   with a `WARNING`. `PEAKS/<combo>/peak_summary.tsv` lists control, fragments

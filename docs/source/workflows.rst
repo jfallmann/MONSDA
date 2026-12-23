@@ -864,7 +864,13 @@ What is a replicate of what is set with ``GROUPS`` in ``SETTINGS``.
   ``Ecoli/WT/WT_ip1``. Two samples with the same label stop MONSDA at startup.
 * ``PEAKS.EXCLUDE`` lists samples that are left out. An entry is a bare sample name, which applies
   to every condition with a sample of that name, or a name with the condition path
-  (``Ecoli/WT/WT_ip2``), which names one sample.
+  (``Ecoli/WT/WT_ip2``), which names one sample. To take one IP out of a run, three places
+  change: the sample goes into ``PEAKS.EXCLUDE``, its key is removed from ``PEAKS.COMPARABLE``
+  (a key that matches no sample of the step stops MONSDA at startup, and an excluded sample is
+  none), and its control goes into ``PEAKS.EXCLUDE`` as well, unless another IP uses it: a
+  sample that is no value of ``COMPARABLE`` any more is called as an IP itself, and its
+  "peaks" enter the consensus set. With DE on the consensus peaks both samples are listed in
+  ``DE.EXCLUDE`` too, see `DE on consensus peaks`_.
 * The samples of a condition without an entry for the tool are not called, but can be the control
   of an IP of another condition, see :ref:`config-file`.
 
