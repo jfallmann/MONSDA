@@ -328,6 +328,31 @@ def test_with_postde_the_warning_says_that_edger_skips_the_comparison():
     assert "skips" not in deseq2 and "Snakemake" not in deseq2
 
 
+def test_without_comparable_the_warning_says_that_a_pair_runs_in_both_directions():
+    def all_against_all(config):
+        _de_exclude("KO_ip2")(config)
+        config["DE"]["COMPARABLE"] = {}
+
+    config = _config(all_against_all)
+    [msg] = mp.check_de_replicates(config)
+    # the record names a pair of groups once
+    assert (
+        "DE: the group KO (Ecoli/KO/KO_ip1) has a single sample and takes part in the "
+        "comparison KO-vs-WT. DE has no COMPARABLE: all groups are compared with each other "
+        "and every pair in both directions, a comparison A-vs-B named here runs as B-vs-A as "
+        "well. DE needs replicates"
+    ) in msg
+    assert "WT-vs-KO" not in msg
+    # and the run compares it in both directions
+    run = [x.split(":")[0] for x in mp.comparable_as_string(config, "DE").split(",")]
+    assert sorted(run) == ["KO-vs-WT", "WT-vs-KO"]
+
+    # the comparisons of COMPARABLE run as they are named
+    [named] = mp.check_de_replicates(_config(_de_exclude("KO_ip2")))
+    assert "takes part in the comparison WT-vs-KO. DE needs replicates" in named
+    assert "both directions" not in named
+
+
 def test_the_warning_speaks_of_the_configured_scripts_only():
     def mutate(config):
         _de_exclude("WT_ip2", "KO_ip2")(config)

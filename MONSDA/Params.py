@@ -6101,7 +6101,8 @@ def _single_sample_groups(config: dict, step: str) -> list:
         for sample, group in zip(samples, peak_groups(samples, config)):
             if group:
                 bygroup.setdefault(group, list()).append(sample)
-        if mu.dict_inst(comparable) and comparable:
+        allpairs = not (mu.dict_inst(comparable) and comparable)
+        if not allpairs:
             comparisons = {
                 str(name): [
                     [str(g) for g in (side if isinstance(side, (list, tuple)) else [side])]
@@ -6111,7 +6112,9 @@ def _single_sample_groups(config: dict, step: str) -> list:
                 if isinstance(sides, (list, tuple))
             }
         else:
-            # all against all, see comparable_as_string
+            # all against all, see comparable_as_string. The run compares a
+            # pair in both directions, it is named once here and the message
+            # says so
             comparisons = {
                 f"{a}-vs-{b}": [[a], [b]]
                 for a, b in itertools.combinations(sorted(bygroup), 2)
@@ -6138,6 +6141,13 @@ def _single_sample_groups(config: dict, step: str) -> list:
             + f" {'have' if many else 'has'} a single sample and "
             + f"{'take' if many else 'takes'} part in the "
             + f"comparison{'s' if len(names) > 1 else ''} {', '.join(names)}. "
+            + (
+                f"{step} has no COMPARABLE: all groups are compared with each other "
+                + "and every pair in both directions, a comparison A-vs-B named here "
+                + "runs as B-vs-A as well. "
+                if allpairs
+                else ""
+            )
             + f"{step} needs replicates, at least two samples in every group that is "
             + "compared. "
         )

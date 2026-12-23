@@ -575,7 +575,9 @@ is not recommended: the p-values and the FDR of a comparison that is tested with
 this section. It is one record per step, with analysis sets one per
 step and set. The samples are those the step counts, without ``EXCLUDE`` and, for DE on consensus
 peaks, without the controls of the peak calling. Every group of a comparison is looked at on its
-own. There is no warning if every compared group has two or more samples, and none if
+own. Without ``COMPARABLE`` all groups are compared with each other and every pair in both
+directions (``A-vs-B`` and ``B-vs-A``): the record names such a pair once and says so.
+There is no warning if every compared group has two or more samples, and none if
 ``Analysis/DE/EDGER_no_rep.R`` is the only configured script: that script then says itself what
 it does, see **Where the warning shows** below.
 

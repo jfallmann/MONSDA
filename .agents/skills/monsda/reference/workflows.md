@@ -32,7 +32,9 @@ DE needs at least two samples in every compared group. MONSDA does not stop
 for it, it logs one `WARNING` per step and analysis set at startup, also with
 `--save` (`DE: the group <group> (<sample>) has a single sample and takes part
 in the comparison <name>. ...`, with what the configured scripts will do; also
-for DEU, DAS, DTU; none if the only configured script is `EDGER_no_rep.R`).
+for DEU, DAS, DTU; none if the only configured script is `EDGER_no_rep.R`;
+without `COMPARABLE` it names a pair of groups once, the run compares it in
+both directions and the record says so).
 For DE the record says `DE without replicates is not recommended: the
 p-values and the FDR of a comparison that is tested with a fixed BCV (fallback
 of EDGER.R, EDGER_no_rep.R) are not valid statistics` and ends with the name
