@@ -693,7 +693,10 @@ valid:
 The file is written with the result table of the comparison. A comparison that was skipped (the
 fallback of ``EDGER.R`` with ``DE.POSTDE``, or a comparison whose test ended with an error, which
 the scripts log as ``Error while processing contrast <name>: ... Skipping this contrast``) has no
-result tables and no such file, and the block in the last lines of the log names it as skipped.
+result tables and no such file. The block in the last lines of the log names as skipped the
+comparisons that were to be tested with a fixed BCV: with ``EDGER.R`` those of the fallback, with
+``EDGER_no_rep.R`` every comparison. A comparison with replicates whose test ended with an error
+in ``EDGER.R`` is in no block, only the line ``Error while processing contrast`` names it.
 
 The result tables themselves and the tables of the significant features filtered from them carry
 no such note, they look like those of a test with replicates: look for the file before you read

@@ -92,7 +92,10 @@ only if the user confirms.
   a group with replicates is tested as usual and gets none of these. A
   comparison that was skipped (`Error while processing contrast <name>: ...
   Skipping this contrast`, e.g. the fallback with `DE.POSTDE`) has no result
-  tables and no file, the last block names it as skipped. The log: Snakemake
+  tables and no file. The last block names as skipped the comparisons that
+  were to be tested with a fixed BCV (`EDGER.R`: those of the fallback;
+  `EDGER_no_rep.R`: every one); a comparison with replicates that `EDGER.R`
+  skipped after an error is named by that error line only. The log: Snakemake
   `LOGS/<combo>/edger_DE/DE/edger/run_edger.log`; Nextflow publishes it at
   that path for DE on peaks only, for DE on genes it is the file `log` in the
   work directory of the task. The tables and the summary report carry no such
