@@ -87,13 +87,30 @@ def check_leaf_paths(leaf, base, label, errors, warnings):
     samples = leaf.get("SAMPLES")
     if not isinstance(samples, list) or not samples:
         fail(f"{label}: SAMPLES is missing or empty", errors)
-    for extra_key in ("GROUPS", "BATCHES", "TYPES"):
+    # MONSDA reads the three lists by the position of the sample and stops for
+    # no difference in length: a sample behind the end of the list has no label
+    for extra_key, unlabelled in (
+        (
+            "GROUPS",
+            "have no group: fine for the controls of a PEAKS run, a sample that "
+            "DE, DEU, DAS or DTU counts on genes needs one",
+        ),
+        ("BATCHES", "get the batch 1"),
+        ("TYPES", "get the type std"),
+    ):
         extra = leaf.get(extra_key)
-        if extra is not None and isinstance(samples, list) and len(extra) != len(samples):
-            fail(
+        if not isinstance(extra, list) or not isinstance(samples, list):
+            continue
+        if len(extra) < len(samples):
+            rest = ", ".join(str(name) for name in samples[len(extra):])
+            warnings.append(
                 f"{label}: {extra_key} has {len(extra)} entries but SAMPLES "
-                f"has {len(samples)}",
-                errors,
+                f"has {len(samples)}; {rest} {unlabelled}"
+            )
+        elif len(extra) > len(samples):
+            warnings.append(
+                f"{label}: {extra_key} has {len(extra)} entries but SAMPLES "
+                f"has {len(samples)}; the entries behind the last sample are not read"
             )
 
 

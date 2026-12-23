@@ -156,6 +156,25 @@ def test_accepted_spellings_and_levels(tmp_path, rundir):
     assert code == 0, out
 
 
+def test_fewer_groups_than_samples_is_a_warning(tmp_path, rundir):
+    """MONSDA reads GROUPS, BATCHES and TYPES by position and takes a sample behind the end
+    of the list as one without label: the inputs of a PEAKS run need none."""
+
+    def mutate(config):
+        for cond in ("WT", "KO"):
+            config["SETTINGS"]["Ecoli"][cond]["GROUPS"] = [cond, cond]
+        config["SETTINGS"]["Ecoli"]["KO"]["BATCHES"] = ["1"]
+
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 0, out
+    assert "SETTINGS.Ecoli.WT: GROUPS has 2 entries but SAMPLES has 4" in out
+    assert "WT_input1, WT_input2 have no group" in out
+    assert "SETTINGS.Ecoli.KO: BATCHES has 1 entries but SAMPLES has 4" in out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) is None
+
+
 def test_qc_options_are_only_checked_with_chipqc(tmp_path, rundir):
     def mutate(config):
         config["PEAKS"]["CHIPQC"] = False

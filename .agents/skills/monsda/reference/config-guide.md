@@ -95,7 +95,11 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
 - `REFERENCE` / `ANNOTATION.GTF` / `ANNOTATION.GFF` / `INDEX` / `PREFIX` /
   `DECOY`: per-condition defaults, can be overridden per workflow step.
 - `GROUPS` / `BATCHES` / `TYPES`: optional, same length as `SAMPLES`, used
-  by DE/DEU/DAS/DTU design matrices (batch correction, type covariate). For
+  by DE/DEU/DAS/DTU design matrices (batch correction, type covariate).
+  MONSDA reads them by the position of the sample and does not compare the
+  lengths: a sample behind the end of a shorter list has no group (allowed
+  for the inputs of a PEAKS run, not for a sample that DE/DEU/DAS/DTU count
+  on genes), the batch `1` and the type `std`. The validator warns. For
   ChIP-seq with `macs2`/`macs3`, `GROUPS` is also what says which IPs are
   replicates (consensus peaks, IDR, DE on peaks), see "ChIP-seq keys" below.
   `TYPES` is only a DE covariate and does not tell IP from input.
@@ -517,7 +521,8 @@ has no FASTQ file (checked on the files before the first step),
 another `COUNTTOOL` than
 featureCounts, a condition without `DE` entry that holds samples to
 count, a comparison of `DE.COMPARABLE` that names a group without a counted
-sample, samples that get the same label, and what the conditions of one run
+sample, a sample of the DE step on peaks without called peaks that is not in
+`DE.EXCLUDE`, samples that get the same label, and what the conditions of one run
 have to share (`REFERENCE`, `ANNOTATION`, `SEQUENCING` inside a set and the
 read layout where the tool takes it once for a run, the groups of a
 comparison in every set, the `FILTER` of a shared control). A
