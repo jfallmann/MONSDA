@@ -157,6 +157,7 @@
       "bwameth": "bwameth.py",
       "minimap": "minimap2"
     },
+    "UNIQUEPAIRS": "on",
     "id": {
       "condition": {
         "star": {
@@ -192,6 +193,14 @@
           }
         },
         "bwa": {
+          "OPTIONS":  
+          {  
+              "INDEX" : "",
+              "MAP": "",
+              "EXTENSION" : ""
+          }
+        },
+        "bwa2": {
           "OPTIONS":  
           {  
               "INDEX" : "",
@@ -271,13 +280,44 @@
     {
       "Condition": "Control"
     },
+    "BLACKLIST": "",
+    "IDR": false,
+    "CHIPQC": false,
     "id": {
       "condition": {
         "macs2": {
           "CLIP": "iCLIP",
           "OPTIONS":
             {  
-                "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100"
+                "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100",
+                "FILTER": "",
+                "CONSENSUS": "minreps=2",
+                "IDR": "",
+                "FINGERPRINT": "",
+                "PROFILE": "",
+                "CROSSCORR": "",
+                "ANNOTATE": "",
+                "CORRELATION": "",
+                "CORRPLOT": "",
+                "PRESEQ": "",
+                "MULTI": ""
+            }
+        },
+        "macs3": {
+          "OPTIONS":
+            {  
+                "FINDPEAKS": "-g --keep-dup auto --fix-bimodal --extsize 200 --qvalue 0.05 --shift -100",
+                "FILTER": "",
+                "CONSENSUS": "minreps=2",
+                "IDR": "",
+                "FINGERPRINT": "",
+                "PROFILE": "",
+                "CROSSCORR": "",
+                "ANNOTATE": "",
+                "CORRELATION": "",
+                "CORRPLOT": "",
+                "PRESEQ": "",
+                "MULTI": ""
             }
         },
         "peaks": {
@@ -304,6 +344,8 @@
       "deseq2": "Analysis/DE/DESEQ2.R",
       "edger": "Analysis/DE/EDGER.R"
     },
+    "COUNTON": "genes",
+    "PEAKTOOL": "",
     "COMPARABLE": {
       "WTvsKO": [
         [

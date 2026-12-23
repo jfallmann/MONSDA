@@ -602,9 +602,14 @@ Key semantics (validated at startup, before any workflow is generated):
 Valid JSON, safe to copy/parse directly:
 
 - `configs/template_clean.json` — empty skeleton with every workflow step's
-  key already scaffolded.
+  key already scaffolded, the ChIP-seq keys of `MAPPING`, `PEAKS` and `DE`
+  with their defaults included. The optional `SET` of `SETTINGS` is not in
+  it: it has no empty value, add it only for analysis sets.
 - `configs/tutorial_quick.json` — small worked example (FETCH+MAPPING on the
   bundled `tests/data` Ecoli set).
+- `configs/tutorial_chipseq.json`, `configs/tutorial_chipseq_sets.json` —
+  ChIP-seq from mapping to DE on peaks, without and with analysis sets: the
+  closest start for ChIP-seq work.
 - `configs/template_umicollapse.json` — UMI-aware dedup example.
 
 **Documentation-only, NOT valid JSON** — these have trailing `#comment`

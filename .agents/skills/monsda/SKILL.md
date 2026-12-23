@@ -34,8 +34,9 @@ Read the reference files below on demand (do not load all of them up front):
      `--samplesheet file.csv` support (`configs/samplesheet_template.csv`
      shows the columns) instead of hand-writing the nested `SETTINGS` block.
    - Otherwise copy the closest starting point — `configs/template_clean.json`
-     (empty skeleton) or `configs/tutorial_quick.json` (small worked example)
-     — and edit it. Several other files under `configs/` (`template.json`,
+     (empty skeleton), `configs/tutorial_quick.json` (small worked example)
+     or, for ChIP-seq, `configs/tutorial_chipseq.json` /
+     `configs/tutorial_chipseq_sets.json` — and edit it. Several other files under `configs/` (`template.json`,
      `tutorial_toolmix.json`, `tutorial_exhaustive.json`,
      `tutorial_postprocess.json`) carry trailing `#comments` for human
      documentation and are **not valid JSON**; read them for explanations but
