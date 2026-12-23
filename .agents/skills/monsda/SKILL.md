@@ -26,6 +26,8 @@ Read the reference files below on demand (do not load all of them up front):
    single-cell, stranded?), and which analysis steps they want
    (QC/TRIMMING/MAPPING/DEDUP/COUNTING/TRACKS/PEAKS/DE/DEU/DAS/DTU/CIRCS/
    FUSIONS). Don't ask about MONSDA internals they aren't expected to know.
+   If a differential analysis (DE/DEU/DAS/DTU) is wanted, also ask how many
+   replicates every group has, see "Replicates for DE" below.
 2. **Map the design to a condition-tree** (`ID -> CONDITION -> SETTING`,
    see `reference/config-guide.md`). This fixes the expected input directory
    layout (`FASTQ/<ID>/<CONDITION>/...`) and the output tool-key directories.
@@ -60,6 +62,40 @@ Read the reference files below on demand (do not load all of them up front):
    cluster profile — see `reference/cli.md`). Report the actual command used
    and where outputs land (tool-key directories under e.g. `MAPPING/<id>/
    <condition>/<combo>/`).
+
+## Replicates for DE
+
+DE needs replicates: at least two samples in every group that is compared
+(`GROUPS` in `SETTINGS`; for DE on peaks the IP samples of a group, the
+controls do not count). Know the number per group before building a config
+with `DE`, and ask if the user did not say. Nothing checks it for you: MONSDA
+has no startup check and `scripts/validate_config.py` none either, so a config
+with one sample per group generates and dry-runs cleanly, runs every step
+before DE and the counting, and only then the R script of the DE step stops
+(DESeq2: `The design matrix has the same number of samples and coefficients to
+fit`; edgeR: `No residual df: setting dispersion to NA`, then an error at the
+BCV plot).
+
+- **Every compared group has two or more samples:** the standard scripts,
+  `"deseq2": "Analysis/DE/DESEQ2.R"` and/or `"edger": "Analysis/DE/EDGER.R"`.
+- **No group has replicates:** advise against DE and say why: no dispersion
+  can be estimated, the p-values would rest on an assumed value. If the user
+  wants a pilot anyway, use the script for this case and nothing else:
+  `"TOOLS": {"edger": "Analysis/DE/EDGER_no_rep.R"}` (key stays `edger`; no
+  `deseq2`, no `DE.POSTDE`) with the assumed BCV as DE option,
+  `"OPTIONS": {"DE": "bcv=0.1"}` in every condition (default `0.2`). Agree on
+  the BCV with the user, name it in the report, and present the result as a
+  ranking of candidates for a follow-up, not as significant genes.
+- **Mixed:** a comparison of two groups with one sample each, next to groups
+  that have replicates, is tested by `EDGER.R` with a fixed BCV of 0.4 (log:
+  `No residual degrees of freedom for contrast ...`), not with
+  `controlgenes=`; `DESEQ2.R` stops at it. Tell the user which comparisons
+  these are; leave them out of `COMPARABLE` or run `edger` only. A comparison
+  of one sample against a group with replicates runs with the standard
+  scripts, the dispersion then comes from that group alone: tell the user.
+- DEU, DAS and DTU have no script and no fallback for data without replicates.
+
+Details: `reference/workflows.md` (section "DE without replicates").
 
 ## ChIP-seq (IP and control samples)
 
@@ -96,7 +132,8 @@ list: `reference/config-guide.md` (section "ChIP-seq keys") and
   which IP was called without control.
 - Differential binding: `DE.COUNTON: "peaks"` (top level of `DE`, optional
   `DE.PEAKTOOL` if both MACS tools are listed). `PEAKS` has to come before
-  `DE` in `WORKFLOWS`.
+  `DE` in `WORKFLOWS`. It needs at least two IP samples per group, see
+  "Replicates for DE" above.
 - **Several experiments in one config** (several ChIP targets, shared inputs,
   two genomes): give each its own analysis set with `SET` in `SETTINGS`, at
   the level of an ID or of a condition. Each set gets its own consensus peaks,

@@ -16,13 +16,55 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 | `COUNTING` | Quantify reads/transcripts | `countreads: featureCounts`, `salmon: salmon` (FASTQ or, via `OPTIONS.BAM = "transcriptome"\|"genome"`, directly from BAM), `kallisto: kallisto`, `oarfish: oarfish` (long-read, from transcriptome BAM), `alevinfry: alevin-fry` (needs a piscem RAD file), `simpleaf: simpleaf` (self-contained single-cell index+map+quant) |
 | `TRACKS` | trackdb.txt + BIGWIG for UCSC/genome browsers (`TRACKS/<combo>/<condition>/<sample>_mapped_<type>.{fw,re}.bw`, hub files `TRACKS/<hub>{hub,genomes,trackdb}.txt`, logs `LOGS/<combo>/<condition>/<sample>/TRACKS/ucsc/`; same layout in Snakemake and Nextflow; options of the hub call under `OPTIONS.UCSC`, else `OPTIONS.TRACKS`) | `ucsc: ucsc` |
 | `PEAKS` | Peak calling (ChIP/RIP/CLIP) | `piranha: piranha` (CLIP/RIP), `macs2: macs2`/`macs3: macs3` (ChIP TF binding; `COMPARABLE` maps IP to control, see config-guide.md; outputs `PEAKS/<combo>/<condition>/<sample>_peak_<type>...` plus `_peak_seq_` sequences and, with a PEAKS-level `ANNOTATION`, `_peak_anno_`; one UCSC track hub for all conditions at `TRACKS/PEAKS/<combo>/{hub.txt,genomes.txt,trackdb.txt}`, hub ID = sorted conditions joined with `-`; same layout in Snakemake and Nextflow; a condition without a macs entry is skipped; `macs2`/`macs3` also filter reads, build consensus peaks and optionally run IDR and ChIP QC, one run per analysis set if `SET` is used, see "ChIP-seq with MACS" below), `scyphy: piranha` (cyPhyRNA-Seq), `peaks: peaks` (quick/unpublished window scan) |
-| `DE` | Differential gene expression | `deseq2`, `edger` (R scripts under `Analysis/DE/`; `COUNTON: "peaks"` counts on the consensus peaks of `macs2`/`macs3` instead of genes, see "ChIP-seq with MACS" below; both accept a `COUNTTOOL` option selecting the counter: `featureCounts` for short reads, default, or `oarfish` for long-read BAMs — oarfish quantifies from the mapped genome BAM and transcript counts are aggregated to gene level; tool options come from `OPTIONS.QUANT`, a legacy `OPTIONS.COUNT` is still accepted as a fallback and `QUANT` wins on conflict) |
+| `DE` | Differential gene expression | `deseq2`, `edger` (R scripts under `Analysis/DE/`; `COUNTON: "peaks"` counts on the consensus peaks of `macs2`/`macs3` instead of genes, see "ChIP-seq with MACS" below; both accept a `COUNTTOOL` option selecting the counter: `featureCounts` for short reads, default, or `oarfish` for long-read BAMs — oarfish quantifies from the mapped genome BAM and transcript counts are aggregated to gene level; tool options come from `OPTIONS.QUANT`, a legacy `OPTIONS.COUNT` is still accepted as a fallback and `QUANT` wins on conflict; needs replicates in every compared group, for data without replicates `edger` can name `Analysis/DE/EDGER_no_rep.R`, see "DE without replicates" below) |
 | `DEU` | Differential exon usage | `dexseq`, `edger` (both accept a `COUNTTOOL` option; only `featureCounts`, the default, is currently implemented) |
 | `DAS` | Differential alternative splicing | `edger`, `diego` (both accept a `COUNTTOOL` option; only `featureCounts`, the default, is currently implemented) |
 | `DTU` | Differential transcript usage | `dexseq`, `drimseq`, `spit` (all three accept an optional `TERMINUS` option to pre-group transcripts, and a `COUNTTOOL` option selecting the quantifier: `salmon` for short reads, default, or `oarfish` for long-read BAMs; `TERMINUS` only works with `COUNTTOOL: salmon`) |
 | `CIRCS` | circRNA detection | `ciri2: $Path_to_CIRI2.pl` (install locally, no conda pkg) |
 | `FUSIONS` | Fusion gene detection | `starfusion: STAR-Fusion` — needs `MAPPING` with `star` and chimeric output enabled (`--chimSegmentMin 12 --chimOutType Junctions` in the STAR `MAP` OPTIONS), or set `FUSIONS.OPTIONS.FASTQ = "true"` to run directly on trimmed FASTQ instead. Needs a CTAT genome resource dir in `INDEX` (auto-built from `REFERENCE`+`ANNOTATION` if missing — slow). |
 | `DAP` | Differential abundance of proteins/phosphosites from already quantified MS tables (v1: Proteome Discoverer style TMT exports, no raw files, no FASTQ) | `limma: limma` (bioconda, DEP2 statistics, plus site-minus-protein correction and pooled contrasts), `dep2: dep2` (DEP2 from GitHub at a pinned commit, installed after env creation, needs network once). Table leaf of its own next to the RNA-seq leaf: `MASSSPEC` (default `TMT`) instead of `SEQUENCING`, `SAMPLES` = TMT channel ids inside the intensity column names, `GROUPS` = condition, `BATCHES` = plex; a leaf configured for DAP must not be configured for any FASTQ step. Arms, sites, enrichment, time-course clustering and kinase activity go in the tool `OPTIONS`, see `configs/tutorial_dap.json` and the DAP section of `docs/source/workflows.rst`. |
+
+## DE without replicates
+
+Full docs: `docs/source/workflows.rst` ("DE without replicates").
+
+DE needs at least two samples in every compared group. MONSDA does not check
+this at startup (and `validate_config.py` does not): with one sample per group
+generation and dry run pass, the steps before DE and the counting run, and the
+R script of the DE step stops. Ask for the replicates per group before
+building the config.
+
+| Samples in the two groups of a comparison | `DESEQ2.R` | `EDGER.R` | `EDGER_no_rep.R` |
+|---|---|---|---|
+| no group of the run has replicates | stops (`The design matrix has the same number of samples and coefficients to fit`) | stops (`No residual df: setting dispersion to NA`, then error at the BCV plot) | runs, fixed BCV |
+| 1 and 1, other groups of the run have replicates | stops at this comparison | this comparison with a fixed BCV of 0.4 and `exactTest`, logged as `No residual degrees of freedom for contrast <name>: ...`; with `controlgenes=` it stops instead | runs, fixed BCV |
+| 1 and 2 or more | standard test | standard test | runs, fixed BCV |
+| 2 or more in both | standard test | standard test | runs, fixed BCV (the replicates are not used for the dispersion, take a standard script) |
+
+- Message of a failed run: with Snakemake in
+  `LOGS/<combo>/<tool>_DE/DE/<tool>/run_<tool>.log`, with Nextflow in the file
+  `log` in the work directory of the failed task.
+- `Analysis/DE/EDGER_no_rep.R` is the script for data without replicates.
+  Select it as `"TOOLS": {"edger": "Analysis/DE/EDGER_no_rep.R"}`: the key
+  stays `edger` (env and template `edger_DE`), `deseq2` is left out. Same
+  for both engines and for `COUNTON: "peaks"`.
+- It estimates no dispersion and tests every comparison of the run with the
+  BCV of the DE option `bcv=<number>` (`"OPTIONS": {"DE": "bcv=0.1"}`, same
+  value in every condition; default `0.2`; must be a positive number). Typical
+  values it prints: 0.4 human, 0.1 genetically identical model organisms, 0.01
+  technical replicates. It also reads `design=` and `controlgenes=` (adds
+  `_norm` only, no `_ruv`), not `ruvk`.
+- Outputs: result tables, sorted tables, `Sig*` tables, MD and Volcano figures
+  and the summary as with `EDGER.R`. The DataSet MDS, BCV and QLDisp figures
+  are empty placeholders, no CPM/TPM tables, no PostDE bundle: `DE.POSTDE`
+  has to stay disabled.
+- What to tell the user: with a fixed BCV the dispersion is assumed, not
+  measured. Fold changes are those of the data, the p-values follow from the
+  chosen BCV (smaller BCV, more significant features) and are not to be
+  trusted like those of a design with replicates. A pilot at best: a ranking
+  of candidates. The same holds for the comparisons `EDGER.R` tests with its
+  fallback.
+- DEU, DAS and DTU have no such script and no such fallback.
 
 ## ChIP-seq with MACS (`PEAKS` with `macs2`/`macs3`, DE on peaks)
 
@@ -107,7 +149,9 @@ with a set `bwa-picard/macs3-<set>`), `<type>` the BAM type
    the sample <ID>/<condition>/<sample> in DE.EXCLUDE`; the name with its path
    can be put into `DE.EXCLUDE` as it is). With few peaks DESeq2 may fall back
    to gene-wise dispersions and figures may be placeholders, each with a
-   `WARNING` in the log.
+   `WARNING` in the log. Replicates are the IP samples of a group (controls
+   are not counted): with one IP sample per group see "DE without replicates"
+   above, no startup check catches it.
 
 Mixed layouts in one run are resolved per sample. Startup errors are reported as
 `PEAKS config invalid: ...` / `DE config invalid: ...` before any job runs.
