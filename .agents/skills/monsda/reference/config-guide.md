@@ -104,9 +104,11 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
   on genes), the batch `1` and the type `std`. The validator warns. Samples
   with the same `GROUPS` label are the replicates of a group: DE needs at
   least two in every compared group, and neither MONSDA nor the validator
-  checks that. For data without replicates the `DE` `TOOLS` entry is
-  `"edger": "Analysis/DE/EDGER_no_rep.R"` with the DE option `bcv=<number>`,
-  see `reference/workflows.md` ("DE without replicates") before using it. For
+  checks that. DE without replicates is not recommended: for such data the
+  `DE` `TOOLS` entry is `"edger": "Analysis/DE/EDGER_no_rep.R"` with the DE
+  option `bcv=<number>`, a workaround whose p-values and FDR are not valid
+  statistics. Tell the user and get their confirmation before you write it,
+  see `reference/workflows.md` ("DE without replicates"). For
   ChIP-seq with `macs2`/`macs3`, `GROUPS` is also what says which IPs are
   replicates (consensus peaks, IDR, DE on peaks), see "ChIP-seq keys" below.
   `TYPES` is only a DE covariate and does not tell IP from input.
@@ -440,7 +442,9 @@ called peaks (e.g. one in `PEAKS.EXCLUDE`) must be in `DE.EXCLUDE` as well.
 Groups are the `GROUPS` labels of the counted samples; empty `COMPARABLE`
 compares all against all of them, a comparison naming a group without a counted
 sample (e.g. the label of the inputs) is an error. Every compared group needs
-at least two IP samples; MONSDA only warns for it at startup, see
+at least two IP samples; that is not checked at startup. With a single IP
+sample in a compared group DE is not recommended, the workarounds give no
+valid statistics and need the user's confirmation, see
 `reference/workflows.md` ("DE without replicates"). Feature IDs are
 `consensus_000001` etc. `QUANT` can stay empty. Works with both engines. Do
 not switch `COUNTON` in a run directory that already holds DE results together

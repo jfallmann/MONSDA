@@ -78,23 +78,36 @@ before DE and the counting, and only then the R script of the DE step stops
 fit`; edgeR: `No residual df: setting dispersion to NA`, then an error at the
 BCV plot).
 
+**A compared group has a single sample: stop and tell the user before you
+build the config.** DE without replicates is not recommended. MONSDA has two
+ways to get a result all the same, the fallback of `EDGER.R` and
+`EDGER_no_rep.R`. Both are workarounds: the dispersion is assumed and not
+estimated, their p-values and FDR are not valid statistics and serve for
+ranking only. Go on only if the user confirms that they want such a result.
+
 - **Every compared group has two or more samples:** the standard scripts,
   `"deseq2": "Analysis/DE/DESEQ2.R"` and/or `"edger": "Analysis/DE/EDGER.R"`.
 - **No group has replicates:** advise against DE and say why: no dispersion
   can be estimated, the p-values would rest on an assumed value. If the user
-  wants a pilot anyway, use the script for this case and nothing else:
+  confirms a pilot, use the script for this case and nothing else:
   `"TOOLS": {"edger": "Analysis/DE/EDGER_no_rep.R"}` (key stays `edger`; no
   `deseq2`, no `DE.POSTDE`) with the assumed BCV as DE option,
   `"OPTIONS": {"DE": "bcv=0.1"}` in every condition (default `0.2`). Agree on
   the BCV with the user, name it in the report, and present the result as a
   ranking of candidates for a follow-up, not as significant genes.
 - **Mixed:** a comparison of two groups with one sample each, next to groups
-  that have replicates, is tested by `EDGER.R` with a fixed BCV of 0.4 (log:
-  `No residual degrees of freedom for contrast ...`), not with
-  `controlgenes=`; `DESEQ2.R` stops at it. Tell the user which comparisons
-  these are; leave them out of `COMPARABLE` or run `edger` only. A comparison
-  of one sample against a group with replicates runs with the standard
-  scripts, the dispersion then comes from that group alone: tell the user.
+  that have replicates, is tested by `EDGER.R` with a fixed BCV of 0.4, not
+  with `controlgenes=`; `DESEQ2.R` stops at it. Tell the user which
+  comparisons these are; without their confirmation leave them out of
+  `COMPARABLE`, with it run `edger` only. A comparison of one sample against
+  a group with replicates runs with the standard scripts, the dispersion then
+  comes from that group alone: tell the user.
+- **Reading such a result:** the scripts print a block `WARNING: DE WITHOUT
+  REPLICATES` in the log and write
+  `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
+  next to the tables of every comparison tested with a fixed BCV. The tables
+  and the summary report carry no such note: check for the file, and pass
+  the warning on whenever you report from these tables.
 - DEU, DAS and DTU have no script and no fallback for data without replicates.
 
 Details: `reference/workflows.md` (section "DE without replicates").

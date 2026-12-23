@@ -39,10 +39,16 @@ steps before DE and the counting run, and the R script of the DE step stops.
 Ask for the replicates per group before building the config, and read the
 `WARNING` records of `monsda --save`.
 
+**Not recommended.** DE without replicates is not recommended. The fallback
+of `EDGER.R` and `EDGER_no_rep.R` are workarounds with an assumed dispersion:
+their p-values and FDR are not valid statistics. Tell the user so before you
+build a DE config in which a compared group has a single sample, and go on
+only if the user confirms.
+
 | Samples in the two groups of a comparison | `DESEQ2.R` | `EDGER.R` | `EDGER_no_rep.R` |
 |---|---|---|---|
 | no group of the run has replicates | stops (`The design matrix has the same number of samples and coefficients to fit`) | stops (`No residual df: setting dispersion to NA`, then error at the BCV plot) | runs, fixed BCV |
-| 1 and 1, other groups of the run have replicates | stops at this comparison | this comparison with a fixed BCV of 0.4 and `exactTest`, logged as `No residual degrees of freedom for contrast <name>: ...`; with `controlgenes=` it stops instead | runs, fixed BCV |
+| 1 and 1, other groups of the run have replicates | stops at this comparison | this comparison with a fixed BCV of 0.4 and `exactTest`, said in a block `WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison <name> are NOT valid statistics`; with `controlgenes=` it stops instead | runs, fixed BCV |
 | 1 and 2 or more | standard test | standard test | runs, fixed BCV |
 | 2 or more in both | standard test | standard test | runs, fixed BCV (the replicates are not used for the dispersion, take a standard script) |
 
@@ -65,10 +71,16 @@ Ask for the replicates per group before building the config, and read the
   has to stay disabled.
 - What to tell the user: with a fixed BCV the dispersion is assumed, not
   measured. Fold changes are those of the data, the p-values follow from the
-  chosen BCV (smaller BCV, more significant features) and are not to be
-  trusted like those of a design with replicates. A pilot at best: a ranking
-  of candidates. The same holds for the comparisons `EDGER.R` tests with its
-  fallback.
+  chosen BCV (smaller BCV, more significant features): they and the FDR are
+  not valid statistics. A pilot at best: a ranking of candidates. The same
+  holds for the comparisons `EDGER.R` tests with its fallback.
+- Where the scripts say it: a block `WARNING: DE WITHOUT REPLICATES` in the
+  log (`EDGER.R`: first lines, at the comparison, last lines;
+  `EDGER_no_rep.R`: start and end), an R warning, and with both engines a
+  file `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
+  per comparison tested with a fixed BCV. The tables and the summary report
+  carry no such note: check for the file before you report from a DE table.
+  Nextflow does not remove the file of an earlier run.
 - DEU, DAS and DTU have no such script and no such fallback.
 
 ## ChIP-seq with MACS (`PEAKS` with `macs2`/`macs3`, DE on peaks)
