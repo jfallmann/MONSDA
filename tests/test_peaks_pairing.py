@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 from pathlib import Path
 
 import pytest
@@ -2440,13 +2441,44 @@ def test_check_peak_options_is_the_same_for_both_engines():
     assert "nextflow" not in inspect.getsource(mp.check_peak_options).split('"""')[2]
 
 
-def test_check_peak_options_leaves_unresolved_controls_to_the_workflow(tmp_path, monkeypatch):
-    """The controls are resolved with the samples found in FASTQ, a control that SETTINGS
-    does not list is reported there, with the samples that were searched."""
-    cfg = _startup_cfg(tmp_path, monkeypatch, comparable={"ip1": "nosuch"})
-    cfg["PEAKS"]["A"]["macs3"]["OPTIONS"]["CONSENSUS"] = "minreps=2"
-    cfg["PEAKS"]["B"]["macs3"]["OPTIONS"]["CONSENSUS"] = "minreps=3"
+@pytest.mark.parametrize("comparable,match", [
+    ({"ip1": "nosuch"}, "sets control nosuch for sample A/ip1, but no such sample was found"),
+    ({"ipX": "in1"}, "PEAKS COMPARABLE key ipX matches no sample"),
+    ({"ip1": ["in1"]}, "PEAKS COMPARABLE for A/ip1 is a list"),
+    ([["ip1", "in1"]], "PEAKS COMPARABLE has to be a mapping"),
+    ({"ip1": "ip2", "ip2": "ip1"}, "cycle of controls: A/ip1 -> A/ip2 -> A/ip1"),
+    ({"ip1": "ip1"}, "names A/ip1 as its own control"),
+    # an IP that is the control of another IP and has a control of its own is no cycle
+    ({"ip1": "ip2", "ip2": "in1"}, None),
+])
+def test_check_peak_options_stops_for_a_control_assignment_that_cannot_resolve(
+        tmp_path, monkeypatch, comparable, match):
+    """The check resolves the controls with the samples SETTINGS lists. The sub-workflow
+    resolves them with the samples found in FASTQ, and those are among the samples of
+    SETTINGS: a name that matches none of them here matches none there. No FASTQ file has
+    to be in place for it (FETCH, BASECALL and DEMUX write them after the startup)."""
+    cfg = _startup_cfg(tmp_path, monkeypatch, comparable=comparable)
+    shutil.rmtree(tmp_path / "FASTQ")
+    if match is None:
+        assert mp.check_peak_options(cfg) is None
+        return
+    with pytest.raises(mu.ConfigError, match=match):
+        mp.check_peak_options(cfg)
+
+
+def test_check_peak_samples_resolves_the_controls_with_the_samples_found_in_fastq(tmp_path, monkeypatch):
+    """A control that SETTINGS lists and that has no FASTQ file is not part of the run. The
+    check at startup cannot see that, the one on the files in place does, before the mapping
+    and for both engines."""
+    cfg = _startup_cfg(tmp_path, monkeypatch, comparable={"ip1": "A/in1"})
+    assert mp.check_peak_options(cfg) is None and mp.check_peak_samples(cfg) is None
+    (tmp_path / "FASTQ" / "A" / "in1.fastq.gz").unlink()
     assert mp.check_peak_options(cfg) is None
+    with pytest.raises(mu.ConfigError, match="sets control A/in1 for sample A/ip1.*no FASTQ file"):
+        mp.check_peak_samples(cfg)
+    # nothing to check on without PEAKS in the run
+    cfg["WORKFLOWS"] = "MAPPING"
+    assert mp.check_peak_samples(cfg) is None
 
 
 def test_startup_calls_the_peak_check():
@@ -2458,3 +2490,9 @@ def test_startup_calls_the_peak_check():
     # for Snakemake and Nextflow runs
     assert "mp.check_peak_options(config)\n" in text
     assert 'sys.exit("PEAKS config invalid: " + str(err))' in text
+    # a wrong PEAKS.COMPARABLE is reported as what it is: PEAKS is checked before DE on peaks
+    assert text.index("mp.check_peak_options(config)") < text.index("mp.check_de_counton(config)")
+    # and once more with the samples found in FASTQ, before the first step of both engines
+    for run in (mr.run_snakemake, mr.run_nextflow):
+        text = inspect.getsource(run)
+        assert text.index("_check_peak_samples(config, postprocess, save)") < text.index("STARTING PREPROCESSING")

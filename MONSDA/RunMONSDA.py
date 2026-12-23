@@ -230,6 +230,26 @@ def _check_de_peak_samples(config, postprocess) -> None:
         sys.exit("DE config invalid: " + str(err))
 
 
+def _check_peak_samples(config, postprocess, save=None) -> None:
+    """PEAKS: stop before any step runs if a control does not resolve with the files in place.
+
+    The check at startup resolved the controls with the samples SETTINGS lists. A PEAKS
+    run works on the samples that have FASTQ files, and a control without them stops its
+    sub-workflow, after the mapping. Called once FETCH, BASECALL and DEMUX have run. With
+    --save they have not: if one of them is part of the run, the files in place say
+    nothing yet and the check is left to the PEAKS step.
+    """
+    if "PEAKS" not in (postprocess or []) or not _fastq_available():
+        return
+    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    if save and any(x in workflows and config.get(x) for x in ("FETCH", "BASECALL", "DEMUX")):
+        return
+    try:
+        mp.check_peak_samples(config)
+    except mu.ConfigError as err:
+        sys.exit("PEAKS config invalid: " + str(err))
+
+
 def _demux_first_stage(config, logid) -> list | None:
     """Samples the DEMUX stage will write, or None if the demux is already finished.
 
@@ -459,6 +479,7 @@ def run_snakemake(
             log.info(logid + "Only table based steps configured, no FASTQ samples needed")
             SAMPLES = []
         log.info(logid + "SAMPLES: " + str(SAMPLES))
+        _check_peak_samples(config, postprocess, save)
         _check_de_peak_samples(config, postprocess)
 
         if preprocess:
@@ -836,6 +857,7 @@ def run_nextflow(
             log.info(logid + "Only table based steps configured, no FASTQ samples needed")
             SAMPLES = []
         log.info(logid + "SAMPLES: " + str(SAMPLES))
+        _check_peak_samples(config, postprocess, save)
         _check_de_peak_samples(config, postprocess)
         conditions = mp.get_conditions(config)
         log.info(logid + "CONDITIONS: " + str(conditions))
@@ -1226,6 +1248,15 @@ def main():
         except mu.ConfigError as err:
             sys.exit("SETTINGS invalid: " + str(err))
 
+        # control assignment, filter, consensus, IDR and QC keys of PEAKS, read by
+        # the templates of the MACS tools only when the PEAKS sub-workflow starts.
+        # Before the checks of DE: DE on consensus peaks resolves the controls of
+        # the peak calling too, a wrong PEAKS.COMPARABLE is a mistake in PEAKS
+        try:
+            mp.check_peak_options(config)
+        except mu.ConfigError as err:
+            sys.exit("PEAKS config invalid: " + str(err))
+
         # DE on consensus peaks ("COUNTON": "peaks") needs the PEAKS run of this config
         try:
             mp.check_de_counton(config)
@@ -1234,13 +1265,6 @@ def main():
             mp.check_de_exclude(config)
         except mu.ConfigError as err:
             sys.exit("DE config invalid: " + str(err))
-
-        # filter, consensus, IDR and QC keys of PEAKS, read by the templates of
-        # the MACS tools only when the PEAKS sub-workflow starts
-        try:
-            mp.check_peak_options(config)
-        except mu.ConfigError as err:
-            sys.exit("PEAKS config invalid: " + str(err))
 
         if any(
             x.strip() in mp.TABLE_STEPS for x in str(config.get("WORKFLOWS", "")).split(",")

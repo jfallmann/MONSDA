@@ -51,9 +51,9 @@ def _monsda_error(config):
     for check in (
         mp.check_mapping_options,
         mp.check_analysis_sets,
+        mp.check_peak_options,
         mp.check_de_counton,
         mp.check_de_exclude,
-        mp.check_peak_options,
     ):
         try:
             check(json.loads(json.dumps(config)))
@@ -390,6 +390,35 @@ def test_misplaced_peak_keys_are_errors(tmp_path, rundir, path, key, hint):
     assert _monsda_error(config) in out
 
 
+def _comparable(**entries):
+    def mutate(config):
+        config["PEAKS"]["COMPARABLE"].update(entries)
+    return mutate
+
+
+def _excluded_ip_keeps_its_key(config):
+    config["PEAKS"]["EXCLUDE"] = ["KO_ip2"]
+    config["DE"]["EXCLUDE"] = ["KO_ip2"]
+
+
+@pytest.mark.parametrize("mutate,match", [
+    (_comparable(KO_ip3="KO_input1"), "PEAKS COMPARABLE key KO_ip3 matches no sample"),
+    (_comparable(KO_ip2="KO_inputX"), "sets control KO_inputX for sample Ecoli/KO/KO_ip2, but no such sample"),
+    (_excluded_ip_keeps_its_key, "PEAKS COMPARABLE key KO_ip2 matches no sample"),
+    (_comparable(KO_ip2="KO_ip2"), "names Ecoli/KO/KO_ip2 as its own control"),
+    (_comparable(KO_ip1="KO_ip2", KO_ip2="KO_ip1"), "cycle of controls: Ecoli/KO/KO_ip1 -> Ecoli/KO/KO_ip2 -> Ecoli/KO/KO_ip1"),
+])
+def test_a_control_assignment_that_cannot_resolve_is_an_error(tmp_path, rundir, mutate, match):
+    """MONSDA stops at startup for these, with the samples SETTINGS lists and for both
+    engines; the script says the same in the same words."""
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 1, out
+    assert match in out
+    config = _base()
+    mutate(config)
+    assert _monsda_error(config) in out
+
+
 def test_options_are_checked_for_the_samples_that_use_them(tmp_path, rundir):
     """MONSDA reads IDR for replicate pairs, PROFILE and ANNOTATE only with an annotation"""
 
@@ -407,10 +436,12 @@ def test_options_are_checked_for_the_samples_that_use_them(tmp_path, rundir):
     assert _monsda_error(config) is None
 
     def unpaired(config):
-        # one IP sample of WT is left, no replicate pair reads the option
+        # one IP sample of WT is left, no replicate pair reads the option. Taking an IP
+        # out: the sample and its input leave PEAKS and DE, its key leaves COMPARABLE
         _opts(config)["IDR"] = 5
-        config["PEAKS"]["EXCLUDE"] = ["WT_ip2"]
-        config["DE"]["EXCLUDE"] = ["WT_ip2"]
+        config["PEAKS"]["EXCLUDE"] = ["WT_ip2", "WT_input2"]
+        config["PEAKS"]["COMPARABLE"].pop("WT_ip2")
+        config["DE"]["EXCLUDE"] = ["WT_ip2", "WT_input2"]
 
     code, out = _run(tmp_path, rundir, unpaired)
     assert code == 0, out

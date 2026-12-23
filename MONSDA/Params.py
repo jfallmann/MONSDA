@@ -3530,8 +3530,9 @@ def resolve_peak_control(sample: str, config: dict, samples: list):
     Raises
     ------
     ConfigError
-        for a list value, or a bare control name that exists in several other
-        conditions but not in the condition of the IP
+        for a list value, a sample named as its own control, a control that is
+        no sample of ``samples``, or a bare control name that exists in several
+        other conditions but not in the condition of the IP
     """
     logid = scriptname + ".Params_resolve_peak_control: "
     pairlist = _peak_comparable(sample, config)
@@ -3553,6 +3554,19 @@ def resolve_peak_control(sample: str, config: dict, samples: list):
             "control sample per IP sample is supported"
         )
     control = str(entry)
+    if control == ipname or (
+        os.sep not in control and control == os.path.basename(ipname)
+    ):
+        # without this the name would be searched in the other conditions, and
+        # an IP of the same name there would silently become the control
+        msg = (
+            f"PEAKS COMPARABLE names {ipname} as its own control ({control}). A "
+            "sample is not the control of itself: please name its input sample. "
+            "A sample of the same name in another condition has to be named "
+            "with its condition path."
+        )
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
     candidates = list()
     for x in samples:
         c = _peak_sample(x, config)
@@ -3711,12 +3725,44 @@ def _check_comparable_keys(samples: list, config: dict):
                 raise mu.ConfigError(msg)
 
 
+def _check_control_cycles(samples: list, config: dict, pool: list):
+    """following the controls from a sample must not lead back to a sample
+
+    A control is not called as an IP. In a cycle every sample is a control, so
+    none of them would be called and the samples that are meant as their input
+    would be called as IP without control, without a message.
+    """
+    for x in samples:
+        chain = [_peak_sample(x, config)]
+        while True:
+            try:
+                control = resolve_peak_control(chain[-1], config, pool)
+            except mu.ConfigError:
+                # the control of a sample that is not called in this run
+                break
+            if not control:
+                break
+            if control in chain:
+                cycle = chain[chain.index(control):] + [control]
+                msg = (
+                    f"PEAKS COMPARABLE holds a cycle of controls: {' -> '.join(cycle)} "
+                    "(sample -> its control). A control is not called as an IP, "
+                    "so peaks would be called for none of them: please check "
+                    "which of these samples is the input."
+                )
+                log.error(scriptname + ".Params_set_pairing: " + msg)
+                raise mu.ConfigError(msg)
+            chain.append(control)
+
+
 @check_run
 def set_pairing(samples: list, config: dict, pool: list = None) -> list:
     """get the samples to call peaks for
 
     These are all samples that are not used as control, with or without a
-    matching control in ``COMPARABLE``.
+    matching control in ``COMPARABLE``. A key of ``COMPARABLE`` that matches no
+    sample, a control that cannot be resolved (resolve_peak_control) and a cycle
+    of controls are a ConfigError.
 
     Parameters
     ----------
@@ -3741,6 +3787,7 @@ def set_pairing(samples: list, config: dict, pool: list = None) -> list:
     pool = pool or samples
     _check_comparable_keys(pool, config)
     controls = get_peak_controls(config, samples, pool)
+    _check_control_cycles(samples, config, pool)
     ret = [
         _peak_sample(x, config)
         for x in samples
@@ -5773,9 +5820,16 @@ def check_peak_options(config: dict) -> None:
     sub-workflow is parsed, the Nextflow ones get them when it is generated, in
     a full run that is after the mapping. The same functions are called here on
     the whole config, with the samples SETTINGS lists, so that a wrong value
-    stops MONSDA before any step runs, for both engines. What cannot be decided
-    without the samples found in FASTQ (a control that does not resolve) is
-    left to the sub-workflow.
+    stops MONSDA before any step runs, for both engines. That includes the
+    control assignment (PEAKS.COMPARABLE): the sub-workflow resolves it with
+    the samples found in FASTQ, which are among the samples of SETTINGS, so
+    a name that matches none of them here matches none there. One case could
+    resolve there and stops here all the same: a bare control name that fits
+    several other conditions, if only one of these samples has FASTQ files.
+    The message asks for the qualified name, which holds with and without
+    the files. Only what the files decide is left: a sample of SETTINGS
+    without FASTQ files (check_peak_samples, once the files are in place) and
+    a BLACKLIST file that does not exist (check_peak_files).
 
     Parameters
     ----------
@@ -5837,6 +5891,67 @@ def check_peak_options(config: dict) -> None:
                 log.debug(logid + f"options of {tool} not checked: {err!r}")
 
 
+def check_peak_samples(config: dict) -> None:
+    """the control assignment of PEAKS with the samples found in FASTQ, before any step runs
+
+    check_peak_options resolves the controls with the samples SETTINGS lists.
+    A PEAKS run works on the samples that have FASTQ files: a control or a key
+    of PEAKS.COMPARABLE that names a sample of SETTINGS without FASTQ files
+    does not resolve there, which stops the PEAKS sub-workflow, in a full run
+    after the mapping. This is the same resolution on the files, to be called
+    once the FASTQ files of the run are in place (after FETCH, BASECALL and
+    DEMUX), for both engines.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+
+    Raises
+    ------
+    ConfigError
+        what set_pairing and resolve_peak_control raise, with a note that the
+        samples are those found in FASTQ
+    """
+    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    peaks = config.get("PEAKS")
+    if (
+        "PEAKS" not in workflows
+        or not mu.dict_inst(peaks)
+        or not mu.dict_inst(config.get("SETTINGS"))
+    ):
+        return
+    macs = [str(x) for x in (peaks.get("TOOLS") or []) if str(x) in DE_PEAK_TOOLS]
+    if not macs:
+        return
+    conditions = sequencing_keysets(config)
+    try:
+        pool = get_condition_samples(config, conditions, "PEAKS")
+        runs = [
+            _de_peak_called(config, tool, get_condition_samples, setconds)
+            for tool in macs
+            for _setname, setconds in analysis_sets(config, "PEAKS", conditions)
+        ]
+    except mu.ConfigError:
+        raise
+    except ValueError:
+        # FASTQ files that match no sample, reported by the sample check of the run
+        return
+    for called in runs:
+        if not called:
+            continue
+        try:
+            set_pairing(called, config, pool)
+            get_peak_controls(config, called, pool)
+        except mu.ConfigError as err:
+            msg = (
+                f"{err} This is the result with the samples found in FASTQ: a "
+                "sample that SETTINGS lists and that has no FASTQ file is not "
+                "part of the run."
+            )
+            raise mu.ConfigError(msg) from err
+
+
 def _peak_run_has_annotation(config: dict, tool: str) -> bool:
     """an annotation applies to the PEAKS run of a tool
 
@@ -5886,13 +6001,15 @@ def _check_peak_tool_options(
         return
     for sample in called:
         peak_filter(sample, config, tool)
-    try:
-        ips = sorted({_peak_sample(x, config) for x in set_pairing(called, config, pool)})
-        controls = get_peak_controls(config, called, pool)
-    except mu.ConfigError:
-        # the controls are resolved with the samples found in FASTQ, the
-        # sub-workflow reports what does not resolve there
-        return
+    # Who is a control, with the samples SETTINGS lists. The sub-workflow
+    # resolves the controls with the samples found in FASTQ, and those are
+    # among the samples of SETTINGS: a key that matches none of them, a control
+    # that is none of them, a list and a cycle do not resolve there either, so
+    # they stop MONSDA here. So does a bare control name that fits several
+    # conditions (see check_peak_options). A sample of SETTINGS without FASTQ
+    # files is what only the files can show (check_peak_samples).
+    ips = sorted({_peak_sample(x, config) for x in set_pairing(called, config, pool)})
+    controls = get_peak_controls(config, called, pool)
     # one FILTER for a control that is taken from a condition without an entry
     peak_control_filters(config, tool, called, pool, setname)
     peak_labels(ips)

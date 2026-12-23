@@ -146,7 +146,7 @@ Steps that work on the mapped reads (```PEAKS```, ```TRACKS```, ```COUNTING```, 
   * Samples that occur as a value are controls and are not called themselves, all other samples are called as IP.
   * IP samples without an entry are called without control. This runs, but the peaks lack background correction.
   * A bare control name resolves to the sample of that name in the condition of the IP first, then to the only sample of that name in another condition. Use the name qualified with the condition path (```ID/CONDITION/sample```) where this is ambiguous.
-  * A control or key that matches no sample of the step stops the run with an error, one control per IP is supported.
+  * A control or key that matches no sample of the step stops MONSDA at startup (```PEAKS config invalid: ...```), and so do a sample as its own control and a cycle of controls. One control per IP is supported.
   * Adding ```--broad``` to the ```FINDPEAKS``` options switches the workflow to broad peaks (MACS ```broadPeak``` instead of ```narrowPeak``` output).
   * The MACS input format (```BAMPE``` or ```BAM```) follows the ```SEQUENCING``` resolved for ```PEAKS```, see above. Every BAM type of a paired-end sample is read as ```BAMPE```.
   * Single-end data of a small genome often gives MACS too few paired peaks to build its model. The call then fails and its log says so; set the fragment size with ```--nomodel --extsize <n>``` in ```FINDPEAKS```.

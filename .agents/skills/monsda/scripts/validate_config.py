@@ -723,6 +723,126 @@ def check_peak_tool_options(
                 fail(msg, errors)
 
 
+def resolve_control(ip, comp, pool):
+    """Control of a sample as MONSDA resolves it: (control or None, error or None).
+
+    A name with its condition path is taken as given. A bare name is the sample
+    of that name in the condition of the IP, else the only sample of that name
+    in another condition. The errors are those of MONSDA, in its words.
+    """
+    if not isinstance(comp, dict):
+        return None, None
+    bare = ip.rsplit("/", 1)[-1]
+    entry = None
+    for key, value in comp.items():
+        if str(key) == ip:
+            entry = value
+            break
+        if "/" not in str(key) and str(key) == bare:
+            entry = value
+    if entry is None or isinstance(entry, (list, tuple)):
+        # a list is reported where the form of COMPARABLE is checked
+        return None, None
+    control = str(entry)
+    if control == ip or ("/" not in control and control == bare):
+        return None, (
+            f"PEAKS COMPARABLE names {ip} as its own control ({control}). A "
+            "sample is not the control of itself: please name its input sample. "
+            "A sample of the same name in another condition has to be named "
+            "with its condition path."
+        )
+    candidates = []
+    for x in pool:
+        if x == ip or x in candidates:
+            continue
+        if x == control or ("/" not in control and x.rsplit("/", 1)[-1] == control):
+            candidates.append(x)
+    missing = (
+        f"PEAKS COMPARABLE sets control {control} for sample {ip}, but no such "
+        "sample was found. Searched the samples of the PEAKS step (samples listed "
+        f"in PEAKS EXCLUDE are not part of it): {', '.join(sorted(set(pool)))}. "
+        "Please check the config."
+    )
+    if "/" in control:
+        return (control, None) if control in candidates else (None, missing)
+    own = [c for c in candidates if c.rsplit("/", 1)[0] == ip.rsplit("/", 1)[0]]
+    if own:
+        return own[0], None
+    if len(candidates) == 1:
+        return candidates[0], None
+    if not candidates:
+        return None, missing
+    ipkeys = ip.split("/")
+    example = max(
+        candidates, key=lambda c: len(os.path.commonprefix([ipkeys, c.split("/")]))
+    )
+    conds = ", ".join(sorted(c.rsplit("/", 1)[0] for c in candidates))
+    return None, (
+        f"Control {control} of IP sample {ip} exists in several other "
+        f"conditions ({conds}) but not in its own, please qualify it with "
+        f"its condition path in PEAKS COMPARABLE, e.g. {example}"
+    )
+
+
+def check_peak_control_assignment(peaks, leaves, macs, errors):
+    """PEAKS.COMPARABLE has to resolve with the samples of SETTINGS, MONSDA stops otherwise.
+
+    For a MACS tool: every key matches a sample COMPARABLE applies to, every
+    control is one sample, no sample is its own control and the controls form
+    no cycle. Samples in PEAKS.EXCLUDE are not part of the step: the key of an
+    excluded IP has to go as well.
+    """
+    samples = peak_samples(peaks, leaves)
+    pool = [x for group in samples.values() for x in group]
+    comps = {path: effective_comparable(peaks, path) for path in samples}
+    found = []
+    for tool in macs:
+        called = [(q, comp) for _p, _n, q, comp in peak_called(peaks, leaves, tool)]
+        if not any(isinstance(comp, dict) and comp for _q, comp in called):
+            continue
+        # every key of a COMPARABLE matches a sample it applies to
+        groups = {}
+        for path, group in samples.items():
+            comp = comps[path]
+            if isinstance(comp, dict) and comp:
+                groups.setdefault(id(comp), (comp, []))[1].extend(group)
+        for comp, members in groups.values():
+            for key in comp:
+                key = str(key)
+                if not any(
+                    key == m or ("/" not in key and key == m.rsplit("/", 1)[-1])
+                    for m in members
+                ):
+                    found.append(
+                        f"PEAKS COMPARABLE key {key} matches no sample. Searched the "
+                        "samples of the PEAKS step it applies to (samples listed in "
+                        f"PEAKS EXCLUDE are not part of it): {', '.join(sorted(members))}"
+                    )
+        bypath = {q: comps[path] for path, group in samples.items() for q in group}
+        for ip, comp in called:
+            _control, problem = resolve_control(ip, comp, pool)
+            if problem:
+                found.append(problem)
+        for ip, _comp in called:
+            chain = [ip]
+            while True:
+                control, problem = resolve_control(chain[-1], bypath.get(chain[-1]), pool)
+                if problem or not control:
+                    break
+                if control in chain:
+                    cycle = chain[chain.index(control):] + [control]
+                    found.append(
+                        f"PEAKS COMPARABLE holds a cycle of controls: {' -> '.join(cycle)} "
+                        "(sample -> its control). A control is not called as an IP, "
+                        "so peaks would be called for none of them: please check "
+                        "which of these samples is the input."
+                    )
+                    break
+                chain.append(control)
+    for problem in dict.fromkeys(found):
+        fail(problem, errors)
+
+
 def check_peak_controls(peaks, leaves, macs, warnings):
     """IP samples without a control in COMPARABLE are called without background: a warning.
 
@@ -801,6 +921,7 @@ def check_peaks_chipseq(config, steps, leaves, base, names, errors, warnings):
         check_peak_tool_options(
             config, peaks, leaves, tool, idr, chipqc, names, errors, warnings
         )
+    check_peak_control_assignment(peaks, leaves, macs, errors)
     check_peak_controls(peaks, leaves, macs, warnings)
 
 

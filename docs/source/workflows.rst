@@ -1271,6 +1271,30 @@ Nextflow, and stops with ``PEAKS config invalid: <message>``:
        idr (PEAKS.<condition>.<tool>.OPTIONS.IDR)`` and ``CHIPQC is the switch of the step
        (PEAKS.CHIPQC, true or false)``, for ``BLACKLIST`` it is ``BLACKLIST belongs to the level
        of a condition (PEAKS.<condition>.BLACKLIST) or of the step (PEAKS.BLACKLIST)``
+   * - a key of ``COMPARABLE`` matches no sample of the step (a sample in ``PEAKS.EXCLUDE`` is
+       none)
+     - ``PEAKS COMPARABLE key <key> matches no sample. Searched the samples of the PEAKS step it
+       applies to (samples listed in PEAKS EXCLUDE are not part of it): <samples>``
+   * - a control of ``COMPARABLE`` matches no sample of the step
+     - ``PEAKS COMPARABLE sets control <control> for sample <sample>, but no such sample was
+       found. Searched the samples of the PEAKS step (samples listed in PEAKS EXCLUDE are not
+       part of it): <samples>. Please check the config.``
+   * - a bare control name fits samples of several other conditions and none of the condition of
+       the IP
+     - ``Control <control> of IP sample <sample> exists in several other conditions
+       (<conditions>) but not in its own, please qualify it with its condition path in PEAKS
+       COMPARABLE, e.g. <path>``
+   * - a value of ``COMPARABLE`` is a list
+     - ``PEAKS COMPARABLE for <sample> is a list (<value>), only a single control sample per IP
+       sample is supported``
+   * - a sample is its own control
+     - ``PEAKS COMPARABLE names <sample> as its own control (<control>). A sample is not the
+       control of itself: please name its input sample. A sample of the same name in another
+       condition has to be named with its condition path.``
+   * - the controls form a cycle (``"a": "b"`` and ``"b": "a"``)
+     - ``PEAKS COMPARABLE holds a cycle of controls: <a> -> <b> -> <a> (sample -> its control).
+       A control is not called as an IP, so peaks would be called for none of them: please check
+       which of these samples is the input.``
    * - ``FILTER`` is no string
      - ``PEAKS FILTER of <tool> for sample <sample> has to be a string of samtools view
        arguments, got <type>: <value>``
@@ -1319,9 +1343,16 @@ only checked if the run has an annotation, without one nothing reads them. An op
 for the samples that use it: the tool option ``IDR`` of a condition is read once one of its IP
 samples is part of a replicate pair.
 
-The controls are resolved with the samples found in ``FASTQ``. What is wrong with ``COMPARABLE``
-(a control or key that matches no sample, a bare control name that fits several conditions, a
-list as value) is therefore reported when the samples are known, see :ref:`config-file`.
+The controls are resolved at startup with the samples ``SETTINGS`` lists, without a look at the
+files: the samples of a run are those of ``SETTINGS`` that have FASTQ files, so a key or control
+that matches none of the listed samples matches none of the run either. This also holds for a
+run that still has to fetch, basecall or demultiplex its reads, and for ``--save``. A bare
+control name that fits several other conditions stops MONSDA here even if only one of these
+samples has FASTQ files: please qualify the name. What only the files can show is checked once
+more before the first step that reads them, after FETCH, BASECALL and DEMUX: a control or key
+that names a sample of ``SETTINGS`` without FASTQ files. The message is the one of the table,
+followed by ``This is the result with the samples found in FASTQ: a sample that SETTINGS lists
+and that has no FASTQ file is not part of the run.`` See :ref:`config-file` for ``COMPARABLE``.
 
 How to read the QC
 ------------------

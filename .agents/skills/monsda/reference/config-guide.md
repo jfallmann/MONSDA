@@ -187,7 +187,11 @@ Each step listed in `WORKFLOWS` needs:
     be qualified the same way. Several candidates in other conditions need the
     qualified name.
   - A control or key that matches no sample of the step (`EXCLUDE`d samples do
-    not count) stops generation with an error.
+    not count), a sample as its own control and a cycle of controls
+    (`"a": "b"`, `"b": "a"`) stop MONSDA at startup, both engines, also with
+    `--save`: `PEAKS config invalid: ...`, no traceback. The names are checked
+    against the samples `SETTINGS` lists; `validate_config.py` reports the
+    same text.
   - `COMPARABLE` inside a condition replaces the step-level one for that
     condition's samples.
   - `--broad` in `FINDPEAKS` (set per condition, both engines) switches that
@@ -489,8 +493,9 @@ samples and the script cannot tell, it warns (tool option `IDR` outside a
 replicate pair, `PROFILE`/`ANNOTATE` without an annotation).
 
 Only MONSDA itself stops for, at `monsda --save`: differences of the "must
-agree" options between conditions, control names that match no sample (only a
-warning of the validator) or several conditions, another `COUNTTOOL` than
+agree" options between conditions, a control that `SETTINGS` lists but that
+has no FASTQ file (checked on the files before the first step),
+another `COUNTTOOL` than
 featureCounts, a condition without `DE` entry that holds samples to
 count, a comparison of `DE.COMPARABLE` that names a group without a counted
 sample, samples that get the same label, and what the conditions of one run
