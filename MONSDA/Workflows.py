@@ -2283,6 +2283,54 @@ def _make_post_set(
 
 
 @check_run
+def _summary_snippets(lines, envlist):
+    """lines of the summary report with the snippets of all combinations
+
+    A snippet starts with the heading of its step (``# ...``). The snippets of
+    one step stand below one such heading, sorted by the name of the snippet
+    (tool and analysis set) and then by the combination: the tabs of the
+    report are grouped and the same for every run of a config. The steps come
+    in the order of their first snippet.
+
+    Parameters
+    ----------
+    lines : list
+        lines of the report so far (its header)
+    envlist : list
+        combinations (directories below REPORTS/SUMMARY/RmdSnippets) whose
+        snippets are collected, empty for the snippets of that directory itself
+
+    Returns
+    -------
+    list
+        the lines with those of the snippets added
+    """
+    logid = scriptname + ".Workflows_summary_snippets: "
+    snippets = set()
+    for scombo in sorted(set(str(x) for x in envlist)) or [""]:
+        snippath = str.join(os.sep, ["REPORTS", "SUMMARY", "RmdSnippets", scombo + os.sep + "*"])
+        snippets.update(x for x in glob.glob(snippath) if os.path.isfile(x))
+    snippets = sorted(snippets, key=lambda x: (os.path.basename(x), x))
+    log.debug(f"{logid} snippets found: {snippets}")
+
+    lines = list(lines)
+    sections = dict()
+    for snippet in snippets:
+        body = lines
+        with open(snippet, "r") as read_file:
+            for line in read_file.readlines():
+                if line.startswith("# "):
+                    body = sections.setdefault(line, list())
+                else:
+                    body.append(line)
+        if body and not body[-1].endswith("\n"):
+            body.append("\n")
+    for heading, body in sections.items():
+        lines.append(heading)
+        lines.extend(body)
+    return lines
+
+
 def make_summary(config, subdir, loglevel, combinations=None):
     logid = scriptname + ".Workflows_make_summary: "
 
@@ -2308,21 +2356,7 @@ def make_summary(config, subdir, loglevel, combinations=None):
         lines.append("\n\n")
 
     # Add rMarkdown snippets
-    if len(envlist) == 0:
-        envlist.append("")
-    for scombo in envlist:
-        scombo = str(scombo) + os.sep
-        snippath = str.join(os.sep, ["REPORTS", "SUMMARY", "RmdSnippets", scombo + "*"])
-        snippets = [x for x in glob.glob(snippath) if os.path.isfile(x)]
-
-        log.debug(f"{logid} snippets found: {snippets} for path: {snippath}")
-        for snippet in snippets:
-            with open(snippet, "r") as read_file:
-                for line in read_file.readlines():
-                    if line.startswith("# "):
-                        lines = [[l] for l in "@$@".join(lines).split(line)]
-                    lines[0].append(line)
-            lines = "".join(sum(lines, [])).split("@$@")
+    lines = _summary_snippets(lines, envlist)
 
     if os.path.exists(output):
         os.rename(output, output + ".bak")
@@ -5534,21 +5568,7 @@ def nf_make_summary(config, subdir, loglevel, combinations=None):
         lines.append("\n\n")
 
     # Add rMarkdown snippets
-    if len(envlist) == 0:
-        envlist.append("")
-    for scombo in envlist:
-        scombo = str(scombo) + os.sep
-        snippath = str.join(os.sep, ["REPORTS", "SUMMARY", "RmdSnippets", scombo + "*"])
-        snippets = [x for x in glob.glob(snippath) if os.path.isfile(x)]
-
-        log.debug(f"{logid} snippets found: {snippets} for path: {snippath}")
-        for snippet in snippets:
-            with open(snippet, "r") as read_file:
-                for line in read_file.readlines():
-                    if line.startswith("# "):
-                        lines = [[l] for l in "@$@".join(lines).split(line)]
-                    lines[0].append(line)
-            lines = "".join(sum(lines, [])).split("@$@")
+    lines = _summary_snippets(lines, envlist)
 
     if os.path.exists(output):
         os.rename(output, output + ".bak")

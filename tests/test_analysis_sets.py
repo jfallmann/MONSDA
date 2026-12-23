@@ -1028,6 +1028,30 @@ def test_skipped_condition_is_named_once(tmp_path, monkeypatch, caplog):
 # --------------------------------------------------------------------------- #
 
 
+def test_summary_collects_the_snippets_in_a_fixed_order(tmp_path, monkeypatch):
+    """The snippets were taken in the order the file system lists them and each one was put
+    in front of the others of its step: the tabs of tools and sets came mixed, in an order
+    that could differ between two runs of the same config."""
+    monkeypatch.chdir(tmp_path)
+    names = {"star": ["edger_DE-tau", "deseq2_DE-sigma", "dexseq_DEU", "edger_DE-sigma", "deseq2_DE-tau"],
+             "hisat2": ["deseq2_DE-sigma"]}
+    for combo, snippets in names.items():
+        for name in snippets:
+            step = "Differential Exon Usage" if name.endswith("DEU") else "Differential Gene Expression"
+            snippet = tmp_path / "REPORTS/SUMMARY/RmdSnippets" / combo / f"{name}.Rmd"
+            snippet.parent.mkdir(parents=True, exist_ok=True)
+            snippet.write_text(f"# {step} {{.tabset}} \n\n## {name} {combo}\n\ntext of {name}\n")
+    lines = "".join(mw._summary_snippets(["header\n"], ["star", "hisat2", "star"]))
+    assert lines.startswith("header\n")
+    headings = [x[2:].strip() for x in lines.splitlines() if x.startswith("# ") or x.startswith("## ")]
+    assert headings == [
+        "Differential Gene Expression {.tabset}", "deseq2_DE-sigma hisat2", "deseq2_DE-sigma star",
+        "deseq2_DE-tau star", "edger_DE-sigma star", "edger_DE-tau star",
+        "Differential Exon Usage {.tabset}", "dexseq_DEU star",
+    ]
+    assert lines.count("text of ") == 6
+
+
 def test_summary_snippet_of_every_template_lies_below_the_directory_of_the_set():
     """{combo} ends with <tool>-<set>, {scombo} is the same for all sets: a snippet path built
     from {scombo} is one file for all sets of a step (dexseq_DEU.smk did that)."""
