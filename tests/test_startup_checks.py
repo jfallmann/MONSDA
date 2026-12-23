@@ -209,19 +209,33 @@ def _de_exclude(*names):
     return mutate
 
 
+# what every warning of DE says, whatever the configured scripts do
+NOT_RECOMMENDED = (
+    "DE without replicates is not recommended: the p-values and the FDR of a comparison "
+    "that is tested with a fixed BCV (fallback of EDGER.R, EDGER_no_rep.R) are not valid "
+    "statistics. "
+)
+SEE_DOCS = 'See the section "DE without replicates" of the documentation (workflows).'
+
+
 def test_group_with_a_single_sample_is_a_warning_and_no_stop(rundir, monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         message, reached = _start(rundir, monkeypatch, _config(_de_exclude("KO_ip2")), "--save")
     assert message is None and reached
     warnings = _records(caplog, "WARNING", "a single sample")
     assert len(warnings) == 1, warnings
+    assert not _records(caplog, "ERROR", "")
     assert (
         "DE: the group KO (Ecoli/KO/KO_ip1) has a single sample and takes part in the "
-        "comparison WT-vs-KO"
+        "comparison WT-vs-KO. DE needs replicates, at least two samples in every group that "
+        "is compared. " + NOT_RECOMMENDED
     ) in warnings[0]
     assert "In WT-vs-KO only one group has a single sample" in warnings[0]
-    assert '"TOOLS": {"edger": "Analysis/DE/EDGER_no_rep.R"}' in warnings[0]
-    assert '"DE without replicates"' in warnings[0]
+    assert (
+        "The workaround for data without replicates is Analysis/DE/EDGER_no_rep.R, which "
+        'tests with a fixed BCV: "TOOLS": {"edger": "Analysis/DE/EDGER_no_rep.R"}. ' + SEE_DOCS
+    ) in warnings[0]
+    assert warnings[0].count(NOT_RECOMMENDED) == 1 and warnings[0].endswith(SEE_DOCS)
 
 
 def test_what_the_scripts_do_follows_the_samples_that_are_counted():
@@ -253,6 +267,9 @@ def test_what_the_scripts_do_follows_the_samples_that_are_counted():
     ) in side
     # what the scripts do is only said for one group on each side
     assert "both groups" not in side and "only one group" not in side
+    # that it is not recommended and gives no valid statistics is said in every case
+    for msg in (on_peaks, on_genes, side):
+        assert msg.count(NOT_RECOMMENDED) == 1 and msg.endswith(SEE_DOCS)
 
 
 def test_the_warning_speaks_of_the_configured_scripts_only():
@@ -263,7 +280,13 @@ def test_the_warning_speaks_of_the_configured_scripts_only():
     # the script for data without replicates next to DESEQ2.R: the warning stays
     [msg] = mp.check_de_replicates(_config(mutate))
     assert "No group of the run has replicates: Analysis/DE/DESEQ2.R stops in R" in msg
-    assert "EDGER.R" not in msg and "leave deseq2 out of TOOLS" in msg
+    # EDGER.R is not configured: only the general statement names its fallback
+    assert "Analysis/DE/EDGER.R" not in msg and msg.count("EDGER.R") == 1
+    assert msg.count(NOT_RECOMMENDED) == 1
+    assert (
+        "Analysis/DE/EDGER_no_rep.R of this config is a workaround that tests with a fixed "
+        "BCV. There is no such script for DESeq2: leave deseq2 out of TOOLS. " + SEE_DOCS
+    ) in msg
 
 
 def test_no_warning_with_replicates_or_with_the_script_for_data_without(caplog):
@@ -290,6 +313,8 @@ def test_deu_is_warned_without_the_fallback_of_de():
     [deu] = mp.check_de_replicates(_config(mutate))
     assert deu.startswith("DEU: the group KO (Ecoli/KO/KO_ip1) has a single sample")
     assert "no fallback for DEU" in deu and "EDGER" not in deu
+    # the statement on a test with a fixed BCV is one of DE
+    assert "fixed BCV" not in deu and deu.endswith(SEE_DOCS)
 
 
 # --- a REFERENCE or ANNOTATION file that does not exist ----------------------

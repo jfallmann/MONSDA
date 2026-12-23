@@ -118,7 +118,9 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
 * A group of 'GROUPS' with a single sample that takes part in a comparison of DE, DEU, DAS or DTU
   does not stop MONSDA. It is a ``WARNING``, in a run and with ``--save``, that names the group,
   its sample and the comparisons: these steps need replicates, at least two samples in every
-  compared group. See :ref:`de-without-replicates` for what the scripts do with such a group.
+  compared group. For DE it says as well that DE without replicates is not recommended and that
+  the p-values and the FDR of a comparison tested with a fixed BCV are not valid statistics. See
+  :ref:`de-without-replicates` for what the scripts do with such a group.
 
 .. _config-samplesheet-demux:
 

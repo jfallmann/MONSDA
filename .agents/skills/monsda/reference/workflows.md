@@ -33,11 +33,13 @@ for it, it logs one `WARNING` per step and analysis set at startup, also with
 `--save` (`DE: the group <group> (<sample>) has a single sample and takes part
 in the comparison <name>. ...`, with what the configured scripts will do; also
 for DEU, DAS, DTU; none if the only configured script is `EDGER_no_rep.R`).
-`validate_config.py` does not check it. With one sample per group generation
-and dry run pass, the steps before DE and the counting run, and the R script
-of the DE step stops.
-Ask for the replicates per group before building the config, and read the
-`WARNING` records of `monsda --save`.
+For DE the record says `DE without replicates is not recommended: the
+p-values and the FDR of a comparison that is tested with a fixed BCV (fallback
+of EDGER.R, EDGER_no_rep.R) are not valid statistics` and ends with the name
+of the docs section. `validate_config.py` does not check it. With one sample
+per group generation and dry run pass, the steps before DE and the counting
+run, and the R script of the DE step stops. Ask for the replicates per group
+before building the config, and read the `WARNING` records of `monsda --save`.
 
 **Not recommended.** DE without replicates is not recommended. The fallback
 of `EDGER.R` and `EDGER_no_rep.R` are workarounds with an assumed dispersion:

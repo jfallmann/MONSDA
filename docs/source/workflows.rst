@@ -565,7 +565,10 @@ MONSDA does not stop for a group with a single sample, it warns. When it starts,
 ``--save``, a ``WARNING`` on the console and in ``LOGS/MONSDA.log`` names every group with a
 single sample that takes part in a comparison, its sample and the comparisons, and says what the
 scripts named in ``TOOLS`` will do: ``DE: the group <group> (<sample>) has a single sample and
-takes part in the comparison <name>. ...``. It is one record per step, with analysis sets one per
+takes part in the comparison <name>. ...``. For DE the record also says ``DE without replicates
+is not recommended: the p-values and the FDR of a comparison that is tested with a fixed BCV
+(fallback of EDGER.R, EDGER_no_rep.R) are not valid statistics``, and it ends with the title of
+this section. It is one record per step, with analysis sets one per
 step and set. The samples are those the step counts, without ``EXCLUDE`` and, for DE on consensus
 peaks, without the controls of the peak calling. Every group of a comparison is looked at on its
 own. There is no warning if every compared group has two or more samples, and none if

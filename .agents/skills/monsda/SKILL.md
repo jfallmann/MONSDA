@@ -70,7 +70,9 @@ DE needs replicates: at least two samples in every group that is compared
 controls do not count). Know the number per group before building a config
 with `DE`, and ask if the user did not say. Nothing stops for it: MONSDA only
 logs a `WARNING` at startup (`DE: the group <group> (<sample>) has a single
-sample ...`, also with `--save`; read it and tell the user) and
+sample ... DE without replicates is not recommended: the p-values and the FDR
+of a comparison that is tested with a fixed BCV ... are not valid statistics
+...`, also with `--save`; read it and tell the user) and
 `scripts/validate_config.py` has no check, so a config
 with one sample per group generates and dry-runs cleanly, runs every step
 before DE and the counting, and only then the R script of the DE step stops

@@ -6017,6 +6017,13 @@ def check_de_exclude(config: dict) -> list:
 REPLICATE_STEPS = ("DE", "DEU", "DAS", "DTU")
 NO_REP_SCRIPT = "EDGER_no_rep.R"
 NO_REP_DOCS = 'See the section "DE without replicates" of the documentation (workflows).'
+# what every warning for DE says of a test without replicates, whatever the
+# configured scripts do: both ways to a result are workarounds
+NO_REP_STATEMENT = (
+    "DE without replicates is not recommended: the p-values and the FDR of a "
+    "comparison that is tested with a fixed BCV (fallback of EDGER.R, "
+    f"{NO_REP_SCRIPT}) are not valid statistics. "
+)
 
 
 def check_de_replicates(config: dict) -> list:
@@ -6026,8 +6033,10 @@ def check_de_replicates(config: dict) -> list:
     config without them passes every other check, and the R step of DE stops
     after the mapping and the counting, or tests with a fixed dispersion. The
     warning names the groups, their comparisons and what the scripts of DE do
-    then. Never an error: a user may want exactly that run, and a config this
-    check cannot read is left to the step.
+    then, and says for DE that this is not recommended and that the p-values
+    and the FDR of a test with a fixed dispersion are not valid statistics
+    (NO_REP_STATEMENT). Never an error: a user may want exactly that run, and
+    a config this check cannot read is left to the step.
 
     The samples are those the step counts, as SETTINGS lists them: of the
     conditions with an entry in the step, without EXCLUDE, for DE on consensus
@@ -6136,6 +6145,7 @@ def _single_sample_groups(config: dict, step: str) -> list:
                 f"MONSDA has no script for data without replicates and no fallback for {step}. "
             )
         else:
+            msg += NO_REP_STATEMENT
             alone = len(shipped) == 1
             if not shipped:
                 # a script of the user next to NO_REP_SCRIPT, nothing is known of it
@@ -6165,12 +6175,14 @@ def _single_sample_groups(config: dict, step: str) -> list:
                     )
             if NO_REP_SCRIPT in scripts:
                 msg += (
-                    f"Analysis/DE/{NO_REP_SCRIPT} of this config tests with a fixed BCV. "
+                    f"Analysis/DE/{NO_REP_SCRIPT} of this config is a workaround that "
+                    + "tests with a fixed BCV. "
                     + "There is no such script for DESeq2: leave deseq2 out of TOOLS. "
                 )
             else:
                 msg += (
-                    f'For data without replicates there is Analysis/DE/{NO_REP_SCRIPT}, which '
+                    "The workaround for data without replicates is "
+                    + f"Analysis/DE/{NO_REP_SCRIPT}, which "
                     + 'tests with a fixed BCV: "TOOLS": {"edger": "Analysis/DE/'
                     + f'{NO_REP_SCRIPT}"}}. '
                 )
