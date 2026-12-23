@@ -59,15 +59,28 @@ def _shells(name):
 CASES = [(name, i) for name in TEMPLATES for i in range(len(_shells(name)))]
 
 
-@pytest.mark.parametrize("name,index", CASES)
-def test_names_are_set_after_the_tool_option(name, index):
-    shell = _shells(name)[index]
-    assert shell.count("{params.qpara}") == 1
-    assert shell.index("{params.qpara}") < shell.index(' -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" ')
+def _distinct():
+    """The first rule of every different shell text. Most of the rules share their text, a
+    rule that gets a text of its own becomes a case of its own."""
+    first = {}
+    for name, index in CASES:
+        first.setdefault(_shells(name)[index], (name, index))
+    return list(first.values())
+
+
+def test_names_are_set_after_the_tool_option():
+    names = ' -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" '
+    wrong = []
+    for name, index in CASES:
+        shell = _shells(name)[index]
+        if not (shell.count("{params.qpara}") == 1 and names in shell
+                and shell.index("{params.qpara}") < shell.index(names)):
+            wrong.append((name, index))
+    assert wrong == []
 
 
 @pytest.mark.parametrize("mpara", ["", "--title ChIP_QC", "-i ChIP -n my_report.html", "--filename other"])
-@pytest.mark.parametrize("name,index", CASES)
+@pytest.mark.parametrize("name,index", _distinct())
 def test_report_keeps_its_name(tmp_path, name, index, mpara):
     bindir = tmp_path / "bin"
     bindir.mkdir()
