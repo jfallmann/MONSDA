@@ -2845,13 +2845,17 @@ def nf_fetch_params(
     # Peak Calling Variables
     if "PEAKS" in config:
         PEAKCONF = mu.sub_dict(config["PEAKS"], SETUP)
-        REF = PEAKCONF.get("REFERENCE")
+        # same lookup as header.smk, for REFERENCE and ANNOTATION: condition,
+        # tool, step level. The sub-config of a post-processing step carries the
+        # override of ANNOTATION on step level
+        PEAKTOOLCONF = PEAKCONF.get(mp.env_bin_from_config(config, "PEAKS")[1]) or {}
+        REF = PEAKCONF.get(
+            "REFERENCE",
+            PEAKTOOLCONF.get("REFERENCE", config["PEAKS"].get("REFERENCE")),
+        )
         if REF:
             REFERENCE = REF
             REFDIR = str(os.path.dirname(REFERENCE))
-        # same lookup as header.smk: condition, tool, step level. The sub-config
-        # of a post-processing step carries the override on step level
-        PEAKTOOLCONF = PEAKCONF.get(mp.env_bin_from_config(config, "PEAKS")[1]) or {}
         ANNOPEAK = PEAKCONF.get(
             "ANNOTATION",
             PEAKTOOLCONF.get("ANNOTATION", config["PEAKS"].get("ANNOTATION")),

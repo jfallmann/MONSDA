@@ -380,12 +380,23 @@ def test_nextflow_same_ip_name_in_two_conditions(tmp_path, monkeypatch):
     assert sorted(ret["LONGSAMPLES"].split(",")) == ["A/in1", "A/ip1", "B/in1", "B/ip1"]
 
 
-def _set_annotation(level):
+def _set_annotation(level, key="ANNOTATION", value="GENOMES/own.gtf"):
     def tweak(cfg):
         target = {"step": cfg["PEAKS"], "condition": cfg["PEAKS"]["A"],
                   "tool": cfg["PEAKS"]["A"]["macs2"]}[level]
-        target["ANNOTATION"] = "GENOMES/own.gtf"
+        target[key] = value
     return tweak
+
+
+@pytest.mark.parametrize("level", ["step", "condition", "tool"])
+def test_nextflow_reads_the_reference_of_peaks_where_snakemake_does(tmp_path, monkeypatch, level):
+    """REF of header.smk: the entry of the condition, then that of the tool, then the level
+    of the step of the config the sub-workflow gets. Nextflow read the first one only."""
+    ret = _nf_params(tmp_path, monkeypatch, {"A": ["ip1", "in1"]}, {"ip1": "in1"},
+                     tweak=_set_annotation(level, "REFERENCE", "GENOMES/alt/own.fa"))
+    for key, end in (("PEAKREF", "GENOMES/alt/own.fa"), ("REFERENCE", "GENOMES/alt/own.fa"),
+                     ("PEAKREFDIR", "GENOMES/alt"), ("REFDIR", "GENOMES/alt")):
+        assert str(ret[key]).endswith(end), (key, ret[key])
 
 
 @pytest.mark.parametrize("level", ["step", "condition", "tool"])
