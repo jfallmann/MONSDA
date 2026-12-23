@@ -24,7 +24,9 @@ Full human docs: `docs/source/config.rst`, `docs/source/conditiontree.rst`,
   Available steps: see `reference/workflows.md`.
 - `VERSION` must equal the installed `MONSDA.__version__` for the interpreter
   that will run the job, or the run aborts.
-- `MAXTHREADS` caps `-j` passed on the CLI.
+- `MAXTHREADS` caps `-j` passed on the CLI. Most rules ask for `MAXTHREADS`
+  threads, so a Snakemake run without `--executor` or `--profile` runs one such
+  rule at a time; for parallel jobs see "On a cluster" in `reference/cli.md`.
 - `BINS`: path to custom user scripts; advanced/rare, leave `""` otherwise.
 
 ### Rerunning on an existing output directory
@@ -341,7 +343,9 @@ files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
   there is no key that marks a sample as input, and `TYPES` is not read by
   PEAKS. A sample that is not a value of `COMPARABLE` is called as IP, also an
   input; without any `COMPARABLE` every sample is called as IP without control.
-  An IP without entry is called without control (log line only, no error).
+  An IP without entry is called without control. That is no error, also when
+  the entry was only forgotten: its rows in `peak_summary.tsv` have the status
+  `called without control: none assigned`, check for it after the PEAKS step.
 - `EXCLUDE` (`PEAKS.EXCLUDE`, `DE.EXCLUDE`, same for every step): an entry is
   the bare name (every condition with such a sample) or the name with its
   condition path (`Ecoli/KO/KO_ip2`, one sample). MONSDA's error messages name
@@ -385,7 +389,7 @@ CONSENSUS is a tool option (PEAKS.<condition>.<tool>.OPTIONS.CONSENSUS)`.
 | Option | Passed to | Between conditions |
 |---|---|---|
 | `FINDPEAKS` | `macs2/macs3 callpeak` (`--broad` gives broadPeak); `-t`, `-c`, `-n`/`--name`, `--outdir`, `-f`/`--format` are set by the rule and stop MONSDA at startup | may differ |
-| `FILTER` | `samtools view`, e.g. `-q 30 -F 1804`; must select reads, not change the output (`-c`, `-o`, `-U` and their long forms stop MONSDA at startup) | may differ |
+| `FILTER` | `samtools view`, e.g. `-q 30 -F 1804` (keeps supplementary alignments, `-F 3852` removes them as well); must select reads, not change the output (`-c`, `-o`, `-U` and their long forms stop MONSDA at startup). Also filters the control of the IP, see below | may differ |
 | `CONSENSUS` | not a command line: `minreps=<n>`, n >= 1, default `minreps=2` (replicates of a group that need the peak; a group smaller than n keeps all its peaks) | must agree |
 | `IDR` | `idr`, needs `PEAKS.IDR` | agree within a group |
 | `PRESEQ`, `CROSSCORR` | `preseq lc_extrap`, `run_spp.R` | may differ |
@@ -410,7 +414,9 @@ data, MACS otherwise fails where it cannot build its model.
 `PEAKS.<ID>.<CONDITION>.macs3` without an entry skips the condition for the
 tool (see `COMPARABLE` above); its samples can still be controls, and are then
 filtered with the `FILTER` of their IP samples (which have to agree within one
-run) and the blacklist.
+run) and the blacklist. That holds with and without `SET`. Only an entry for
+the tool in the condition of the inputs changes it: the inputs then take the
+`FILTER` of that entry, and none if it has no `FILTER`.
 
 ### DE on peaks
 

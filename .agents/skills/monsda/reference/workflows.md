@@ -95,7 +95,11 @@ with a set `bwa-picard/macs3-<set>`), `<type>` the BAM type
    found in BAM header`); `track`, `browser`, `#` and empty lines are skipped.
    A control from a condition outside the run (no entry for the tool, or of
    another set) is filtered with its own `FILTER` if its condition has an entry
-   for the tool, else with the `FILTER` of its IPs, which have to agree.
+   for the tool, else with the `FILTER` of its IPs, which have to agree. That
+   holds with and without `SET`: inputs in a condition without entry take the
+   `FILTER` of their IPs, an entry for the tool in the condition of the inputs
+   replaces it (no `FILTER` in that entry: none). `-F 1804` keeps
+   supplementary alignments, `-F 3852` removes them as well.
 2. **Peak calling** on the filtered BAMs: `PEAKS/<combo>/<condition>/<sample>_peak_<type>.bed.gz`
    (narrowPeak, or broadPeak with `--broad`) plus the MACS files. A control BAM
    without reads is dropped (call without `-c`, `WARNING: control <bam> has no
@@ -114,7 +118,9 @@ with a set `bwa-picard/macs3-<set>`), `<type>` the BAM type
    status (`called with control`, `called without control: none assigned`,
    `WARNING: called without control: the control has no fragments`, `WARNING:
    not called: the IP has no fragments`); the `WARNING` lines are also printed
-   in the log of the run. The fragments are what MACS counts for the call in
+   in the log of the run. `none assigned` is no `WARNING` line: it is an IP
+   without entry in `PEAKS.COMPARABLE`, which stops no run, so check the
+   status column for it after the PEAKS step. The fragments are what MACS counts for the call in
    the filtered BAMs: all alignment records of a single-end sample (format
    `BAM`), the read pairs of a paired-end sample (format `BAMPE`, `samtools
    view -c -f 3 -F 2956`, the "total fragments" of the MACS log; half the
@@ -178,6 +184,14 @@ changed, so counts and peaks based on them change. Snakemake reruns the
 changed steps and everything after them in an existing directory, also for
 single-end data (same results there). `--rerun-triggers mtime` at the end of
 the `monsda` call avoids the rerun; results of both versions are then mixed.
+
+**Reruns and run time.** `umi_tools dedup` picks the read it keeps of a
+duplicate group at random among equally good ones: two runs agree in the read
+counts and differ in the reads, unless a seed is set in the tool option
+`DEDUP` (`DEDUP.<ID>.<CONDITION>.umitools.OPTIONS.DEDUP: "--random-seed 1"`).
+With Snakemake, a run without `--executor` or `--profile` runs one rule that
+asks for `MAXTHREADS` threads at a time (startup WARNING `Most rules request
+MAXTHREADS ...`); for parallel jobs see "On a cluster" in `reference/cli.md`.
 
 ## DEMUX pools
 
