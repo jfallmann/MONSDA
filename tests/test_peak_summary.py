@@ -682,3 +682,41 @@ def test_monsda_reads_the_summary_after_each_peaks_run_of_both_engines(tmp_path,
     events.clear()
     run(str(tmp_path / "config.json"), ".", True, 2, None, "INFO", save=True, optionalargs=[])
     assert events == []
+
+
+@pytest.mark.parametrize("end", [None, RuntimeError("stop"), SystemExit(1)], ids=["ends", "raises", "exits"])
+def test_monsda_repeats_the_peak_warnings_when_it_ends(tmp_path, monkeypatch, end):
+    """main() prints the block of the peak warnings after the run of the engine: when the run
+    ended, when it raised, and when a failed job ended MONSDA (runjob calls sys.exit)."""
+    import json
+
+    import MONSDA
+    mr = pytest.importorskip("MONSDA.RunMONSDA")
+    import test_peaks_pairing as pairing
+
+    cfg = pairing._skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, drop=None)
+    cfg["VERSION"] = MONSDA.__version__
+    (tmp_path / "config.json").write_text(json.dumps(cfg))
+    events = []
+
+    def run(*args, **kwargs):
+        events.append("run")
+        if end is not None:
+            raise end
+
+    monkeypatch.setattr(mr, "run_snakemake", run)
+    monkeypatch.setattr(mr, "_peak_warning_block", lambda logid: events.append("block"))
+    # main() starts 'snakemake -v' for a debug line, sets this variable and the log level
+    monkeypatch.setattr(mr.mw, "sm_check_version", lambda version: True)
+    monkeypatch.setenv("MONSDA_SHELL_EXECUTABLE", "/bin/bash")
+    monkeypatch.setattr(sys, "argv", ["monsda", "-c", "config.json", "-d", ".", "-j", "2"])
+    level = mr.log.level
+    try:
+        if isinstance(end, SystemExit):
+            with pytest.raises(SystemExit):
+                mr.main()
+        else:
+            mr.main()
+    finally:
+        mr.log.setLevel(level)
+    assert events == ["run", "block"]
