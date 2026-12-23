@@ -1397,6 +1397,10 @@ def main():
         except mu.ConfigError as err:
             sys.exit("DE config invalid: " + str(err))
 
+        # DE, DEU, DAS, DTU: a compared group with a single sample is a warning
+        # that says what the scripts do without replicates, never an error
+        mp.check_de_replicates(config)
+
         if any(
             x.strip() in mp.TABLE_STEPS for x in str(config.get("WORKFLOWS", "")).split(",")
         ):

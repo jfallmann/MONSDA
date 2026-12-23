@@ -185,3 +185,71 @@ def test_no_sample_with_a_control_is_one_warning_that_says_so(caplog):
     warnings = _records(caplog, "WARNING", "WITHOUT control")
     assert len(warnings) == 1, warnings
     assert "no sample has a control in PEAKS.COMPARABLE, all 8 samples" in warnings[0]
+
+
+# --- a compared group with a single sample -----------------------------------
+
+
+def _de_exclude(*names):
+    def mutate(config):
+        config["DE"]["EXCLUDE"] = list(names)
+    return mutate
+
+
+def test_group_with_a_single_sample_is_a_warning_and_no_stop(rundir, monkeypatch, caplog):
+    with caplog.at_level("WARNING"):
+        message, reached = _start(rundir, monkeypatch, _config(_de_exclude("KO_ip2")), "--save")
+    assert message is None and reached
+    warnings = _records(caplog, "WARNING", "a single sample")
+    assert len(warnings) == 1, warnings
+    assert (
+        "DE: the group KO (Ecoli/KO/KO_ip1) has a single sample and takes part in the "
+        "comparison WT-vs-KO"
+    ) in warnings[0]
+    assert "In WT-vs-KO only one group has a single sample" in warnings[0]
+    assert '"TOOLS": {"edger": "Analysis/DE/EDGER_no_rep.R"}' in warnings[0]
+    assert '"DE without replicates"' in warnings[0]
+
+
+def test_what_the_scripts_do_follows_the_samples_that_are_counted():
+    one_each = _de_exclude("WT_ip2", "KO_ip2")
+    # DE on peaks counts the IP samples only: no group with replicates is left
+    [on_peaks] = mp.check_de_replicates(_config(one_each))
+    assert "No group of the run has replicates" in on_peaks
+    assert "Analysis/DE/DESEQ2.R stop in R" in on_peaks
+
+    def genes(config):
+        one_each(config)
+        config["DE"].pop("COUNTON")
+        config["DE"].pop("PEAKTOOL")
+
+    # on genes the inputs are counted as well, and their groups have replicates
+    [on_genes] = mp.check_de_replicates(_config(genes))
+    assert "In WT-vs-KO both groups have a single sample" in on_genes
+    assert "fixed BCV of 0.4" in on_genes and "DESEQ2.R stops there" in on_genes
+
+
+def test_no_warning_with_replicates_or_with_the_script_for_data_without(caplog):
+    def no_rep(config):
+        _de_exclude("WT_ip2", "KO_ip2")(config)
+        config["DE"]["TOOLS"] = {"edger": "Analysis/DE/EDGER_no_rep.R"}
+
+    with caplog.at_level("WARNING"):
+        assert mp.check_de_replicates(_config()) == []
+        assert mp.check_de_replicates(_config(no_rep)) == []
+    assert not _records(caplog, "WARNING", "a single sample")
+
+
+def test_deu_is_warned_without_the_fallback_of_de():
+    def mutate(config):
+        config["WORKFLOWS"] += ", DEU"
+        config["DEU"] = {
+            "TOOLS": {"dexseq": "Analysis/DEU/DEXSEQ.R"},
+            "COMPARABLE": {"WT-vs-KO": [["WT"], ["KO"]]},
+            "EXCLUDE": ["KO_ip2"],
+            "Ecoli": {x: {"dexseq": {"OPTIONS": {"DEU": ""}}} for x in ("WT", "KO")},
+        }
+
+    [deu] = mp.check_de_replicates(_config(mutate))
+    assert deu.startswith("DEU: the group KO (Ecoli/KO/KO_ip1) has a single sample")
+    assert "no fallback for DEU" in deu and "EDGER" not in deu

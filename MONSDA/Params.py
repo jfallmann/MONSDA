@@ -6001,6 +6001,150 @@ def check_de_exclude(config: dict) -> list:
     return unmatched
 
 
+# the steps that compare the groups of SETTINGS, and the script of DE that is
+# made for data without replicates
+REPLICATE_STEPS = ("DE", "DEU", "DAS", "DTU")
+NO_REP_SCRIPT = "EDGER_no_rep.R"
+NO_REP_DOCS = 'See the section "DE without replicates" of the documentation (workflows).'
+
+
+def check_de_replicates(config: dict) -> list:
+    """warn for a compared group with a single sample, before anything is generated
+
+    DE, DEU, DAS and DTU need replicates in every group that is compared. A
+    config without them passes every other check, and the R step of DE stops
+    after the mapping and the counting, or tests with a fixed dispersion. The
+    warning names the groups, their comparisons and what the scripts of DE do
+    then. Never an error: a user may want exactly that run, and a config this
+    check cannot read is left to the step.
+
+    The samples are those the step counts, as SETTINGS lists them: of the
+    conditions with an entry in the step, without EXCLUDE, for DE on consensus
+    peaks without the controls of the peak calling, per analysis set. No
+    warning for DE if every script in DE.TOOLS is NO_REP_SCRIPT.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+
+    Returns
+    -------
+    list
+        the warnings that were logged, one per step and analysis set
+    """
+    logid = scriptname + ".Params_check_de_replicates: "
+    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    ret = list()
+    for step in REPLICATE_STEPS:
+        if step not in workflows or not mu.dict_inst(config.get(step)):
+            continue
+        try:
+            ret.extend(_single_sample_groups(config, step))
+        except Exception as err:
+            log.debug(logid + f"replicates of {step} not checked: {err!r}")
+    for msg in ret:
+        log.warning(logid + msg)
+    return ret
+
+
+def _single_sample_groups(config: dict, step: str) -> list:
+    """the messages of check_de_replicates for one step"""
+    section = config[step]
+    tools = section.get("TOOLS") if mu.dict_inst(section.get("TOOLS")) else dict()
+    if tools and all(os.path.basename(str(x)) == NO_REP_SCRIPT for x in tools.values()):
+        return list()
+    conditions = [
+        x for x in sequencing_keysets(config) if _step_has_entry(config, step, x)
+    ]
+    counted = _settings_samples(config, conditions, step)
+    if step == "DE" and de_counton(config) == "peaks":
+        counted = de_peak_samples(counted, config, settings=True)
+    comparable = section.get("COMPARABLE")
+    ret = list()
+    for setname, setconds in analysis_sets(config, step, conditions):
+        members = None if setconds is None else {tuple(x) for x in setconds}
+        samples = [
+            x
+            for x in counted
+            if members is None or tuple(x.split(os.sep)[:-1]) in members
+        ]
+        bygroup = dict()
+        for sample, group in zip(samples, peak_groups(samples, config)):
+            if group:
+                bygroup.setdefault(group, list()).append(sample)
+        if mu.dict_inst(comparable) and comparable:
+            comparisons = {
+                str(name): [
+                    [str(g) for g in (side if isinstance(side, (list, tuple)) else [side])]
+                    for side in sides
+                ]
+                for name, sides in comparable.items()
+                if isinstance(sides, (list, tuple))
+            }
+        else:
+            # all against all, see comparable_as_string
+            comparisons = {
+                f"{a}-vs-{b}": [[a], [b]]
+                for a, b in itertools.combinations(sorted(bygroup), 2)
+            }
+        single, both, one = dict(), list(), list()
+        for name, sides in comparisons.items():
+            lone = [
+                side
+                for side in sides
+                if sum(len(bygroup.get(g, [])) for g in side) == 1
+            ]
+            for side in lone:
+                single["+".join(side)] = [x for g in side for x in bygroup.get(g, [])][0]
+            if lone:
+                (both if len(lone) == len(sides) else one).append(name)
+        if not single:
+            continue
+        many = len(single) > 1
+        msg = (
+            f"{step}{' of ' + _set_label(setname) if setname else ''}: the "
+            + f"group{'s' if many else ''} "
+            + ", ".join(f"{g} ({s})" for g, s in single.items())
+            + f" {'have' if many else 'has'} a single sample and "
+            + f"{'take' if many else 'takes'} part in the "
+            + f"comparison{'s' if len(both + one) > 1 else ''} {', '.join(both + one)}. "
+            + f"{step} needs replicates, at least two samples in every group that is "
+            + "compared. "
+        )
+        if step != "DE":
+            msg += (
+                f"MONSDA has no script for data without replicates and no fallback for {step}. "
+            )
+        else:
+            if not any(len(x) > 1 for x in bygroup.values()):
+                msg += (
+                    "No group of the run has replicates: Analysis/DE/EDGER.R and "
+                    + "Analysis/DE/DESEQ2.R stop in R, after the counting. "
+                )
+            else:
+                if both:
+                    msg += (
+                        f"In {', '.join(both)} both groups have a single sample: "
+                        + "Analysis/DE/EDGER.R tests such a comparison with a fixed BCV of "
+                        + "0.4 instead of an estimated dispersion (it stops with "
+                        + "controlgenes=), Analysis/DE/DESEQ2.R stops there. "
+                    )
+                if one:
+                    msg += (
+                        f"In {', '.join(one)} only one group has a single sample: both "
+                        + "scripts test such a comparison as usual, with the dispersion "
+                        + "of the other group. "
+                    )
+            msg += (
+                f'For data without replicates there is Analysis/DE/{NO_REP_SCRIPT}, which '
+                + 'tests with a fixed BCV: "TOOLS": {"edger": "Analysis/DE/'
+                + f'{NO_REP_SCRIPT}"}}. '
+            )
+        ret.append(msg + NO_REP_DOCS)
+    return ret
+
+
 def _de_misplaced_keys(node: dict, path: list) -> list:
     """COUNTON and PEAKTOOL below the top level of DE, as dotted paths
 

@@ -546,9 +546,14 @@ estimate the dispersion, the variation between the samples of one group, from th
 Without replicates there is nothing to estimate it from, and the standard scripts
 (``Analysis/DE/DESEQ2.R`` and ``Analysis/DE/EDGER.R``) stop.
 
-MONSDA does not check the number of samples per group at startup yet. A config with one sample
-per group passes all checks, the steps before DE and the counting of the DE step run, and only
-then the R script fails:
+MONSDA does not stop for a group with a single sample, it warns. When it starts, also with
+``--save``, a ``WARNING`` names every group with a single sample that takes part in a comparison,
+its sample and the comparisons, and says what the scripts will do: ``DE: the group <group>
+(<sample>) has a single sample and takes part in the comparison <name>. ...``. The samples are
+those the step counts, without ``EXCLUDE`` and, for DE on consensus peaks, without the controls
+of the peak calling. There is no warning if ``Analysis/DE/EDGER_no_rep.R`` is the configured
+script. The run goes on: the steps before DE and the counting of the DE step run, and only then
+the R script fails:
 
 * DESeq2 stops with ``The design matrix has the same number of samples and coefficients to fit,
   so estimation of dispersion is not possible``.
@@ -618,7 +623,8 @@ significant features, a larger one fewer, and nothing in the data says which val
 not trust these p-values like those of a design with replicates. A run without replicates is a
 pilot at best: it ranks candidates for a follow-up, a statement on significance needs replicates.
 
-There is no such script and no such fallback for DEU, DAS and DTU.
+There is no such script and no such fallback for DEU, DAS and DTU. MONSDA warns at startup for a
+compared group with a single sample in these steps as well and says so.
 
 .. _de-on-peaks:
 
@@ -687,7 +693,8 @@ as does an empty ``COMPARABLE`` with fewer than two groups of counted samples.
 
 **Replicates.** As on genes, DE needs at least two counted samples, here IP samples, in every
 group that is compared. The controls of the peak calling are not counted and are no replicates of
-the IP samples. Nothing checks this at startup: with one IP sample per group the standard scripts
+the IP samples. MONSDA warns at startup for a compared group with a single IP sample and does not
+stop: with one IP sample per group the standard scripts
 stop in R, after the PEAKS run and the counting. :ref:`de-without-replicates` says what the
 scripts do then and how ``Analysis/DE/EDGER_no_rep.R``, the script for data without replicates,
 is selected.

@@ -68,8 +68,10 @@ Read the reference files below on demand (do not load all of them up front):
 DE needs replicates: at least two samples in every group that is compared
 (`GROUPS` in `SETTINGS`; for DE on peaks the IP samples of a group, the
 controls do not count). Know the number per group before building a config
-with `DE`, and ask if the user did not say. Nothing checks it for you: MONSDA
-has no startup check and `scripts/validate_config.py` none either, so a config
+with `DE`, and ask if the user did not say. Nothing stops for it: MONSDA only
+logs a `WARNING` at startup (`DE: the group <group> (<sample>) has a single
+sample ...`, also with `--save`; read it and tell the user) and
+`scripts/validate_config.py` has no check, so a config
 with one sample per group generates and dry-runs cleanly, runs every step
 before DE and the counting, and only then the R script of the DE step stops
 (DESeq2: `The design matrix has the same number of samples and coefficients to

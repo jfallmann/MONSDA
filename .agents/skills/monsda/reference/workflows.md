@@ -28,11 +28,15 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 
 Full docs: `docs/source/workflows.rst` ("DE without replicates").
 
-DE needs at least two samples in every compared group. MONSDA does not check
-this at startup (and `validate_config.py` does not): with one sample per group
-generation and dry run pass, the steps before DE and the counting run, and the
-R script of the DE step stops. Ask for the replicates per group before
-building the config.
+DE needs at least two samples in every compared group. MONSDA does not stop
+for it, it logs one `WARNING` per step at startup, also with `--save` (`DE:
+the group <group> (<sample>) has a single sample and takes part in the
+comparison <name>. ...`, with what the scripts will do; also for DEU, DAS,
+DTU; none if the configured script is `EDGER_no_rep.R`). `validate_config.py`
+does not check it. With one sample per group generation and dry run pass, the
+steps before DE and the counting run, and the R script of the DE step stops.
+Ask for the replicates per group before building the config, and read the
+`WARNING` records of `monsda --save`.
 
 | Samples in the two groups of a comparison | `DESEQ2.R` | `EDGER.R` | `EDGER_no_rep.R` |
 |---|---|---|---|
@@ -157,7 +161,7 @@ with a set `bwa-picard/macs3-<set>`), `<type>` the BAM type
    to gene-wise dispersions and figures may be placeholders, each with a
    `WARNING` in the log. Replicates are the IP samples of a group (controls
    are not counted): with one IP sample per group see "DE without replicates"
-   above, no startup check catches it.
+   above, MONSDA warns at startup and does not stop.
 
 Mixed layouts in one run are resolved per sample. Startup errors are reported as
 `PEAKS config invalid: ...` / `DE config invalid: ...` before any job runs.

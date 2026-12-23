@@ -438,7 +438,7 @@ called peaks (e.g. one in `PEAKS.EXCLUDE`) must be in `DE.EXCLUDE` as well.
 Groups are the `GROUPS` labels of the counted samples; empty `COMPARABLE`
 compares all against all of them, a comparison naming a group without a counted
 sample (e.g. the label of the inputs) is an error. Every compared group needs
-at least two IP samples; that is not checked at startup, see
+at least two IP samples; MONSDA only warns for it at startup, see
 `reference/workflows.md` ("DE without replicates"). Feature IDs are
 `consensus_000001` etc. `QUANT` can stay empty. Works with both engines. Do
 not switch `COUNTON` in a run directory that already holds DE results together
