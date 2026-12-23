@@ -13,6 +13,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 EXAMPLE = REPO / "configs" / "tutorial_chipseq.json"
+SETS_EXAMPLE = REPO / "configs" / "tutorial_chipseq_sets.json"
 VALIDATOR = REPO / ".agents" / "skills" / "monsda" / "scripts" / "validate_config.py"
 
 if not EXAMPLE.is_file():
@@ -25,8 +26,8 @@ import MONSDA.Utils as mu  # noqa: E402
 GENOME_FILES = ("ecoli.fa.gz", "ecoli.gtf.gz", "ecoli.gff.gz", "blacklist.bed")
 
 
-def _config(mutate=None):
-    config = json.loads(EXAMPLE.read_text())
+def _config(mutate=None, example=EXAMPLE):
+    config = json.loads(example.read_text())
     config["VERSION"] = MONSDA.__version__
     if mutate:
         mutate(config)
@@ -324,3 +325,20 @@ def test_a_file_the_run_finds_or_does_not_read_is_no_error(rundir, tmp_path_fact
     (genomes / "ecoli.chrom.sizes").unlink()
     with pytest.raises(mu.ConfigError, match=r"read by PEAKS\)"):
         mp.check_reference_files(_config())
+
+
+# --- one config error, one ERROR record --------------------------------------
+
+
+@pytest.mark.parametrize("example,ip", [(EXAMPLE, "KO_ip2"), (SETS_EXAMPLE, "fnr_aer_ip1")])
+def test_a_control_that_does_not_resolve_is_logged_once(rundir, monkeypatch, caplog, example, ip):
+    """Several startup checks resolve the controls. Those that go on without one do not
+    log the error, the check that stops MONSDA does."""
+    config = _config(lambda c: c["PEAKS"]["COMPARABLE"].__setitem__(ip, "no_such_input"), example)
+    with caplog.at_level("ERROR"):
+        message, reached = _start(rundir, monkeypatch, config, "--save")
+    assert not reached
+    assert message.startswith("PEAKS config invalid: PEAKS COMPARABLE sets control no_such_input")
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1, errors
+    assert errors[0].endswith(message.split(": ", 1)[1])

@@ -2797,7 +2797,7 @@ def _peak_control_use(config: dict) -> tuple:
     users, unresolved = dict(), None
     for sample in _settings_samples(config, called, "PEAKS"):
         try:
-            control = resolve_peak_control(sample, config, pool)
+            control = resolve_peak_control(sample, config, pool, quiet=True)
         except mu.ConfigError as err:
             unresolved = unresolved or err
             continue
@@ -3182,7 +3182,7 @@ def _check_set_references(config: dict, step: str, groups: dict) -> None:
                 called = _set_tool_conditions(step, tool, conditions, config)
                 for sample in _settings_samples(config, called, "PEAKS"):
                     try:
-                        control = resolve_peak_control(sample, config, pool)
+                        control = resolve_peak_control(sample, config, pool, quiet=True)
                     except mu.ConfigError:
                         # resolved with the samples found in FASTQ, the
                         # sub-workflow reports what does not resolve there
@@ -3679,7 +3679,7 @@ def _peak_comparable(sample: str, config: dict) -> dict:
     return pairlist
 
 
-def resolve_peak_control(sample: str, config: dict, samples: list):
+def resolve_peak_control(sample: str, config: dict, samples: list, quiet: bool = False):
     """resolve the control of an IP sample to one concrete sample
 
     A key or value of ``COMPARABLE`` qualified with its condition path is taken
@@ -3695,6 +3695,10 @@ def resolve_peak_control(sample: str, config: dict, samples: list):
         config json file parsed by snakemake.common.configfile
     samples : list
         samples to search the control in
+    quiet : bool, optional
+        True for a caller that catches the error and goes on without the
+        control: the error is raised, but not logged. The check that stops
+        MONSDA for it logs it, so that one mistake is one ERROR record
 
     Returns
     -------
@@ -3739,7 +3743,8 @@ def resolve_peak_control(sample: str, config: dict, samples: list):
             "A sample of the same name in another condition has to be named "
             "with its condition path."
         )
-        log.error(logid + msg)
+        if not quiet:
+            log.error(logid + msg)
         raise mu.ConfigError(msg)
     candidates = list()
     for x in samples:
@@ -3754,7 +3759,7 @@ def resolve_peak_control(sample: str, config: dict, samples: list):
         return (
             control
             if control in candidates
-            else _missing(ipname, control, logid, samples, config)
+            else _missing(ipname, control, logid, samples, config, quiet)
         )
     own = [c for c in candidates if os.path.dirname(c) == os.path.dirname(ipname)]
     if own:
@@ -3775,19 +3780,23 @@ def resolve_peak_control(sample: str, config: dict, samples: list):
             f"conditions ({conds}) but not in its own, please qualify it with "
             f"its condition path in PEAKS COMPARABLE, e.g. {example}"
         )
-        log.error(logid + msg)
+        if not quiet:
+            log.error(logid + msg)
         raise mu.ConfigError(msg)
-    return _missing(ipname, control, logid, samples, config)
+    return _missing(ipname, control, logid, samples, config, quiet)
 
 
-def _missing(ipname: str, control: str, logid: str, samples: list, config: dict):
+def _missing(
+    ipname: str, control: str, logid: str, samples: list, config: dict, quiet: bool = False
+):
     searched = ", ".join(sorted({_peak_sample(x, config) for x in samples}))
     msg = (
         f"PEAKS COMPARABLE sets control {control} for sample {ipname}, but no such "
         f"sample was found. Searched the samples of the PEAKS step (samples listed "
         f"in PEAKS EXCLUDE are not part of it): {searched}. Please check the config."
     )
-    log.error(logid + msg)
+    if not quiet:
+        log.error(logid + msg)
     raise mu.ConfigError(msg)
 
 
@@ -3910,7 +3919,7 @@ def _check_control_cycles(samples: list, config: dict, pool: list):
         chain = [_peak_sample(x, config)]
         while True:
             try:
-                control = resolve_peak_control(chain[-1], config, pool)
+                control = resolve_peak_control(chain[-1], config, pool, quiet=True)
             except mu.ConfigError:
                 # the control of a sample that is not called in this run
                 break
