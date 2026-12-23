@@ -9,8 +9,8 @@ MAPANNO = get_always('MAPPINGANNO')
 MAPPREFIX = get_always('MAPPINGPREFIX')
 MAPUIDX = MAPUIDX.replace('.idx','')
 
-IDXPARAMS = get_always('bwa_params_INDEX') ?: ''
-MAPPARAMS = get_always('bwa_params_MAP') ?: ''
+IDXPARAMS = get_always('bwa2_params_INDEX') ?: ''
+MAPPARAMS = get_always('bwa2_params_MAP') ?: ''
 
 IDXBIN = MAPBIN
 MAPBIN = MAPBIN
