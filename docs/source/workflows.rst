@@ -525,6 +525,90 @@ Includes DE, DEU, DAS and DTU
 
   ``k`` is chosen automatically (``ruvk=auto``, the default) by a permutation test on the control gene variance spectrum (parallel analysis, Buja & Eyuboglu 1992, the procedure ``sva::num.sv`` uses), capped so that at least one residual degree of freedom is left for dispersion estimation. Set ``ruvk=<integer>`` to pin it, or ``ruvk=0`` to switch the ``W`` covariates off. Asking for more factors than the data can estimate is an error, not a silent truncation. Every run writes the per-k diagnostics to ``Tables/DE_<tool>_<combo>_<contrast>_table_ruv_k_selection.tsv`` and ``Figures/DE_<tool>_<combo>_<contrast>_figure_RUV_k_selection.png``: variance explained per factor with its permutation p-value, the correlation of each factor with the spike-in size factors, its association with the condition under test, and what every additional factor does to the RLE spread, the within-group variance and the global log2 shift between the groups. Because the spike-in size factors and ``W`` are estimated from the same control genes they encode the same quantity whenever the spike-in was added per cell: a ``W`` strongly correlated with the size factors cancels the spike-in scale inside ``_ruv``, which is why the log warns about it and the ``global_log2_shift`` column quantifies it per k. The spike-anchored reading then lives in ``_norm`` and only there. A ``W`` that is associated with the condition under test is absorbing biology rather than nuisance and makes ``_ruv`` conservative; this is reported as well, never acted upon silently.
 
+.. _de-without-replicates:
+
+DE without replicates
+---------------------
+
+DE needs replicates: at least two samples in every group that is compared. DESeq2 and edgeR
+estimate the dispersion, the variation between the samples of one group, from the replicates.
+Without replicates there is nothing to estimate it from, and the standard scripts
+(``Analysis/DE/DESEQ2.R`` and ``Analysis/DE/EDGER.R``) stop.
+
+MONSDA does not check the number of samples per group at startup yet. A config with one sample
+per group passes all checks, the steps before DE and the counting of the DE step run, and only
+then the R script fails:
+
+* DESeq2 stops with ``The design matrix has the same number of samples and coefficients to fit,
+  so estimation of dispersion is not possible``.
+* edgeR warns ``No residual df: setting dispersion to NA`` and stops at the BCV plot with
+  ``'x' and 'y' lengths differ``.
+
+With Snakemake the message is in the log of the rule, e.g.
+``LOGS/<combo>/edger_DE/DE/edger/run_edger.log``, with Nextflow in the file ``log`` in the work
+directory of the failed task, which Nextflow names in its error (for DE on consensus peaks
+Nextflow prints the log with the error).
+
+MONSDA offers two ways to get a result all the same. Both replace the estimated dispersion by a
+fixed one, read **What a fixed BCV means** below before using them.
+
+**A single comparison without replicates.** If other groups of the run have replicates, but the
+two groups of one comparison have one sample each, ``EDGER.R`` does not stop (precisely: if the
+design of the comparison leaves no residual degree of freedom). It tests this comparison with a
+fixed BCV of 0.4 and the exact test of edgeR (``exactTest``) and logs
+``No residual degrees of freedom for contrast <name>: ... Falling back to a fixed BCV of 0.4 (edgeR
+exactTest) for this contrast.`` The BCV and QLDisp figures of the comparison are placeholders and
+the column ``stat`` of its tables is ``NA``. All other comparisons of the run are tested as usual.
+With ``controlgenes=`` there is no fallback, the script stops at this comparison. ``DESEQ2.R`` has
+no fallback either and stops at the comparison.
+
+A comparison in which only one of the two groups has a single sample is tested as usual by both
+scripts: the dispersion is then estimated from the replicates of the other group.
+
+**No replicates at all.** For data without replicates MONSDA ships a second edgeR script,
+``Analysis/DE/EDGER_no_rep.R``. Name it in ``TOOLS`` in place of ``EDGER.R``. The key stays
+``edger``, so the environment and the workflow are those of edgeR. There is no such script for
+DESeq2: leave ``deseq2`` out of ``TOOLS``.
+
+.. code-block:: json
+
+    "DE": {
+        "TOOLS": {"edger": "Analysis/DE/EDGER_no_rep.R"},
+        "COMPARABLE": {"WT-vs-KO": [["WT"], ["KO"]]},
+        "Ecoli": {
+            "WT": {
+                "edger": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "-t gene -g gene_id", "DE": "bcv=0.1"}}
+            },
+            "KO": {
+                "edger": {"OPTIONS": {"COUNTTOOL": "featureCounts", "QUANT": "-t gene -g gene_id", "DE": "bcv=0.1"}}
+            }
+        }
+    }
+
+The script estimates no dispersion. It reads the BCV (biological coefficient of variation, the
+square root of the dispersion) from the ``DE`` option ``bcv=<number>``, default ``0.2``, and tests
+every comparison of the run with it, also a comparison of groups that have replicates. The test is
+the exact test of edgeR, with covariates in the design a GLM with the same fixed dispersion. Give
+all conditions the same value. As typical values the script prints those of the edgeR user's
+guide: 0.4 for human data, 0.1 for genetically identical model organisms and 0.01 for technical
+replicates. ``design=`` and ``controlgenes=`` are read as well; with ``controlgenes=`` only the
+``_norm`` reading is added, there is no ``_ruv``.
+
+The result tables and the figures the workflow waits for have the file names of a run with
+``EDGER.R``, so the tables of significant features and the summary are written as usual. The MDS,
+BCV and QLDisp figures of the data set are empty placeholders. Those of the single comparisons and
+the CPM and TPM tables of ``EDGER.R`` are not written. The script writes no input for PostDE, keep
+``DE.POSTDE`` disabled with it. It runs with Snakemake and with Nextflow, and it is named in the
+same way for DE on consensus peaks (``"COUNTON": "peaks"``).
+
+**What a fixed BCV means.** The dispersion is not measured, it is assumed. The fold changes are
+those of the data, but the p-values follow from the assumed BCV: a smaller value gives more
+significant features, a larger one fewer, and nothing in the data says which value is right. Do
+not trust these p-values like those of a design with replicates. A run without replicates is a
+pilot at best: it ranks candidates for a follow-up, a statement on significance needs replicates.
+
+There is no such script and no such fallback for DEU, DAS and DTU.
+
 .. _de-on-peaks:
 
 DE on consensus peaks
@@ -589,6 +673,13 @@ the groups of the counted samples exist. With an empty ``COMPARABLE`` every grou
 samples is compared with every other one; the group labels of the controls take no part. A
 comparison of ``COMPARABLE`` that names a group without a counted sample stops MONSDA at startup,
 as does an empty ``COMPARABLE`` with fewer than two groups of counted samples.
+
+**Replicates.** As on genes, DE needs at least two counted samples, here IP samples, in every
+group that is compared. The controls of the peak calling are not counted and are no replicates of
+the IP samples. Nothing checks this at startup: with one IP sample per group the standard scripts
+stop in R, after the PEAKS run and the counting. :ref:`de-without-replicates` says what the
+scripts do then and how ``Analysis/DE/EDGER_no_rep.R``, the script for data without replicates,
+is selected.
 
 **Analysis sets.** With analysis sets (``SET`` in ``SETTINGS``, see :ref:`config-sets`) DE runs
 once per set, on the consensus peaks and the filtered BAMs of the PEAKS run of the same set, and
