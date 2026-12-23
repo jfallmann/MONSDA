@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 
 import argparse
+import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -248,6 +250,121 @@ def _check_peak_samples(config, postprocess, save=None) -> None:
         mp.check_peak_samples(config)
     except mu.ConfigError as err:
         sys.exit("PEAKS config invalid: " + str(err))
+
+
+# peak calls of this run that were made without their control or not at all, with
+# the table that says so: repeated in one block when MONSDA ends (_peak_warning_block)
+_PEAK_WARNINGS = list()
+
+PEAK_SUMMARY_COLUMNS = (
+    "sample", "bam_type", "control", "fragments_ip", "fragments_control", "peaks", "status"
+)
+
+
+def _peak_summary_table(job) -> str | None:
+    """Summary table of the peak calls that a PEAKS job of a MACS tool writes, None for other jobs.
+
+    job is what make_post (Snakemake file, sub-config) or nf_make_post (Nextflow file,
+    sub-config, tool parameters, parameters) returned for the run. The directory is the
+    one the run itself is given: SCOMBO of the Nextflow call, combo of the generated
+    Snakemake file. ``PEAKS/<combo>/peak_summary.tsv`` is written by the rule PeakSummary
+    of both engines.
+    """
+    try:
+        with open(job[1]) as fh:
+            tool = str(json.load(fh).get("PEAKSENV"))
+        if tool.split("_")[0] not in mp.DE_PEAK_TOOLS:
+            return None
+        if len(job) > 2:
+            combo = job[3].get("SCOMBO")
+        else:
+            with open(job[0]) as fh:
+                found = re.findall(r"^combo = '([^']+)'$", fh.read(), re.M)
+            combo = found[-1] if found else None
+    except (OSError, ValueError, AttributeError, IndexError, TypeError):
+        return None
+    if not combo or str(combo) == "None":
+        return None
+    return os.path.join("PEAKS", str(combo), "peak_summary.tsv")
+
+
+def _peak_call_warnings(table: str) -> list | None:
+    """One line for each peak call of a summary table that was made without its control or not at all.
+
+    The rows whose status starts with WARNING (scripts/Analysis/PeakSummary.py): an IP
+    whose control has no fragments is called without control, an IP without fragments is
+    not called. The lines are those the script prints when its rule runs, without the
+    leading "WARNING: " (they are logged as warnings). The last line counts them and
+    names the table.
+
+    Returns
+    -------
+    list or None
+        the lines, empty if every peak call got what the config assigns. None if there is
+        no table (e.g. a dry run) or it is not a summary table
+    """
+    try:
+        with open(table, encoding="utf-8") as fh:
+            lines = [x.rstrip("\n") for x in fh if x.strip()]
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not lines or tuple(lines[0].split("\t")) != PEAK_SUMMARY_COLUMNS:
+        return None
+    rows = [dict(zip(PEAK_SUMMARY_COLUMNS, x.split("\t"))) for x in lines[1:]]
+    ret = list()
+    for row in rows:
+        status = row.get("status") or ""
+        if not status.startswith("WARNING"):
+            continue
+        status = status[len("WARNING"):].lstrip(": ")
+        who = f"PEAKS: {row['sample']} ({row.get('bam_type')})"
+        if status == "called without control: the control has no fragments":
+            ret.append(
+                f"{who} was called WITHOUT control, its control {row.get('control')} has no fragments"
+            )
+        elif status == "not called: the IP has no fragments":
+            ret.append(f"{who} was not called, it has no fragments")
+        else:
+            ret.append(f"{who}: {status}")
+    if ret:
+        ret.append(
+            f"PEAKS: {len(ret)} of {len(rows)} peak calls without their control or "
+            f"without fragments, see {table}"
+        )
+    return ret
+
+
+def _report_peak_calls(job, logid) -> None:
+    """After a PEAKS run of a MACS tool: a WARNING record for every peak call without control.
+
+    The rule PeakSummary prints these lines, but MONSDA logs the output of a sub-workflow
+    as one INFO record when it has ended (runjob), where they are a few lines among
+    thousands. The table of the run is read instead of that output: it is the same file
+    for both engines, while the console text differs between them, and it also says so
+    when the rule did not run again because its table was up to date.
+    """
+    table = _peak_summary_table(job)
+    if table is None:
+        return
+    lines = _peak_call_warnings(table)
+    if lines is None:
+        log.debug(logid + f"no summary of the peak calls at {table}")
+        return
+    for line in lines:
+        log.warning(logid + line)
+    _PEAK_WARNINGS.extend(lines)
+
+
+def _peak_warning_block(logid) -> None:
+    """The warnings of the peak calls of the whole run once more, as the last lines of MONSDA."""
+    if not _PEAK_WARNINGS:
+        return
+    log.warning(
+        logid
+        + "PEAKS: peak calls of this run were made without their control or not at all:"
+    )
+    for line in _PEAK_WARNINGS:
+        log.warning(logid + line)
 
 
 def _demux_first_stage(config, logid) -> list | None:
@@ -607,13 +724,15 @@ def run_snakemake(
                         _snakemake_job_command(smko, confo, threads, workdir, rest, pull_apptainer_only)
                     )
 
-                for job in jobstorun:
+                for made, job in zip(jobs, jobstorun):
                     with open("JOBS" + os.sep + scriptname + ".commands", "a") as j:
                         j.write(job + os.linesep)
                         if not save:
                             log.info(logid + "RUNNING " + str(job))
                             jid = runjob(job)
                             log.debug(logid + "JOB CODE " + str(jid))
+                            if subwork == "PEAKS" and not pull_apptainer_only:
+                                _report_peak_calls(made, logid)
 
             if (
                 any([x in postprocess for x in ["DE", "DEU", "DAS", "DTU"]])
@@ -1002,13 +1121,15 @@ def run_nextflow(
                         f"nextflow -log {workdir}/run.log run {nfo} -w {workdir} {rest} {pars} {tp}"
                     )
 
-                for job in jobstorun:
+                for made, job in zip(jobs, jobstorun):
                     with open("JOBS" + os.sep + scriptname + ".commands", "a") as j:
                         j.write(job + os.linesep)
                         if not save:
                             log.info(logid + "RUNNING " + str(job))
                             jid = runjob(job)
                             log.debug(logid + "JOB CODE " + str(jid))
+                            if subwork == "PEAKS":
+                                _report_peak_calls(made, logid)
 
             if (
                 any([x in postprocess for x in ["DE", "DEU", "DAS", "DTU"]])
@@ -1299,25 +1420,12 @@ def main():
                 commandfile + ts,
             )
 
-        if not knownargs.nextflow:
-            mw.sm_check_version("8.10.0")
-            run_snakemake(
-                knownargs.configfile,
-                knownargs.directory,
-                knownargs.use_conda,
-                knownargs.procs,
-                knownargs.skeleton,
-                knownargs.loglevel,
-                knownargs.save,
-                knownargs.unlock,
-                optionalargs[0],
-            )
-
-        else:
-            nf_min_version = "23.10.1"
-            nf_ver = mw.nf_check_version(nf_min_version)
-            if nf_ver:
-                run_nextflow(
+        # the peak calls without control once more when MONSDA ends, also if a
+        # step after PEAKS stopped the run
+        try:
+            if not knownargs.nextflow:
+                mw.sm_check_version("8.10.0")
+                run_snakemake(
                     knownargs.configfile,
                     knownargs.directory,
                     knownargs.use_conda,
@@ -1325,18 +1433,36 @@ def main():
                     knownargs.skeleton,
                     knownargs.loglevel,
                     knownargs.save,
-                    knownargs.clean,
+                    knownargs.unlock,
                     optionalargs[0],
                 )
+
             else:
-                log.error(
-                    logid
-                    + "Minimal version of nextflow required is "
-                    + str(nf_min_version)
-                    + " and we only found "
-                    + str(nf_ver)
-                    + "! Please install or use envs/MONSDA.yaml to create conda environment accordingly"
-                )
+                nf_min_version = "23.10.1"
+                nf_ver = mw.nf_check_version(nf_min_version)
+                if nf_ver:
+                    run_nextflow(
+                        knownargs.configfile,
+                        knownargs.directory,
+                        knownargs.use_conda,
+                        knownargs.procs,
+                        knownargs.skeleton,
+                        knownargs.loglevel,
+                        knownargs.save,
+                        knownargs.clean,
+                        optionalargs[0],
+                    )
+                else:
+                    log.error(
+                        logid
+                        + "Minimal version of nextflow required is "
+                        + str(nf_min_version)
+                        + " and we only found "
+                        + str(nf_ver)
+                        + "! Please install or use envs/MONSDA.yaml to create conda environment accordingly"
+                    )
+        finally:
+            _peak_warning_block(logid)
     except Exception:
         exc_type, exc_value, exc_tb = sys.exc_info()
         tbe = tb.TracebackException(

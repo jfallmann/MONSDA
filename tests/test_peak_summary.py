@@ -581,3 +581,91 @@ def test_peak_summary_formats():
     # paired-end IP with a single-end control, which MACS reads as BAM
     assert formats == ["BAMPE", "BAMPE", "BAM", "BAM", "BAM", "BAM", "BAM", "BAM"]
     assert formats == [mp.peak_bam_format(x, t, config, "macs3", pool) for x in ips for t in types]
+
+
+# --------------------------------------------------------------------------- #
+# MONSDA.RunMONSDA: the warnings of a PEAKS run that MONSDA started itself
+# --------------------------------------------------------------------------- #
+
+def _peaks_job(tmp_path, engine, combo, tool="macs3"):
+    """What make_post (Snakemake) or nf_make_post (Nextflow) returns for a PEAKS run, with
+    the two generated files RunMONSDA reads the directory of the run from."""
+    import json
+
+    conf = tmp_path / "sub.json"
+    conf.write_text(json.dumps({"PEAKSENV": tool, "PEAKSBIN": tool}))
+    if engine == "nextflow":
+        return (str(tmp_path / "sub.nf"), str(conf), ["--FINDPEAKS x"], {"COMBO": "bwa", "SCOMBO": combo})
+    smk = tmp_path / "sub.smk"
+    smk.write_text(f"combo = ''\nif True:\n    pass\n\ncombo = '{combo}'\n\nscombo = 'bwa'\n")
+    return (str(smk), str(conf))
+
+
+@pytest.mark.parametrize("engine", ["snakemake", "nextflow"])
+def test_monsda_logs_every_call_without_its_control_as_a_warning_of_its_own(tmp_path, monkeypatch, caplog, engine):
+    """MONSDA logs the output of a sub-workflow as one INFO record when it has ended, the
+    lines of the rule are a few among thousands there. After a PEAKS run of a MACS tool it
+    reads the table of that run (the same file for both engines) and logs every such peak
+    call as a record at WARNING level, and all of them once more when MONSDA ends."""
+    mr = pytest.importorskip("MONSDA.RunMONSDA")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(mr, "_PEAK_WARNINGS", [])
+    table = Path("PEAKS/bwa/macs3-setA/peak_summary.tsv")
+    table.parent.mkdir(parents=True)
+    proc = run_cli("table", "--rows", _rows(tmp_path), "--out", table)
+    assert proc.returncode == 0, proc.stderr
+    # the lines of the rule, the level is the one of the record
+    expected = [x.removeprefix("WARNING: ") for x in proc.stdout.splitlines()]
+    assert len(expected) == 3
+
+    def warnings():
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    with caplog.at_level("WARNING"):
+        mr._report_peak_calls(_peaks_job(tmp_path, engine, "bwa/macs3-setA"), "MONSDA.run: ")
+        assert warnings() == ["MONSDA.run: " + x for x in expected]
+        # another peak caller writes no such table, a run that wrote none says nothing
+        mr._report_peak_calls(_peaks_job(tmp_path, engine, "bwa/macs3-setA", tool="scyphy"), "MONSDA.run: ")
+        mr._report_peak_calls(_peaks_job(tmp_path, engine, "bwa/macs3-setB"), "MONSDA.run: ")
+        assert len(warnings()) == 3
+        caplog.clear()
+        mr._peak_warning_block("MONSDA.main: ")
+        block = warnings()
+    assert len(block) == 4 and "without their control or not at all" in block[0]
+    assert block[1:] == ["MONSDA.main: " + x for x in expected]
+
+
+def test_monsda_says_nothing_about_a_run_that_was_called_as_planned(tmp_path, monkeypatch, caplog):
+    mr = pytest.importorskip("MONSDA.RunMONSDA")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(mr, "_PEAK_WARNINGS", [])
+    pk = peakfile(tmp_path / "p.bed.gz", 2)
+    (tmp_path / "rows.tsv").write_text(f"A/ip1\tsorted\tA/in1\t10\t5\t{pk}\nA/ip2\tsorted\t-\t10\t-\t{pk}\n")
+    table = Path("PEAKS/macs2/peak_summary.tsv")
+    table.parent.mkdir(parents=True)
+    assert run_cli("table", "--rows", tmp_path / "rows.tsv", "--out", table).returncode == 0
+    assert mr._peak_call_warnings(str(table)) == []
+    # no table, or a file that is none: not known, which is not "no warning"
+    table.write_text("sample\tstatus\nA/ip1\tWARNING: x\n")
+    assert mr._peak_call_warnings(str(table)) is None
+    assert mr._peak_call_warnings("PEAKS/nosuch/peak_summary.tsv") is None
+    with caplog.at_level("WARNING"):
+        mr._report_peak_calls(_peaks_job(tmp_path, "snakemake", "macs2", tool="macs2"), "x: ")
+        mr._peak_warning_block("x: ")
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_monsda_reads_the_summary_after_each_peaks_run_of_both_engines():
+    import inspect
+
+    mr = pytest.importorskip("MONSDA.RunMONSDA")
+    assert tuple(mr.PEAK_SUMMARY_COLUMNS) == ps.COLUMNS
+    for run in (mr.run_snakemake, mr.run_nextflow):
+        text = inspect.getsource(run)
+        # after the job of the run has ended, not with --save
+        assert re.search(r"if not save:\s+log\.info\(logid \+ \"RUNNING \" \+ str\(job\)\)\s+jid = runjob\(job\)\s+"
+                         r"log\.debug\(logid \+ \"JOB CODE \" \+ str\(jid\)\)\s+if subwork == \"PEAKS\"[^\n]*:\s+"
+                         r"_report_peak_calls\(made, logid\)", text), run.__name__
+    # and once more as the last lines of MONSDA, also when a later step stopped it
+    text = inspect.getsource(mr.main)
+    assert re.search(r"finally:\s+_peak_warning_block\(logid\)", text)

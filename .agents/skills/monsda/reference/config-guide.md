@@ -346,7 +346,10 @@ files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
   MACS counts as fragment) is like no control: the IP is called without it,
   with a `WARNING`. `PEAKS/<combo>/peak_summary.tsv` lists control, fragments
   (reads for single-end, read pairs for paired-end samples) and number of
-  peaks of every IP and names these cases.
+  peaks of every IP and names these cases. A run started by `monsda` itself
+  (no `--save`) logs each such call as its own `WARNING` after the PEAKS run
+  and repeats them as the last lines of the run (console and
+  `LOGS/MONSDA.log`, both engines): check there before reading peaks.
 
 ### Keys and the level each is read at
 

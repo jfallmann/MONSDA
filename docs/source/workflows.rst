@@ -994,10 +994,25 @@ the two numbers differ if the filtered BAM still holds such records. A paired-en
 control is single-end is read as ``BAM`` by MACS (see `Paired-end data`_), its alignment records
 are counted.
 
-The lines with a ``WARNING`` status are also printed to the log of MONSDA when the table is
-written, so a call that silently lost its control is visible without opening a file. The log of
-the step is ``LOGS/<combo>/PEAKS/<tool>/peaksummary.log``. With ``CHIPQC`` the table is the section
-"Peak calling" of the MultiQC report.
+A call that silently lost its control is visible without opening a file. The rule that writes
+the table prints the lines with a ``WARNING`` status, they are part of the output of the
+sub-workflow. A run that MONSDA starts itself (no ``--save``) reads the table when the PEAKS run
+of a tool has ended, with Snakemake and with Nextflow, and logs each of these lines as a
+``WARNING`` of its own, on the console and in ``LOGS/MONSDA.log``::
+
+    PEAKS: Ecoli/WT/WT_ip1 (sorted) was called WITHOUT control, its control Ecoli/WT/WT_in1 has no fragments
+    PEAKS: Ecoli/WT/WT_ip2 (sorted) was not called, it has no fragments
+    PEAKS: 2 of 8 peak calls without their control or without fragments, see PEAKS/<combo>/peak_summary.tsv
+
+The same lines are repeated as the last lines of MONSDA, after all other steps, below
+``PEAKS: peak calls of this run were made without their control or not at all:``. The table is
+read, not the output of the sub-workflow: it is the same file for both engines, and it also
+holds the calls of a run in which the rule had nothing to do because the table was up to date.
+A run without such a call adds no line. The calls of ``JOBS/MONSDA.commands`` started by hand
+print the lines of the rule only.
+
+The log of the step is ``LOGS/<combo>/PEAKS/<tool>/peaksummary.log``. With ``CHIPQC`` the table
+is the section "Peak calling" of the MultiQC report.
 
 Consensus peaks
 ---------------
