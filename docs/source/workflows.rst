@@ -911,8 +911,11 @@ Without both keys the filtered BAM is a link to the mapped BAM. Details:
   the header of the BAM, the rule stops with
   ``ERROR: no blacklist chromosome found in BAM header``. A blacklist without a line stops it with
   ``ERROR: blacklist <file> holds no interval``. Names that are missing in the BAM while others
-  match are listed in a ``WARNING`` line of the rule log, nothing is removed for them. Empty
-  lines and lines that start with ``track``, ``browser`` or ``#`` are skipped.
+  match are listed in a ``WARNING`` line, nothing is removed for them. The line is written to
+  the log of the rule and to its error stream, so it is in the output of the run as well. What
+  bedtools reads as a header is no chromosome for this check: empty lines, lines that start
+  with ``#``, ``>`` or ``!``, lines that start with ``track``, ``browser`` or ``visibility``,
+  and a line of column names (``chrom`` followed by a blank or tab; upper or lower case).
 * A filter that leaves no read gives a BAM that holds the header only. Later steps treat it like
   any BAM without reads.
 * A control is filtered like the other samples of its condition if that condition is part of the

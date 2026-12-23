@@ -7,9 +7,12 @@ from MONSDA.Params import peak_filter, peak_blacklist, peak_sequencing
 # before step level) are read for the condition of the sample, the sub-workflow covers all
 # conditions. Without both the filtered BAM is a relative link to the mapped BAM.
 # A blacklist that shares no chromosome name with the BAM would remove nothing, that stops
-# the rule; chromosomes of the blacklist that the BAM does not have are named in the log.
-# For both, track, browser and comment lines and blank lines of the BED file are no intervals,
-# a file with nothing else holds none. bedtools skips these lines as well.
+# the rule; chromosomes of the blacklist that the BAM does not have are named in the log and
+# on the error stream of the rule (a WARNING, nothing is removed for them).
+# For both, the header lines of the BED file are no intervals, a file with nothing else
+# holds none. A header line is what bedtools (2.31.1) skips as one, wherever it stands: a
+# line that starts with #, > or !, with track, browser or visibility, or with the word
+# chrom and a blank or tab (a line of column names), the words in any case. Empty lines too.
 # A filter that leaves no read gives a BAM with the header only, samtools and bedtools write
 # it themselves. No valid BAM after filtering is an error: FILTER then holds an argument that
 # changes what samtools view writes, not one that selects reads. MONSDA refuses -c, -o and
@@ -45,12 +48,12 @@ rule FilterPeakBam:
             "echo \"filtering {input.bam}, FILTER: $pfilter, BLACKLIST: {input.blacklist}\" > {log}; "
             "if [[ -n \"{input.blacklist}\" ]]; then "
             "chroms=$(samtools view -H {input.bam} | grep '^@SQ' | tr '\\t' '\\n' | grep '^SN:' | cut -c4- || true); "
-            "blchroms=$(gzip -cdf {input.blacklist} | awk -F '\\t' '!/^[[:space:]]*$/ && !/^#/ && $1 !~ /^(track|browser)([[:space:]]|$)/ {{print $1}}' | sort -u); "
+            "blchroms=$(gzip -cdf {input.blacklist} | awk -F '\\t' '{{l = tolower($0)}} !/^[[:space:]]*$/ && !/^[#>!]/ && l !~ /^(track|browser|visibility)/ && l !~ /^chrom[[:space:]]/ {{print $1}}' | sort -u); "
             "if [[ -z \"$blchroms\" ]]; then echo \"ERROR: blacklist {input.blacklist} holds no interval\" | tee -a {log} >&2; exit 1; fi; "
             "hit=$(grep -c -x -F -f <(printf '%s\\n' \"$chroms\") <<< \"$blchroms\" || true); "
             "if [[ \"$hit\" -lt 1 ]]; then echo \"ERROR: no blacklist chromosome found in BAM header\" | tee -a {log} >&2; exit 1; fi; "
             "miss=$(grep -v -x -F -f <(printf '%s\\n' \"$chroms\") <<< \"$blchroms\" | tr '\\n' ' ' || true); "
-            "if [[ -n \"$miss\" ]]; then echo \"WARNING: blacklist chromosomes that are not in the BAM header, nothing is removed for them: $miss\" >> {log}; fi; "
+            "if [[ -n \"$miss\" ]]; then echo \"WARNING: blacklist chromosomes that are not in the BAM header, nothing is removed for them: $miss\" | tee -a {log} >&2; fi; "
             "samtools view -b {params.filter} {input.bam} 2>> {log} | bedtools intersect -v -abam stdin -b {input.blacklist} > {output.bam} 2>> {log}; "
             "else samtools view -b {params.filter} {input.bam} > {output.bam} 2>> {log}; fi; "
             "if ! samtools quickcheck {output.bam} 2>> {log}; then echo \"ERROR: no valid BAM after filtering {input.bam}, FILTER has to select reads and must not change what samtools view writes\" | tee -a {log} >&2; exit 1; fi; "

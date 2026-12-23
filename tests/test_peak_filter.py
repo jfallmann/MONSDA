@@ -276,6 +276,8 @@ def test_peak_filter_shell_names_blacklist_chromosomes_the_bam_does_not_have(tmp
     warning = [x for x in log.splitlines() if x.startswith(start)]
     assert len(warning) == 1, log
     assert warning[0].split(": ")[-1].split() == ["2", "chrUn_other"]
+    # and where the user sees it without opening the log of one job of many
+    assert warning[0] in proc.stderr.splitlines()
 
 
 def test_peak_filter_shell_no_warning_if_all_blacklist_chromosomes_are_known(tmp_path):
@@ -285,7 +287,9 @@ def test_peak_filter_shell_no_warning_if_all_blacklist_chromosomes_are_known(tmp
     assert "WARNING" not in (tmp_path / LOG).read_text()
 
 
-BED_HEADER = 'track name=blacklist description="x y"\nbrowser position chr2:1-1000\n#comment line\n'
+# what bedtools 2.31.1 skips as a header line: track, browser, comment, a line of column names
+BED_HEADER = ('track name=blacklist description="x y"\nbrowser position chr2:1-1000\n#comment line\n'
+              'chrom\tchromStart\tchromEnd\tname\n')
 
 
 def _blacklist_text(tmp_path, text, name="GENOMES/bl.bed"):
@@ -301,8 +305,8 @@ def _blacklist_text(tmp_path, text, name="GENOMES/bl.bed"):
 
 @pytest.mark.parametrize("name", ["GENOMES/bl.bed", "GENOMES/bl.bed.gz"])
 def test_peak_filter_shell_header_lines_of_the_blacklist_are_no_chromosomes(tmp_path, name):
-    """track, browser and comment lines and empty lines of a BED file were named in the
-    warning as chromosomes that the BAM does not have."""
+    """track, browser and comment lines, a line of column names and empty lines of a BED
+    file were named in the warning as chromosomes that the BAM does not have."""
     blacklist = _blacklist_text(tmp_path, BED_HEADER + "chr2\t0\t100\n\n# more\nchr2\t200\t300\n", name)
     proc, calls = _run(tmp_path, blacklist=blacklist)
     assert proc.returncode == 0, proc.stderr
@@ -312,15 +316,20 @@ def test_peak_filter_shell_header_lines_of_the_blacklist_are_no_chromosomes(tmp_
 
 
 def test_peak_filter_shell_warning_names_chromosomes_only(tmp_path):
-    text = BED_HEADER + "chr2\t0\t100\ntrack name=second\n\nchrUn_other\t0\t100\ntrackless\t0\t5\n"
+    """The lines bedtools 2.31.1 takes for a header, wherever they stand, are no intervals
+    for the rule either (seen with the real tool: a read on a chromosome called tracky or
+    Chrom is not removed by such a line): a line that starts with #, > or !, with track,
+    browser or visibility in any case, or with the word chrom and a blank or tab."""
+    text = (BED_HEADER + "chr2\t0\t100\nTrack name=second\n\nchrUn_other\t0\t100\ntrackless\t0\t5\n"
+            "CHROM start end\n>x\n!x\nVisibility=2\nBrowserZ\t0\t5\nchromosome_3\t0\t5\nchr\t0\t5\n")
     blacklist = _blacklist_text(tmp_path, text)
     proc, _ = _run(tmp_path, blacklist=blacklist)
     assert proc.returncode == 0, proc.stderr
     start = "WARNING: blacklist chromosomes that are not in the BAM header"
     warning = [x for x in (tmp_path / LOG).read_text().splitlines() if x.startswith(start)]
     assert len(warning) == 1
-    # a name that only starts like a header word is a chromosome
-    assert warning[0].split(": ")[-1].split() == ["chrUn_other", "trackless"]
+    # chrom without a blank after it is the start of a name, chr is no header word
+    assert warning[0].split(": ")[-1].split() == ["chr", "chrUn_other", "chromosome_3"]
 
 
 def test_peak_filter_shell_header_lines_are_no_common_chromosome(tmp_path):
