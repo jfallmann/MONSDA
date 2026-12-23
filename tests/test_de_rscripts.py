@@ -513,23 +513,46 @@ def test_edger_fallback_is_announced_and_computes_as_before():
     # the test of the fallback itself
     assert "FALLBACK_BCV <- 0.4" in text
     assert "qlf <- exactTest(dge, pair = c(B[1], A[1]), dispersion = FALLBACK_BCV^2, prior.count = 2)" in text
-    # where it is taken: marker file, block and R warning, and a comparison that
-    # is tested with an estimated dispersion drops the marker of an earlier run
+    # where it is taken, and a comparison that is tested with an estimated
+    # dispersion drops the marker of an earlier run
     taken = _between(text, "no_rep <- no_residual_df(design)", "## create file BCV-plot")
-    assert taken.count("announce_fixed_bcv(contrast_name, sampleData, A, B,") == 1
-    order = [taken.index(x) for x in ("announce_fixed_bcv(", "} else {", "clear_fixed_bcv_marker(marker)", "estimateDisp(")]
+    order = [taken.index(x) for x in ("fixed_bcv_taken <- c(fixed_bcv_taken, contrast_name)", "} else {", "clear_fixed_bcv_marker(marker)", "estimateDisp(")]
     assert order == sorted(order)
+    # marker file, block and R warning where the result table of the comparison
+    # is written: a comparison that is skipped has no tables and gets none of them
+    assert text.count("announce_fixed_bcv(") == 1 and "write_fixed_bcv_marker(" not in text
+    _written_with_the_result_table(text, "announce_fixed_bcv(contrast_name, sampleData, A, B,")
     # the line it printed named a condition the script does not test
     assert "at least one group has no replicates" not in text
 
 
+def _written_with_the_result_table(text, call):
+    """``call`` stands after the result table is written, in the tryCatch of the
+    comparison, and a marker without table is dropped after it"""
+    order = [
+        text.index(x)
+        for x in (
+            "\n    tryCatch({",
+            '"table", "results.tsv.gz", sep = "_")',
+            call,
+            "# create sorted results Tables",
+            "Skipping this contrast",
+            "drop_fixed_bcv_marker_without_table(marker)",
+        )
+    ]
+    assert order == sorted(order)
+
+
 def test_edger_no_rep_says_at_its_start_and_end_that_it_is_a_workaround():
-    lines = (ANALYSIS / "DE" / "EDGER_no_rep.R").read_text().splitlines()
+    text = (ANALYSIS / "DE" / "EDGER_no_rep.R").read_text()
+    lines = text.splitlines()
     calls = [i for i, x in enumerate(lines) if x.startswith("no_rep_notice(")]
-    assert [lines[i] for i in calls] == ["no_rep_notice()", "no_rep_notice(fixed_bcv_markers)"]
+    assert [lines[i] for i in calls] == ["no_rep_notice()", "no_rep_notice(fixed_bcv_markers, fixed_bcv_skipped)"]
     assert calls[0] < lines.index("### SCRIPT")
     assert calls[1] > max(i for i, x in enumerate(lines) if x.startswith("save.image("))
-    assert sum("write_fixed_bcv_marker(marker, contrast_name, sampleData, A, B," in x for x in lines) == 1
+    # the marker of a comparison is written with its result table
+    assert text.count("write_fixed_bcv_marker(") == 1
+    _written_with_the_result_table(text, "write_fixed_bcv_marker(marker, contrast_name, sampleData, A, B,")
 
 
 def test_marker_reaches_the_results_of_both_engines_and_is_no_table(tmp_path):
@@ -603,9 +626,50 @@ def test_fixed_bcv_announcement_is_block_warning_and_marker(tmp_path):
         at = lines.index(title)
         assert lines[at - 1] == "#" * 78 and "#" * 78 in lines[at + 1 :]
         assert f"    Tables/DE_EDGER_star_ko-vs-wt_table_{MARKER}" in lines[at + 1 :]
-    # and R names it in its summary of warnings
-    assert "Warning message:\n" + message in res.stderr
+    # and R prints it as a warning: the one-line message is nowhere else in the
+    # log, the block wraps its lines. The header R puts above it is not looked
+    # at, R translates it ("Warning message:", "Warnmeldung:", ...)
+    assert res.stderr.count(message) == 1 and message not in "\n".join(_block_lines(res.stderr))
     assert res.stderr.count("Removing Tables/") == 1
+
+
+def _block_lines(stream):
+    """the lines of a log between the bars of its warning blocks, bars included"""
+    lines = stream.splitlines()
+    bars = [i for i, x in enumerate(lines) if x == "#" * 78]
+    assert len(bars) % 2 == 0
+    return [x for a, b in zip(bars[::2], bars[1::2]) for x in lines[a : b + 1]]
+
+
+@needs_r
+def test_marker_of_a_skipped_comparison_stays_only_next_to_its_table(tmp_path):
+    res = _run_r(
+        tmp_path,
+        """
+        dir.create(file.path(out, "Tables"))
+        setwd(out)
+        marker <- fixed_bcv_marker_path("star", "a-vs-b")
+        table <- "Tables/DE_EDGER_star_a-vs-b_table_results.tsv.gz"
+        writeLines("of an earlier run", marker)
+        writeLines("of an earlier run", table)
+        drop_fixed_bcv_marker_without_table(marker)
+        cat(">> kept_next_to_its_table", file.exists(marker), "\\n")
+        invisible(file.remove(table))
+        drop_fixed_bcv_marker_without_table(marker)
+        cat(">> dropped_without_table", !file.exists(marker), "\\n")
+        drop_fixed_bcv_marker_without_table(marker)
+        cat(">> skipped", fixed_bcv_skipped_line(c("a-vs-b", "c-vs-d"), "Why."), "\\n")
+        cat(">> none_skipped", length(fixed_bcv_skipped_line(character(0), "Why.")), "\\n")
+        """,
+    )
+    assert res.returncode == 0, res.stderr
+    assert _said(res) == [
+        "kept_next_to_its_table TRUE",
+        "dropped_without_table TRUE",
+        "skipped Skipped in this run, no result tables and no marker file written: a-vs-b, c-vs-d. Why.",
+        "none_skipped 0",
+    ]
+    assert res.stderr.count(f"Removing Tables/DE_EDGER_star_a-vs-b_table_{MARKER} of an earlier run, this comparison was skipped") == 1
 
 
 # the packages EDGER.R and EDGER_no_rep.R load, all of envs/edger_DE.yaml
@@ -627,12 +691,13 @@ needs_edger = pytest.mark.skipif(
 )
 
 
-def _run_de_script(root, script, groups, comparisons, options=""):
+def _run_de_script(root, script, groups, comparisons, options="", postde=False, leftovers=()):
     """run a DE script as rule run_edger calls it, on a tiny experiment
 
     ``groups`` maps a condition to its number of samples. The run directory has
     the layout of a MONSDA run, the result is the finished process and the
-    directory of the tables.
+    directory of the tables. ``postde`` sets what the rule sets with DE.POSTDE
+    enabled, ``leftovers`` are files an earlier run left in the tables directory.
     """
     import gzip
     import random
@@ -656,9 +721,12 @@ def _run_de_script(root, script, groups, comparisons, options=""):
         fh.write("".join(f"{name}\t{group}\tpaired\t1\n" for name, group in samples))
     for sub in ("Tables", "Figures"):
         (root / "DE" / "star" / sub).mkdir(parents=True)
+    for name in leftovers:
+        (root / "DE" / "star" / "Tables" / name).write_text("of an earlier run\n")
     res = _rscript(
         [ANALYSIS / script, "ANNOTATION.gz", "COUNTS", "genes.gtf", "DE/star", comparisons, "star", 1, options],
         cwd=root,
+        env={**os.environ, "MONSDA_POSTDE": "1" if postde else "0"},
     )
     return res, root / "DE" / "star" / "Tables"
 
@@ -686,6 +754,16 @@ def edger_no_rep_run(tmp_path_factory):
     )
 
 
+@pytest.fixture(scope="module")
+def edger_postde_run(tmp_path_factory):
+    """the run of ``edger_run`` with DE.POSTDE enabled, into a directory in which
+    an earlier run left the marker of AvsB without its tables"""
+    return _run_de_script(
+        tmp_path_factory.mktemp("edger_postde"), "DE/EDGER.R", {"A": 1, "B": 1, "C": 2, "D": 2}, "AvsB:A-vs-B,DvsC:D-vs-C",
+        postde=True, leftovers=[f"DE_EDGER_star_AvsB_table_{MARKER}"],
+    )
+
+
 @needs_edger
 def test_edger_fallback_writes_the_warning_and_the_marker(edger_run):
     res, tables = edger_run
@@ -696,8 +774,9 @@ def test_edger_fallback_writes_the_warning_and_the_marker(edger_run):
     message = "DE without replicates, comparison AvsB (A: 1 sample, B: 1 sample): fallback of EDGER.R, edgeR exactTest with a fixed BCV of 0.4. " + NOT_VALID
     assert text[0] == "WARNING: " + message
     assert "Groups: A: 1 sample (A_1), B: 1 sample (B_1)" in text
-    # before the first comparison, where the fallback is taken and as the last
-    # lines, in the output and in the log (stderr, the log of the rule)
+    # before the first comparison, where the result table of the fallback is
+    # written and as the last lines, in the output and in the log (stderr, the
+    # log of the rule)
     titles = [
         "WARNING: DE WITHOUT REPLICATES, 1 of 2 comparison(s) will be tested with a fixed BCV of 0.4",
         "WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison AvsB are NOT valid statistics",
@@ -705,7 +784,8 @@ def test_edger_fallback_writes_the_warning_and_the_marker(edger_run):
     ]
     assert _warned(res.stdout) == titles and _warned(res.stderr) == titles
     assert res.stderr.rstrip().splitlines()[-1] == "#" * 78
-    # the R warning, in the summary of the warnings of the run
+    assert "Skipped" not in res.stderr
+    # the R warning, among the warnings of the run
     assert message in res.stderr
     # the result tables are the ones of every comparison: same files, same columns
     names = {x.name for x in tables.iterdir() if "_AvsB_" in x.name} - {marker.name}
@@ -752,7 +832,36 @@ def test_edger_no_rep_writes_the_warning_and_the_marker(edger_no_rep_run):
         "EDGER_no_rep.R is a workaround for data without any replicate: every comparison is tested with "
         "a fixed BCV of 0.1 (DE option bcv, default 0.2), no dispersion is estimated. " + NOT_VALID
     )
-    assert res.stderr.count("Warning message:\n" + said) == 2
+    # (only the text of the script is looked at, R translates the header above it)
+    assert res.stderr.count(said) == 2 and said not in "\n".join(_block_lines(res.stderr))
     assert res.stderr.rstrip().endswith(said)
     assert f"    Tables/{marker.name}" in res.stderr.splitlines()
     assert _header(tables / "DE_EDGER_star_AvsB_table_results.tsv.gz") == ["Gene_ID", "Coordinates", "Gene", "logCPM", "log2FoldChange", "pvalue", "padj"]
+
+
+@needs_edger
+def test_edger_fallback_skipped_with_postde_has_no_marker_and_is_named_as_skipped(edger_postde_run):
+    """With DE.POSTDE enabled EDGER.R skips a comparison without replicates:
+    PostDE refuses its design. No result table, so no marker and no statement
+    on tables: the log says at its start and at its end that it was skipped."""
+    res, tables = edger_postde_run
+    assert res.returncode == 0, res.stderr[-3000:]
+    assert "Error while processing contrast AvsB: design has no residual degrees of freedom. Skipping this contrast." in res.stderr
+    # the comparison with replicates is written, of the other one only what is
+    # written before the test
+    assert (tables / "DE_EDGER_star_DvsC_table_results.tsv.gz").is_file()
+    assert {x.name for x in tables.iterdir() if "_AvsB_" in x.name} == {"DE_EDGER_star_AvsB_table_Normalized.tsv.gz"}
+    # no marker, the one of the earlier run is gone as well
+    assert not [x.name for x in tables.iterdir() if "WARNING" in x.name]
+    assert res.stderr.count(f"Removing Tables/DE_EDGER_star_AvsB_table_{MARKER} of an earlier run, this comparison was skipped") == 1
+    titles = [
+        "WARNING: DE WITHOUT REPLICATES, 1 of 2 comparison(s) have no replicates and will be SKIPPED",
+        "WARNING: DE WITHOUT REPLICATES, 1 of 2 comparison(s) have no replicates and were SKIPPED",
+    ]
+    assert _warned(res.stdout) == titles and _warned(res.stderr) == titles
+    blocks = _block_lines(res.stderr)
+    assert "  Skipped in this run, no result tables and no marker file written: AvsB." in blocks
+    assert "Marker file" not in "\n".join(blocks) and "DvsC" not in "\n".join(blocks)
+    assert res.stderr.rstrip().splitlines()[-1] == "#" * 78
+    # no R warning on a test that was not made
+    assert "DE without replicates, comparison AvsB" not in res.stderr

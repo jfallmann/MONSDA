@@ -134,7 +134,10 @@ if (!all(rownames(sampleData_all) %in% colnames(countData_all))) {
 ## comparison is tested. Same samples and design as in the loop of the comparisons. Not
 ## named: with control genes, where the spike-in branch stops such a comparison before the
 ## fallback is reached, and for a run in which no group has replicates, which stops at the
-## dispersion of all conditions.
+## dispersion of all conditions. With POSTDE enabled such a comparison is not tested at
+## all: postde_capture refuses a design without residual degrees of freedom, the comparison
+## is skipped and gets no result tables. The block then says that.
+POSTDE_SKIPS <- "DE.POSTDE is enabled and PostDE does not take a comparison without residual degrees of freedom: such a comparison is skipped and gets no result tables."
 expects_fallback <- function(contrast) {
     if (spike != "" || no_residual_df(model.matrix(~ 0 + condition, data = sampleData_all))) {
         return(FALSE)
@@ -146,17 +149,28 @@ expects_fallback <- function(contrast) {
     })), error = function(e) FALSE)
 }
 fallback_expected <- unlist(lapply(comparison, function(x) if (expects_fallback(x)) x$name))
-if (length(fallback_expected) > 0) {
+if (length(fallback_expected) > 0 && postde_enabled) {
+    warning_block(
+        paste0("DE WITHOUT REPLICATES, ", length(fallback_expected), " of ", length(comparison), " comparison(s) have no replicates and will be SKIPPED"),
+        c(
+            paste0("Comparison(s) without replicates, one sample per group: ", paste(fallback_expected, collapse = ", ")),
+            POSTDE_SKIPS,
+            paste0("Without DE.POSTDE such a comparison is tested with a fixed BCV of ", FALLBACK_BCV, ", and its p-values and FDR are not valid statistics.")
+        )
+    )
+} else if (length(fallback_expected) > 0) {
     warning_block(
         paste0("DE WITHOUT REPLICATES, ", length(fallback_expected), " of ", length(comparison), " comparison(s) will be tested with a fixed BCV of ", FALLBACK_BCV),
         c(
             paste0("Comparison(s) without replicates, one sample per group: ", paste(fallback_expected, collapse = ", ")),
             FIXED_BCV_STATEMENT,
-            "The details follow where the comparison is tested."
+            "The details follow where the result table of the comparison is written."
         )
     )
 }
-## the comparisons with a result table of the fallback, kept in the session file as well
+## the comparisons that take the fallback, and those of them with a result table: only
+## these have a marker file. Both are kept in the session file as well.
+fixed_bcv_taken <- character(0)
 fixed_bcv_comparisons <- character(0)
 
 comparison_objs <- list()
@@ -497,10 +511,11 @@ for (contrast in comparison) {
     no_rep <- no_residual_df(design)
     marker <- fixed_bcv_marker_path(combi, contrast_name)
     if (no_rep) {
-        ## The test below is not changed by this, it is only said where nobody overlooks
-        ## it: block in the output and in the log, R warning, file next to the tables.
-        announce_fixed_bcv(contrast_name, sampleData, A, B, "fallback of EDGER.R, edgeR exactTest", FALLBACK_BCV, marker,
-            more = paste0("No residual degrees of freedom: the design of this comparison has ", nrow(design), " samples and rank ", qr(design)$rank, ", its dispersion cannot be estimated from the data. The other comparisons of this run are not affected."))
+        ## The comparison takes the fallback. That is announced where its result table is
+        ## written, with the marker file: a comparison that is skipped further down (POSTDE,
+        ## an error of the test) has no tables and gets no marker.
+        fixed_bcv_taken <- c(fixed_bcv_taken, contrast_name)
+        message(paste0("No residual degrees of freedom for comparison ", contrast_name, " (", nrow(design), " samples, design rank ", qr(design)$rank, "): fallback to a fixed BCV of ", FALLBACK_BCV, " (edgeR exactTest)"))
     } else {
         clear_fixed_bcv_marker(marker)
         ## estimate Dispersion
@@ -597,7 +612,11 @@ for (contrast in comparison) {
         # create results table
         write.table(as.data.frame(res), gzfile(paste("Tables/DE", "EDGER", combi, contrast_name, "table", "results.tsv.gz", sep = "_")), sep = "\t", quote = F, row.names = FALSE)
         if (no_rep) {
-            ## from here on there is a result table of the fallback
+            ## From here on there is a result table of the fallback. The test above is not
+            ## changed by this, it is only said where nobody overlooks it: file next to the
+            ## tables, block in the output and in the log, R warning.
+            announce_fixed_bcv(contrast_name, sampleData, A, B, "fallback of EDGER.R, edgeR exactTest", FALLBACK_BCV, marker,
+                more = paste0("No residual degrees of freedom: the design of this comparison has ", nrow(design), " samples and rank ", qr(design)$rank, ", its dispersion cannot be estimated from the data. The other comparisons of this run are not affected."))
             fixed_bcv_comparisons <- c(fixed_bcv_comparisons, contrast_name)
         }
 
@@ -632,8 +651,15 @@ for (contrast in comparison) {
     }, error = function(e) {
         message(paste0("Error while processing contrast ", contrast_name, ": ", conditionMessage(e), ". Skipping this contrast."))
     })
+    if (no_rep && !(contrast_name %in% fixed_bcv_comparisons)) {
+        ## skipped: the marker of an earlier run does not stay without its result table
+        drop_fixed_bcv_marker_without_table(marker)
+    }
 }
 
+
+## the comparisons that took the fallback and have no result table: they were skipped
+fixed_bcv_skipped <- setdiff(fixed_bcv_taken, fixed_bcv_comparisons)
 
 if (postde_enabled) {
     postde_write(outdir_abs, combi, "edger")
@@ -641,15 +667,25 @@ if (postde_enabled) {
 
 save.image(file = paste("DE_EDGER", combi, "SESSION.gz", sep = "_"), version = NULL, ascii = FALSE, compress = "gzip", safe = TRUE)
 
-## the last lines of the log name the comparisons of the fallback once more, R itself does
-## not print the warnings of a run that has more than ten of them
-if (length(fixed_bcv_comparisons) > 0) {
+## The last lines of the log name the comparisons of the fallback once more, R itself
+## prints the texts of the warnings of a run only up to ten of them. Listed as tested are
+## the comparisons with a result table, the others are named as skipped.
+if (length(fixed_bcv_taken) > 0) {
     warning_block(
-        paste0("DE WITHOUT REPLICATES, ", length(fixed_bcv_comparisons), " of ", length(comparison), " comparison(s) were tested with a fixed BCV of ", FALLBACK_BCV),
+        if (length(fixed_bcv_comparisons) > 0) {
+            paste0("DE WITHOUT REPLICATES, ", length(fixed_bcv_comparisons), " of ", length(comparison), " comparison(s) were tested with a fixed BCV of ", FALLBACK_BCV)
+        } else {
+            paste0("DE WITHOUT REPLICATES, ", length(fixed_bcv_skipped), " of ", length(comparison), " comparison(s) have no replicates and were SKIPPED")
+        },
         c(
-            paste0("Comparison(s): ", paste(fixed_bcv_comparisons, collapse = ", ")),
-            FIXED_BCV_STATEMENT,
-            paste0("Marker file(s) next to the result tables: ", paste(vapply(fixed_bcv_comparisons, function(x) fixed_bcv_marker_path(combi, x), character(1)), collapse = ", "))
+            if (length(fixed_bcv_comparisons) > 0) {
+                c(
+                    paste0("Comparison(s): ", paste(fixed_bcv_comparisons, collapse = ", ")),
+                    FIXED_BCV_STATEMENT,
+                    paste0("Marker file(s) next to the result tables: ", paste(vapply(fixed_bcv_comparisons, function(x) fixed_bcv_marker_path(combi, x), character(1)), collapse = ", "))
+                )
+            },
+            fixed_bcv_skipped_line(fixed_bcv_skipped, if (postde_enabled) POSTDE_SKIPS else "See the error of the comparison further up in this log.")
         )
     )
 }

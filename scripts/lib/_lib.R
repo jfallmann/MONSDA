@@ -694,8 +694,10 @@ warning_block <- function(title, lines) {
     invisible(block)
 }
 
-## Write the marker file of a comparison that is tested with a fixed BCV. `more`
-## are further lines for it. Returns the one-line message and the facts on the
+## Write the marker file of a comparison that was tested with a fixed BCV. It
+## speaks of the result tables of the comparison, so it is written once they
+## are: a comparison that is skipped has neither tables nor marker. `more` are
+## further lines for it. Returns the one-line message and the facts on the
 ## comparison, for the log.
 write_fixed_bcv_marker <- function(marker, contrast_name, meta, A, B, test, bcv, more = character(0)) {
     msg <- fixed_bcv_message(contrast_name, describe_groups(meta, A, B), test, bcv)
@@ -716,9 +718,10 @@ write_fixed_bcv_marker <- function(marker, contrast_name, meta, A, B, test, bcv,
     invisible(list(msg = msg, facts = facts))
 }
 
-## Say that a comparison is tested with a fixed BCV: the marker file, the block
-## and an R warning, which R repeats in its summary of warnings. Returns the
-## one-line message.
+## Say that a comparison was tested with a fixed BCV, once its result table is
+## written: the marker file, the block and an R warning. R prints the texts of
+## the warnings of a run only up to ten of them, the scripts therefore name
+## the comparisons once more in their last lines. Returns the one-line message.
 announce_fixed_bcv <- function(contrast_name, meta, A, B, test, bcv, marker, more = character(0)) {
     said <- write_fixed_bcv_marker(marker, contrast_name, meta, A, B, test, bcv, more)
     warning_block(
@@ -737,6 +740,27 @@ clear_fixed_bcv_marker <- function(marker) {
         file.remove(marker)
     }
     invisible(NULL)
+}
+
+## A comparison that was to be tested with a fixed BCV and was skipped gets no
+## marker. The one an earlier run left in the same output directory stays only
+## next to the result table of that run: without the table it is removed.
+drop_fixed_bcv_marker_without_table <- function(marker) {
+    table <- sub("WARNING_no_replicates_pvalues_not_valid.txt", "results.tsv.gz", marker, fixed = TRUE)
+    if (file.exists(marker) && !file.exists(table)) {
+        message(paste0("Removing ", marker, " of an earlier run, this comparison was skipped and has no result table"))
+        file.remove(marker)
+    }
+    invisible(NULL)
+}
+
+## The line of a closing block on comparisons that were to be tested with a
+## fixed BCV and were skipped. Nothing for an empty list.
+fixed_bcv_skipped_line <- function(skipped, why) {
+    if (length(skipped) == 0) {
+        return(character(0))
+    }
+    paste0("Skipped in this run, no result tables and no marker file written: ", paste(skipped, collapse = ", "), ". ", why)
 }
 
 

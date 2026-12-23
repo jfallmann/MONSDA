@@ -62,9 +62,11 @@ print(paste0("Typical values for the common BCV (square-root-dispersion) for dat
 
 ## This script is a workaround, not a test. It says so at its start and at its end: a block
 ## in the output and in the log and an R warning, and it leaves a marker file next to the
-## result tables of every comparison.
+## result tables of every comparison. At the start (no `markers`) the block says that the
+## files will be written, at the end it lists those that were: a comparison that was
+## skipped has no result tables and no marker, and is named as skipped.
 NO_REP_TEST <- "EDGER_no_rep.R, the workaround for data without replicates,"
-no_rep_notice <- function(markers = character(0)) {
+no_rep_notice <- function(markers = NULL, skipped = character(0)) {
     said <- paste0("EDGER_no_rep.R is a workaround for data without any replicate: every comparison is tested with a fixed BCV of ", bcv, " (DE option bcv, default 0.2), no dispersion is estimated.")
     warning_block(
         "DE WITHOUT REPLICATES, EDGER_no_rep.R is a workaround, its p-values and FDR are NOT valid statistics",
@@ -72,17 +74,19 @@ no_rep_notice <- function(markers = character(0)) {
             said,
             FIXED_BCV_STATEMENT,
             "Groups with replicates are tested in the same way, their replicates are not used for the dispersion: EDGER.R and DESEQ2.R are the scripts for such data.",
-            if (length(markers) > 0) {
-                paste0("Marker file(s) next to the result tables: ", paste(markers, collapse = ", "))
-            } else {
+            if (is.null(markers)) {
                 paste0("A marker file is written next to the result tables of every comparison (", basename(fixed_bcv_marker_path("<combo>", "<comparison>")), ").")
-            }
+            } else if (length(markers) > 0) {
+                paste0("Marker file(s) next to the result tables: ", paste(markers, collapse = ", "))
+            },
+            fixed_bcv_skipped_line(skipped, "See the error of the comparison further up in this log.")
         )
     )
     warning(paste(said, FIXED_BCV_STATEMENT), call. = FALSE)
 }
 no_rep_notice()
-## the marker files written, kept in the session file as well
+## the comparisons with a result table and their marker files, kept in the session file as well
+fixed_bcv_comparisons <- character(0)
 fixed_bcv_markers <- character(0)
 
 ## With a fixed BCV edgeR cannot run glmQLFTest, but it can still fit a GLM, and that
@@ -228,12 +232,8 @@ for (contrast in comparison) {
     design <- model.matrix(des, data = sampleData)
     print(design)
 
-    ## the marker file next to the result tables of this comparison
+    ## the marker file of this comparison, written with its result table further down
     marker <- fixed_bcv_marker_path(combi, contrast_name)
-    write_fixed_bcv_marker(marker, contrast_name, sampleData, A, B, NO_REP_TEST, bcv,
-        more = if (nrow(sampleData) > 2) "The replicates of this comparison were not used to estimate the dispersion: EDGER.R and DESEQ2.R are the scripts for data with replicates." else character(0))
-    fixed_bcv_markers <- c(fixed_bcv_markers, marker)
-    message(paste0("WARNING: comparison ", contrast_name, " is tested with a fixed BCV of ", bcv, ", its p-values and FDR are not valid statistics, see ", marker))
 
     ## check genes and spike-ins
     if (spike != "") {
@@ -406,6 +406,13 @@ for (contrast in comparison) {
         # create results table
         write.table(as.data.frame(res), gzfile(paste("Tables/DE", "EDGER", combi, contrast_name, "table", "results.tsv.gz", sep = "_")), sep = "\t", quote = F, row.names = FALSE)
 
+        ## from here on there is a result table of this comparison: the marker file next to it
+        write_fixed_bcv_marker(marker, contrast_name, sampleData, A, B, NO_REP_TEST, bcv,
+            more = if (nrow(sampleData) > 2) "The replicates of this comparison were not used to estimate the dispersion: EDGER.R and DESEQ2.R are the scripts for data with replicates." else character(0))
+        fixed_bcv_comparisons <- c(fixed_bcv_comparisons, contrast_name)
+        fixed_bcv_markers <- c(fixed_bcv_markers, marker)
+        message(paste0("WARNING: comparison ", contrast_name, " is tested with a fixed BCV of ", bcv, ", its p-values and FDR are not valid statistics, see ", marker))
+
         # create sorted results Tables
         tops <- topTags(qlf, n = nrow(qlf$table), sort.by = "logFC")
         tops <- format_edger_results(tops$table, gtf_gene)
@@ -509,10 +516,17 @@ for (contrast in comparison) {
     }, error = function(e) {
         message(paste0("Error while processing contrast ", contrast_name, ": ", conditionMessage(e), ". Skipping this contrast."))
     })
+    if (!(contrast_name %in% fixed_bcv_comparisons)) {
+        ## skipped: the marker of an earlier run does not stay without its result table
+        drop_fixed_bcv_marker_without_table(marker)
+    }
 }
 
 
+## the comparisons without a result table: they were skipped
+fixed_bcv_skipped <- setdiff(vapply(comparison, function(x) x$name, character(1)), fixed_bcv_comparisons)
+
 save.image(file = paste("DE_EDGER", combi, "SESSION.gz", sep = "_"), version = NULL, ascii = FALSE, compress = "gzip", safe = TRUE)
 
-## the last lines of the log say it once more
-no_rep_notice(fixed_bcv_markers)
+## the last lines of the log say it once more, with the marker files that were written
+no_rep_notice(fixed_bcv_markers, fixed_bcv_skipped)

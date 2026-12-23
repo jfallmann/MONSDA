@@ -547,14 +547,18 @@ DE without replicates
    same, the fallback of ``EDGER.R`` for a single comparison and the script
    ``Analysis/DE/EDGER_no_rep.R``, are workarounds: the dispersion is assumed and not estimated,
    so their p-values and FDR are **not valid statistics**. They rank candidates for a follow-up
-   and nothing more, a statement on significance needs replicates in both groups of a comparison.
+   and nothing more, a statement on significance needs replicates.
 
    MONSDA says so before anything runs: it logs a ``WARNING`` at startup for every compared group
    with a single sample. The two scripts say so where they are used: a block
    ``WARNING: DE WITHOUT REPLICATES`` in the log, an R warning, and a file
    ``DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt``
    next to the result tables of every comparison that was tested this way, see **Where the
-   warning shows** below.
+   warning shows** below. Tested this way are the comparisons of ``EDGER_no_rep.R`` and, with
+   ``EDGER.R``, a comparison of two groups with one sample each. A comparison of one sample
+   against a group with replicates is not: the standard scripts test it as usual, with the
+   dispersion of the group that has replicates, and it gets no block and no file. Only the
+   ``WARNING`` at startup names its group.
 
 DE needs replicates: at least two samples in every group that is compared. DESeq2 and edgeR
 estimate the dispersion, the variation between the samples of one group, from the replicates.
@@ -600,6 +604,14 @@ statistics``. The BCV and QLDisp figures of the comparison are placeholders and
 the column ``stat`` of its tables is ``NA``. All other comparisons of the run are tested as usual.
 With ``controlgenes=`` there is no fallback, the script stops at this comparison. ``DESEQ2.R`` has
 no fallback either and stops at the comparison.
+
+With ``DE.POSTDE`` enabled there is no fallback either: PostDE does not take a comparison without
+residual degrees of freedom. ``EDGER.R`` then skips the comparison and goes on with the others.
+It writes no result tables and no marker file for it, and a block ``WARNING: DE WITHOUT
+REPLICATES, <n> of <m> comparison(s) have no replicates and will be SKIPPED`` in the first lines
+of the log and one in its last lines say so. With Snakemake the rule of the DE step then ends
+with an error, since it waits for the result tables of every comparison: leave the comparison
+out of ``COMPARABLE``, or disable ``DE.POSTDE`` for a run with the fallback.
 
 A comparison in which only one of the two groups has a single sample is tested as usual by both
 scripts: the dispersion is then estimated from the replicates of the other group.
@@ -655,24 +667,36 @@ the script stops. Which comparisons were tested with a fixed BCV is said by the 
 fallback of ``EDGER.R`` and ``EDGER_no_rep.R`` say in three places that their statistics are not
 valid:
 
-* In the log of the DE rule (with Snakemake ``LOGS/<combo>/edger_DE/DE/edger/run_edger.log``, with
-  Nextflow the file ``log`` in the work directory of the task) and in the output of the script: a
-  block between two lines of ``#`` that starts with ``WARNING: DE WITHOUT REPLICATES``. ``EDGER.R``
-  prints it in the first lines of the log with the comparisons that will take the fallback, again
-  where such a comparison is tested, with its two groups, their samples and the fixed BCV, and as
-  the last lines of the log. ``EDGER_no_rep.R`` prints it at its start and at its end, with the
-  BCV it uses.
-* As an R warning with the same statement, which R lists with the warnings of the run.
+* In the log of the DE rule and in the output of the script: a block between two lines of ``#``
+  that starts with ``WARNING: DE WITHOUT REPLICATES``. With Snakemake the log is
+  ``LOGS/<combo>/edger_DE/DE/edger/run_edger.log``. With Nextflow it is published at the same
+  path for DE on consensus peaks; for DE on genes it is not published and is the file ``log`` in
+  the work directory of the task. ``EDGER.R`` prints the block in the first lines of the log with
+  the comparisons that will take the fallback, again where the result table of such a comparison
+  is written, with its two groups, their samples and the fixed BCV, and as the last lines of the
+  log, which list the comparisons that were tested with a fixed BCV. ``EDGER_no_rep.R`` prints it
+  at its start and at its end, with the BCV it uses, and one line ``WARNING: comparison <name> is
+  tested with a fixed BCV of ...`` for every comparison.
+* As an R warning with the same statement. R prints the texts of its warnings only up to ten of
+  them: if the comparisons of a run raise more, the log holds only their number (``There were
+  <n> warnings (use warnings() to see them)``). The block in the last lines of the log does not
+  depend on that.
 * Next to the result tables, with both engines: one file
   ``Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`` for
   every comparison that was tested with a fixed BCV. It names the comparison, its samples and the
   BCV. A comparison that was tested with an estimated dispersion has no such file.
 
-The result tables themselves, the tables of the significant features filtered from them and the
-summary report carry no such note, they look like those of a test with replicates: look for the
-file before you read a table. Nextflow does not remove the file of an earlier run when a rerun in
-the same directory tests the comparison with replicates, remove the old results of the DE step
-before such a rerun.
+The file is written with the result table of the comparison. A comparison that was skipped (the
+fallback of ``EDGER.R`` with ``DE.POSTDE``, or a comparison whose test ended with an error, which
+the scripts log as ``Error while processing contrast <name>: ... Skipping this contrast``) has no
+result tables and no such file, and the block in the last lines of the log names it as skipped.
+
+The result tables themselves and the tables of the significant features filtered from them carry
+no such note, they look like those of a test with replicates: look for the file before you read
+a table. The summary report does not mark such a comparison yet either, it shows its tables and
+its volcano plot like those of every other comparison; the marker file and the log do.
+Nextflow does not remove the file of an earlier run when a rerun in the same directory tests the
+comparison with replicates, remove the old results of the DE step before such a rerun.
 
 There is no such script and no such fallback for DEU, DAS and DTU. MONSDA warns at startup for a
 compared group with a single sample in these steps as well and says so.
@@ -854,6 +878,8 @@ PostDE (GO/GSEA/GSVA/decoupleR/dream)
 #####################################
 
 PostDE runs enrichment and regulatory analysis on the results of a DE analysis (DESeq2/edgeR only; DEU/DTU/DAS are not supported). It is configured inline in the main config under ``DE.POSTDE``, see :ref:`config-file` for the schema, the background semantics and examples.
+
+PostDE needs comparisons with replicates. With ``DE.POSTDE`` enabled ``EDGER.R`` does not test a comparison of two groups with one sample each with its fixed-BCV fallback, it skips it, and ``EDGER_no_rep.R`` writes no input for PostDE at all, see :ref:`de-without-replicates`.
 
 Outputs are written under ``POSTDE/<combo>/`` for each DE tool combo:
 

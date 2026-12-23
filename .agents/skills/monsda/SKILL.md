@@ -82,10 +82,14 @@ BCV plot).
 
 **A compared group has a single sample: stop and tell the user before you
 build the config.** DE without replicates is not recommended. MONSDA has two
-ways to get a result all the same, the fallback of `EDGER.R` and
-`EDGER_no_rep.R`. Both are workarounds: the dispersion is assumed and not
-estimated, their p-values and FDR are not valid statistics and serve for
-ranking only. Go on only if the user confirms that they want such a result.
+ways to get a result all the same: the fallback of `EDGER.R`, for a
+comparison of two groups with one sample each, and `EDGER_no_rep.R`, for
+every comparison of a run. Both are workarounds: the dispersion is assumed
+and not estimated, their p-values and FDR are not valid statistics and serve
+for ranking only. Use them only if the user confirms that they want such a
+result. A comparison of one sample against a group with replicates is not
+one of them: the standard scripts test it as usual and do not flag it (see
+"Mixed" below), tell the user all the same.
 
 - **Every compared group has two or more samples:** the standard scripts,
   `"deseq2": "Analysis/DE/DESEQ2.R"` and/or `"edger": "Analysis/DE/EDGER.R"`.
@@ -101,17 +105,21 @@ ranking only. Go on only if the user confirms that they want such a result.
   that have replicates, is tested by `EDGER.R` with a fixed BCV of 0.4, not
   with `controlgenes=`; `DESEQ2.R` stops at it. Tell the user which
   comparisons these are; without their confirmation leave them out of
-  `COMPARABLE`, with it run `edger` only. A comparison of one sample against
-  a group with replicates runs with the standard scripts, the dispersion then
-  comes from that group alone: tell the user.
+  `COMPARABLE`, with it run `edger` only and without `DE.POSTDE`: with
+  `DE.POSTDE` enabled `EDGER.R` skips such a comparison instead (no result
+  tables, the Snakemake rule of the DE step then fails). A comparison of one
+  sample against a group with replicates runs with the standard scripts, the
+  dispersion then comes from that group alone: tell the user.
 - **Reading such a result:** three signs. MONSDA's startup `WARNING` above
   names the groups with a single sample (from the config; none if
   `EDGER_no_rep.R` is the only script in `DE.TOOLS`). The scripts print a
   block `WARNING: DE WITHOUT REPLICATES` in the log and write
   `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
-  next to the tables of every comparison tested with a fixed BCV. The tables
-  and the summary report carry no such note: check for the file, and pass
-  the warning on whenever you report from these tables.
+  next to the tables of every comparison tested with a fixed BCV (not for
+  one sample against a group with replicates, not for a comparison that was
+  skipped, which has no tables). The tables and the summary report carry no
+  such note: check for the file, and pass the warning on whenever you report
+  from these tables.
 - DEU, DAS and DTU have no script and no fallback for data without
   replicates; the startup `WARNING` is logged for them as well and says so.
 

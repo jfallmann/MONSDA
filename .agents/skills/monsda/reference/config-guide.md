@@ -610,7 +610,11 @@ JSON file (methods: gProfiler/clusterProfiler/GSVA/decoupleR/dream; top-level
 `POSTDE` and a `config` key are rejected). It has its own conda env
 (`postde`). Defaults live in `MONSDA/extras/PostDE.py::POSTDE_DEFAULTS` and in
 `configs/template_base_commented.json`; the summary keys `plots`, `report`
-and `shiny` are rejected until a reporting module ships.
+and `shiny` are rejected until a reporting module ships. PostDE needs
+comparisons with replicates: with it enabled `EDGER.R` skips a comparison of
+two groups with one sample each instead of testing it with a fixed BCV, and
+`EDGER_no_rep.R` writes no PostDE input, see `reference/workflows.md` ("DE
+without replicates").
 
 Key semantics (validated at startup, before any workflow is generated):
 

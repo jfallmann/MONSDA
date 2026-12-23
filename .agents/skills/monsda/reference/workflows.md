@@ -50,7 +50,7 @@ only if the user confirms.
 | Samples in the two groups of a comparison | `DESEQ2.R` | `EDGER.R` | `EDGER_no_rep.R` |
 |---|---|---|---|
 | no group of the run has replicates | stops (`The design matrix has the same number of samples and coefficients to fit`) | stops (`No residual df: setting dispersion to NA`, then error at the BCV plot) | runs, fixed BCV |
-| 1 and 1, other groups of the run have replicates | stops at this comparison | this comparison with a fixed BCV of 0.4 and `exactTest`, said in a block `WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison <name> are NOT valid statistics`; with `controlgenes=` it stops instead | runs, fixed BCV |
+| 1 and 1, other groups of the run have replicates | stops at this comparison | this comparison with a fixed BCV of 0.4 and `exactTest`, said in a block `WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison <name> are NOT valid statistics`; with `controlgenes=` it stops instead; with `DE.POSTDE` enabled it skips this comparison (no result tables, said in a block `... comparison(s) have no replicates and will be SKIPPED`, the Snakemake rule then fails for the missing tables) | runs, fixed BCV |
 | 1 and 2 or more | standard test | standard test | runs, fixed BCV |
 | 2 or more in both | standard test | standard test | runs, fixed BCV (the replicates are not used for the dispersion, take a standard script) |
 
@@ -80,12 +80,23 @@ only if the user confirms.
   (console and `LOGS/MONSDA.log`; it is read from the config and names groups,
   also of a comparison that is then tested as usual or stops). What was
   tested with a fixed BCV is said by the scripts: a block `WARNING: DE WITHOUT
-  REPLICATES` in the log (`EDGER.R`: first lines, at the comparison, last
-  lines; `EDGER_no_rep.R`: start and end), an R warning, and with both engines
-  a file `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
-  per comparison tested with a fixed BCV. The tables and the summary report
-  carry no such note: check for the file before you report from a DE table.
-  Nextflow does not remove the file of an earlier run.
+  REPLICATES` in the log (`EDGER.R`: first lines, where the result table of
+  the comparison is written, last lines; `EDGER_no_rep.R`: start and end, and
+  a line `WARNING: comparison <name> is tested with a fixed BCV ...` each), an
+  R warning (R prints the texts only up to ten warnings, the last block does
+  not depend on it), and with both engines a file
+  `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
+  per comparison tested with a fixed BCV. A comparison of one sample against
+  a group with replicates is tested as usual and gets none of these. A
+  comparison that was skipped (`Error while processing contrast <name>: ...
+  Skipping this contrast`, e.g. the fallback with `DE.POSTDE`) has no result
+  tables and no file, the last block names it as skipped. The log: Snakemake
+  `LOGS/<combo>/edger_DE/DE/edger/run_edger.log`; Nextflow publishes it at
+  that path for DE on peaks only, for DE on genes it is the file `log` in the
+  work directory of the task. The tables and the summary report carry no such
+  note (the summary report does not mark such a comparison yet): check for the
+  file before you report from a DE table. Nextflow does not remove the file
+  of an earlier run.
 - DEU, DAS and DTU have no such script and no such fallback; the startup
   `WARNING` says so for them.
 
