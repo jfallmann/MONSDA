@@ -1083,3 +1083,29 @@ def test_summary_snippet_names_the_set(tmp_path, name, heading):
     lines = out.read_text().splitlines()
     assert heading in [x.rstrip() for x in lines], lines[:6]
     assert lines[0].startswith("# Differential Gene Expression")
+
+
+def test_summary_snippet_shows_the_full_result_table(tmp_path):
+    """The Sig, SigDOWN and SigUP tables of a comparison have the name of the full table
+    ("results"): the last file of --files won, the edgeR rule lists SigUP last."""
+    tables = "/x/DE/star/edger_DE/Tables"
+    name = "DE_EDGER_star_wt-vs-ko_table_results.tsv.gz"
+    files = [f"{tables}/{prefix}{name}" for prefix in ("", "Sig_", "SigDOWN_", "SigUP_")]
+    out = tmp_path / "RmdSnippets" / "star" / "edger_DE.Rmd"
+    script = REPO / "scripts" / "Analysis" / "RmdCreator.py"
+    for order in (files, files[::-1]):
+        done = subprocess.run(
+            [sys.executable, str(script), "--files", *order, "--output", str(out), "--env", "edger_DE"],
+            cwd=tmp_path, capture_output=True, text=True,
+        )
+        assert done.returncode == 0 and out.is_file(), done.stderr
+        listed = [x for x in out.read_text().splitlines() if x.endswith(".tsv.gz")]
+        assert listed == [f"{tables}/{name}"], listed
+    # without the full table the table of all significant features stands for it
+    figure = "/x/DE/star/edger_DE/Figures/DE_EDGER_star_wt-vs-ko_figure_MD.png"
+    done = subprocess.run(
+        [sys.executable, str(script), "--files", figure, *files[1:][::-1], "--output", str(out), "--env", "edger_DE"],
+        cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert [x for x in out.read_text().splitlines() if x.endswith(".tsv.gz")] == [f"{tables}/Sig_{name}"]

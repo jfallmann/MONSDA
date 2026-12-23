@@ -162,8 +162,16 @@ def create_file_tree(files):
         if not any(x in file for x in ["noshrink", "AllConditions", "DataSet"])
         and any(x in file for x in ["results", "figure_"])
     ]
+    # The tables of the significant features carry the name of the full table
+    # behind a prefix. The full table is the one to show, then the table of all
+    # significant features; whichever file comes last must not decide.
+    held = dict()
     for file in files:
         setting = os.path.basename(file).split(".", 1)[0]
+        rank = 0
+        for prefix, level in (("SigUP_", 2), ("SigDOWN_", 2), ("Sig_", 1)):
+            if setting.startswith(prefix):
+                rank = level
         setting = (
             setting.replace("Sig_", "").replace("SigUP_", "").replace("SigDOWN_", "")
         )
@@ -184,6 +192,11 @@ def create_file_tree(files):
         if not NAME or "_" in NAME:  # derived/auxiliary files (e.g. *_norm) are skipped
             log.debug(logid + "SKIPPING FILE: " + str(file))
             continue
+        key = (WF, TOOL, COMBI, COMP, RES, NAME)
+        if held.get(key, rank) < rank:
+            log.debug(logid + "NOT REPLACING THE TABLE SHOWN WITH: " + str(file))
+            continue
+        held[key] = rank
         tree[WF][TOOL][COMBI][COMP][RES][NAME] = file
     log.debug(logid + "FILE-TREE: " + str(pretty(tree)))
     return tree
