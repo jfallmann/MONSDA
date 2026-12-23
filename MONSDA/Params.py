@@ -6005,9 +6005,13 @@ def check_peak_options(config: dict) -> None:
             + f"PEAKS {', '.join(used)} only applies to {', '.join(DE_PEAK_TOOLS)}, "
             + f"it is ignored for {', '.join(others)}"
         )
-    if not macs or not mu.dict_inst(config.get("SETTINGS")):
+    if not mu.dict_inst(config.get("SETTINGS")):
         return
     conditions = sequencing_keysets(config)
+    # for every peak caller, the header of the sub-workflow reads these keys
+    _warn_peak_unread_levels(config, conditions)
+    if not macs:
+        return
     _check_peak_key_levels(config, macs, conditions)
     pool = _settings_samples(config, conditions, "PEAKS")
     # one PEAKS run per analysis set, the options of a run are checked per set
@@ -6023,6 +6027,45 @@ def check_peak_options(config: dict) -> None:
             except Exception as err:
                 # a config this check cannot read is left to the sub-workflow, as before
                 log.debug(logid + f"options of {tool} not checked: {err!r}")
+
+
+def _warn_peak_unread_levels(config: dict, conditions: list) -> None:
+    """ANNOTATION and REFERENCE of PEAKS at a level between the step and a condition
+
+    The header of the sub-workflow reads both in the entry of the condition
+    and in that of the tool, ANNOTATION also at the level of the step. A level
+    above the conditions that is no condition itself, e.g. the ID above two
+    conditions, is read for BLACKLIST only: the run takes the value of another
+    place or of SETTINGS, without a word. One warning names the keys.
+    """
+    peaks = config["PEAKS"]
+    known = {tuple(x) for x in conditions}
+    found = dict()  # dotted key -> the key in the entry of a condition below it
+    for condition in conditions:
+        node = peaks
+        for depth, key in enumerate(condition[:-1], 1):
+            node = node.get(key) if mu.dict_inst(node) else None
+            if not mu.dict_inst(node):
+                break
+            if tuple(condition[:depth]) in known:
+                continue
+            for name in ("ANNOTATION", "REFERENCE"):
+                if node.get(name):
+                    where = ".".join(["PEAKS"] + list(condition[:depth]) + [name])
+                    found.setdefault(where, ".".join(["PEAKS"] + list(condition) + [name]))
+    if not found:
+        return
+    several = len(found) > 1
+    log.warning(
+        scriptname
+        + ".Params_check_peak_options: "
+        + f"{', '.join(found)} {'are' if several else 'is'} not read: PEAKS reads "
+        + "ANNOTATION and REFERENCE in the entry of a condition (e.g. "
+        + f"{next(iter(found.values()))}) or of its tool, and ANNOTATION at the "
+        + "level of the step (PEAKS.ANNOTATION). A level in between is read for "
+        + "BLACKLIST only. The run takes the value of one of these places or "
+        + f"of SETTINGS, please move the key{'s' if several else ''}."
+    )
 
 
 def check_peak_samples(config: dict) -> None:

@@ -1391,6 +1391,13 @@ that names a sample of ``SETTINGS`` without FASTQ files. The message is the one 
 followed by ``This is the result with the samples found in FASTQ: a sample that SETTINGS lists
 and that has no FASTQ file is not part of the run.`` See :ref:`config-file` for ``COMPARABLE``.
 
+Two keys are read at fewer levels than their place in the config suggests. ``ANNOTATION`` and
+``REFERENCE`` of ``PEAKS`` are read in the entry of a condition and in that of its tool,
+``ANNOTATION`` also at the level of the step. At a level in between, e.g. the ID above two
+conditions, only ``BLACKLIST`` is read. MONSDA does not stop for such a key but names it in a
+``WARNING`` at startup (``PEAKS.<ID>.ANNOTATION is not read: ...``), the run takes the value of
+one of the other places or of ``SETTINGS``.
+
 How to read the QC
 ------------------
 

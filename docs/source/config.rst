@@ -320,7 +320,12 @@ Things to note in it:
 
 * ``BLACKLIST`` stands at the level of the ID ``Ecoli`` in ``PEAKS``, not at the top level of the
   step. A file of the step level would be used for both genomes, which MONSDA refuses (see
-  below). The same holds for ``ANNOTATION`` of a step.
+  below). MONSDA refuses ``ANNOTATION`` at the level of a step for two genomes as well, but
+  that key cannot be moved to the ID: ``PEAKS`` reads ``ANNOTATION`` and ``REFERENCE`` at the
+  level of the step (``ANNOTATION`` only), in the entry of a condition (``PEAKS.Ecoli.Fnr``)
+  and in that of its tool, and at the level of an ID above the conditions ``BLACKLIST`` only.
+  An ``ANNOTATION`` or ``REFERENCE`` there is named in a ``WARNING`` at startup and not used.
+  The example needs neither, its annotation is the one of ``SETTINGS``.
 * ``PEAKS.COMPARABLE`` at the level of the step lists the controls of all sets. Bare sample names
   work as long as they are unique; otherwise write them with the condition path.
 * ``DE.COMPARABLE`` holds one comparison, ``anaerobic-vs-aerobic``, which every set runs.

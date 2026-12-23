@@ -2537,6 +2537,27 @@ def test_check_peak_files_names_a_blacklist_that_does_not_exist(tmp_path, monkey
     assert mp.check_peak_files(cfg) is None
 
 
+def test_check_peak_options_warns_for_annotation_at_a_level_peaks_does_not_read(tmp_path, monkeypatch, caplog):
+    """PEAKS reads ANNOTATION and REFERENCE in the entry of the condition and of the tool
+    (ANNOTATION also at the level of the step). A level in between, e.g. the ID above two
+    conditions, is read for BLACKLIST only."""
+    cfg = _nested_cfg(tmp_path, monkeypatch)
+    cfg["PEAKS"]["ANNOTATION"] = "GENOMES/step.gtf.gz"
+    cfg["PEAKS"]["A"]["x"]["ANNOTATION"] = "GENOMES/x.gtf.gz"
+    cfg["PEAKS"]["A"]["y"]["macs3"]["REFERENCE"] = "GENOMES/y.fa.gz"
+    with caplog.at_level("WARNING"):
+        assert mp.check_peak_options(cfg) is None
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    cfg["PEAKS"]["A"]["ANNOTATION"] = "GENOMES/a.gff.gz"
+    cfg["PEAKS"]["A"]["REFERENCE"] = "GENOMES/a.fa.gz"
+    with caplog.at_level("WARNING"):
+        assert mp.check_peak_options(cfg) is None
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, warnings
+    assert "PEAKS.A.ANNOTATION, PEAKS.A.REFERENCE" in warnings[0] and "not read" in warnings[0]
+    assert "PEAKS.A.x.ANNOTATION" in warnings[0]
+
+
 def test_startup_calls_the_peak_check():
     import inspect
 

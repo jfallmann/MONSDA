@@ -276,9 +276,12 @@ analysed together (several ChIP targets, two genomes, two experiments).
   names: use the same group labels in all sets, or an empty `COMPARABLE`.
   Experiments that need different comparisons belong into different configs.
 - **Step-level files:** `PEAKS.BLACKLIST` or a step-level `ANNOTATION` used by
-  sets of different genomes is an error, put them at the ID or condition level
-  (`PEAKS.Ecoli.BLACKLIST`). `DE.POSTDE` with DE sets of different genomes is
-  an error.
+  sets of different genomes is an error. `BLACKLIST` goes to the ID or
+  condition level (`PEAKS.Ecoli.BLACKLIST`). `ANNOTATION` and `REFERENCE` of
+  `PEAKS` go into the entry of each condition (`PEAKS.Ecoli.Fnr.ANNOTATION`)
+  or of its tool: at an ID above the conditions they are **not read**, MONSDA
+  only names them in a `WARNING` at startup and runs with the value of
+  `SETTINGS`. `DE.POSTDE` with DE sets of different genomes is an error.
 - **Verified steps:** PEAKS, TRACKS and DE with `COUNTON: "peaks"`, both
   engines. COUNTING, DE on genes, DEU, DAS, DTU, CIRCS, FUSIONS are generated
   once per set with the warning `analysis sets are not yet verified for
