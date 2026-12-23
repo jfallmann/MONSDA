@@ -1,11 +1,15 @@
 #combo = combo.split(os.sep)[0]+os.sep  # Unlike countreads we only have one env/bin to run ucsc tracks so we do not need scombo but can directly overwrite combo
-from MONSDA.Params import track_hub_uid, track_hub_options
+from MONSDA.Params import track_hub_uid, track_hub_options, track_done_flag, track_shared_flag
 
 wildcard_constraints:
     combo=scombo                # Only needed for ucsc.smk
 
+# <track>.bw.trackdone marks a track as listed in the hub of the run. The samples of a
+# condition that several analysis sets share (the inputs of their IPs in a condition without
+# SET) get <track>.bw.set-<name>.trackdone in the run of each set: their tracks are built once
+# and every set lists them in its own hub (track_done_flag)
 rule themall:
-    input: expand("TRACKS/{combo}/{file}_mapped_{type}.{orient}.bw.trackdone", file=samplecond(SAMPLES, config), type=["sorted", "sorted_unique"], orient=['fw','re'], combo=scombo) if not rundedup else expand("TRACKS/{combo}/{file}_mapped_{type}.{orient}.bw.trackdone", file=samplecond(SAMPLES, config), type=["sorted", "sorted_unique", "sorted_dedup", "sorted_unique_dedup"], orient=['fw', 're'], combo=scombo)
+    input: [f"TRACKS/{scombo}/{file}_mapped_{type}.{orient}.bw.{track_done_flag(config, file)}" for file in samplecond(SAMPLES, config) for type in (["sorted", "sorted_unique"] if not rundedup else ["sorted", "sorted_unique", "sorted_dedup", "sorted_unique_dedup"]) for orient in ['fw', 're']]
 
 checklist = list()
 for file in samplecond(SAMPLES, config):
@@ -108,3 +112,21 @@ rule GenerateTrack:
             options = lambda wildcards: track_hub_options(config, track_options(wildcards)),
             uid = lambda wildcards: track_hub_uid(config, SETS)
     shell: "echo -e \"{input.fw}\\n{input.re}\"|python3 {params.bins}/Analysis/GenerateTrackDb.py -i {params.uid} -e 1 -f STDIN -u '' -g {params.gen} {params.options} && touch {input.fw}\.trackdone && touch {input.re}.trackdone 2> {log}"
+
+# GenerateTrack for the samples of a condition that several analysis sets share: the same
+# call with the hub of this set, marked with a file and logged to a file of the set
+if track_shared_flag(config):
+    rule GenerateSharedTrack:
+        input:  fw = rules.BedgToTRACKS.output.fw,
+                re = rules.BedgToTRACKS.output.re
+        output: "TRACKS/{combo}/{file}_mapped_{type}.fw.bw." + track_shared_flag(config),
+                "TRACKS/{combo}/{file}_mapped_{type}.re.bw." + track_shared_flag(config)
+        log:    "LOGS/{combo}/{file}/TRACKS/ucsc/track_{type}." + track_shared_flag(config).removesuffix(".trackdone") + ".log"
+        conda:  "base.yaml"
+        container: "oras://jfallmann/monsda:base"
+        threads: MAXTHREAD
+        params: bins = os.path.abspath(BINS),
+                gen = REFDIR,
+                options = lambda wildcards: track_hub_options(config, track_options(wildcards)),
+                uid = lambda wildcards: track_hub_uid(config, SETS)
+        shell: "echo -e \"{input.fw}\\n{input.re}\"|python3 {params.bins}/Analysis/GenerateTrackDb.py -i {params.uid} -e 1 -f STDIN -u '' -g {params.gen} {params.options} && touch {output[0]} && touch {output[1]} 2> {log}"

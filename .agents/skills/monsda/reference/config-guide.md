@@ -272,7 +272,10 @@ analysed together (several ChIP targets, two genomes, two experiments).
   `SET`. A condition whose samples are all controls of IPs of other
   conditions is in no set, with or without entry; every set then filters its
   copy with that `FILTER`. Nothing else of that entry is read, so it needs no
-  other option. Never give such a condition a `SET` of its own:
+  other option. With an entry in `TRACKS` (and no `SET`) its tracks are built
+  once and listed in the hub of every set that uses one of its samples as a
+  control (`PEAKS.COMPARABLE`); it gets no hub of its own. Never give such a
+  condition a `SET` of its own:
   `PEAKS: the analysis set '<set>' holds no IP sample ...` (the validator does
   not check this, `monsda --save` does).
 - **`COMPARABLE` is global:** `DE.COMPARABLE` (also DEU/DAS/DTU) is handed to

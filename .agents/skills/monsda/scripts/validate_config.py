@@ -405,7 +405,9 @@ def check_analysis_sets(config, steps, leaves, errors, warnings):
     """SET in SETTINGS: names, and per step conditions with a SET either all or none.
 
     PEAKS: a condition without SET whose samples are all controls of IP samples
-    of other conditions is in no set, also with an entry in PEAKS.
+    of other conditions is in no set, also with an entry in PEAKS. TRACKS: such
+    a condition is part of the run of every set that uses one of its samples as
+    a control, its tracks are listed in the hub of each of these sets.
     """
     names = condition_sets(config, leaves, errors)
     if names is None:
@@ -420,17 +422,29 @@ def check_analysis_sets(config, steps, leaves, errors, warnings):
                 groups.setdefault(names[tuple(path)], []).append(path)
         if not groups:
             continue
-        others, resolved = {}, True
-        if step == "PEAKS" and None in groups and len(groups) > 1:
-            users, resolved = peak_control_use(section, leaves)
+        others, resolved, unused = {}, True, []
+        peaks = config.get("PEAKS")
+        exempt = step == "PEAKS" or (step == "TRACKS" and isinstance(peaks, dict))
+        if exempt and None in groups and len(groups) > 1:
+            users, resolved = peak_control_use(peaks, leaves)
             ips = {x for group in users.values() for x in group}
-            samples = peak_samples(section, leaves)
+            samples = peak_samples(peaks, leaves)
             for path in groups.pop(None):
                 mine = samples.get(tuple(path), [])
                 rest = [x for x in mine if x not in users or x in ips]
                 if not mine or rest:
                     others[tuple(path)] = rest
                     groups.setdefault(None, []).append(path)
+                elif step == "TRACKS":
+                    # part of the run of every set of the step that uses its controls
+                    using = {
+                        names.get(tuple(ip.split("/")[:-1]))
+                        for x in mine
+                        for ip in users[x]
+                    }
+                    if not any(x is not None and x in groups for x in using):
+                        unused.append("/".join(path))
+                        groups.setdefault(None, []).append(path)
         if None in groups and len(groups) > 1:
             without = ", ".join("/".join(x) for x in groups[None])
             having = ", ".join(
@@ -463,6 +477,25 @@ def check_analysis_sets(config, steps, leaves, errors, warnings):
                     "of other conditions (PEAKS.COMPARABLE) needs no SET; samples "
                     f"that are no such control: {detail}"
                 )
+            elif exempt:
+                detail = "; ".join(
+                    f"{'/'.join(x)}: {', '.join(others.get(tuple(x)) or ['none'])}"
+                    for x in groups[None]
+                    if "/".join(x) not in unused
+                )
+                msg += (
+                    " Only a condition whose samples are all controls of IP samples "
+                    "of other conditions (PEAKS.COMPARABLE) needs no SET: its "
+                    "tracks are listed in the hub of every analysis set that uses "
+                    "one of them."
+                )
+                if unused:
+                    msg += (
+                        f" The controls of {', '.join(unused)} are used by no "
+                        "analysis set that takes part in TRACKS."
+                    )
+                if detail:
+                    msg += f" Samples that are no such control: {detail}"
             fail(msg, errors)
             return None
         verified = step in ("PEAKS", "TRACKS")

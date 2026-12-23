@@ -134,7 +134,7 @@ def test_startup_checks_are_the_same_for_both_engines():
         assert text.count("_in_set(") == 2, function.__name__
         assert text.count("mp.set_tool_dir(toolenv, setname)") == 2, function.__name__
         assert "mp.set_file_prefix(setname)" in text, function.__name__
-        assert text.count("sconf[mp.SET_CONFIG_KEY] = setname") == 2, function.__name__
+        assert text.count("_name_set(config, sconf, setname, ") == 2, function.__name__
 
 
 def test_mixed_config_stops_nextflow_too(tmp_path, monkeypatch):
@@ -421,6 +421,22 @@ def test_tracks_is_generated_per_set(tmp_path, monkeypatch):
     assert mp.track_hub_options(sub, "") == "-b 'b' --hubshortlabel 'b' --hublonglabel 'TRACKS b'"
     assert "--ucsc_params_UCSC '-n x '" in tpl
     assert nf["set-a_star_TRACKS_ucsc_subflow.nf"][2]["TRACKSHUB"] == "set-a_"
+
+
+def test_tracks_of_the_inputs_are_part_of_every_set_that_uses_them(tmp_path, monkeypatch):
+    """The inputs in a condition without SET and with an entry in TRACKS: the same grouping and
+    the same sub-configs as for Snakemake, the hub task of each set gets their tracks."""
+    config = tas.with_step(tas.with_inputs(tas.cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"})), "TRACKS")
+    nf = _nf(config, "TRACKS", tmp_path, monkeypatch)
+    smk = _smk(config, "TRACKS")
+    assert sorted(nf) == sorted(smk) == ["set-a_star_TRACKS_ucsc_subflow.nf", "set-b_star_TRACKS_ucsc_subflow.nf"]
+    for name, own in (("a", "wt"), ("b", "ko")):
+        _text, sub, para, _tpl = nf[f"set-{name}_star_TRACKS_ucsc_subflow.nf"]
+        assert sub == smk[f"set-{name}_star_TRACKS_ucsc_subflow.nf"][2]
+        assert sub["ANALYSISSET"] == name and sub["SHAREDCONDITIONS"] == [f"{ID}/inp"]
+        wanted = {f"{ID}/{c}/{x}" for c in (own, "inp") for x in NAMES[c]}
+        assert set(para["LONGSAMPLES"].split(",")) == wanted
+        assert para["TRACKSHUB"] == f"set-{name}_" and para["SCOMBO"] == f"star/ucsc-{name}"
 
 
 def test_track_hub_of_the_template_comes_from_the_parameters():

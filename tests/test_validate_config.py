@@ -361,6 +361,30 @@ def test_condition_without_entry_needs_no_set(tmp_path, rundir):
     with_entry(config)
     assert _monsda_error(config) is None
 
+    def with_tracks(config, conds=(("Ecoli", "Fnr"), ("Ecoli", "ArcA"), ("Ecoli", "input"))):
+        """and with an entry in TRACKS their tracks go into the hub of every set that uses them"""
+        config["WORKFLOWS"] += ", TRACKS"
+        config["TRACKS"] = {"TOOLS": {"ucsc": "ucsc"}}
+        for ident, cond in conds:
+            config["TRACKS"].setdefault(ident, {})[cond] = {"ucsc": {"OPTIONS": {"UCSC": ""}}}
+
+    code, out = _run(tmp_path, rundir, with_tracks, example=SETS_EXAMPLE)
+    assert code == 0, out
+    config = _base(SETS_EXAMPLE)
+    with_tracks(config)
+    assert _monsda_error(config) is None
+
+    def unused(config):
+        """but not next to a set that does not use them"""
+        with_tracks(config, (("Ecoli", "input"), ("Bsub", "aerobic")))
+
+    code, out = _run(tmp_path, rundir, unused, example=SETS_EXAMPLE)
+    assert code == 1, out
+    assert "The controls of Ecoli/input are used by no analysis set that takes part in TRACKS." in out
+    config = _base(SETS_EXAMPLE)
+    unused(config)
+    assert _monsda_error(config) in out
+
 
 def test_step_that_is_not_verified_with_sets_is_a_warning(tmp_path, rundir):
     def mutate(config):

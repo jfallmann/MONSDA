@@ -2429,6 +2429,9 @@ SET_KEY = "SET"
 # The key of the set in a sub-config. SETS and SET are taken in the templates and
 # the Nextflow parameters, where they mean the first condition
 SET_CONFIG_KEY = "ANALYSISSET"
+# The conditions without SET in the sub-config of the run of a set: they are part of the
+# runs of several sets (TRACKS of a condition that only holds controls, see step_sets)
+SHARED_CONFIG_KEY = "SHAREDCONDITIONS"
 # letters, digits and '-': '_' separates the fields of sub-workflow and result file names
 SET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 # post-processing steps that are generated across conditions, one sub-workflow per set
@@ -2617,6 +2620,13 @@ def step_sets(config: dict, step: str, conditions: list = None) -> dict:
     also with an entry in PEAKS. The entry gives its controls their own FILTER
     (peak_control_filters), every set filters its copy of them.
 
+    TRACKS: such a condition with an entry in TRACKS is one of the conditions
+    of every set that uses one of its samples as a control
+    (control_condition_sets), so its tracks are listed in the hub of each of
+    these sets. It is the only case of a condition in more than one set. A
+    condition that no set of the step uses stays without a set, which is the
+    error below.
+
     Parameters
     ----------
     config : dict
@@ -2647,10 +2657,20 @@ def step_sets(config: dict, step: str, conditions: list = None) -> dict:
     for condition in conditions:
         if _step_has_entry(config, step, condition):
             groups.setdefault(names[tuple(condition)], list()).append(condition)
-    others, unresolved = dict(), None
-    if step == "PEAKS" and None in groups and len(groups) > 1:
+    only, others, unresolved = list(), dict(), None
+    if step in ("PEAKS", "TRACKS") and None in groups and len(groups) > 1:
         only, others, unresolved = _control_only(config)
-        left = [x for x in groups.pop(None) if x not in only]
+        left = list()
+        used = control_condition_sets(config) if step == "TRACKS" else dict()
+        for condition in groups.pop(None):
+            if condition not in only:
+                left.append(condition)
+            elif step == "TRACKS":
+                using = [x for x in used.get(tuple(condition), ()) if x in groups]
+                for name in using:
+                    groups[name].append(condition)
+                if not using:
+                    left.append(condition)
         if left:
             groups[None] = left
     if None in groups and len(groups) > 1:
@@ -2685,6 +2705,26 @@ def step_sets(config: dict, step: str, conditions: list = None) -> dict:
                 + "of other conditions (PEAKS.COMPARABLE) needs no SET; samples "
                 + f"that are no such control: {detail}"
             )
+        elif step == "TRACKS" and mu.dict_inst(config.get("PEAKS")):
+            unused = [os.sep.join(x) for x in groups[None] if x in only]
+            detail = "; ".join(
+                f"{os.sep.join(x)}: {', '.join(others.get(tuple(x)) or ['none'])}"
+                for x in groups[None]
+                if x not in only
+            )
+            msg += (
+                " Only a condition whose samples are all controls of IP samples "
+                + "of other conditions (PEAKS.COMPARABLE) needs no SET: its "
+                + "tracks are listed in the hub of every analysis set that uses "
+                + "one of them."
+            )
+            if unused:
+                msg += (
+                    f" The controls of {', '.join(unused)} are used by no "
+                    + "analysis set that takes part in TRACKS."
+                )
+            if detail:
+                msg += f" Samples that are no such control: {detail}"
         log.error(scriptname + ".Params_step_sets: " + msg)
         raise mu.ConfigError(msg)
     return groups
@@ -2776,6 +2816,64 @@ def control_only_conditions(config: dict) -> list:
     return _control_only(config)[0]
 
 
+def control_condition_sets(config: dict) -> dict:
+    """the analysis sets that use the controls of a condition
+
+    A set uses a condition if the control lookup of PEAKS
+    (resolve_peak_control) gives one of the samples of the condition for an IP
+    sample of the set.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+
+    Returns
+    -------
+    dict
+        {condition as tuple: names of the sets}, the sets in the order of
+        their IP samples in SETTINGS. IP samples of a condition without
+        ``SET`` and IP samples whose control does not resolve are left out
+    """
+    users, _ = _peak_control_use(config)
+    names = check_set_names(config)
+    ret = dict()
+    for control, ips in users.items():
+        condition = tuple(control.split(os.sep)[:-1])
+        for ip in ips:
+            name = names.get(tuple(ip.split(os.sep)[:-1]))
+            if name is not None and name not in ret.setdefault(condition, list()):
+                ret[condition].append(name)
+    return {k: v for k, v in ret.items() if v}
+
+
+def shared_conditions(config: dict, conditions: list) -> list:
+    """the conditions of the run of an analysis set that have no ``SET``
+
+    They are part of the run of every set that uses them (step_sets, TRACKS
+    of a condition that only holds controls). The generators of both engines
+    write them into the sub-config of the run (``SHAREDCONDITIONS``), which no
+    longer holds a ``SET`` that is inherited from the level of an ID.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    conditions : list
+        the conditions of the run of a named set
+
+    Returns
+    -------
+    list
+        the conditions as paths (``<ID>/<condition>``), in the given order
+    """
+    return [
+        os.sep.join(str(k) for k in x)
+        for x in conditions
+        if condition_set(config, x) is None
+    ]
+
+
 def analysis_sets(config: dict, step: str, conditions: list) -> list:
     """the runs of a post-processing step, one per analysis set
 
@@ -2796,7 +2894,9 @@ def analysis_sets(config: dict, step: str, conditions: list) -> list:
     list
         (name of the set, its conditions as lists) per set, in the order of the
         conditions. ``[(None, None)]`` if no condition with a ``SET`` takes part
-        in the step: one run that is not restricted, as without analysis sets
+        in the step: one run that is not restricted, as without analysis sets.
+        TRACKS: a condition without ``SET`` that only holds controls is in the
+        list of every set that uses it (step_sets)
 
     Raises
     ------
@@ -3378,6 +3478,31 @@ def _note_control_only_entries(config: dict, step: str, groups: dict, names: dic
         )
 
 
+def _note_shared_tracks(config: dict, step: str, groups: dict, names: dict):
+    """say in which hubs the tracks of a condition without ``SET`` are listed
+
+    TRACKS next to analysis sets: a condition that only holds controls of the
+    peak calling is part of the run of every set that uses them (step_sets).
+    """
+    if step != "TRACKS" or None in groups:
+        return
+    noted = dict()
+    for name, conditions in groups.items():
+        for condition in conditions:
+            if names.get(tuple(condition)) is None:
+                noted.setdefault(os.sep.join(condition), list()).append(name)
+    if noted:
+        log.info(
+            scriptname
+            + ".Params_check_analysis_sets: "
+            + "TRACKS: the condition(s) "
+            + "; ".join(f"{k} ({', '.join(v)})" for k, v in noted.items())
+            + " have no SET and only hold controls of the peak calling: their "
+            + "tracks are built once and listed in the hub of every analysis "
+            + "set that uses one of them as a control (the sets in brackets)"
+        )
+
+
 def check_analysis_sets(config: dict) -> dict:
     """validate the analysis sets and what the conditions of a run share, at startup
 
@@ -3440,6 +3565,7 @@ def check_analysis_sets(config: dict) -> dict:
             )
         _warn_set_conditions_without_entry(config, step, groups, names)
         _note_control_only_entries(config, step, groups, names)
+        _note_shared_tracks(config, step, groups, names)
         for check, what in _SET_CHECKS:
             try:
                 check(config, step, groups)
@@ -4405,6 +4531,45 @@ def track_hub_options(config: dict, options: str) -> str:
         f"-b '{name}' --hubshortlabel '{name}' --hublonglabel 'TRACKS {name}' "
         + str(options or "")
     ).strip()
+
+
+def track_shared_flag(config: dict) -> Optional[str]:
+    """ending of the file that marks a shared track as listed in the hub of a set
+
+    ``set-<name>.trackdone`` for the TRACKS run of an analysis set with
+    conditions that several sets share (``SHAREDCONDITIONS`` of the
+    sub-config, a condition without ``SET`` that only holds controls). The
+    tracks of their samples are one file for all sets, and each set has to
+    list them in its own hub. None for every other run.
+
+    Parameters
+    ----------
+    config : dict
+        sub-config of the TRACKS run
+    """
+    name = config.get(SET_CONFIG_KEY)
+    if name and config.get(SHARED_CONFIG_KEY):
+        return set_file_prefix(name) + ".trackdone"
+    return None
+
+
+def track_done_flag(config: dict, sample: str) -> str:
+    """ending of the file that marks the track of a sample as listed in the hub of a TRACKS run
+
+    ``trackdone`` (``<track>.bw.trackdone``), and track_shared_flag for the
+    samples of a condition that several analysis sets share.
+
+    Parameters
+    ----------
+    config : dict
+        sub-config of the TRACKS run
+    sample : str
+        sample in samplecond form (condition path plus name)
+    """
+    shared = config.get(SHARED_CONFIG_KEY) or ()
+    if os.path.dirname(str(sample)) in shared:
+        return track_shared_flag(config) or "trackdone"
+    return "trackdone"
 
 
 def peak_track_calls(

@@ -313,14 +313,53 @@ def test_condition_of_a_set_without_an_entry_is_named(caplog):
 
 
 def test_mixed_is_decided_per_step():
-    """inp has no SET and no PEAKS entry: fine for PEAKS, not for TRACKS where it takes part."""
-    config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))
+    """fnr has no SET and no PEAKS entry: fine for PEAKS, not for TRACKS where it takes part."""
+    config = cfg(conds=("wt", "ko", "fnr"), sets={"wt": "a", "ko": "b"})
+    del config["PEAKS"][ID]["fnr"]
     mp.check_analysis_sets(config)
     with_step(config, "TRACKS")
-    with pytest.raises(mu.ConfigError, match=r"TRACKS.*E/inp"):
+    with pytest.raises(mu.ConfigError, match=r"TRACKS.*E/fnr") as err:
         mp.check_analysis_sets(config)
-    del config["TRACKS"][ID]["inp"]
+    assert str(err.value).endswith(f"Samples that are no such control: {ID}/fnr: {ID}/fnr/ip1, {ID}/fnr/ip2")
+    del config["TRACKS"][ID]["fnr"]
     mp.check_analysis_sets(config)
+
+
+def test_tracks_of_the_inputs_go_into_the_hub_of_every_set_that_uses_them(tmp_path, monkeypatch, caplog):
+    """The inputs of the sets in a condition of their own, without SET and with an entry in
+    TRACKS: no run of their own, they are part of the TRACKS run of every set with an IP that
+    takes one of them as its control (the lookup of PEAKS). The track is one file for all
+    sets, each run marks it as listed in its hub with a file of its own."""
+    config = with_step(with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"})), "TRACKS")
+    assert mp.control_condition_sets(config) == {(ID, "inp"): ["a", "b"]}
+    assert mp.step_sets(config, "TRACKS") == {"a": [[ID, "wt"], [ID, "inp"]], "b": [[ID, "ko"], [ID, "inp"]]}
+    assert mp.step_sets(config, "PEAKS") == {"a": [[ID, "wt"]], "b": [[ID, "ko"]]}
+    with caplog.at_level(logging.INFO):
+        mp.check_analysis_sets(config)
+    notes = [x.getMessage() for x in caplog.records if "listed in the hub" in x.getMessage()]
+    assert len(notes) == 1 and f"TRACKS: the condition(s) {ID}/inp (a, b) have no SET" in notes[0]
+    files = _generate(config, "TRACKS", tmp_path, monkeypatch)
+    assert sorted(files) == ["set-a_star_TRACKS_ucsc_subsnake.smk", "set-b_star_TRACKS_ucsc_subsnake.smk"]
+    for name, own in (("a", "wt"), ("b", "ko")):
+        text, sub = files[f"set-{name}_star_TRACKS_ucsc_subsnake.smk"]
+        assert sub["ANALYSISSET"] == name and sub["SHAREDCONDITIONS"] == [f"{ID}/inp"]
+        assert sorted(sub["SETTINGS"][ID]) == sorted([own, "inp"]) == sorted(x for x in sub["TRACKS"][ID])
+        assert mp.track_hub_uid(sub, f"{ID}/{own}") == f"TRACKS/set-{name}_"
+        assert mp.track_done_flag(sub, f"{ID}/inp/in1") == f"set-{name}.trackdone"
+        assert mp.track_done_flag(sub, f"{ID}/{own}/ip1") == "trackdone"
+        assert mp.track_shared_flag(sub) == f"set-{name}.trackdone"
+        assert "{track_done_flag(config, file)}" in text and "\nif track_shared_flag(config):\n" in text
+    plain = {"SETTINGS": {}}
+    assert mp.track_done_flag(plain, f"{ID}/inp/in1") == "trackdone" and mp.track_shared_flag(plain) is None
+    # only the sets that use them: the IPs of ko take the input of their own condition
+    config["PEAKS"]["COMPARABLE"] = {
+        f"{ID}/wt/ip1": f"{ID}/inp/in1", f"{ID}/wt/ip2": f"{ID}/inp/in2", "ip1": "in1", "ip2": "in1"}
+    assert mp.step_sets(config, "TRACKS") == {"a": [[ID, "wt"], [ID, "inp"]], "b": [[ID, "ko"]]}
+    # used by no set that takes part in TRACKS: one more run of TRACKS next to the sets, as before
+    del config["TRACKS"][ID]["wt"]
+    with pytest.raises(mu.ConfigError, match=r"TRACKS: the condition\(s\) E/inp have no SET") as err:
+        mp.check_analysis_sets(config)
+    assert str(err.value).endswith(f"The controls of {ID}/inp are used by no analysis set that takes part in TRACKS.")
 
 
 def test_step_where_no_condition_with_a_set_takes_part_is_unnamed():
@@ -986,7 +1025,7 @@ def test_tracks_is_generated_per_set(tmp_path, monkeypatch):
     files = _generate(config, "TRACKS", tmp_path, monkeypatch)
     assert sorted(files) == ["set-a_star_TRACKS_ucsc_subsnake.smk", "set-b_star_TRACKS_ucsc_subsnake.smk"]
     sub = files["set-b_star_TRACKS_ucsc_subsnake.smk"][1]
-    assert sub["ANALYSISSET"] == "b" and sorted(sub["SETTINGS"][ID]) == ["ko"]
+    assert sub["ANALYSISSET"] == "b" and sorted(sub["SETTINGS"][ID]) == ["ko"] and "SHAREDCONDITIONS" not in sub
     assert mp.track_hub_uid(sub, "E/ko") == "TRACKS/set-b_"
     config = with_step(cfg(), "TRACKS")
     files = _generate(config, "TRACKS", tmp_path / "noset", monkeypatch)

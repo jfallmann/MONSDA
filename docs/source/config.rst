@@ -235,6 +235,16 @@ when it has an entry in ``PEAKS``, see the shared controls below. Do not give su
 a ``SET`` of its own: a set that only holds the controls of other sets has no IP, MONSDA stops
 with ``PEAKS: the analysis set '<set>' holds no IP sample: ...``.
 
+The same condition in ``TRACKS``: with an entry in ``TRACKS`` and without ``SET`` it gets no
+hub of its own. Its tracks are built once and listed in the hub of every set that uses one of
+its samples as a control (the control of an IP sample of that set in ``PEAKS.COMPARABLE``), next
+to the tracks of the IPs. All tracks of the condition are listed in each of these hubs. MONSDA
+says at startup which sets these are (``TRACKS: the condition(s) <condition> (<sets>) have no
+SET and only hold controls of the peak calling: their tracks are built once and listed in the
+hub of every analysis set that uses one of them as a control``). A condition without ``SET``
+whose controls no set of ``TRACKS`` uses, or that holds other samples than controls, is the
+error of the mix above.
+
 .. rubric:: What a set scopes
 
 Each set gets its own run of a step, with its own results:
@@ -369,7 +379,8 @@ A config that only maps (no postprocessing step in ``WORKFLOWS``) is not affecte
        of <STEP>. Please give them a SET, or take their entry out of <STEP> if they are not to
        be analysed.`` For PEAKS followed by the samples of these conditions that are no control
        of an IP sample of another condition (a condition that only holds controls needs no
-       ``SET``)
+       ``SET``). For TRACKS followed by the same, and by ``The controls of <conditions> are used
+       by no analysis set that takes part in TRACKS.`` for a condition that only holds controls
    * - a set of PEAKS only holds controls of the IP samples of other sets (the inputs got a
        ``SET`` of their own and an entry in ``PEAKS``)
      - ``PEAKS: the analysis set '<set>' holds no IP sample: its samples (<samples>) are the

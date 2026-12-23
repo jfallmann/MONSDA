@@ -725,7 +725,11 @@ With analysis sets (``SET`` in ``SETTINGS``, see :ref:`config-sets`) TRACKS writ
 set: the hub files are ``TRACKS/set-<set>_hub.txt``, ``TRACKS/set-<set>_genomes.txt`` and
 ``TRACKS/set-<set>_trackdb.txt``, and the hub is named after the set unless the tool options of
 the hub set another name. A hub holds the tracks of the conditions of its set, so the tracks of
-two genomes never share a hub. With Snakemake the tracks of a sample are written to
+two genomes never share a hub. A condition without ``SET`` that only holds the inputs of the
+peak calling may have an entry in ``TRACKS`` next to the sets: its tracks are built once and
+listed in the hub of every set that uses one of them as a control, see :ref:`config-sets`.
+With Snakemake a file ``<track>.bw.trackdone`` marks a track as listed in the hub of its run,
+for these shared tracks it is ``<track>.bw.set-<set>.trackdone``, one per set. With Snakemake the tracks of a sample are written to
 ``TRACKS/<combination>/<condition>/`` with and without sets. With Nextflow they are published
 below ``TRACKS/<combination>/ucsc/<condition>/``, with sets below
 ``TRACKS/<combination>/ucsc-<set>/<condition>/``, where ``<condition>`` is the first condition of

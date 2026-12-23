@@ -1826,6 +1826,23 @@ def _in_set(conditions, skipped, setconds):
     )
 
 
+def _name_set(config, sconf, setname, conditions):
+    """Write the analysis set of a run into its sub-config, for both engines.
+
+    ANALYSISSET is the name of the set. SHAREDCONDITIONS are the conditions of
+    the run without SET (mp.shared_conditions): a condition that only holds
+    controls and is part of the TRACKS run of every set that uses them. The
+    key is only written if there is such a condition. Nothing is written for
+    the one run of a config without sets.
+    """
+    if not setname:
+        return
+    sconf[mp.SET_CONFIG_KEY] = setname
+    shared = mp.shared_conditions(config, conditions)
+    if shared:
+        sconf[mp.SHARED_CONFIG_KEY] = shared
+
+
 def _carry_control_filter(config, sconf, subwork, toolenv):
     """Write CONTROLFILTER into the sub-config of the PEAKS run of a MACS tool.
 
@@ -1996,8 +2013,7 @@ def _make_post_set(
                 if listofconfigs[c] is not None:
                     sconf = mu.merge_dicts(sconf, listofconfigs[c])
             sconf = _skip_conditions(config, sconf, postworkflow, skipped)
-            if setname:
-                sconf[mp.SET_CONFIG_KEY] = setname
+            _name_set(config, sconf, setname, all_conditions)
             allconf = sconf
 
             for a in range(0, len(listoftools)):
@@ -2186,8 +2202,7 @@ def _make_post_set(
             if listofconfigs[c] is not None:
                 sconf = mu.merge_dicts(sconf, listofconfigs[c])
         sconf = _skip_conditions(config, sconf, subwork, skipped)
-        if setname:
-            sconf[mp.SET_CONFIG_KEY] = setname
+        _name_set(config, sconf, setname, conditions)
 
         subconf.update(sconf)
         allconf = subconf
@@ -5226,8 +5241,7 @@ def _nf_make_post_set(
                 if listofconfigs[c] is not None:
                     sconf = mu.merge_dicts(sconf, listofconfigs[c])
             sconf = _skip_conditions(config, sconf, subwork, skipped)
-            if setname:
-                sconf[mp.SET_CONFIG_KEY] = setname
+            _name_set(config, sconf, setname, all_conditions)
             allconf = sconf
             flowlist.append(subwork)
 
@@ -5423,8 +5437,7 @@ def _nf_make_post_set(
             if listofconfigs[c] is not None:
                 sconf = mu.merge_dicts(sconf, listofconfigs[c])
         sconf = _skip_conditions(config, sconf, subwork, skipped)
-        if setname:
-            sconf[mp.SET_CONFIG_KEY] = setname
+        _name_set(config, sconf, setname, conditions)
         allconf = sconf
         flowlist.append(subwork)
 
