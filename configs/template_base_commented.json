@@ -239,7 +239,7 @@
       "segemehl": "segemehl.x",
       "hisat2": "hisat2",
       "bwa": "bwa mem",
-      "bwa2": "bwa2-mem",
+      "bwa2": "bwa-mem2",
       "bwameth": "bwameth.py",
       "bowtie2": "bowtie2",
       "minimap": "minimap2",
