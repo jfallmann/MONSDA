@@ -342,3 +342,28 @@ def test_a_control_that_does_not_resolve_is_logged_once(rundir, monkeypatch, cap
     errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
     assert len(errors) == 1, errors
     assert errors[0].endswith(message.split(": ", 1)[1])
+
+
+# --- validator of the skill: a name of COMPARABLE that matches no sample ------
+
+
+@pytest.mark.skipif(not VALIDATOR.is_file(), reason="skill script not part of this tree")
+def test_validator_reports_an_unknown_control_as_the_error_only(rundir):
+    def unknown(config):
+        config["PEAKS"]["COMPARABLE"]["KO_ip2"] = "KO_inputX"
+
+    code, out = _validate(rundir, _config(unknown))
+    assert code == 1, out
+    assert "PEAKS COMPARABLE sets control KO_inputX for sample Ecoli/KO/KO_ip2" in out
+    assert "matches no sample in SETTINGS" not in out and out.count("KO_inputX") == 1, out
+
+    def other_caller(config):
+        # no MACS tool: nothing else names the control, the warning stays
+        unknown(config)
+        config["WORKFLOWS"] = "MAPPING, DEDUP, PEAKS"
+        config["PEAKS"]["TOOLS"] = {"piranha": "Piranha"}
+        for condition in config["PEAKS"]["Ecoli"].values():
+            condition["piranha"] = condition.pop("macs3")
+
+    code, out = _validate(rundir, _config(other_caller))
+    assert "PEAKS.COMPARABLE: 'KO_inputX' matches no sample in SETTINGS" in out, out

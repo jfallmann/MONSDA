@@ -151,8 +151,13 @@ def find_comparables(node, path=()):
             yield from find_comparables(val, path + (key,))
 
 
-def check_peaks_comparable(config, leaves, errors, warnings):
-    """PEAKS COMPARABLE (macs2/macs3) is a dict IP -> control, values are strings."""
+def check_peaks_comparable(config, leaves, errors, unmatched):
+    """PEAKS COMPARABLE (macs2/macs3) is a dict IP -> control, values are strings.
+
+    A name that matches no sample of SETTINGS goes to unmatched as (name,
+    warning): main() prints the warning only if no error names the same name,
+    for a MACS tool check_peak_control_assignment reports it as MONSDA does.
+    """
     known = set()
     for path, leaf in leaves:
         for sample in leaf.get("SAMPLES") or []:
@@ -173,7 +178,9 @@ def check_peaks_comparable(config, leaves, errors, warnings):
                 continue
             for name in (ip, control):
                 if known and name not in known:
-                    warnings.append(f"{label}: {name!r} matches no sample in SETTINGS")
+                    unmatched.append(
+                        (str(name), f"{label}: {name!r} matches no sample in SETTINGS")
+                    )
 
 
 # ---------------------------------------------------------------------------
@@ -1308,8 +1315,9 @@ def main():
         for path, leaf in leaves:
             label = "SETTINGS." + ".".join(path) if path else "SETTINGS"
             check_leaf_paths(leaf, base, label, errors, warnings)
+        unmatched, at = [], len(warnings)
         if "PEAKS" in steps:
-            check_peaks_comparable(config, leaves, errors, warnings)
+            check_peaks_comparable(config, leaves, errors, unmatched)
         # MONSDA's order: MAPPING, analysis sets, DE, PEAKS. The checks look at
         # the conditions with read data, table conditions (MASSSPEC) are left out
         reads = read_leaves(config, leaves)
@@ -1318,6 +1326,17 @@ def main():
         check_de_counton(config, steps, errors)
         check_de_exclude(config, steps, reads, errors, warnings)
         check_peaks_chipseq(config, steps, reads, base, names, errors, warnings)
+        # a name of PEAKS.COMPARABLE that matches no sample: only the error, if
+        # the control assignment already reports the name as MONSDA does
+        warnings[at:at] = [
+            msg
+            for name, msg in unmatched
+            if not any(
+                f"COMPARABLE key {name} matches no sample" in problem
+                or f"COMPARABLE sets control {name} for sample" in problem
+                for problem in errors
+            )
+        ]
     else:
         check_de_counton(config, steps, errors)
 
