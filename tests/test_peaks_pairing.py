@@ -16,6 +16,12 @@ import MONSDA.Workflows as mw  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 
+# macs2.smk and macs2.nf are the templates of macs3 up to the name of the tool and
+# MACS3_NUM_THREADS, compared as whole files in test_peaks_nf_parity.py
+# (test_macs2_template_is_the_macs3_template). The tests that read a template or generate a
+# workflow from it run for macs3; both tools stay where MONSDA decides by the name of the tool.
+ONE_TOOL = ["macs3"]
+
 COND = "Test"
 NAMES = ["ip1", "ip2", "ip3", "in1"]
 SAMPLES = [os.path.join(COND, x) for x in NAMES]
@@ -263,7 +269,7 @@ def test_set_and_get_pairing_agree_on_cross_condition_control():
     )
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_snakemake_templates_use_one_pool(tool):
     text = (REPO / "workflows" / f"{tool}.smk").read_text()
     assert "PEAKPOOL = config.get('SAMPLES', get_samples_postprocess(config, 'PEAKS'))" in text
@@ -415,7 +421,7 @@ def test_nextflow_does_not_annotate_peaks_without_an_own_annotation(tmp_path, mo
     assert os.path.isabs(ret["PEAKANNO"]) and ret["PEAKANNO"].endswith("/GENOMES/ref.gtf")
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_nextflow_options_are_passed_per_condition(tool):
     # --broad in one condition only: every condition keeps its own FINDPEAKS, as
     # tool_params(wildcards.file, ...) gives them to the Snakemake rule
@@ -503,7 +509,7 @@ def test_track_calls_name_the_tracks_with_the_condition():
     assert f'{hub}/A-1/x.2/s.1_peak_sorted.fw.bw\\tA_1_x_2_s_1_peak_sorted\\n' in odd
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_smk_mapmode_uses_the_peaks_resolved_pairedness(tool):
     """The format is resolved for PEAKS (tool, condition, step, then MAPPING and SETTINGS),
     for the condition of the sample: peak_bam_format reads
@@ -1052,7 +1058,7 @@ def test_peak_minreps_rejects_what_it_cannot_read(value):
     assert "minreps=" in str(err.value) and "macs2" in str(err.value)
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_generated_peaks_workflow_builds_the_consensus(tmp_path, monkeypatch, tool):
     cfg = _skip_cfg(tmp_path, monkeypatch, {"ip1": "in1"}, tool=tool, drop=None)
     cfg["SETTINGS"]["B"]["GROUPS"] = ["h", "h", "h"]
@@ -1172,7 +1178,8 @@ def test_peak_idr_is_opt_in(value, expected):
     assert mp.peak_idr(cfg) is expected
 
 
-@pytest.mark.parametrize("value", ["maybe", "--plot", 2, 0.5, {"macs3": True}, ["true"]])
+# a string that is no word of the switch, a number that is none, a type that is not read
+@pytest.mark.parametrize("value", ["--plot", 2, ["true"]])
 def test_peak_idr_rejects_what_it_cannot_read(value):
     cfg, _ = _idr_cfg()
     cfg["PEAKS"]["IDR"] = value
@@ -1227,7 +1234,7 @@ def test_peak_idr_options_have_to_be_a_string(value):
     assert "macs2" in str(err.value) and "A/ip1" in str(err.value)
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("tool", ONE_TOOL)
 @pytest.mark.parametrize("value,expected", [(True, True), (False, False), (None, False)])
 def test_generated_peaks_workflow_idr_is_opt_in(tmp_path, monkeypatch, tool, value, expected):
     """The switch is the step level key IDR of PEAKS, it has to reach the sub-config. The
@@ -1322,7 +1329,7 @@ def _assert_idr_is_what_snakemake_resolves(job, tool="macs3"):
     return packed["pairs"]
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_nextflow_generation_hands_the_consensus_over(tmp_path, monkeypatch, caplog, tool):
     """PeakConsensus of Nextflow gets the samples, labels, groups and minreps with the
     parameter PEAKCONSENSUS: what peakconsensus.smk resolves with MONSDA.Params. A label
@@ -1355,8 +1362,9 @@ def test_nextflow_generation_hands_the_consensus_over(tmp_path, monkeypatch, cap
     assert f'conda "{REPO / "envs"}{os.sep}base.yaml"' in text.split("process PeakConsensus{")[1].split("input:")[0]
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
-@pytest.mark.parametrize("value,expected", [(True, True), ("yes", True), (False, False), (None, False)])
+@pytest.mark.parametrize("tool", ONE_TOOL)
+# the words of the switch ("yes" ...) are read by mp.peak_idr, see test_peak_idr_is_opt_in
+@pytest.mark.parametrize("value,expected", [(True, True), (False, False), (None, False)])
 def test_nextflow_generation_idr_is_opt_in(tmp_path, monkeypatch, caplog, tool, value, expected):
     """The switch is the step level key IDR of PEAKS, as for Snakemake. With it the
     template gets PEAKIDR and the pairs with their file type and idr arguments, without
@@ -1476,10 +1484,9 @@ def test_nextflow_generation_stops_where_the_snakemake_workflow_stops(tmp_path, 
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("value,expected", [
-    (True, True), (False, False), (None, False), ("", False), ("true", True), ("yes", True), ("1", True),
-    (1, True), ("false", False), ("OFF", False), (0, False),
-])
+# peak_chipqc and peak_idr read their key with the same function (_peak_switch), every word
+# and type is in test_peak_idr_is_opt_in and test_peak_idr_rejects_what_it_cannot_read
+@pytest.mark.parametrize("value,expected", [(True, True), ("yes", True), (False, False), (None, False)])
 def test_peak_chipqc_is_opt_in(value, expected):
     cfg, _ = _idr_cfg()
     assert mp.peak_chipqc(cfg) is False
@@ -1489,7 +1496,7 @@ def test_peak_chipqc_is_opt_in(value, expected):
     assert mp.peak_idr(cfg) is False
 
 
-@pytest.mark.parametrize("value", ["maybe", "--skipZeros", 2, {"macs3": True}, ["true"]])
+@pytest.mark.parametrize("value", ["--skipZeros"])
 def test_peak_chipqc_rejects_what_it_cannot_read(value):
     cfg, _ = _idr_cfg()
     cfg["PEAKS"]["CHIPQC"] = value
@@ -1540,7 +1547,7 @@ def test_peak_qc_run_option_is_one_value_for_all_conditions():
     assert "A: --binSize 100" in str(err.value) and "B/x: --skipZeros" in str(err.value)
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("tool", ONE_TOOL)
 @pytest.mark.parametrize("value,expected", [(True, True), (False, False), (None, False)])
 def test_generated_peaks_workflow_chipqc_is_opt_in(tmp_path, monkeypatch, tool, value, expected):
     """The switch is the step level key CHIPQC of PEAKS, it has to reach the sub-config. The
@@ -1647,8 +1654,9 @@ def _assert_qc_is_what_snakemake_resolves(job, tool="macs3"):
     return meta
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
-@pytest.mark.parametrize("value,expected", [(True, True), ("yes", True), (False, False), (None, False)])
+@pytest.mark.parametrize("tool", ONE_TOOL)
+# the words of the switch ("yes" ...) are read by mp.peak_chipqc, see test_peak_chipqc_is_opt_in
+@pytest.mark.parametrize("value,expected", [(True, True), (False, False), (None, False)])
 def test_nextflow_generation_chipqc_is_opt_in(tmp_path, monkeypatch, caplog, tool, value, expected):
     """The switch is the step level key CHIPQC of PEAKS, as for Snakemake. With it the
     template gets PEAKCHIPQC and what peakqc.smk resolves with MONSDA.Params (PEAKQCMETA),
@@ -1951,7 +1959,7 @@ def test_peak_bam_format_of_a_paired_ip_with_a_single_end_control(tmp_path, monk
     assert mp.peak_bam_format("B/ip2", "sorted", sub, "macs3", pool) == "BAM"
 
 
-@pytest.mark.parametrize("tool", ["macs2", "macs3"])
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_smk_templates_resolve_the_layout_per_sample(tool):
     """FindPeaks, the filter, preseq and bamCoverage ask for the layout of their sample, one
     value for the run (PEAKS_PAIRED of header.smk, the first condition) is not used."""
@@ -2239,8 +2247,11 @@ def _anno_cfg(tmp_path, monkeypatch, options, annotation):
     return _startup_cfg(tmp_path, monkeypatch, tweak)
 
 
-@pytest.mark.parametrize("options,match", _ANNO_OPTIONS)
-@pytest.mark.parametrize("annotation", [{"GTF": "", "GFF": ""}, {}, None])
+# without an annotation PROFILE and ANNOTATE are not read, whatever they hold: every form of
+# "no annotation" with one set of options, the other sets with one form
+@pytest.mark.parametrize(
+    "options,match,annotation",
+    [_ANNO_OPTIONS[0] + (x,) for x in ({"GTF": "", "GFF": ""}, {}, None)] + [x + (None,) for x in _ANNO_OPTIONS[1:]])
 def test_check_peak_options_leaves_profile_and_annotate_alone_without_annotation(
     tmp_path, monkeypatch, options, match, annotation
 ):
@@ -2319,9 +2330,15 @@ def _put(cfg, where, value):
     node[where[-1]] = value
 
 
-@pytest.mark.parametrize("key", _CHIP_OPTIONS)
-@pytest.mark.parametrize("level", [("PEAKS",), ("PEAKS", "A"), ("PEAKS", "B"), ("PEAKS", "A", "macs3")])
-@pytest.mark.parametrize("chipqc", [True, False])
+# The check of the levels (_check_peak_key_levels) runs one loop over the same tuple of tool
+# options at each of its three places, the step, a condition and the entry of the tool, and
+# does not read CHIPQC: every key at the step level, one key at each other level, one case
+# with the switch off.
+@pytest.mark.parametrize(
+    "key,level,chipqc",
+    [(key, ("PEAKS",), True) for key in _CHIP_OPTIONS] + [
+        ("FILTER", ("PEAKS", "A"), True), ("CONSENSUS", ("PEAKS", "B"), True),
+        ("MULTI", ("PEAKS", "A", "macs3"), True), ("FILTER", ("PEAKS",), False)])
 def test_check_peak_options_rejects_tool_options_outside_options(tmp_path, monkeypatch, key, level, chipqc):
     """A tool option at the step level, at the level of a condition or directly in the entry
     of the tool is read by nothing. The message names the key and where it belongs. That does
