@@ -25,6 +25,10 @@ from MONSDA.Utils import comment_remover
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO / "workflows"
 TOOLS = ["macs2", "macs3"]
+# The templates of macs2 are those of macs3 up to the name of the tool and MACS3_NUM_THREADS,
+# test_macs2_template_is_the_macs3_template compares the whole files. The parametrised
+# tests therefore run for macs3 only.
+ONE_TOOL = ["macs3"]
 
 # genome preparation, shared with other steps and not part of the comparison
 SHARED = {"manipulate_genome.smk", "manipulate_genome.nf"}
@@ -117,7 +121,7 @@ def _nf_path(path):
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_every_snakemake_rule_has_a_nextflow_process(tool):
     smk = [f"{tool}.smk"] + _smk_includes(tool)
     nf = [f"{tool}.nf"] + _nf_includes(tool)
@@ -133,7 +137,7 @@ def test_every_snakemake_rule_has_a_nextflow_process(tool):
     assert NF_PENDING - missing == set(), "has a process now, take it off NF_PENDING"
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_included_templates_hold_the_same_rules(tool):
     """<name>.smk and <name>.nf are one unit of the step in both engines: an included
     Nextflow template has the Snakemake template of the same name with the same rules,
@@ -177,9 +181,11 @@ def test_macs2_template_is_the_macs3_template():
     macs3 = _read("macs3.nf")
     assert macs3.count("export MACS3_NUM_THREADS=${task.cpus}; ") == 1
     assert _read("macs2.nf") == macs3.replace("export MACS3_NUM_THREADS=${task.cpus}; ", "").replace("macs3", "macs2")
-    # and so do the Snakemake rules
-    smk3, smk2 = _smk_rule("macs3.smk", "FindPeaks"), _smk_rule("macs2.smk", "FindPeaks")
-    assert smk2 == smk3.replace("export MACS3_NUM_THREADS={threads}; ", "").replace("macs3", "macs2")
+    # and so do the Snakemake templates, the whole files
+    smk3 = _read("macs3.smk")
+    assert smk3.count("export MACS3_NUM_THREADS={threads}; ") == 1
+    assert "export MACS3_NUM_THREADS={threads}; " in _smk_rule("macs3.smk", "FindPeaks")
+    assert _read("macs2.smk") == smk3.replace("export MACS3_NUM_THREADS={threads}; ", "").replace("macs3", "macs2")
 
 
 # --------------------------------------------------------------------------- #
@@ -335,13 +341,13 @@ FIND_MAP = [
 ]
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_script_is_the_shell_of_the_rule(tool):
     mapping = [x for x in FIND_MAP if tool == "macs3" or x[0] != "{threads}"]
     assert _nf_script(f"{tool}.nf", "FindPeaks") == _translate(_smk_shell(f"{tool}.smk", "FindPeaks"), mapping)
 
 
-@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_variables_are_the_params_of_the_rule(tool):
     rule = _smk_rule(f"{tool}.smk", "FindPeaks")
     process = _nf_process(f"{tool}.nf", "FindPeaks")
