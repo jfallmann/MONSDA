@@ -342,3 +342,23 @@ def test_pairs_mode_matches_a_reference_on_many_reads(tmp_path, toolpath):
     assert rc == 0, err
     assert body == expected
     assert len(expected) > 2000
+
+
+def test_a_read_group_option_in_the_program_line_does_not_repeat_header_lines(tmp_path, toolpath):
+    # bwa writes the option -R into the CL field of its @PG line, so that line holds the text
+    # '@RG' as well; every header line of the input has to be copied once
+    header = ('@HD\tVN:1.5\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n@RG\tID:lane1\tSM:s1\n'
+              '@PG\tID:mapper\tCL:mapper mem -R @RG\\tID:lane1\\tSM:s1 ref.fa @HD @SQ\n')
+    indir = tmp_path / 'MAPPED' / 'bwa'
+    indir.mkdir(parents=True)
+    sam = indir / 's1_mapped_sorted.sam.gz'
+    with gzip.open(sam, 'wt') as fh:
+        fh.write(header + ''.join(BWA))
+    out = indir / 's1_mapped_sorted_unique.sam.gz'
+    result = subprocess.run(['bash', str(SCRIPT), str(sam.relative_to(tmp_path)), str(out.relative_to(tmp_path)), '1'],
+                            cwd=tmp_path, capture_output=True, text=True, env=dict(os.environ, PATH=toolpath))
+    assert result.returncode == 0, result.stderr
+    with gzip.open(out, 'rt') as fh:
+        copied = [line for line in fh.read().splitlines() if line.startswith('@')]
+    assert copied[:4] == header.splitlines()
+    assert all(line.startswith('@PG\tID:samtools') for line in copied[4:])

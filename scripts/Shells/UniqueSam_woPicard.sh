@@ -34,15 +34,15 @@ fi
 
 if [[ "$1" == *.gz* ]]
 then
-    samtools view -H <(zcat $in) | grep '@HD' | pigz -p $threads -f > $out
-    samtools view -H <(zcat $in) | grep '@SQ' | sort -t$'\t' -k1,1 -k2,2V | pigz -p $threads -f >> $out
-    samtools view -H <(zcat $in) | grep '@RG' | pigz -p $threads -f >> $out
-    samtools view -H <(zcat $in) | grep '@PG' | pigz -p $threads -f >> $out
+    samtools view -H <(zcat $in) | grep '^@HD' | pigz -p $threads -f > $out
+    samtools view -H <(zcat $in) | grep '^@SQ' | sort -t$'\t' -k1,1 -k2,2V | pigz -p $threads -f >> $out
+    samtools view -H <(zcat $in) | grep '^@RG' | pigz -p $threads -f >> $out
+    samtools view -H <(zcat $in) | grep '^@PG' | pigz -p $threads -f >> $out
 else
-    samtools view -H <(cat $in)|grep '@HD' | pigz -p $threads -f > $out
-    samtools view -H <(cat $in)|grep '@SQ' | sort -t$'\t' -k1,1 -k2,2V |pigz -p $threads -f >> $out
-    samtools view -H <(cat $in)|grep '@RG' | pigz -p $threads -f >> $out
-    samtools view -H <(cat $in)|grep '@PG' | pigz -p $threads -f >> $out
+    samtools view -H <(cat $in)|grep '^@HD' | pigz -p $threads -f > $out
+    samtools view -H <(cat $in)|grep '^@SQ' | sort -t$'\t' -k1,1 -k2,2V |pigz -p $threads -f >> $out
+    samtools view -H <(cat $in)|grep '^@RG' | pigz -p $threads -f >> $out
+    samtools view -H <(cat $in)|grep '^@PG' | pigz -p $threads -f >> $out
 fi
 
 # The mapper named by the caller decides. The path is only a guess: any directory, condition or
