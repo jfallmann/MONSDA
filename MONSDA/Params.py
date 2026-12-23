@@ -3317,6 +3317,41 @@ _SET_CHECKS = (
 )
 
 
+def _warn_set_conditions_without_entry(config: dict, step: str, groups: dict, names: dict):
+    """say which conditions of an analysis set a step leaves out
+
+    A condition without an entry for a step takes no part in it. Without sets
+    the generator says so for every such condition; with sets it is dropped
+    before the generator sees it. One warning per step, for the conditions
+    whose set runs the step without them. Not for PEAKS with a MACS tool,
+    where the generator still names them, and not for the conditions that only
+    hold controls in DE on consensus peaks, which are not counted anyway.
+    """
+    if None in groups:
+        return
+    tools = [str(x).split("_")[0] for x in (config[step].get("TOOLS") or {})]
+    if step == "PEAKS" and any(x in DE_PEAK_TOOLS for x in tools):
+        return
+    controls = list()
+    if step == "DE" and _set_step_verified(config, step):
+        controls = control_only_conditions(config)
+    left = [
+        f"{os.sep.join(c)} ({name})"
+        for c, name in names.items()
+        if name in groups
+        and not _step_has_entry(config, step, c)
+        and list(c) not in controls
+    ]
+    if left:
+        log.warning(
+            scriptname
+            + ".Params_check_analysis_sets: "
+            + f"{step}: the condition(s) {', '.join(left)} have a SET and no "
+            + f"entry in {step}, they are left out of the {step} run of their "
+            + "analysis set"
+        )
+
+
 def _note_control_only_entries(config: dict, step: str, groups: dict, names: dict):
     """say what the PEAKS entry of a condition that only holds controls is used for
 
@@ -3403,6 +3438,7 @@ def check_analysis_sets(config: dict) -> dict:
                 + f"generated once per set ({', '.join(str(x) for x in groups)}), "
                 + "but it is not adapted to sets and was not run with them"
             )
+        _warn_set_conditions_without_entry(config, step, groups, names)
         _note_control_only_entries(config, step, groups, names)
         for check, what in _SET_CHECKS:
             try:

@@ -224,7 +224,10 @@ startup: ``analysis sets are not yet verified for <STEP>: the step is generated 
 either all have a ``SET`` or none has. A mix stops MONSDA at startup: the conditions without a
 set would silently be one more run. A condition without an entry for the step needs no ``SET``
 for it. In the example ``Ecoli/input`` has no entry in ``PEAKS`` and ``DE``: it holds only the
-inputs of the two targets and is in no set.
+inputs of the two targets and is in no set. With sets a condition without an entry is left out
+of the run of its set; outside of PEAKS MONSDA names it at startup (``<STEP>: the condition(s)
+<conditions> have a SET and no entry in <STEP>, they are left out of the <STEP> run of their
+analysis set``).
 
 One exception in ``PEAKS``: a condition that only holds controls (every sample of it is the
 control of an IP sample of another condition in ``PEAKS.COMPARABLE``) needs no ``SET`` also

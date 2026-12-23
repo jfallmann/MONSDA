@@ -302,6 +302,16 @@ def test_control_that_does_not_resolve_is_the_message_of_de_on_peaks():
         mp.resolve_peak_control("F/wt/ip1", config, pool)
 
 
+def test_condition_of_a_set_without_an_entry_is_named(caplog):
+    """With sets a condition without an entry is dropped before the generator names it."""
+    config = with_step(cfg(conds=("wt", "ko", "fnr"), sets={"wt": "a", "ko": "a", "fnr": "b"}), "TRACKS", conds=["wt", "fnr"])
+    with caplog.at_level(logging.WARNING):
+        mp.check_analysis_sets(config)
+    hits = [x.getMessage().split(": ", 1)[1] for x in caplog.records if "left out" in x.getMessage()]
+    assert hits == [f"TRACKS: the condition(s) {ID}/ko (a) have a SET and no entry in TRACKS, they are left out of "
+                    "the TRACKS run of their analysis set"]
+
+
 def test_mixed_is_decided_per_step():
     """inp has no SET and no PEAKS entry: fine for PEAKS, not for TRACKS where it takes part."""
     config = with_inputs(cfg(conds=("wt", "ko", "inp"), sets={"wt": "a", "ko": "b"}))

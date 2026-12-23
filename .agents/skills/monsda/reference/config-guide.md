@@ -238,7 +238,10 @@ analysed together (several ChIP targets, two genomes, two experiments).
 - **All or none per step:** of the conditions with an entry for a step either
   all have a `SET` or none. A condition without an entry for the step needs
   none (e.g. a condition that only holds shared inputs, without `PEAKS` and
-  `DE` entry).
+  `DE` entry). A condition with a `SET` and without an entry is left out of
+  that step's run of its set; MONSDA warns (`<STEP>: the condition(s) ... have
+  a SET and no entry in <STEP>, they are left out ...`), check that this is
+  meant and not a mistyped condition key.
 - **What a set gets:** its own run of the step. PEAKS: filtered BAMs, peaks,
   one consensus set, IDR, QC, MultiQC report (set name in the title), peak
   summary, hub. DE on peaks: one analysis per set on the peaks of the same
