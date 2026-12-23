@@ -611,7 +611,9 @@ It writes no result tables and no marker file for it, and a block ``WARNING: DE 
 REPLICATES, <n> of <m> comparison(s) have no replicates and will be SKIPPED`` in the first lines
 of the log and one in its last lines say so. With Snakemake the rule of the DE step then ends
 with an error, since it waits for the result tables of every comparison: leave the comparison
-out of ``COMPARABLE``, or disable ``DE.POSTDE`` for a run with the fallback.
+out of ``COMPARABLE``, or disable ``DE.POSTDE`` for a run with the fallback. The ``WARNING`` at
+startup says the same for such a config: ``Analysis/DE/EDGER.R skips such a comparison and
+writes no result tables for it, since DE.POSTDE is enabled``.
 
 A comparison in which only one of the two groups has a single sample is tested as usual by both
 scripts: the dispersion is then estimated from the replicates of the other group.

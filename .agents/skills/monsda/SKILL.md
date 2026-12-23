@@ -107,7 +107,8 @@ one of them: the standard scripts test it as usual and do not flag it (see
   comparisons these are; without their confirmation leave them out of
   `COMPARABLE`, with it run `edger` only and without `DE.POSTDE`: with
   `DE.POSTDE` enabled `EDGER.R` skips such a comparison instead (no result
-  tables, the Snakemake rule of the DE step then fails). A comparison of one
+  tables, the Snakemake rule of the DE step then fails; the startup
+  `WARNING` says so for such a config). A comparison of one
   sample against a group with replicates runs with the standard scripts, the
   dispersion then comes from that group alone: tell the user.
 - **Reading such a result:** three signs. MONSDA's startup `WARNING` above

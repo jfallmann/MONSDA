@@ -272,6 +272,62 @@ def test_what_the_scripts_do_follows_the_samples_that_are_counted():
         assert msg.count(NOT_RECOMMENDED) == 1 and msg.endswith(SEE_DOCS)
 
 
+def test_with_postde_the_warning_says_that_edger_skips_the_comparison():
+    from MONSDA.extras.PostDE import load_postde_config
+
+    def genes(postde, *excluded):
+        def mutate(config):
+            _de_exclude(*excluded)(config)
+            config["DE"].pop("COUNTON")
+            config["DE"].pop("PEAKTOOL")
+            if postde is not None:
+                config["DE"]["POSTDE"] = {"enabled": postde}
+        return mutate
+
+    # one sample in both groups, the groups of the inputs have replicates
+    config = _config(genes(True, "WT_ip2", "KO_ip2"))
+    assert load_postde_config(config)["enabled"]
+    [skipped] = mp.check_de_replicates(config)
+    assert (
+        "In WT-vs-KO both groups have a single sample: Analysis/DE/EDGER.R skips such a "
+        "comparison and writes no result tables for it, since DE.POSTDE is enabled (it stops "
+        "with controlgenes=), Analysis/DE/DESEQ2.R stops there. With Snakemake the rule that "
+        "runs EDGER.R then ends with an error, it waits for the result tables of every "
+        "comparison. Leave such a comparison out of DE.COMPARABLE, or disable DE.POSTDE: "
+        "EDGER.R then tests it with a fixed BCV of 0.4 instead of an estimated dispersion. "
+    ) in skipped
+    # no test with a fixed BCV is announced for a run that makes none
+    assert "EDGER.R tests such a comparison" not in skipped
+    assert skipped.count(NOT_RECOMMENDED) == 1 and skipped.endswith(SEE_DOCS)
+    # the script for data without replicates is no way out with POSTDE either
+    no_postde = (
+        '"TOOLS": {"edger": "Analysis/DE/EDGER_no_rep.R"}. EDGER_no_rep.R writes no input '
+        "for PostDE: disable DE.POSTDE with it. " + SEE_DOCS
+    )
+    assert skipped.endswith(no_postde)
+
+    # without POSTDE the fallback of EDGER.R tests the comparison
+    for postde in (None, False):
+        [tested] = mp.check_de_replicates(_config(genes(postde, "WT_ip2", "KO_ip2")))
+        assert "Analysis/DE/EDGER.R tests such a comparison with a fixed BCV of 0.4" in tested
+        assert "skips" not in tested and "POSTDE" not in tested and "PostDE" not in tested
+
+    # PostDE takes a comparison of one sample against a group with replicates
+    [one] = mp.check_de_replicates(_config(genes(True, "KO_ip2")))
+    assert "In WT-vs-KO only one group has a single sample" in one
+    assert "test such a comparison as usual" in one
+    assert "skips" not in one and "Snakemake" not in one and one.endswith(no_postde)
+
+    def deseq2_only(config):
+        genes(True, "WT_ip2", "KO_ip2")(config)
+        config["DE"]["TOOLS"].pop("edger")
+
+    # what EDGER.R does with POSTDE is said only if EDGER.R is configured
+    [deseq2] = mp.check_de_replicates(_config(deseq2_only))
+    assert "both groups have a single sample: Analysis/DE/DESEQ2.R stops there. " in deseq2
+    assert "skips" not in deseq2 and "Snakemake" not in deseq2
+
+
 def test_the_warning_speaks_of_the_configured_scripts_only():
     def mutate(config):
         _de_exclude("WT_ip2", "KO_ip2")(config)

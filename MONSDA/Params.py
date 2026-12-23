@@ -6033,7 +6033,8 @@ def check_de_replicates(config: dict) -> list:
     config without them passes every other check, and the R step of DE stops
     after the mapping and the counting, or tests with a fixed dispersion. The
     warning names the groups, their comparisons and what the scripts of DE do
-    then, and says for DE that this is not recommended and that the p-values
+    then (with DE.POSTDE enabled EDGER.R skips a comparison it would test with
+    a fixed dispersion), and says for DE that this is not recommended and that the p-values
     and the FDR of a test with a fixed dispersion are not valid statistics
     (NO_REP_STATEMENT). Never an error: a user may want exactly that run, and
     a config this check cannot read is left to the step.
@@ -6147,6 +6148,9 @@ def _single_sample_groups(config: dict, step: str) -> list:
         else:
             msg += NO_REP_STATEMENT
             alone = len(shipped) == 1
+            postde = mu.dict_inst(section.get("POSTDE")) and section["POSTDE"].get(
+                "enabled"
+            )
             if not shipped:
                 # a script of the user next to NO_REP_SCRIPT, nothing is known of it
                 pass
@@ -6157,16 +6161,32 @@ def _single_sample_groups(config: dict, step: str) -> list:
                 )
             else:
                 if both:
+                    fallback = "a fixed BCV of 0.4 instead of an estimated dispersion"
                     does = {
-                        "EDGER.R": "Analysis/DE/EDGER.R tests such a comparison with a "
-                        + "fixed BCV of 0.4 instead of an estimated dispersion (it stops "
-                        + "with controlgenes=)",
+                        "EDGER.R": "Analysis/DE/EDGER.R tests such a comparison with "
+                        + f"{fallback} (it stops with controlgenes=)",
                         "DESEQ2.R": "Analysis/DE/DESEQ2.R stops there",
                     }
+                    if postde:
+                        # PostDE takes no design without residual degrees of
+                        # freedom: EDGER.R makes no test with the fallback then
+                        does["EDGER.R"] = (
+                            "Analysis/DE/EDGER.R skips such a comparison and writes "
+                            + "no result tables for it, since DE.POSTDE is enabled (it "
+                            + "stops with controlgenes=)"
+                        )
                     msg += (
                         f"In {', '.join(both)} both groups have a single sample: "
                         + f"{', '.join(does[x] for x in shipped)}. "
                     )
+                    if postde and "EDGER.R" in shipped:
+                        msg += (
+                            "With Snakemake the rule that runs EDGER.R then ends with "
+                            + "an error, it waits for the result tables of every "
+                            + "comparison. Leave such a comparison out of "
+                            + "DE.COMPARABLE, or disable DE.POSTDE: EDGER.R then tests "
+                            + f"it with {fallback}. "
+                        )
                 if one:
                     msg += (
                         f"In {', '.join(one)} only one group has a single sample: {named} "
@@ -6186,6 +6206,8 @@ def _single_sample_groups(config: dict, step: str) -> list:
                     + 'tests with a fixed BCV: "TOOLS": {"edger": "Analysis/DE/'
                     + f'{NO_REP_SCRIPT}"}}. '
                 )
+            if postde:
+                msg += f"{NO_REP_SCRIPT} writes no input for PostDE: disable DE.POSTDE with it. "
         ret.append(msg + NO_REP_DOCS)
     return ret
 

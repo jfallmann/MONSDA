@@ -50,7 +50,7 @@ only if the user confirms.
 | Samples in the two groups of a comparison | `DESEQ2.R` | `EDGER.R` | `EDGER_no_rep.R` |
 |---|---|---|---|
 | no group of the run has replicates | stops (`The design matrix has the same number of samples and coefficients to fit`) | stops (`No residual df: setting dispersion to NA`, then error at the BCV plot) | runs, fixed BCV |
-| 1 and 1, other groups of the run have replicates | stops at this comparison | this comparison with a fixed BCV of 0.4 and `exactTest`, said in a block `WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison <name> are NOT valid statistics`; with `controlgenes=` it stops instead; with `DE.POSTDE` enabled it skips this comparison (no result tables, said in a block `... comparison(s) have no replicates and will be SKIPPED`, the Snakemake rule then fails for the missing tables) | runs, fixed BCV |
+| 1 and 1, other groups of the run have replicates | stops at this comparison | this comparison with a fixed BCV of 0.4 and `exactTest`, said in a block `WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison <name> are NOT valid statistics`; with `controlgenes=` it stops instead; with `DE.POSTDE` enabled it skips this comparison (no result tables, said in the startup `WARNING` as `Analysis/DE/EDGER.R skips such a comparison ...` and in a block `... comparison(s) have no replicates and will be SKIPPED`, the Snakemake rule then fails for the missing tables) | runs, fixed BCV |
 | 1 and 2 or more | standard test | standard test | runs, fixed BCV |
 | 2 or more in both | standard test | standard test | runs, fixed BCV (the replicates are not used for the dispersion, take a standard script) |
 
