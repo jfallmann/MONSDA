@@ -80,7 +80,8 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   stops a run that MONSDA starts, before the first job: ``Config invalid: File named in the
   config that does not exist: <path> (<key>; condition <condition>; read by <steps>). ...``.
   With ``--save`` the same text is a ``WARNING``, since nothing runs yet and the file can still
-  be put in place. Paths are read as written, relative to the working directory. Checked are the
+  be put in place. Paths are read as written, relative to the working directory given with
+  ``-d``, where the workflows run. Checked are the
   reference of MAPPING, PEAKS, TRACKS and CIRCS, and the annotation of COUNTING with
   featureCounts (``countreads``), of DE on genes, DEU, DAS, DTU and CIRCS, and of PEAKS if it has
   an 'ANNOTATION' of its own or runs the ChIP QC. The value is the one the step uses: its own

@@ -1406,7 +1406,10 @@ def main():
         # put in place: a warning. After the checks of the keys, which it relies on
         try:
             mp.check_reference_files(
-                config, run=not knownargs.save, workdir=knownargs.directory
+                config,
+                run=not knownargs.save,
+                workdir=knownargs.directory,
+                nextflow=bool(knownargs.nextflow),
             )
         except mu.ConfigError as err:
             sys.exit("Config invalid: " + str(err))

@@ -6657,7 +6657,9 @@ def _reads_annotation(config: dict, step: str, tool: str, level: str) -> bool:
     return tools is None or tool in tools
 
 
-def check_reference_files(config: dict, run: bool = True, workdir: str = None) -> list:
+def check_reference_files(
+    config: dict, run: bool = True, workdir: str = None, nextflow: bool = False
+) -> list:
     """the REFERENCE and ANNOTATION files that a configured step reads have to exist
 
     Nothing writes these files. A path that names no file stops the first
@@ -6678,8 +6680,10 @@ def check_reference_files(config: dict, run: bool = True, workdir: str = None) -
     directory in which every output exists is stopped as well if a file the
     config names was removed.
 
-    A path is taken as it is written, relative to the working directory or to
-    workdir.
+    A path is taken as it is written, relative to the directory the
+    sub-workflows resolve it in. Snakemake runs them in workdir (--directory).
+    The Nextflow templates read a path relative to the directory MONSDA is
+    started in or to workdir, depending on the template.
 
     Parameters
     ----------
@@ -6690,7 +6694,12 @@ def check_reference_files(config: dict, run: bool = True, workdir: str = None) -
         False if the calls are only saved (--save): nothing runs, the file can
         still be put in place, a warning names it
     workdir : str, optional
-        the directory given with -d, the sub-workflows run there
+        the directory given with -d, by default the directory MONSDA is
+        started in
+    nextflow : bool, optional
+        True for a run with Nextflow: a file found relative to the directory
+        MONSDA is started in or to workdir counts as found. By default only
+        workdir, as for Snakemake
 
     Returns
     -------
@@ -6705,7 +6714,7 @@ def check_reference_files(config: dict, run: bool = True, workdir: str = None) -
     logid = scriptname + ".Params_check_reference_files: "
     if not mu.dict_inst(config.get("SETTINGS")):
         return list()
-    bases = list(dict.fromkeys(("", workdir or "")))
+    bases = list(dict.fromkeys(("", workdir or ""))) if nextflow else [workdir or ""]
     missing = dict()  # path -> (its keys, conditions, steps that read it)
     try:
         conditions = sequencing_keysets(config)

@@ -306,12 +306,21 @@ def test_annotation_is_checked_only_where_a_step_reads_it(rundir):
         mp.check_reference_files(_config(_de_on_genes))
 
 
-def test_a_file_the_run_finds_is_no_error(rundir, tmp_path_factory, monkeypatch):
+def test_a_file_is_searched_where_the_sub_workflows_resolve_it(rundir, tmp_path_factory, monkeypatch):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
     # found relative to the directory given with -d
-    monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))
+    monkeypatch.chdir(elsewhere)
     assert mp.check_reference_files(_config(), workdir=str(rundir)) == []
     with pytest.raises(mu.ConfigError):
         mp.check_reference_files(_config())
+    # Snakemake runs the sub-workflows in the directory of -d: a file that is only in
+    # the directory MONSDA is started in is not found there
+    monkeypatch.chdir(rundir)
+    assert mp.check_reference_files(_config()) == []
+    with pytest.raises(mu.ConfigError, match=r"read by MAPPING, PEAKS\)"):
+        mp.check_reference_files(_config(), workdir=str(elsewhere))
+    # the Nextflow templates read paths relative to either directory
+    assert mp.check_reference_files(_config(), workdir=str(elsewhere), nextflow=True) == []
 
 
 def _mistyped_reference(config):
