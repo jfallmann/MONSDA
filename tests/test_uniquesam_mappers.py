@@ -214,8 +214,9 @@ def _line_filter(branch):
     return [(name, flag) for name, flag, _, kind in PAIRS if kind == 'unique' or (kind == 'unmapped' and passes)]
 
 
-@pytest.mark.parametrize('branch', sorted(BRANCHES))
-@pytest.mark.parametrize('compressed', [True, False])
+# the script picks its reader (zcat or cat) by the name of the input, apart from the filter of
+# the mapper: every mapper with a packed input, one of them with a plain one
+@pytest.mark.parametrize('branch,compressed', [(x, True) for x in sorted(BRANCHES)] + [('bwa', False)])
 def test_pairs_are_unique_only_when_both_mates_are(tmp_path, toolpath, branch, compressed):
     """Paired-end data: one mate multi-mapped, both multi-mapped, one unmapped (with and
     without its line in the file) remove the whole pair, for every filter of the script.
@@ -227,8 +228,9 @@ def test_pairs_are_unique_only_when_both_mates_are(tmp_path, toolpath, branch, c
     assert f'mate is not uniquely mapped (or the read itself is unmapped): {removed}\n' in err
 
 
-@pytest.mark.parametrize('branch', sorted(BRANCHES))
-@pytest.mark.parametrize('mode', [None, 'reads'])
+# the default of the fifth argument is one line of the script, apart from the filter of the
+# mapper: every mapper with `reads`, one of them without the argument
+@pytest.mark.parametrize('branch,mode', [(x, 'reads') for x in sorted(BRANCHES)] + [('bwa', None)])
 def test_reads_mode_decides_every_alignment_on_its_own(tmp_path, toolpath, branch, mode):
     """Without the fifth argument and with `reads` the output is that of the line filter, as
     up to 1.6.3: single-end data, and paired-end data with UNIQUEPAIRS off."""
