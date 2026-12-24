@@ -1773,8 +1773,8 @@ def get_diego_samples(samples: list, config: dict, analysis: str) -> str:
     Raises
     ------
     ValueError
-        a file is not the count file of a sample; the rule that asks for the
-        table stops with it
+        a file is not the count file of a sample; as a parameter of a rule the
+        function is called before any job, the workflow ends with the message
     """
     logid = scriptname + ".Params_get_diego_samples: "
     log.debug(logid + "Samples: " + str(samples))
@@ -1820,8 +1820,9 @@ def get_diego_groups(samples: list, config: dict, analysis: str) -> str:
     Raises
     ------
     ValueError
-        a count file belongs to no sample of its condition; the rule that asks
-        for the table stops with it
+        a count file belongs to no sample of its condition, or GROUPS of the
+        condition has no entry for the sample; as a parameter of a rule the
+        function is called before any job, the workflow ends with the message
     """
     logid = scriptname + ".Params_get_diego_groups: "
     log.debug(logid + "Samples: " + str(samples))
@@ -1839,8 +1840,14 @@ def get_diego_groups(samples: list, config: dict, analysis: str) -> str:
                 f"DIEGO: '{checkfile}' of the count file {sample} is no sample of the "
                 f"condition {str.join('/', scond)} (SAMPLES: {str.join(', ', names)})"
             )
-        cond = partconf["GROUPS"][names.index(checkfile)]
-        ret[cond].append(wcfile)
+        groups = partconf.get("GROUPS") or []
+        idx = names.index(checkfile)
+        if idx >= len(groups):
+            raise ValueError(
+                f"DIEGO: the sample '{checkfile}' of the condition {str.join('/', scond)} "
+                f"has no group (entries of SAMPLES: {len(names)}, of GROUPS: {len(groups)})"
+            )
+        ret[groups[idx]].append(wcfile)
 
     slist = ""
     for key, val in ret.items():

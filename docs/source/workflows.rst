@@ -1823,7 +1823,9 @@ Counting and differential analyses:
   ``None`` and the names of the sample map ended with
   ``_mapped_sorted_unique_dedup.counts.gz``. No step reads the content of the two files, the
   results of DIEGO did not depend on them. A count file that belongs to no sample of its
-  condition stops the rule ``create_samplemaps``.
+  condition, or a sample without an entry in ``GROUPS``, ends the DAS workflow of DIEGO before
+  its first job, also in a dry run: Snakemake reports an ``InputFunctionException`` in rule
+  ``create_samplemaps`` with a message that names the sample and its condition.
 
 Tracks and peaks:
 

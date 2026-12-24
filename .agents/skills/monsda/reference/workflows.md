@@ -262,7 +262,10 @@ paths. A list is added with its first entry.
   the sample names, as without DEDUP (before: `None` in the grouping file,
   names ending with `_mapped_sorted_unique_dedup.counts.gz` in the sample
   map). No step reads the content of the two files. A count file of no sample
-  of its condition stops the rule `create_samplemaps`.
+  of its condition, or a sample without an entry in `GROUPS`, ends the DAS
+  workflow of DIEGO before its first job, also in a dry run
+  (`InputFunctionException` in rule `create_samplemaps`, the message names the
+  sample and its condition).
 
 **Tracks and peaks.**
 
