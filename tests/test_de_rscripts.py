@@ -946,32 +946,38 @@ def _save_as(process):
 
 
 # The processes of <tool>_DE.nf that write a file "log": the start of the name of the
-# process, the rule of <tool>_DE.smk it follows and the name of the log of that rule.
+# process and the rule of <tool>_DE.smk it follows.
 # This reads the templates only; the run of the generated workflows is not part of the suite.
 DE_NF_LOGS = [
-    pytest.param("run_{tool}", "run_{tool}", "run_{tool}.log", id="run"),
+    pytest.param("run_{tool}", "run_{tool}", id="run"),
+    pytest.param("decompress_annotation_", "decompress_annotation", id="annotation"),
+    pytest.param("filter_significant", "filter_significant", id="filter"),
+    pytest.param("create_summary_snippet", "create_summary_snippet", id="snippet"),
 ]
 
 
 @pytest.mark.parametrize("tool", ["edger", "deseq2"])
-@pytest.mark.parametrize("process, rule, name", DE_NF_LOGS)
-def test_nextflow_publishes_the_log_of_the_de_script_where_snakemake_writes_it(tool, process, rule, name):
+@pytest.mark.parametrize("process, rule", DE_NF_LOGS)
+def test_nextflow_publishes_the_log_of_a_de_task_where_snakemake_writes_it(tool, process, rule):
     import re
 
-    found = re.search(r"\nprocess " + process.format(tool=tool) + r"\w*\s*\{.*?(?=\nprocess |\nworkflow )", (REPO / "workflows" / f"{tool}_DE.nf").read_text(), re.S)
+    start = r"\nprocess " + process.format(tool=tool) + r"\w*\s*\{"
+    found = re.search(start + r".*?(?=\nprocess |\nworkflow )", (REPO / "workflows" / f"{tool}_DE.nf").read_text(), re.S)
     assert found, process
     process = found.group(0)
     # the task writes its log into a file of this name and hands it on
     assert re.search(r"2>>?\s*log\b", process) and re.search(r'path\s+"log"\s*,\s*emit:\s*log\b', process)
     target = _save_as(process)("log")
-    assert target == f"LOGS/${{SCOMBO}}/DE/{tool}/" + name.format(tool=tool)
     # the same file as the log of the rule
     found = re.search(r"rule " + rule.format(tool=tool) + r':.*?\n\s*log:\s*(?:expand\(\s*)?"([^"]+)"', (REPO / "workflows" / f"{tool}_DE.smk").read_text(), re.S)
-    assert found and found.group(1) == target.replace("${SCOMBO}", "{combo}")
-    # and as DE on consensus peaks publishes it
-    assert re.search(r'path\s+"' + re.escape(target) + r'"\s*,\s*emit:\s*log\b', (REPO / "workflows" / f"{tool}_DE_peaks.nf").read_text())
+    assert found and found.group(1).startswith(f"LOGS/{{combo}}/DE/{tool}/")
+    assert target == found.group(1).replace("{combo}", "${SCOMBO}")
+    # and as DE on consensus peaks publishes it, where that mode has the process
+    peaks = (REPO / "workflows" / f"{tool}_DE_peaks.nf").read_text()
+    assert not re.search(start, peaks) or re.search(r'path\s+"' + re.escape(target) + r'"\s*,\s*emit:\s*log\b', peaks)
     # the tables keep their place, a table can have "log" in its name
-    assert _save_as(process)(f"DE_{tool.upper()}_star_A-vs-B_table_scaling.log") == "DE/${SCOMBO}/Tables/${file(filename).getName()}"
+    if '"_table"' in process:
+        assert _save_as(process)(f"DE_{tool.upper()}_star_A-vs-B_table_scaling.log") == "DE/${SCOMBO}/Tables/${file(filename).getName()}"
 
 
 # --------------------------------------------------------------------------- #
