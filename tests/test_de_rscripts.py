@@ -924,14 +924,17 @@ def test_edger_fallback_skipped_with_postde_has_no_marker_and_is_named_as_skippe
 
 def _save_as(process):
     """what the ``saveAs`` closure of a Nextflow process answers for a file name:
-    its conditions in their order, the target of the first one that holds"""
+    its conditions in their order, the target of the first one that holds. A line
+    of the closure that is no such condition is an error, not a line left out."""
     import re
 
     rules = []
     for line in _between(process, "saveAs: {filename ->", "\n    }").splitlines()[1:]:
-        found = re.match(r'\s*(?:else )?if \(filename(?:\.indexOf\("(?P<part>[^"]+)"\) > 0| == "(?P<name>[^"]+)")\)\s+"(?P<target>[^"]+)"', line)
-        if found:
-            rules.append(found.groupdict())
+        if not line.strip() or line.strip().startswith("//"):
+            continue
+        found = re.fullmatch(r'\s*(?:else\s+)?if\s*\(\s*filename(?:\.indexOf\("(?P<part>[^"]+)"\)\s*>\s*0|\s*==\s*"(?P<name>[^"]+)")\s*\)\s*"(?P<target>[^"]+)"\s*', line)
+        assert found, f"saveAs: line not understood: {line!r}"
+        rules.append(found.groupdict())
 
     def answer(filename):
         for rule in rules:
@@ -942,17 +945,31 @@ def _save_as(process):
     return answer
 
 
+# The processes of <tool>_DE.nf that write a file "log": the start of the name of the
+# process, the rule of <tool>_DE.smk it follows and the name of the log of that rule.
+# This reads the templates only; the run of the generated workflows is not part of the suite.
+DE_NF_LOGS = [
+    pytest.param("run_{tool}", "run_{tool}", "run_{tool}.log", id="run"),
+]
+
+
 @pytest.mark.parametrize("tool", ["edger", "deseq2"])
-def test_nextflow_publishes_the_log_of_the_de_script_where_snakemake_writes_it(tool):
-    process = _between((REPO / "workflows" / f"{tool}_DE.nf").read_text(), f"process run_{tool}{{", "process filter_significant{")
-    # the task writes the log of the R script into a file of this name and hands it on
-    assert " 2> log && " in process and 'path "log", emit: log' in process
+@pytest.mark.parametrize("process, rule, name", DE_NF_LOGS)
+def test_nextflow_publishes_the_log_of_the_de_script_where_snakemake_writes_it(tool, process, rule, name):
+    import re
+
+    found = re.search(r"\nprocess " + process.format(tool=tool) + r"\w*\s*\{.*?(?=\nprocess |\nworkflow )", (REPO / "workflows" / f"{tool}_DE.nf").read_text(), re.S)
+    assert found, process
+    process = found.group(0)
+    # the task writes its log into a file of this name and hands it on
+    assert re.search(r"2>>?\s*log\b", process) and re.search(r'path\s+"log"\s*,\s*emit:\s*log\b', process)
     target = _save_as(process)("log")
-    assert target == f"LOGS/${{SCOMBO}}/DE/{tool}/run_{tool}.log"
+    assert target == f"LOGS/${{SCOMBO}}/DE/{tool}/" + name.format(tool=tool)
     # the same file as the log of the rule
-    assert f'log:    expand("{target.replace("${SCOMBO}", "{combo}")}", combo=combo)' in (REPO / "workflows" / f"{tool}_DE.smk").read_text()
+    found = re.search(r"rule " + rule.format(tool=tool) + r':.*?\n\s*log:\s*(?:expand\(\s*)?"([^"]+)"', (REPO / "workflows" / f"{tool}_DE.smk").read_text(), re.S)
+    assert found and found.group(1) == target.replace("${SCOMBO}", "{combo}")
     # and as DE on consensus peaks publishes it
-    assert f'path "{target}", emit: log' in (REPO / "workflows" / f"{tool}_DE_peaks.nf").read_text()
+    assert re.search(r'path\s+"' + re.escape(target) + r'"\s*,\s*emit:\s*log\b', (REPO / "workflows" / f"{tool}_DE_peaks.nf").read_text())
     # the tables keep their place, a table can have "log" in its name
     assert _save_as(process)(f"DE_{tool.upper()}_star_A-vs-B_table_scaling.log") == "DE/${SCOMBO}/Tables/${file(filename).getName()}"
 
