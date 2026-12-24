@@ -93,16 +93,13 @@ def test_status_has_no_comma():
 
 
 def test_the_limit_of_a_few_fragments_is_one_constant():
-    """The limit is set in one place: status, the line for the console and the description
-    of the MultiQC table follow it, MONSDA reads it from the status (RunMONSDA)."""
-    assert ps.MIN_IP_FRAGMENTS == 1000 and ps.FEW_IP == "the IP has fewer than 1000 fragments"
-    # the number stands once in the code of the script (its docstring shows two examples)
-    code = SCRIPT.read_text().split('"""', 2)[2]
-    assert code.count("1000") == 1 and "\nMIN_IP_FRAGMENTS = 1000\n" in code
-    import inspect
-
-    reader = inspect.getsource(pytest.importorskip("MONSDA.RunMONSDA")._peak_call_warnings)
-    assert "1000" not in reader and r"the IP has (fewer than \d+) fragments$" in reader
+    """The limit is one constant of the script: the status names it and the first count
+    that is no WARNING is the limit itself. That MONSDA takes the number from the status is
+    test_monsda_reads_the_limit_of_a_few_fragments_from_the_status."""
+    assert ps.MIN_IP_FRAGMENTS == 1000
+    assert ps.FEW_IP == "the IP has fewer than %d fragments" % ps.MIN_IP_FRAGMENTS
+    assert ps.status("A/in1", ps.MIN_IP_FRAGMENTS - 1, 5).endswith(ps.FEW_IP)
+    assert ps.status("A/in1", ps.MIN_IP_FRAGMENTS, 5) == WITH_CONTROL
 
 
 def _rows(tmp_path, few=False):
@@ -693,6 +690,28 @@ def test_monsda_logs_every_call_without_its_control_as_a_warning_of_its_own(tmp_
         block = warnings()
     assert len(block) == 7 and "without their control, on few fragments or not at all" in block[0]
     assert block[1:] == ["MONSDA.main: " + x for x in expected]
+
+
+def test_monsda_reads_the_limit_of_a_few_fragments_from_the_status(tmp_path):
+    """The limit is set in PeakSummary.py only: MONSDA names the number the status of a
+    table holds, here a table that was written with a limit of 50."""
+    mr = pytest.importorskip("MONSDA.RunMONSDA")
+    few = "the IP has fewer than 50 fragments"
+    table = tmp_path / "peak_summary.tsv"
+    table.write_text("".join("\t".join(x) + "\n" for x in [
+        COLUMNS,
+        ["A/ip1", "sorted", "A/in1", "40", "80", "3", f"WARNING: called with control: {few}"],
+        ["A/ip2", "sorted", "B/in1", "49", "0", "2", f"{EMPTY_CONTROL} and {few}"],
+        ["B/ip1", "sorted", "NA", "7", "NA", "1", f"WARNING: {NO_CONTROL} and {few}"],
+        ["B/ip2", "sorted", "NA", "50", "NA", "1", NO_CONTROL],
+    ]))
+    assert mr._peak_call_warnings(str(table)) == [
+        "PEAKS: A/ip1 (sorted) was called on 40 fragments only, fewer than 50",
+        "PEAKS: A/ip2 (sorted) was called WITHOUT control, its control B/in1 has no fragments "
+        "and it was called on 49 fragments only, fewer than 50",
+        "PEAKS: B/ip1 (sorted) was called on 7 fragments only, fewer than 50",
+        f"PEAKS: 3 of 4 {COUNTED} {table}",
+    ]
 
 
 def test_monsda_says_nothing_about_a_run_that_was_called_as_planned(tmp_path, monkeypatch, caplog):
