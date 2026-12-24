@@ -559,7 +559,9 @@ DE without replicates
    ``EDGER.R``, a comparison of two groups with one sample each. A comparison of one sample
    against a group with replicates is not: the standard scripts test it as usual, with the
    dispersion of the group that has replicates, and it gets no block and no file. Only the
-   ``WARNING`` at startup names its group.
+   ``WARNING`` at startup names its group. ``DESEQ2.R`` has no such workaround: it stops at a
+   comparison of two groups with one sample each, and a block ``WARNING: DE WITHOUT
+   REPLICATES`` in its log says so before the error.
 
 DE needs replicates: at least two samples in every group that is compared. DESeq2 and edgeR
 estimate the dispersion, the variation between the samples of one group, from the replicates.
@@ -595,7 +597,9 @@ The run goes on after the warning. If no group has replicates, the steps before 
 counting of the DE step run, and only then the R script fails:
 
 * DESeq2 stops with ``The design matrix has the same number of samples and coefficients to fit,
-  so estimation of dispersion is not possible``.
+  so estimation of dispersion is not possible``. ``DESEQ2.R`` says it in the first lines of its
+  log, in a block ``WARNING: DE WITHOUT REPLICATES, no group has replicates: DESEQ2.R cannot
+  test and will STOP``.
 * edgeR warns ``No residual df: setting dispersion to NA`` and stops at the BCV plot with
   ``'x' and 'y' lengths differ``.
 
@@ -614,8 +618,22 @@ fixed BCV of 0.4 and the exact test of edgeR (``exactTest``) and says so in a bl
 ``WARNING: DE WITHOUT REPLICATES, the p-values and the FDR of comparison <name> are NOT valid
 statistics``. The BCV and QLDisp figures of the comparison are placeholders and
 the column ``stat`` of its tables is ``NA``. All other comparisons of the run are tested as usual.
-With ``controlgenes=`` there is no fallback, the script stops at this comparison. ``DESEQ2.R`` has
-no fallback either and stops at the comparison.
+With ``controlgenes=`` there is no fallback, the script stops at this comparison.
+
+``DESEQ2.R`` has no fallback: DESeq2 has no test for such a design, and the script assumes no
+dispersion. It stops with the error of DESeq2 when it reaches the comparison. The comparisons
+after it are not run, no session file is written, and the DE step of ``deseq2`` fails as a
+whole. Snakemake removes the outputs of the failed rule, among them the result tables of the
+comparisons that were tested before; what the rule does not declare stays in the output
+directory (the ``results_noshrink``, ``rld`` and ``vsd`` tables of those comparisons, the CPM and
+TPM tables) and is not a finished result. Nextflow publishes nothing of the failed task.
+The log says so before it happens, in a block ``WARNING: DE WITHOUT REPLICATES, <n> of <m>
+comparison(s) have no replicates: DESEQ2.R will STOP at <name>`` in its first lines and in a
+block ``... comparison <name> has no replicates: DESEQ2.R STOPS here`` right before the error,
+with the two groups, their samples, and the comparisons tested before and not run after it. R
+prints the same as a warning with the error. No table with statistics that are not valid is
+written, so there is no file next to the tables. To get the other comparisons from DESeq2,
+leave the comparison out of ``COMPARABLE``.
 
 With ``DE.POSTDE`` enabled there is no fallback either: PostDE does not take a comparison without
 residual degrees of freedom. ``EDGER.R`` then skips the comparison and goes on with the others.
@@ -718,6 +736,9 @@ a table. The summary report does not mark such a comparison yet either, it shows
 its volcano plot like those of every other comparison; the marker file and the log do.
 Nextflow does not remove the file of an earlier run when a rerun in the same directory tests the
 comparison with replicates, remove the old results of the DE step before such a rerun.
+
+``DESEQ2.R`` tests nothing with a fixed BCV, so it writes no such file. Its blocks ``WARNING: DE
+WITHOUT REPLICATES`` say that it stops, see **A single comparison without replicates** above.
 
 There is no such script and no such fallback for DEU, DAS and DTU. MONSDA warns at startup for a
 compared group with a single sample in these steps as well and says so.

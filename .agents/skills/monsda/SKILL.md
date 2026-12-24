@@ -104,7 +104,10 @@ one of them: the standard scripts test it as usual and do not flag it (see
   ranking of candidates for a follow-up, not as significant genes.
 - **Mixed:** a comparison of two groups with one sample each, next to groups
   that have replicates, is tested by `EDGER.R` with a fixed BCV of 0.4, not
-  with `controlgenes=`; `DESEQ2.R` stops at it. Tell the user which
+  with `controlgenes=`; `DESEQ2.R` has no fallback and stops at it, the DE
+  step of `deseq2` then fails as a whole (its log says so before the error:
+  `WARNING: DE WITHOUT REPLICATES, ... DESEQ2.R will STOP at <name>`). Tell
+  the user which
   comparisons these are; without their confirmation leave them out of
   `COMPARABLE`, with it run `edger` only and without `DE.POSTDE`: with
   `DE.POSTDE` enabled `EDGER.R` skips such a comparison instead (no result

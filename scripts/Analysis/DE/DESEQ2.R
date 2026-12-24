@@ -112,6 +112,41 @@ if (!all(rownames(sampleData_all) %in% colnames(countData_all))) {
     stop("Count file does not correspond to the annotation file")
 }
 
+## DESeq2 has no test without replicates and this script has no fallback for it (see _lib.R).
+## The log says so in its first lines, before anything is computed: a run in which no group
+## has replicates stops at the fit of all conditions, a comparison of two groups with one
+## sample each next to groups with replicates stops the run where it is reached. Same samples
+## and design as in the loop of the comparisons. Nothing is computed differently for it.
+comparison_names <- vapply(comparison, function(x) x$name, character(1))
+stops_without_replicates <- function(contrast) {
+    tryCatch(suppressWarnings(suppressMessages({
+        meta <- select_contrast_samples(sampleData_all, countData_all, contrast$A, contrast$B)$sampleData
+        no_residual_df(model.matrix(build_de_design(design_spec, meta, contrast$A, contrast$B, contrast$name), data = meta))
+    })), error = function(e) FALSE)
+}
+no_rep_comparisons <- comparison_names[vapply(comparison, stops_without_replicates, logical(1))]
+if (no_residual_df(model.matrix(~ 0 + condition, data = sampleData_all))) {
+    warning_block(
+        "DE WITHOUT REPLICATES, no group has replicates: DESEQ2.R cannot test and will STOP",
+        c(
+            paste0("Groups: ", describe_all_groups(sampleData_all)),
+            DESEQ2_NO_REP_STATEMENT,
+            "The run stops with the error of DESeq2 at the fit of all conditions. No result tables and no session file are written."
+        )
+    )
+    warning(paste0("DE without replicates, no group has replicates (", describe_all_groups(sampleData_all), "): DESEQ2.R stops at the fit of all conditions. ", DESEQ2_NO_REP_STATEMENT), call. = FALSE)
+} else if (length(no_rep_comparisons) > 0) {
+    warning_block(
+        paste0("DE WITHOUT REPLICATES, ", length(no_rep_comparisons), " of ", length(comparison), " comparison(s) have no replicates: DESEQ2.R will STOP at ", no_rep_comparisons[1]),
+        c(
+            paste0("Comparison(s) without replicates, one sample per group: ", paste(no_rep_comparisons, collapse = ", ")),
+            DESEQ2_NO_REP_STATEMENT,
+            deseq2_stop_line(comparison_names, match(no_rep_comparisons[1], comparison_names)),
+            "The details follow where the run stops."
+        )
+    )
+}
+
 comparison_objs <- list()
 
 WD <- getwd()
@@ -298,6 +333,22 @@ for (contrast in comparison) {
     ## derived from the types and batches present in the two groups
     design <- build_de_design(design_spec, sampleData, A, B, contrast_name)
     print(design)
+
+    ## No replicates in this comparison: the fit of DESeq2 stops further down, with control
+    ## genes the one of the first spike-in branch. Said here, as the last lines of the log before the
+    ## error, and as an R warning, which R prints with the error.
+    if (tryCatch(no_residual_df(model.matrix(design, data = sampleData)), error = function(e) FALSE)) {
+        warning_block(
+            paste0("DE WITHOUT REPLICATES, comparison ", contrast_name, " has no replicates: DESEQ2.R STOPS here"),
+            c(
+                paste0("Comparison: ", contrast_name),
+                paste0("Groups: ", describe_groups(sampleData, A, B, ids = TRUE)),
+                DESEQ2_NO_REP_STATEMENT,
+                deseq2_stop_line(comparison_names, match(contrast_name, comparison_names))
+            )
+        )
+        warning(paste0("DE without replicates, comparison ", contrast_name, " (", describe_groups(sampleData, A, B), "): DESEQ2.R stops. ", DESEQ2_NO_REP_STATEMENT), call. = FALSE)
+    }
 
     ## Fit one spike-in branch (_norm or _ruv) and write its QC outputs. Identical to the
     ## plain branch below except for the suffix, the optional externally supplied size

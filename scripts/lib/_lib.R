@@ -642,6 +642,13 @@ build_de_design <- function(spec, meta, A, B, label = "", min_residual_df = 1) {
     out
 }
 
+## A design matrix without residual degrees of freedom: as many coefficients as
+## samples, e.g. two groups with a single sample each. No dispersion can be
+## estimated from such data.
+no_residual_df <- function(design) {
+    (nrow(design) - qr(design)$rank) <= 0
+}
+
 ## ---------------------------------------------------------------------------
 ## DE with a fixed BCV: the fallback of EDGER.R for a comparison of two single
 ## samples, and every comparison of EDGER_no_rep.R. The dispersion is then
@@ -761,6 +768,35 @@ fixed_bcv_skipped_line <- function(skipped, why) {
         return(character(0))
     }
     paste0("Skipped in this run, no result tables and no marker file written: ", paste(skipped, collapse = ", "), ". ", why)
+}
+
+## ---------------------------------------------------------------------------
+## DESeq2 without replicates. DESeq() stops for a design without residual
+## degrees of freedom, and DESEQ2.R has no fallback with an assumed dispersion:
+## a run in which no group has replicates stops at the fit of all conditions,
+## a comparison of two single samples next to groups with replicates stops the
+## run where it is reached. No table with statistics that are not valid is
+## written, so there is no marker file. The log says what will happen before
+## it happens, with the blocks of warning_block() and an R warning.
+## ---------------------------------------------------------------------------
+
+## The statement on DESeq2 without replicates, the same in every place.
+DESEQ2_NO_REP_STATEMENT <- "DESeq2 estimates the dispersion from the replicates and has no test for a design with as many coefficients as samples: DESeq() stops there with an error, and DESEQ2.R has no fallback with an assumed dispersion. A test needs replicates."
+
+## The groups of a run and their number of samples, "A: 1 sample, C: 3 samples".
+describe_all_groups <- function(meta) {
+    tab <- table(droplevels(factor(meta$condition)))
+    paste(paste0(names(tab), ": ", tab, ifelse(tab == 1, " sample", " samples")), collapse = ", ")
+}
+
+## What a run of DESEQ2.R leaves when it stops at the comparison number `at`
+## of `names`, the comparisons of the run in their order.
+deseq2_stop_line <- function(names, at) {
+    listed <- function(x) if (length(x) > 0) paste(x, collapse = ", ") else "none"
+    paste0(
+        "The run stops with the error of DESeq2 at comparison ", names[at], ". Comparison(s) tested before it: ",
+        listed(names[seq_len(at - 1)]), ". Not run after it: ", listed(names[-seq_len(at)]), ". No session file is written."
+    )
 }
 
 
