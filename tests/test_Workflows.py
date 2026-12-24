@@ -717,6 +717,23 @@ def test_normalize_container_version_rejects_empty_tag():
         normalize_container_version("+++")
 
 
+def test_container_version_is_looked_up_once(monkeypatch):
+    """In a git checkout versioneer starts git for every call of get_versions(), and the
+    generators ask for the container tag once per template line: one lookup per run."""
+    from MONSDA import Containers, _version
+
+    calls = []
+    monkeypatch.setattr(_version, "get_versions", lambda: calls.append(1) or {"version": "1.5.0+3.gabc"})
+    Containers._own_version.cache_clear()
+    try:
+        assert [normalize_container_version() for _ in range(3)] == ["1.5.0-3.gabc"] * 3
+        assert len(calls) == 1
+        # a version that is given is not the one of this MONSDA
+        assert normalize_container_version("2.0.0") == "2.0.0" and len(calls) == 1
+    finally:
+        Containers._own_version.cache_clear()
+
+
 def test_oras_namespace_registry_and_version_rewrite(monkeypatch):
     line = 'container: "oras://jfallmann/monsda:"+MAPPERENV'
     monkeypatch.setattr(mw, "normalize_container_version", lambda version=None: "1.5.0")
