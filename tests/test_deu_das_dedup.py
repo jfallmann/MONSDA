@@ -168,14 +168,35 @@ def test_diego_tables_do_not_depend_on_the_suffix_of_the_count_file():
 
 
 def test_diego_count_file_of_no_sample_is_an_error():
-    """A file that belongs to no sample of its condition stops the rule that asks for the
-    table, instead of a table without it or the text 'None'."""
+    """A file that belongs to no sample of its condition is an error with a message, instead of
+    a table without it or the text 'None'. The functions are parameters of create_samplemaps:
+    Snakemake calls them before any job and ends the workflow with the message."""
     config = cfg("DAS")
     stray = f"DAS/{COMBO}/diego_DAS/Featurecounts/{ID}/wt/x{DEDUP}"
     with pytest.raises(ValueError, match=r"'x' of the count file \S+ is no sample of the condition E/wt \(SAMPLES: a, b\)"):
         mp.get_diego_groups(_count_files(DEDUP) + [stray], config, "DAS")
     with pytest.raises(ValueError, match=r"a_mapped_sorted\.bam is not the count file of a sample"):
         mp.get_diego_samples([f"DAS/{COMBO}/diego_DAS/Featurecounts/{ID}/wt/a_mapped_sorted.bam"], config, "DAS")
+
+
+@pytest.mark.parametrize(
+    "groups,sample", [(["wt"], "b"), ([], "a"), (None, "a")], ids=["short", "empty", "no key"]
+)
+def test_diego_sample_without_a_group_is_an_error(groups, sample):
+    """GROUPS with fewer entries than SAMPLES gave the text 'None' in the grouping file; the
+    message names the first sample without a group, its condition and the two lengths, not a
+    bare IndexError or KeyError."""
+    config = cfg("DAS")
+    if groups is None:
+        del config["SETTINGS"][ID]["wt"]["GROUPS"]
+    else:
+        config["SETTINGS"][ID]["wt"]["GROUPS"] = groups
+    message = (
+        rf"the sample '{sample}' of the condition E/wt has no group "
+        rf"\(entries of SAMPLES: 2, of GROUPS: {len(groups or [])}\)$"
+    )
+    with pytest.raises(ValueError, match=message):
+        mp.get_diego_groups(_count_files(DEDUP), config, "DAS")
 
 
 @pytest.mark.parametrize("name", ["a_mapped_sorted.counts.gz", "a_mapped_sorted_dedup.counts.gz"])
