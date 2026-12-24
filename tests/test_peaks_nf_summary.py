@@ -57,10 +57,15 @@ CHANNELS = """    top = "${workflow.workDir}/../PEAKS/${SCOMBO}"
 """
 OUTPUTS = [("FilterPeakBam.out.bam", "filtered"), ("FindPeaks.out.peak", "peaks")]
 
+# the reads of test_peak_summary.py with one IP of a few hundred reads, and the lines of the
+# rule for them: a call without its control, one that was not made, one on few fragments
+FEW_READS = dict(READS)
+FEW_READS[("B/ip1", "sorted")] = 315
 WARNINGS = [
     "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control B/in1 has no fragments",
     "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no fragments",
-    f"WARNING: PEAKS: 2 of 6 {smksum.COUNTED} {smksum.OUT}",
+    "WARNING: PEAKS: B/ip1 (sorted) was called on 315 fragments only, fewer than 1000",
+    f"WARNING: PEAKS: 3 of 6 {smksum.COUNTED} {smksum.OUT}",
 ]
 
 
@@ -149,9 +154,9 @@ def test_both_macs_templates_call_the_summary_the_same_way():
 def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir):
     nf, smk = tmp_path / "nf", tmp_path / "smk"
     smk.mkdir()
-    proc, calls = smksum._run(smk, IPS, CONTROLS, READS, PEAKS)
+    proc, calls = smksum._run(smk, IPS, CONTROLS, FEW_READS, PEAKS)
     assert proc.returncode == 0, proc.stderr
-    _tree(nf)
+    _tree(nf, reads=FEW_READS)
     # a table of an earlier run is replaced
     (nf / smksum.OUT).write_text("old\n")
     result = _nextflow(nf, bindir)
@@ -165,6 +170,9 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir):
     header, columns, rows = smksum.read_table(nf / smksum.OUT)
     assert columns == smksum.COLUMNS and len(rows) == len(IPS) * len(TYPES)
     assert [x[:3] for x in rows if x[0] == "B/ip1"] == [["B/ip1", "sorted", "NA"], ["B/ip1", "sorted_unique", "NA"]]
+    # the IP of a few hundred reads is called and marked, the same IP with enough reads is not
+    assert [x[3:] for x in rows if x[0] == "B/ip1"] == [["315", "NA", "1", smksum.FEW_NO_CONTROL],
+                                                        ["1003", "NA", "1", smksum.NO_CONTROL]]
     assert (nf / smksum.LOG).read_text() == (smk / smksum.LOG).read_text()
     assert (nf / smksum.LOG).read_text().splitlines() == WARNINGS
     # samtools is called on the same paths, in the same order
