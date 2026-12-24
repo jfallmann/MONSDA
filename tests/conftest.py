@@ -81,3 +81,35 @@ def tree_paths(monkeypatch):
     monkeypatch.setattr(mw, "workflowpath", str(ROOT / "workflows"))
     monkeypatch.setattr(mw, "envpath", str(ROOT / "envs") + os.sep)
     monkeypatch.setattr(mw, "binpath", str(ROOT / "scripts"))
+
+
+# The fixtures the DEMUX test files (test_demux_*.py) share; their helpers are in demux_helpers.py.
+
+
+@pytest.fixture
+def raw(tmp_path, monkeypatch):
+    d = tmp_path / "RAW"
+    d.mkdir()
+    for n in (
+        "p_R1.fastq.gz",
+        "p_R2.fastq.gz",
+        "p_I1.fastq.gz",
+        "q_R1.fastq.gz",
+        "pool.bam",
+        "single.fastq.gz",
+        "single_I1.fastq.gz",
+    ):
+        (d / n).write_bytes(b"x")
+    monkeypatch.chdir(tmp_path)
+    yield tmp_path
+
+
+@pytest.fixture
+def mw(monkeypatch):
+    """MONSDA.Workflows reading the templates and envs of this tree."""
+    pytest.importorskip("snakemake")
+    import MONSDA.Workflows as workflows
+
+    monkeypatch.setattr(workflows, "workflowpath", str(ROOT / "workflows"))
+    monkeypatch.setattr(workflows, "envpath", str(ROOT / "envs") + os.sep)
+    return workflows
