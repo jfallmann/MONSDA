@@ -371,7 +371,9 @@ files are the same for Snakemake and `--nextflow`. Other peak callers (`peaks`,
   `DE.COUNTON: "peaks"` both samples into `DE.EXCLUDE` as well.
 - A control whose BAM has no reads after filtering (paired-end: no read pair
   MACS counts as fragment) is like no control: the IP is called without it,
-  with a `WARNING`. `PEAKS/<combo>/peak_summary.tsv` lists control, fragments
+  with a `WARNING`. An IP with fewer than 1000 fragments is called as well,
+  with a `WARNING`: its peaks are not usable, check the sample and take it out
+  with `PEAKS.EXCLUDE`. `PEAKS/<combo>/peak_summary.tsv` lists control, fragments
   (reads for single-end, read pairs for paired-end samples) and number of
   peaks of every IP and names these cases. A run started by `monsda` itself
   (no `--save`) logs each such call as its own `WARNING` after the PEAKS run

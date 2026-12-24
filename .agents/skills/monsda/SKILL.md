@@ -158,7 +158,7 @@ list: `reference/config-guide.md` (section "ChIP-seq keys") and
 - After the run read `PEAKS/<combo>/peak_summary.tsv`: control, fragments
   (`fragments_ip`, `fragments_control`: what MACS counts, reads for single-end
   and read pairs for paired-end samples) and number of peaks of every IP, and
-  which IP was called without control.
+  which IP was called without control or on fewer than 1000 fragments.
 - Differential binding: `DE.COUNTON: "peaks"` (top level of `DE`, optional
   `DE.PEAKTOOL` if both MACS tools are listed). `PEAKS` has to come before
   `DE` in `WORKFLOWS`. It needs at least two IP samples per group, see
