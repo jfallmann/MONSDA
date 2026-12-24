@@ -722,7 +722,8 @@ a table.
 
 The summary report marks such a comparison: its section starts with a framed box ``WARNING: DE
 without replicates, the p-values and the FDR of this comparison are NOT valid statistics``, above
-its figures and tables, with the statement of the scripts and the path of the file. The report
+its figures and tables, with the statement of the scripts and the file (its path; with Nextflow
+and DE on genes its name only, the file is in ``Tables/`` of the DE step). The report
 takes this from the file alone, it finds it next to the result tables it shows. A comparison
 without the file has no box. With Nextflow and DE on consensus peaks the report names the tables
 where they are published and looks for the file there when its part of the report is written: the
@@ -730,8 +731,10 @@ box is missing if the file is not published by then, so check for the file itsel
 of single samples has no box.
 
 Nextflow does not remove the file of an earlier run when a rerun in the same directory tests the
-comparison with replicates, and the report of that rerun then still shows the box: remove the old
-results of the DE step before such a rerun.
+comparison with replicates: remove the old results of the DE step before such a rerun. Otherwise
+the old file stays next to the new tables and says something about them that is no longer true.
+With DE on consensus peaks the report of the rerun still shows the box as well. With DE on genes
+it shows no box, there the report reads the files of the run itself and is right.
 
 ``DESEQ2.R`` tests nothing with a fixed BCV, so it writes no such file. Its blocks ``WARNING: DE
 WITHOUT REPLICATES`` say that it stops, see **A single comparison without replicates** above.
