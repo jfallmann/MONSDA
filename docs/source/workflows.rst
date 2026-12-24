@@ -718,10 +718,20 @@ in ``EDGER.R`` is in no block, only the line ``Error while processing contrast``
 
 The result tables themselves and the tables of the significant features filtered from them carry
 no such note, they look like those of a test with replicates: look for the file before you read
-a table. The summary report does not mark such a comparison yet either, it shows its tables and
-its volcano plot like those of every other comparison; the marker file and the log do.
+a table.
+
+The summary report marks such a comparison: its section starts with a framed box ``WARNING: DE
+without replicates, the p-values and the FDR of this comparison are NOT valid statistics``, above
+its figures and tables, with the statement of the scripts and the path of the file. The report
+takes this from the file alone, it finds it next to the result tables it shows. A comparison
+without the file has no box. With Nextflow and DE on consensus peaks the report names the tables
+where they are published and looks for the file there when its part of the report is written: the
+box is missing if the file is not published by then, so check for the file itself if a comparison
+of single samples has no box.
+
 Nextflow does not remove the file of an earlier run when a rerun in the same directory tests the
-comparison with replicates, remove the old results of the DE step before such a rerun.
+comparison with replicates, and the report of that rerun then still shows the box: remove the old
+results of the DE step before such a rerun.
 
 ``DESEQ2.R`` tests nothing with a fixed BCV, so it writes no such file. Its blocks ``WARNING: DE
 WITHOUT REPLICATES`` say that it stops, see **A single comparison without replicates** above.

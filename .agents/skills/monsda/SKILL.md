@@ -121,9 +121,10 @@ one of them: the standard scripts test it as usual and do not flag it (see
   `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
   next to the tables of every comparison tested with a fixed BCV (not for
   one sample against a group with replicates, not for a comparison that was
-  skipped, which has no tables). The tables and the summary report carry no
-  such note: check for the file, and pass the warning on whenever you report
-  from these tables.
+  skipped, which has no tables). The summary report shows a framed warning
+  box above the figures and tables of such a comparison, taken from that
+  file. The tables carry no such note: check for the file, and pass the
+  warning on whenever you report from these tables.
 - DEU, DAS and DTU have no script and no fallback for data without
   replicates; the startup `WARNING` is logged for them as well and says so.
 

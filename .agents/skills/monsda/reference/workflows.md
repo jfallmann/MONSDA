@@ -98,10 +98,15 @@ only if the user confirms.
   skipped after an error is named by that error line only. The log: Snakemake
   `LOGS/<combo>/edger_DE/DE/edger/run_edger.log`; Nextflow publishes it at
   that path once the task has ended without error (the log of a failed task
-  stays in its work directory). The tables and the summary report carry no such
-  note (the summary report does not mark such a comparison yet): check for the
-  file before you report from a DE table. Nextflow does not remove the file
-  of an earlier run.
+  stays in its work directory). The tables carry no such note: check for the
+  file before you report from a DE table. The summary report shows a framed
+  box `WARNING: DE without replicates, the p-values and the FDR of this
+  comparison are NOT valid statistics` at the start of the section of such a
+  comparison, above its figures and tables. It takes that from the file next
+  to the tables it shows; with Nextflow and DE on consensus peaks the box is
+  missing if the file was not yet published when that part of the report was
+  written, so the file decides, not the box. Nextflow does not remove the
+  file of an earlier run, the report of a rerun then still shows the box.
 - DEU, DAS and DTU have no such script and no such fallback; the startup
   `WARNING` says so for them.
 

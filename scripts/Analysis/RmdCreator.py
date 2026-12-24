@@ -202,6 +202,72 @@ def create_file_tree(files):
     return tree
 
 
+# DE without replicates: the file EDGER.R and EDGER_no_rep.R write next to the
+# result tables of a comparison that was tested with a fixed BCV. Its name is
+# that of the tables, with this ending behind "_table_" (_lib.R,
+# fixed_bcv_marker_path).
+FIXED_BCV_MARKER = "WARNING_no_replicates_pvalues_not_valid.txt"
+
+# the statement of the scripts on such a test (_lib.R, FIXED_BCV_STATEMENT)
+FIXED_BCV_STATEMENT = (
+    "The dispersion is assumed and not estimated from the data, so the p-values "
+    "and the FDR are not valid statistics: they depend on the BCV that was chosen. "
+    "Use them for ranking and exploration only, a real test needs replicates."
+)
+
+
+def find_fixed_bcv_markers(files):
+    """The marker files of the comparisons that were tested with a fixed BCV, by
+    (workflow, tool, combination, comparison) as in the file tree.
+
+    A marker counts if it is one of the files (the Nextflow process of DE on
+    genes hands it on with the tables) or if it lies next to a table that is
+    one of them: the rule of Snakemake does not declare it, the script writes
+    it into the directory of its tables. Nextflow with DE on consensus peaks
+    names the tables where they are published, the marker is found there once
+    it is published.
+    """
+    logid = scriptname + ".find_fixed_bcv_markers: "
+    markers = dict()
+    for file in files:
+        head, found, _ = os.path.basename(file).partition("_table_")
+        if not found:
+            continue
+        for prefix in ("SigUP_", "SigDOWN_", "Sig_"):
+            if head.startswith(prefix):
+                head = head[len(prefix) :]
+        marker = os.path.join(
+            os.path.dirname(file), head + "_table_" + FIXED_BCV_MARKER
+        )
+        parts = head.split("_")
+        if len(parts) < 4 or not (marker == file or os.path.isfile(marker)):
+            continue
+        key = (parts[0], parts[1], parts[2], "_".join(parts[3:]))
+        if key not in markers:
+            log.debug(logid + "FIXED BCV: " + str(marker))
+            markers[key] = marker
+    return markers
+
+
+def fixed_bcv_note(marker):
+    """What the summary shows above the figures and tables of a comparison
+    that was tested with a fixed BCV. A box of its own, so that nobody reads
+    the tables below it as those of a test with replicates."""
+    return (
+        '<div style="border: 2px solid #b22222; background-color: #fdf0ef; '
+        'padding: 0.5em 1em; margin: 1em 0;">\n\n'
+        "**WARNING: DE without replicates, the p-values and the FDR of this "
+        "comparison are NOT valid statistics.**\n\n"
+        "This comparison was tested with a fixed BCV. "
+        + FIXED_BCV_STATEMENT
+        + " This holds for the tables and the volcano plot shown here and for "
+        "the tables of the significant features. The comparison, its samples "
+        "and the BCV are named in the file\n\n"
+        f"```\n{marker}\n```\n\n"
+        "</div>\n\n"
+    )
+
+
 def integrate_table(file):
     chunk = f"""
 ```{{r, table:{file}, include = TRUE, echo = FALSE, message = TRUE, warning = FALSE}}
@@ -261,6 +327,7 @@ def create_Rmd(files, output, env):
     log.debug(f"{logid} FILES: {files}")
     workflow = check_workflow(files)
     tree = create_file_tree(files)
+    markers = find_fixed_bcv_markers(files)
     lines = list()
 
     # Add title
@@ -282,6 +349,11 @@ def create_Rmd(files, output, env):
 
             for comparison in tree[workflow][tool][combi].keys():
                 lines.append(f"#### {comparison}  {{.tabset}} \n\n")
+
+                # tested with a fixed BCV: said before anything of it is shown
+                marker = markers.get((workflow, tool, combi, comparison))
+                if marker:
+                    lines.append(fixed_bcv_note(marker))
 
                 if "figure" in tree[workflow][tool][combi][comparison].keys():
                     lines.append("##### FIGURES  {.tabset} \n\n")
