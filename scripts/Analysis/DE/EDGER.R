@@ -84,14 +84,12 @@ safe_plotMDS <- function(dgeobj, ...) {
     }
 }
 
-## When a contrast has no residual degrees of freedom (e.g. two groups with a single sample each),
-## edgeR cannot estimate dispersion from the data at all (estimateDisp/glmQLFit fail with
-## "No residual df"/"NA dispersions not allowed"/"Could not estimate prior df"). Fall back to a
-## fixed, typical BCV and edgeR's classic exactTest for that contrast only, same as EDGER_no_rep.R.
+## When a contrast has no residual degrees of freedom (no_residual_df() of _lib.R, e.g. two groups
+## with a single sample each), edgeR cannot estimate dispersion from the data at all
+## (estimateDisp/glmQLFit fail with "No residual df"/"NA dispersions not allowed"/"Could not
+## estimate prior df"). Fall back to a fixed, typical BCV and edgeR's classic exactTest for that
+## contrast only, same as EDGER_no_rep.R.
 FALLBACK_BCV <- 0.4
-no_residual_df <- function(design) {
-    (nrow(design) - qr(design)$rank) <= 0
-}
 
 ### SCRIPT
 print(paste("Run EdgeR DE with ", availablecores, " cores", sep = ""))

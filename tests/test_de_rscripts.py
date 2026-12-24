@@ -906,3 +906,121 @@ def test_nextflow_publishes_the_log_of_the_de_script_where_snakemake_writes_it(t
     assert f'path "{target}", emit: log' in (REPO / "workflows" / f"{tool}_DE_peaks.nf").read_text()
     # the tables keep their place, a table can have "log" in its name
     assert _save_as(process)(f"DE_{tool.upper()}_star_A-vs-B_table_scaling.log") == "DE/${SCOMBO}/Tables/${file(filename).getName()}"
+
+
+# --------------------------------------------------------------------------- #
+# DE without replicates, DESEQ2.R: no fallback, the script stops with the error
+# of DESeq2. The log says so before it happens.
+# --------------------------------------------------------------------------- #
+
+DESEQ2_NO_REP = (
+    "DESeq2 estimates the dispersion from the replicates and has no test for a design with as many "
+    "coefficients as samples: DESeq() stops there with an error, and DESEQ2.R has no fallback with "
+    "an assumed dispersion. A test needs replicates."
+)
+DESEQ2_ERROR = "The design matrix has the same number of samples and coefficients to fit"
+
+
+@needs_r
+def test_what_deseq2_says_without_replicates(tmp_path):
+    res = _run_r(
+        tmp_path,
+        """
+        meta <- data.frame(condition = factor(c("wt", "ko", "ko", "x")), row.names = c("s1", "s2", "s3", "s4"))
+        cat(">> groups", describe_all_groups(meta), "\\n")
+        cat(">> one_each", no_residual_df(model.matrix(~condition, data = droplevels(meta[c(1, 4), , drop = FALSE]))), "\\n")
+        cat(">> one_and_two", no_residual_df(model.matrix(~condition, data = droplevels(meta[1:3, , drop = FALSE]))), "\\n")
+        cat(">> first", deseq2_stop_line(c("a", "b", "c"), 1), "\\n")
+        cat(">> middle", deseq2_stop_line(c("a", "b", "c"), 2), "\\n")
+        cat(">> last", deseq2_stop_line(c("a", "b", "c"), 3), "\\n")
+        cat(">> statement", DESEQ2_NO_REP_STATEMENT, "\\n")
+        """,
+    )
+    assert res.returncode == 0, res.stderr
+    stops = "The run stops with the error of DESeq2 at comparison "
+    assert _said(res) == [
+        "groups ko: 2 samples, wt: 1 sample, x: 1 sample",
+        "one_each TRUE",
+        "one_and_two FALSE",
+        f"first {stops}a. Comparison(s) tested before it: none. Not run after it: b, c. No session file is written.",
+        f"middle {stops}b. Comparison(s) tested before it: a. Not run after it: c. No session file is written.",
+        f"last {stops}c. Comparison(s) tested before it: a, b. Not run after it: none. No session file is written.",
+        f"statement {DESEQ2_NO_REP}",
+    ]
+
+
+# the packages DESEQ2.R loads, all of envs/deseq2_DE.yaml
+DESEQ2_PACKAGES = (
+    "DESeq2", "ggrepel", "ggplot2", "rtracklayer", "RUVSeq", "dplyr", "apeglm", "EnhancedVolcano", "BiocParallel",
+    "RColorBrewer", "gplots", "png",
+)
+needs_deseq2_script = pytest.mark.skipif(
+    not _r_has_all(DESEQ2_PACKAGES),
+    reason="no Rscript with the packages of envs/deseq2_DE.yaml (see MONSDA_TEST_RSCRIPT)",
+)
+
+
+@pytest.fixture(scope="module")
+def deseq2_mixed_run(tmp_path_factory):
+    """DESEQ2.R on groups of 1, 1, 2 and 2 samples: a comparison with replicates,
+    one of two single samples, and one more with replicates after it"""
+    return _run_de_script(
+        tmp_path_factory.mktemp("deseq2_mixed"), "DE/DESEQ2.R", {"A": 1, "B": 1, "C": 2, "D": 2},
+        "DvsC:D-vs-C,AvsB:A-vs-B,CvsD:C-vs-D",
+    )
+
+
+@pytest.fixture(scope="module")
+def deseq2_no_rep_run(tmp_path_factory):
+    return _run_de_script(tmp_path_factory.mktemp("deseq2_no_rep"), "DE/DESEQ2.R", {"A": 1, "B": 1}, "AvsB:A-vs-B")
+
+
+@needs_deseq2_script
+def test_deseq2_stops_at_a_comparison_without_replicates_and_says_so_before(deseq2_mixed_run):
+    res, tables = deseq2_mixed_run
+    # it stops: the error of DESeq2, no session file, nothing of the comparisons after it
+    assert res.returncode != 0
+    assert DESEQ2_ERROR in res.stderr
+    assert not list(tables.parent.glob("*SESSION*"))
+    results = {x.name for x in tables.iterdir() if "_table_results" in x.name}
+    assert results == {"DE_DESEQ2_star_DvsC_table_results.tsv.gz", "DE_DESEQ2_star_DvsC_table_results_noshrink.tsv.gz"}
+    # no table with statistics that are not valid, so no marker file
+    assert not [x.name for x in tables.iterdir() if "WARNING" in x.name]
+    # in the first lines and where it stops, in the output and in the log (stderr,
+    # the log of the rule)
+    titles = [
+        "WARNING: DE WITHOUT REPLICATES, 1 of 3 comparison(s) have no replicates: DESEQ2.R will STOP at AvsB",
+        "WARNING: DE WITHOUT REPLICATES, comparison AvsB has no replicates: DESEQ2.R STOPS here",
+    ]
+    assert _warned(res.stdout) == titles and _warned(res.stderr) == titles
+    lines = res.stderr.splitlines()
+    first, last = (lines.index(x) for x in titles)
+    fit = min(i for i, x in enumerate(lines) if x.startswith("estimating size factors"))
+    error = min(i for i, x in enumerate(lines) if DESEQ2_ERROR in x)
+    assert first < fit < last < error
+    blocks = _block_lines(res.stderr)
+    assert "  Comparison(s) without replicates, one sample per group: AvsB" in blocks
+    assert "  Groups: A: 1 sample (A_1), B: 1 sample (B_1)" in blocks
+    said = " ".join(x.strip() for x in blocks)
+    assert said.count(DESEQ2_NO_REP) == 2
+    assert said.count("The run stops with the error of DESeq2 at comparison AvsB. Comparison(s) tested before it: DvsC. Not run after it: CvsD. No session file is written.") == 2
+    # the R warning, which R prints with the error
+    warning = "DE without replicates, comparison AvsB (A: 1 sample, B: 1 sample): DESEQ2.R stops. " + DESEQ2_NO_REP
+    assert res.stderr.count(warning) == 1 and lines.index(next(x for x in lines if warning in x)) > error
+
+
+@needs_deseq2_script
+def test_deseq2_stops_without_any_replicate_and_says_so_before(deseq2_no_rep_run):
+    res, tables = deseq2_no_rep_run
+    assert res.returncode != 0
+    assert DESEQ2_ERROR in res.stderr
+    assert not [x.name for x in tables.iterdir() if "_table_results" in x.name or "WARNING" in x.name]
+    title = "WARNING: DE WITHOUT REPLICATES, no group has replicates: DESEQ2.R cannot test and will STOP"
+    assert _warned(res.stdout) == [title] and _warned(res.stderr) == [title]
+    lines = res.stderr.splitlines()
+    assert lines.index(title) < min(i for i, x in enumerate(lines) if DESEQ2_ERROR in x)
+    blocks = _block_lines(res.stderr)
+    assert "  Groups: A: 1 sample, B: 1 sample" in blocks
+    assert DESEQ2_NO_REP in " ".join(x.strip() for x in blocks)
+    warning = "DE without replicates, no group has replicates (A: 1 sample, B: 1 sample): DESEQ2.R stops at the fit of all conditions. " + DESEQ2_NO_REP
+    assert res.stderr.count(warning) == 1
