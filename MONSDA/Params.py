@@ -1733,14 +1733,33 @@ def get_reps_file(
     return "@" + fn
 
 
-@check_run
+# a count file of the DE, DEU and DAS templates: <sample>_mapped_sorted_unique.counts.gz,
+# with DEDUP in the run <sample>_mapped_sorted_unique_dedup.counts.gz
+COUNT_FILE_SUFFIX = re.compile(r"_mapped_sorted(_unique)?(_dedup)?\.counts\.gz$")
+
+
+def _diego_sample(countfile: str) -> str:
+    """name of the sample of a count file, a file of another name is an error"""
+    sample, found = COUNT_FILE_SUFFIX.subn("", os.path.basename(countfile))
+    if not found:
+        raise ValueError(
+            f"DIEGO: {countfile} is not the count file of a sample, its name has to end "
+            "with _mapped_sorted_unique.counts.gz or _mapped_sorted_unique_dedup.counts.gz"
+        )
+    return sample
+
+
 def get_diego_samples(samples: list, config: dict, analysis: str) -> str:
     """samples for diego analysis
+
+    One row per count file: the name of the sample in the table of DIEGO (the
+    last directories of the file and the sample, joined by '-') and the file.
+    The names are those of get_diego_groups, with and without DEDUP in the run.
 
     Parameters
     ----------
     samples : list
-        samples
+        count files of the samples
     config : dict
         config json file parsed by snakemake.common.configfile
     analysis : str
@@ -1750,6 +1769,12 @@ def get_diego_samples(samples: list, config: dict, analysis: str) -> str:
     -------
     str
         samples for diego analysis
+
+    Raises
+    ------
+    ValueError
+        a file is not the count file of a sample; the rule that asks for the
+        table stops with it
     """
     logid = scriptname + ".Params_get_diego_samples: "
     log.debug(logid + "Samples: " + str(samples))
@@ -1757,9 +1782,7 @@ def get_diego_samples(samples: list, config: dict, analysis: str) -> str:
     for sample in samples:
         scond = sample.split(os.sep)[4:-1]
         log.debug(logid + "WORKING ON: " + str(sample) + " CONDITION: " + str(scond))
-        wcfile = str.join("-", sample.split(os.sep)[-4:]).replace(
-            "_mapped_sorted_unique.counts.gz", ""
-        )
+        wcfile = str.join("-", sample.split(os.sep)[-4:-1] + [_diego_sample(sample)])
         ret[wcfile].append(sample)
 
     log.debug(logid + "RETURN: " + str(ret))
@@ -1774,14 +1797,16 @@ def get_diego_samples(samples: list, config: dict, analysis: str) -> str:
     return slist
 
 
-@check_run
 def get_diego_groups(samples: list, config: dict, analysis: str) -> str:
     """get diego groups
+
+    One row per group of SETTINGS.GROUPS with the names of its samples as
+    get_diego_samples writes them, with and without DEDUP in the run.
 
     Parameters
     ----------
     samples : list
-        samples
+        count files of the samples
     config : dict
         config json file parsed by snakemake.common.configfile
     analysis : str
@@ -1791,6 +1816,12 @@ def get_diego_groups(samples: list, config: dict, analysis: str) -> str:
     -------
     str
         groups for diego analysis
+
+    Raises
+    ------
+    ValueError
+        a count file belongs to no sample of its condition; the rule that asks
+        for the table stops with it
     """
     logid = scriptname + ".Params_get_diego_groups: "
     log.debug(logid + "Samples: " + str(samples))
@@ -1800,14 +1831,15 @@ def get_diego_groups(samples: list, config: dict, analysis: str) -> str:
         log.debug(logid + "WORKING ON: " + str(sample) + " CONDITION: " + str(scond))
         partconf = mu.sub_dict(config["SETTINGS"], scond)
         log.debug(logid + "CONF: " + str(partconf))
-        wcfile = str.join("-", sample.split(os.sep)[-4:]).replace(
-            "_mapped_sorted_unique.counts.gz", ""
-        )
-        checkfile = sample.split(os.sep)[-1].replace(
-            "_mapped_sorted_unique.counts.gz", ""
-        )
-        idx = partconf["SAMPLES"].index(checkfile)
-        cond = partconf["GROUPS"][idx]
+        checkfile = _diego_sample(sample)
+        wcfile = str.join("-", sample.split(os.sep)[-4:-1] + [checkfile])
+        names = partconf.get("SAMPLES") or []
+        if checkfile not in names:
+            raise ValueError(
+                f"DIEGO: '{checkfile}' of the count file {sample} is no sample of the "
+                f"condition {str.join('/', scond)} (SAMPLES: {str.join(', ', names)})"
+            )
+        cond = partconf["GROUPS"][names.index(checkfile)]
         ret[cond].append(wcfile)
 
     slist = ""
