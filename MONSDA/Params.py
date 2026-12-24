@@ -2238,11 +2238,14 @@ def resolve_sequencing(seqval: str, default_paired: str, default_stranded: str):
     Returns
     -------
     tuple(str, str)
-        (paired, stranded)
+        (paired, stranded), stranded is '' for no strand, also when the value
+        of the step spells it out as 'unstranded' (as checkstranded does for
+        SETTINGS)
     """
     if seqval and seqval != "":
         parts = str(seqval).split(",")
-        return parts[0], (parts[1] if len(parts) > 1 else "")
+        stranded = parts[1] if len(parts) > 1 else ""
+        return parts[0], "" if stranded == "unstranded" else stranded
     return default_paired, default_stranded
 
 
