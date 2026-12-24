@@ -2593,7 +2593,7 @@ def test_startup_calls_the_peak_check():
     assert "mp.check_peak_options(config)\n" in text
     assert 'sys.exit("PEAKS config invalid: " + str(err))' in text
     # a blacklist that does not exist stops a run, with --save it is a warning
-    assert "mp.check_peak_files(config, run=not knownargs.save)" in text
+    assert "mp.check_peak_files(config, run=not knownargs.save, workdir=knownargs.directory)" in text
     # a wrong PEAKS.COMPARABLE is reported as what it is: PEAKS is checked before DE on peaks
     assert text.index("mp.check_peak_options(config)") < text.index("mp.check_de_counton(config)")
     # and once more with the samples found in FASTQ, before the first step of both engines

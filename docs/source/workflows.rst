@@ -1150,7 +1150,9 @@ the peak caller and the set, e.g. ``bwa-picard/macs3-Ecoli-Fnr``. Two keys say w
   path). The deepest level wins. It is not a tool option: inside the entry of a tool it is an
   error at startup. The file has to exist when the run starts, nothing writes it: a run stops
   at startup with ``PEAKS config invalid: PEAKS BLACKLIST file <path> (condition <condition>)
-  does not exist ...``. With ``--save`` nothing runs, the same text is a ``WARNING`` then.
+  does not exist ...``. With ``--save`` nothing runs, the same text is a ``WARNING`` then. A
+  relative path is read below the working directory given with ``-d``, where both engines
+  resolve it.
 
 ``FILTER`` anywhere else is an error at startup as well: at the top level of ``PEAKS``, at the
 level of a condition, or directly in the entry of a tool outside of ``OPTIONS``
