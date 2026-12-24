@@ -2,60 +2,19 @@ import copy
 from pathlib import Path
 
 import pytest
+from demux_helpers import (
+    PAIRED,
+    READS,
+    _bcl_pool,
+    _demux_config,
+    _fq_pool,
+    _require_engine,
+    _runfolder,
+    _runnable,
+    _skeleton,
+)
 
 import MONSDA.Demux as md  # noqa: E402
-
-
-def _demux_config(pools, settings, tools=None):
-    """Build a minimal config with a DEMUX step.
-
-    settings: {("Test", "WT"): (["WT_1", "WT_2"], "paired")}
-    """
-    sett = {}
-    for cond, (samples, seq) in settings.items():
-        cur = sett
-        for part in cond[:-1]:
-            cur = cur.setdefault(part, {})
-        cur[cond[-1]] = {"SAMPLES": list(samples), "SEQUENCING": seq}
-    if tools is None:
-        tools = {"fqtk": "fqtk"}
-    return {
-        "SETTINGS": sett,
-        "WORKFLOWS": "DEMUX",
-        "DEMUX": {"TOOLS": tools, "POOLS": pools},
-    }
-
-
-def _fq_pool(**kw):
-    pool = {
-        "TOOL": "fqtk",
-        "INPUT": ["RAW/p_R1.fastq.gz", "RAW/p_R2.fastq.gz", "RAW/p_I1.fastq.gz"],
-        "READ_STRUCTURE": "+T +T 8B",
-        "BARCODES": {"WT_1": " acgtacgt ", "WT_2": "TTGACCAA"},
-    }
-    pool.update(kw)
-    return pool
-
-
-@pytest.fixture
-def raw(tmp_path, monkeypatch):
-    d = tmp_path / "RAW"
-    d.mkdir()
-    for n in (
-        "p_R1.fastq.gz",
-        "p_R2.fastq.gz",
-        "p_I1.fastq.gz",
-        "q_R1.fastq.gz",
-        "pool.bam",
-        "single.fastq.gz",
-        "single_I1.fastq.gz",
-    ):
-        (d / n).write_bytes(b"x")
-    monkeypatch.chdir(tmp_path)
-    yield tmp_path
-
-
-PAIRED = {("Test", "WT"): (["WT_1", "WT_2"], "paired")}
 
 
 def test_parse_read_structure():
@@ -241,39 +200,6 @@ def test_bam_input(raw):
     pool["BARCODES"] = {"WT_1": "ACGTACGT", "WT_2": "TTGACCAA"}
     cfg = _demux_config({"b": pool}, {("Test", "WT"): (["WT_1", "WT_2"], "single")})
     assert md.demux_manifest(cfg)["b"]["paired"] is False
-
-
-RUNINFO = """<?xml version="1.0"?>
-<RunInfo Version="6"><Run Id="run42" Number="1"><Reads>
-<Read Number="1" NumCycles="151" IsIndexedRead="N"/>
-<Read Number="2" NumCycles="8" IsIndexedRead="Y"/>
-<Read Number="3" NumCycles="8" IsIndexedRead="Y"/>
-<Read Number="4" NumCycles="151" IsIndexedRead="N"/>
-</Reads></Run></RunInfo>
-"""
-READS = [
-    {"number": 1, "cycles": 151, "index": False},
-    {"number": 2, "cycles": 8, "index": True},
-    {"number": 3, "cycles": 8, "index": True},
-    {"number": 4, "cycles": 151, "index": False},
-]
-
-
-def _runfolder(raw):
-    d = raw / "RAW" / "run42"
-    d.mkdir()
-    (d / "RunInfo.xml").write_text(RUNINFO)
-    return d
-
-
-def _bcl_pool(**kw):
-    pool = {
-        "TOOL": "bclconvert",
-        "INPUT": "RAW/run42",
-        "BARCODES": {"WT_1": "ACGTACGT-TTGACCAA", "WT_2": "TTGACCAA-ACGTACGT"},
-    }
-    pool.update(kw)
-    return pool
 
 
 def test_read_runinfo(raw):
@@ -642,36 +568,6 @@ import sys  # noqa: E402
 import MONSDA  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
-
-
-@pytest.fixture
-def mw(monkeypatch):
-    """MONSDA.Workflows reading the templates and envs of this tree."""
-    pytest.importorskip("snakemake")
-    import MONSDA.Workflows as workflows
-
-    monkeypatch.setattr(workflows, "workflowpath", str(REPO / "workflows"))
-    monkeypatch.setattr(workflows, "envpath", str(REPO / "envs") + os.sep)
-    return workflows
-
-
-def _runnable(cfg):
-    """Top level keys every generated sub-workflow needs."""
-    for leaf in md._conditions(cfg):
-        node = cfg["SETTINGS"]
-        for part in leaf[0].split("/"):
-            node = node[part]
-        node.update(
-            {"REFERENCE": "", "DECOY": "", "ANNOTATION": {"GTF": "", "GFF": ""}, "IP": ""}
-        )
-    cfg.update({"BINS": "", "MAXTHREADS": "2", "VERSION": MONSDA.__version__})
-    return cfg
-
-
-def _skeleton(subdir):
-    import MONSDA.Params as mp
-
-    mp.create_skeleton(subdir, None)
 
 
 def test_pool_tools_groups_tools(raw):
@@ -1125,11 +1021,6 @@ def demux_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("STUB_LOG", str(tmp_path / "stub.log"))
     monkeypatch.chdir(tmp_path)
     yield tmp_path
-
-
-def _require_engine(engine):
-    if not shutil.which("nextflow" if engine == "nf" else "snakemake"):
-        pytest.skip(f"{engine} not on PATH")
 
 
 ENGINE_SAMPLES = {("Test", "WT"): (["WT_1", "WT.2"], "paired")}
