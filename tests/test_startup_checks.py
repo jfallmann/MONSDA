@@ -593,6 +593,20 @@ def test_a_file_is_searched_where_the_sub_workflows_resolve_it(rundir, tmp_path_
     assert mp.check_reference_files(_config(), workdir=str(elsewhere), nextflow=True) == []
 
 
+def test_a_blacklist_is_searched_in_the_directory_of_the_run(rundir, tmp_path_factory, monkeypatch):
+    """Both engines resolve PEAKS.BLACKLIST below the directory given with -d"""
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    monkeypatch.chdir(elsewhere)
+    assert mp.check_peak_files(_config(), workdir=str(rundir)) is None
+    with pytest.raises(mu.ConfigError, match="BLACKLIST file GENOMES/Ecoli/blacklist.bed"):
+        mp.check_peak_files(_config())
+    # a file that is only in the directory MONSDA is started in is not the one of the run
+    monkeypatch.chdir(rundir)
+    assert mp.check_peak_files(_config()) is None
+    with pytest.raises(mu.ConfigError, match="BLACKLIST file GENOMES/Ecoli/blacklist.bed"):
+        mp.check_peak_files(_config(), workdir=str(elsewhere))
+
+
 def _mistyped_reference(config):
     for condition in config["SETTINGS"]["Ecoli"].values():
         condition["REFERENCE"] = "GENOMES/Ecoli/ecoli_typo.fa.gz"

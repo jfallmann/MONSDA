@@ -6772,7 +6772,7 @@ def check_peak_samples(config: dict) -> None:
             raise mu.ConfigError(msg) from err
 
 
-def check_peak_files(config: dict, run: bool = True) -> None:
+def check_peak_files(config: dict, run: bool = True, workdir: str = None) -> None:
     """the BLACKLIST files of a PEAKS run of a MACS tool have to exist
 
     A blacklist is an input of the filter of every sample it applies to (IP
@@ -6788,6 +6788,9 @@ def check_peak_files(config: dict, run: bool = True) -> None:
         True for a run that MONSDA starts itself: a missing file is an error.
         False if the calls are only saved (--save): nothing runs, the file can
         still be put in place, a warning names it
+    workdir : str, optional
+        the directory given with -d, where both engines resolve the path. By
+        default the directory MONSDA is started in
 
     Raises
     ------
@@ -6819,7 +6822,7 @@ def check_peak_files(config: dict, run: bool = True) -> None:
     missing = [
         f"{path} (condition{'s' if len(conds) > 1 else ''} {', '.join(conds)})"
         for path, conds in used.items()
-        if not os.path.isfile(path)
+        if not os.path.isfile(os.path.join(workdir or "", path))
     ]
     if not missing:
         return
