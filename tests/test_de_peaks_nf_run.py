@@ -45,7 +45,8 @@ SAF = dep.SAF_HEADER + "peak_000001\tchr1\t11\t60\t+\npeak_000002\tchr1\t101\t25
 # <counts> <gtf> <outdir> <comparisons> <combo> <cores> <options>. Writes the outputs of the
 # rules below <outdir> and a file the rules do not name next to them; the result tables hold
 # a row per peak of the count table. FAKE_R: fail (R stops), noresult (the result table of
-# the last comparison is not written).
+# the last comparison is not written), fixedbcv (EDGER.R tested the first comparison with a
+# fixed BCV and wrote the file that says so next to its tables).
 FAKE_R = r"""#!/usr/bin/env bash
 echo "Rscript MONSDA_POSTDE=${MONSDA_POSTDE:-unset} $*" >> "$FAKE_CALLS"
 args=("$@")
@@ -77,6 +78,7 @@ for i in "${!comps[@]}"; do
         table Tables/${pre}_${name}_table_results${norm}.tsv.gz
         table Tables/${pre}_${name}_table_resultsPValueSorted${norm}.tsv.gz
         table Tables/${pre}_${name}_table_resultsLogFCsorted.tsv.gz
+        if [[ "${FAKE_R:-}" == fixedbcv && $i -eq 0 ]]; then echo "WARNING: DE without replicates, comparison ${name}" > Tables/${pre}_${name}_table_WARNING_no_replicates_pvalues_not_valid.txt; fi
     fi
 done
 if [[ $tool == DESEQ2 ]]; then
@@ -450,6 +452,33 @@ def test_failing_r_stops_both_engines(tmp_path, bindir, monkeypatch):
         assert not (nf / f"DE/{combo}/Figures").exists() and not (nf / "REPORTS").exists()
         assert not (nf / f"LOGS/{combo}/DE/{tool}/run_{tool}.log").exists()
         assert not list((nf / f"DE/{combo}/Tables").glob("*DE_*"))
+
+
+def test_file_of_a_comparison_tested_with_a_fixed_bcv_is_kept_and_marks_it_in_the_summary(tmp_path, bindir, monkeypatch):
+    """DE without replicates: EDGER.R writes a file next to the tables of a comparison it
+    tested with a fixed BCV, and no rule names it. Both engines keep it. The snippet of the
+    summary marks that comparison and no other: RmdCreator.py finds the file next to the
+    tables. The rule runs after the R script has written it. The task of Nextflow names the
+    tables where they are published and does not wait for the file, so its snippet and the
+    log of the snippet are not compared here."""
+    nf, smk, _nfjobs, _smkjobs, runs = _both(tmp_path, bindir, monkeypatch, _config(), extra={"FAKE_R": "fixedbcv"}, tools=["edger"])
+    smkrun, nfrun = runs["edger"]
+    assert smkrun.returncode == 0, smkrun.stdout + smkrun.stderr
+    assert nfrun.returncode == 0, nfrun.stdout + nfrun.stderr
+    published, expected = _published(nf, "edger"), _published(smk, "edger")
+    marker = "DE/star/edger_DE/Tables/DE_EDGER_star_A-vs-B_table_WARNING_no_replicates_pvalues_not_valid.txt"
+    assert set(published) == set(expected) == _expected("edger", ["A-vs-B", "B-vs-A"]) | {marker}
+    name = "REPORTS/SUMMARY/RmdSnippets/star/edger_DE.Rmd"
+    for path in set(published) - {name, "LOGS/star/edger_DE/DE/edger/create_summary_snippet.log"}:
+        assert published[path] == expected[path], path
+    snippet = expected[name]
+    assert snippet.count("NOT valid statistics") == 1 and snippet.count("WARNING") == 2
+    marked, other = snippet.index("#### A-vs-B "), snippet.index("#### B-vs-A ")
+    note = snippet.index("**WARNING: DE without replicates, the p-values and the FDR of this comparison are NOT valid statistics.**")
+    assert marked < note < snippet.index(f"```\n<RUN>/{marker}\n```") < snippet.index("##### FIGURES", marked) < other
+    # the snippet of Nextflow is this one, or the one without the box
+    box = snippet[snippet.index("<div "):snippet.index("</div>\n\n") + len("</div>\n\n")]
+    assert published[name] in (snippet, snippet.replace(box, ""))
 
 
 def test_missing_result_table_fails_the_r_task(tmp_path, bindir, monkeypatch):

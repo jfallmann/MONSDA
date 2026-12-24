@@ -573,21 +573,70 @@ def test_marker_reaches_the_results_of_both_engines_and_is_no_table(tmp_path):
     peaks = (REPO / "workflows" / "edger_DE_peaks.nf").read_text()
     assert 'path "DE/${SCOMBO}/Tables/DE_EDGER_*", emit: tables' in peaks and name.startswith("DE_EDGER_")
     assert "/Tables/*.tsv.gz" in (REPO / "workflows" / "summary.nf").read_text() and not name.endswith(".tsv.gz")
-    # the Nextflow process hands every table it collected to the snippet
+    # the Nextflow process hands every table it collected to the snippet: the
+    # marker is not shown as a table of its comparison, the snippet marks the
+    # comparison with it, wherever it stands among the files
     tables = "/x/DE/star/edger_DE/Tables"
     table = f"{tables}/DE_EDGER_star_wt-vs-ko_table_results.tsv.gz"
     figure = "/x/DE/star/edger_DE/Figures/DE_EDGER_star_wt-vs-ko_figure_MD.png"
-    snippets = []
-    for files in ([table, figure], [f"{tables}/{name}", table, figure], [table, figure, f"{tables}/{name}"]):
-        out = tmp_path / str(len(snippets)) / "edger_DE.Rmd"
-        done = subprocess.run(
-            [sys.executable, str(ANALYSIS / "RmdCreator.py"), "--files", *files, "--output", str(out), "--env", "edger_DE"],
-            cwd=tmp_path, capture_output=True, text=True,
-        )
-        assert done.returncode == 0 and out.is_file(), done.stderr
-        snippets.append(out.read_text())
-    assert snippets[0] == snippets[1] == snippets[2]
+    snippets = [
+        _snippet(tmp_path / str(i), files)
+        for i, files in enumerate(([table, figure], [f"{tables}/{name}", table, figure], [table, figure, f"{tables}/{name}"]))
+    ]
     assert table in snippets[0] and "WARNING" not in snippets[0]
+    assert snippets[1] == snippets[2] == _with_note(snippets[0], "wt-vs-ko", f"{tables}/{name}")
+
+
+def _snippet(outdir, files):
+    """the summary snippet RmdCreator.py writes for the result files of an edgeR run"""
+    import sys
+
+    out = outdir / "edger_DE.Rmd"
+    done = subprocess.run(
+        [sys.executable, str(ANALYSIS / "RmdCreator.py"), "--files", *[str(x) for x in files], "--output", str(out), "--env", "edger_DE"],
+        cwd=outdir.parent, capture_output=True, text=True,
+    )
+    assert done.returncode == 0 and out.is_file(), done.stderr
+    return out.read_text()
+
+
+def _with_note(snippet, comparison, marker):
+    """``snippet`` with the box on a test with a fixed BCV below the heading of
+    ``comparison`` and nothing else changed"""
+    heading = f"#### {comparison}  {{.tabset}} \n\n"
+    assert snippet.count(heading) == 1
+    note = (
+        '<div style="border: 2px solid #b22222; background-color: #fdf0ef; padding: 0.5em 1em; margin: 1em 0;">\n\n'
+        "**WARNING: DE without replicates, the p-values and the FDR of this comparison are NOT valid statistics.**\n\n"
+        f"This comparison was tested with a fixed BCV. {NOT_VALID} This holds for the tables and the volcano plot shown here "
+        "and for the tables of the significant features. The comparison, its samples and the BCV are named in the file\n\n"
+        f"```\n{marker}\n```\n\n</div>\n\n"
+    )
+    return snippet.replace(heading, heading + note)
+
+
+def test_summary_marks_a_comparison_whose_marker_lies_next_to_its_tables(tmp_path):
+    """Snakemake: the rule hands the snippet its declared inputs, and the marker
+    is not one of them. The script wrote it into the directory of the tables."""
+    tables = tmp_path / "DE" / "star" / "edger_DE" / "Tables"
+    tables.mkdir(parents=True)
+    files = [tables.parent / "DE_EDGER_star_SESSION.gz"]
+    for comparison in ("a-vs-b", "c_vs_d"):
+        files.append(tables.parent / "Figures" / f"DE_EDGER_star_{comparison}_figure_Volcano.pdf")
+        files += [tables / f"{x}DE_EDGER_star_{comparison}_table_results.tsv.gz" for x in ("", "Sig_", "SigUP_", "SigDOWN_")]
+    plain = _snippet(tmp_path / "plain", files)
+    assert "WARNING" not in plain and "fixed BCV" not in plain
+    marker = tables / f"DE_EDGER_star_c_vs_d_table_{MARKER}"
+    marker.write_text("WARNING: DE without replicates, comparison c_vs_d\n")
+    marked = _snippet(tmp_path / "marked", files)
+    assert marked == _with_note(plain, "c_vs_d", marker)
+    # the other comparison of the run carries no note
+    assert marked.count("NOT valid statistics") == 1
+    # a marker of another run directory does not mark this one
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / marker.name).write_text("of another run\n")
+    marker.unlink()
+    assert _snippet(tmp_path / "unmarked", files) == plain
 
 
 @needs_r
