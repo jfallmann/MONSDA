@@ -17,9 +17,16 @@
                WARNING: not called: the IP has no fragments
 
            A control without fragments is like no control, the IP is called without it;
-           an IP without fragments is not called and has an empty peak file. Both are
-           easy to miss in the log of one job, so every such line is also printed
-           (standard output), for the console and the log of the run.
+           an IP without fragments is not called and has an empty peak file. An IP with
+           fewer than MIN_IP_FRAGMENTS fragments is called, but on so little that its
+           peaks say nothing: its status is the one of its call, with WARNING in front
+           and "the IP has fewer than <n> fragments" at its end, e.g.
+
+               WARNING: called with control: the IP has fewer than 1000 fragments
+               WARNING: called without control: none assigned and the IP has fewer than 1000 fragments
+
+           All of these are easy to miss in the log of one job, so every such line is
+           also printed (standard output), for the console and the log of the run.
     mqc    --summary FILE --type T --out FILE
            the lines of one BAM type of that table as a table for MultiQC (custom
            content). Samples and controls are named by their label there, as in the
@@ -52,6 +59,12 @@ WITH_CONTROL = "called with control"
 NO_CONTROL = "called without control: none assigned"
 EMPTY_CONTROL = "WARNING: called without control: the control has no fragments"
 EMPTY_IP = "WARNING: not called: the IP has no fragments"
+# An IP with fewer fragments than this is called, with a WARNING. The limit is far below any
+# usable sample and holds for every genome: MACS called 303 peaks on an IP of 315 reads and
+# 268 on one of 268 reads in test runs, about one peak per read and a FRiP of 1.0, while the
+# smallest samples with sensible calls had more than a million fragments
+MIN_IP_FRAGMENTS = 1000
+FEW_IP = "the IP has fewer than %d fragments" % MIN_IP_FRAGMENTS
 
 MQC_HEADER = (
     "# id: 'peak_summary'",
@@ -59,8 +72,9 @@ MQC_HEADER = (
     "# description: 'Control and fragments of every peak call on the BAMs the QC runs on ({type}). "
     "Fragments are those of the filtered BAMs as MACS counts them: the reads of a single-end "
     "sample and the read pairs of a paired-end sample. The status names the samples that were "
-    "called without control because their control has no fragments, and those that were not "
-    "called because they have no fragments themselves.'",
+    "called without control because their control has no fragments, those that were not "
+    "called because they have no fragments themselves, and those that were called on fewer "
+    "than %d fragments.'" % MIN_IP_FRAGMENTS,
     "# plot_type: 'table'",
 )
 MQC_COLUMNS = ("sample", "control", "fragments_ip", "fragments_control", "peaks", "status")
@@ -97,10 +111,16 @@ def status(control, fragments_ip: int, fragments_control) -> str:
     if fragments_ip == 0:
         return EMPTY_IP
     if control is None:
-        return NO_CONTROL
-    if fragments_control == 0:
-        return EMPTY_CONTROL
-    return WITH_CONTROL
+        called = NO_CONTROL
+    elif fragments_control == 0:
+        called = EMPTY_CONTROL
+    else:
+        called = WITH_CONTROL
+    if fragments_ip >= MIN_IP_FRAGMENTS:
+        return called
+    # the status of the call, as a WARNING that also names the few fragments
+    called = called[len("WARNING: "):] if called.startswith("WARNING: ") else called
+    return "WARNING: %s%s%s" % (called, " and " if ": " in called else ": ", FEW_IP)
 
 
 def _count(value, what, where):
@@ -159,17 +179,21 @@ def write_table(path, header, columns, rows):
 
 
 def console_lines(rows, path) -> list:
-    """One line for every peak call that was made without control or not at all."""
+    """One line for every peak call that was made without control, on few fragments or not at all."""
     lines = []
     for row in rows:
-        if row["status"] == EMPTY_CONTROL:
-            lines.append("WARNING: PEAKS: %s (%s) was called WITHOUT control, its control %s has no fragments"
-                         % (row["sample"], row["bam_type"], row["control"]))
-        elif row["status"] == EMPTY_IP:
-            lines.append("WARNING: PEAKS: %s (%s) was not called, it has no fragments" % (row["sample"], row["bam_type"]))
+        who = "WARNING: PEAKS: %s (%s)" % (row["sample"], row["bam_type"])
+        few = "was called on %s fragments only, fewer than %d" % (row["fragments_ip"], MIN_IP_FRAGMENTS)
+        if row["status"] == EMPTY_IP:
+            lines.append("%s was not called, it has no fragments" % who)
+        elif row["status"].startswith(EMPTY_CONTROL):
+            lines.append("%s was called WITHOUT control, its control %s has no fragments%s"
+                         % (who, row["control"], " and it %s" % few if row["status"].endswith(FEW_IP) else ""))
+        elif row["status"].endswith(FEW_IP):
+            lines.append("%s %s" % (who, few))
     if lines:
-        lines.append("WARNING: PEAKS: %d of %d peak calls without their control or without fragments, see %s"
-                     % (len(lines), len(rows), path))
+        lines.append("WARNING: PEAKS: %d of %d peak calls without their control, on few fragments or without "
+                     "fragments, see %s" % (len(lines), len(rows), path))
     return lines
 
 

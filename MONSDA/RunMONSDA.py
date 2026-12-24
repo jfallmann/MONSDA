@@ -252,8 +252,9 @@ def _check_peak_samples(config, postprocess, save=None) -> None:
         sys.exit("PEAKS config invalid: " + str(err))
 
 
-# peak calls of this run that were made without their control or not at all, with
-# the table that says so: repeated in one block when MONSDA ends (_peak_warning_block)
+# peak calls of this run that were made without their control, on few fragments or not
+# at all, with the table that says so: repeated in one block when MONSDA ends
+# (_peak_warning_block)
 _PEAK_WARNINGS = list()
 
 PEAK_SUMMARY_COLUMNS = (
@@ -289,13 +290,14 @@ def _peak_summary_table(job) -> str | None:
 
 
 def _peak_call_warnings(table: str) -> list | None:
-    """One line for each peak call of a summary table that was made without its control or not at all.
+    """One line for each peak call of a summary table that needs a look.
 
     The rows whose status starts with WARNING (scripts/Analysis/PeakSummary.py): an IP
     whose control has no fragments is called without control, an IP without fragments is
-    not called. The lines are those the script prints when its rule runs, without the
-    leading "WARNING: " (they are logged as warnings). The last line counts them and
-    names the table.
+    not called, an IP with fewer fragments than the limit of that script is called on
+    them (the limit is read from the status, it is set in the script only). The lines
+    are those the script prints when its rule runs, without the leading "WARNING: " (they
+    are logged as warnings). The last line counts them and names the table.
 
     Returns
     -------
@@ -318,24 +320,31 @@ def _peak_call_warnings(table: str) -> list | None:
             continue
         status = status[len("WARNING"):].lstrip(": ")
         who = f"PEAKS: {row['sample']} ({row.get('bam_type')})"
+        few = re.search(r"(?:: | and )the IP has (fewer than \d+) fragments$", status)
+        if few:
+            status = status[: few.start()]
+            few = f"was called on {row.get('fragments_ip')} fragments only, {few.group(1)}"
         if status == "called without control: the control has no fragments":
             ret.append(
                 f"{who} was called WITHOUT control, its control {row.get('control')} has no fragments"
+                + (f" and it {few}" if few else "")
             )
         elif status == "not called: the IP has no fragments":
             ret.append(f"{who} was not called, it has no fragments")
+        elif few:
+            ret.append(f"{who} {few}")
         else:
             ret.append(f"{who}: {status}")
     if ret:
         ret.append(
-            f"PEAKS: {len(ret)} of {len(rows)} peak calls without their control or "
-            f"without fragments, see {table}"
+            f"PEAKS: {len(ret)} of {len(rows)} peak calls without their control, on few "
+            f"fragments or without fragments, see {table}"
         )
     return ret
 
 
 def _report_peak_calls(job, logid) -> None:
-    """After a PEAKS run of a MACS tool: a WARNING record for every peak call without control.
+    """After a PEAKS run of a MACS tool: a WARNING record for every peak call that needs a look.
 
     The rule PeakSummary prints these lines, but MONSDA logs the output of a sub-workflow
     as one INFO record when it has ended (runjob), where they are a few lines among
@@ -361,7 +370,7 @@ def _peak_warning_block(logid) -> None:
         return
     log.warning(
         logid
-        + "PEAKS: peak calls of this run were made without their control or not at all:"
+        + "PEAKS: peak calls of this run were made without their control, on few fragments or not at all:"
     )
     for line in _PEAK_WARNINGS:
         log.warning(logid + line)

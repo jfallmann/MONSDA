@@ -27,7 +27,10 @@ from MONSDA.Params import peak_summary_controls, peak_summary_formats
 #   WARNING: called without control: the control has no fragments    (FindPeaks leaves -c out)
 #   WARNING: not called: the IP has no fragments                     (empty peak file)
 # FindPeaks decides both with the same filter, so table and peak call cannot disagree.
-# The two WARNING cases stop no run, and the line FindPeaks writes for them is one line in
+# An IP with fewer than 1000 fragments is called like every other, on next to nothing: its
+# status is the one of its call as a WARNING that ends with "the IP has fewer than 1000
+# fragments" (MIN_IP_FRAGMENTS of scripts/Analysis/PeakSummary.py, the only place of the limit).
+# The WARNING cases stop no run, and the line FindPeaks writes for the first two is one line in
 # the log of one job of many. So this rule prints a line for each of them on its error
 # stream as well. On a cluster the error stream of a job is a file of the scheduler, hence
 # the rule runs where Snakemake runs (localrules) and its lines are in the output of the run,

@@ -60,7 +60,7 @@ OUTPUTS = [("FilterPeakBam.out.bam", "filtered"), ("FindPeaks.out.peak", "peaks"
 WARNINGS = [
     "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control B/in1 has no fragments",
     "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no fragments",
-    f"WARNING: PEAKS: 2 of 6 peak calls without their control or without fragments, see {smksum.OUT}",
+    f"WARNING: PEAKS: 2 of 6 {smksum.COUNTED} {smksum.OUT}",
 ]
 
 
@@ -194,7 +194,7 @@ def test_nextflow_counts_the_fragments_of_a_paired_end_call_as_snakemake_does(tm
     assert result.returncode == 0, output
     assert (nf / smksum.OUT).read_bytes() == (smk / smksum.OUT).read_bytes()
     rows = smksum.read_table(nf / smksum.OUT)[2]
-    assert [x[3:5] for x in rows] == [["5", "6"], ["4", "6"], ["3", "0"], ["0", "2"], ["8", "9"], ["7", "9"]]
+    assert [x[3:5] for x in rows] == [["1005", "6"], ["1004", "6"], ["1003", "0"], ["0", "2"], ["1008", "9"], ["1007", "9"]]
     assert [x[-1] for x in rows[2:4]] == [smksum.EMPTY_CONTROL, smksum.EMPTY_IP]
     assert (nf / smksum.LOG).read_text() == (smk / smksum.LOG).read_text()
     assert (nf / "calls.txt").read_text().splitlines() == calls
@@ -216,7 +216,7 @@ def test_run_without_the_format_of_a_call_stops(tmp_path, bindir):
 def test_run_as_planned_prints_no_line(tmp_path, bindir):
     reads = dict(READS)
     reads[("B/in1", "sorted")] = reads[("B/in1", "sorted_unique")] = 2
-    reads[("A/ip2", "sorted_unique")] = 1
+    reads[("A/ip2", "sorted_unique")] = 1000
     nf, smk = tmp_path / "nf", tmp_path / "smk"
     smk.mkdir()
     proc, _ = smksum._run(smk, IPS, CONTROLS, reads, PEAKS)

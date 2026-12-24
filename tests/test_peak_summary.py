@@ -1,7 +1,8 @@
 """Summary table of the peak calls of a PEAKS run: PeakSummary.py and the rule PeakSummary.
 
 A control without fragments is like no control (the IP is called without it), an IP without
-fragments is not called. Both must be easy to see: a table below ``PEAKS/{combo}/`` that is
+fragments is not called, an IP with fewer than 1000 fragments is called on next to nothing.
+All of that must be easy to see: a table below ``PEAKS/{combo}/`` that is
 always written, lines for the console, and with CHIPQC a table in the MultiQC report.
 Fragments are what MACS counts for the call: the reads of a call in the format BAM
 (single-end sample), the read pairs of a call in the format BAMPE (paired-end sample).
@@ -35,6 +36,12 @@ WITH_CONTROL = "called with control"
 NO_CONTROL = "called without control: none assigned"
 EMPTY_CONTROL = "WARNING: called without control: the control has no fragments"
 EMPTY_IP = "WARNING: not called: the IP has no fragments"
+# an IP with fewer than 1000 fragments: the status of its call, as a WARNING
+FEW_WITH_CONTROL = "WARNING: called with control: the IP has fewer than 1000 fragments"
+FEW_NO_CONTROL = "WARNING: called without control: none assigned and the IP has fewer than 1000 fragments"
+FEW_EMPTY_CONTROL = ("WARNING: called without control: the control has no fragments "
+                     "and the IP has fewer than 1000 fragments")
+COUNTED = "peak calls without their control, on few fragments or without fragments, see"
 
 
 def run_cli(*args):
@@ -64,9 +71,12 @@ def read_table(path):
 # --------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize("control,fragments_ip,fragments_control,expected", [
-    ("A/in1", 10, 5, WITH_CONTROL),
-    (None, 10, None, NO_CONTROL),
-    ("A/in1", 10, 0, EMPTY_CONTROL),
+    ("A/in1", 1000, 5, WITH_CONTROL),
+    (None, 1000, None, NO_CONTROL),
+    ("A/in1", 1000, 0, EMPTY_CONTROL),
+    ("A/in1", 999, 5, FEW_WITH_CONTROL),
+    (None, 315, None, FEW_NO_CONTROL),
+    ("A/in1", 1, 0, FEW_EMPTY_CONTROL),
     ("A/in1", 0, 5, EMPTY_IP),
     ("A/in1", 0, 0, EMPTY_IP),
     (None, 0, None, EMPTY_IP),
@@ -77,19 +87,39 @@ def test_status_says_what_the_peak_caller_was_given(control, fragments_ip, fragm
 
 def test_status_has_no_comma():
     """MultiQC 1.35 breaks a table cell at a comma."""
-    for text in (ps.WITH_CONTROL, ps.NO_CONTROL, ps.EMPTY_CONTROL, ps.EMPTY_IP):
+    for text in (ps.WITH_CONTROL, ps.NO_CONTROL, ps.EMPTY_CONTROL, ps.EMPTY_IP,
+                 ps.status("A/in1", 1, 5), ps.status(None, 1, None), ps.status("A/in1", 1, 0)):
         assert "," not in text and "\t" not in text
 
 
-def _rows(tmp_path):
-    """Four peak calls: with control, control without fragments, no control, IP without fragments."""
+def test_the_limit_of_a_few_fragments_is_one_constant():
+    """The limit is set in one place: status, the line for the console and the description
+    of the MultiQC table follow it, MONSDA reads it from the status (RunMONSDA)."""
+    assert ps.MIN_IP_FRAGMENTS == 1000 and ps.FEW_IP == "the IP has fewer than 1000 fragments"
+    # the number stands once in the code of the script (its docstring shows two examples)
+    code = SCRIPT.read_text().split('"""', 2)[2]
+    assert code.count("1000") == 1 and "\nMIN_IP_FRAGMENTS = 1000\n" in code
+    import inspect
+
+    reader = inspect.getsource(pytest.importorskip("MONSDA.RunMONSDA")._peak_call_warnings)
+    assert "1000" not in reader and r"the IP has (fewer than \d+) fragments$" in reader
+
+
+def _rows(tmp_path, few=False):
+    """Four peak calls: with control, control without fragments, no control, IP without fragments.
+    few: three more, of IPs with a few hundred fragments, one for each of the three calls."""
     pk = [peakfile(tmp_path / f"p{i}.bed.gz", n) for i, n in enumerate((3, 2, 1, 0))]
     rows = tmp_path / "rows.tsv"
     rows.write_text(
-        f"ID/A/ip1\tsorted\tID/A/in1\t100\t80\t{pk[0]}\n"
-        f"ID/A/ip2\tsorted\tID/B/in.2\t90\t0\t{pk[1]}\n"
-        f"ID/B/ip-3\tsorted\t-\t70\t-\t{pk[2]}\n"
+        f"ID/A/ip1\tsorted\tID/A/in1\t1100\t80\t{pk[0]}\n"
+        f"ID/A/ip2\tsorted\tID/B/in.2\t1090\t0\t{pk[1]}\n"
+        f"ID/B/ip-3\tsorted\t-\t1070\t-\t{pk[2]}\n"
         f"ID/B/ip4\tsorted_unique\tID/A/in1\t0\t80\t{pk[3]}\n")
+    if few:
+        with open(rows, "a") as fh:
+            fh.write(f"ID/C/ip5\tsorted\tID/A/in1\t315\t80\t{pk[0]}\n"
+                     f"ID/C/ip6\tsorted\tID/B/in.2\t999\t0\t{pk[1]}\n"
+                     f"ID/C/ip7\tsorted\t-\t268\t-\t{pk[2]}\n")
     return rows
 
 
@@ -100,9 +130,9 @@ def test_table_has_one_line_per_peak_call(tmp_path):
     header, columns, rows = read_table(out)
     assert header == [] and columns == COLUMNS
     assert rows == [
-        ["ID/A/ip1", "sorted", "ID/A/in1", "100", "80", "3", WITH_CONTROL],
-        ["ID/A/ip2", "sorted", "ID/B/in.2", "90", "0", "2", EMPTY_CONTROL],
-        ["ID/B/ip-3", "sorted", "NA", "70", "NA", "1", NO_CONTROL],
+        ["ID/A/ip1", "sorted", "ID/A/in1", "1100", "80", "3", WITH_CONTROL],
+        ["ID/A/ip2", "sorted", "ID/B/in.2", "1090", "0", "2", EMPTY_CONTROL],
+        ["ID/B/ip-3", "sorted", "NA", "1070", "NA", "1", NO_CONTROL],
         ["ID/B/ip4", "sorted_unique", "ID/A/in1", "0", "80", "0", EMPTY_IP],
     ]
     assert sorted(x.name for x in tmp_path.iterdir() if x.name.startswith("peak_summary")) == ["peak_summary.tsv"]
@@ -115,16 +145,40 @@ def test_table_prints_a_line_for_every_call_without_its_control_or_without_fragm
     assert proc.stdout.splitlines() == [
         "WARNING: PEAKS: ID/A/ip2 (sorted) was called WITHOUT control, its control ID/B/in.2 has no fragments",
         "WARNING: PEAKS: ID/B/ip4 (sorted_unique) was not called, it has no fragments",
-        f"WARNING: PEAKS: 2 of 4 peak calls without their control or without fragments, see {out}",
+        f"WARNING: PEAKS: 2 of 4 {COUNTED} {out}",
     ]
     # a run needs none of these words to end: MONSDA stops on them in the output of a workflow
     assert not re.search(r"error|exception", proc.stdout, flags=re.IGNORECASE)
 
 
+def test_table_names_an_ip_with_a_few_hundred_fragments(tmp_path):
+    """MACS calls an IP of a few hundred reads (about one peak per read in test runs) and
+    nothing said so: such a call keeps its status and becomes a WARNING line."""
+    out = tmp_path / "peak_summary.tsv"
+    proc = run_cli("table", "--rows", _rows(tmp_path, few=True), "--out", out)
+    assert proc.returncode == 0 and proc.stderr == ""
+    assert [x[3:] for x in read_table(out)[2][4:]] == [
+        ["315", "80", "3", FEW_WITH_CONTROL], ["999", "0", "2", FEW_EMPTY_CONTROL], ["268", "NA", "1", FEW_NO_CONTROL]]
+    assert proc.stdout.splitlines()[2:] == [
+        "WARNING: PEAKS: ID/C/ip5 (sorted) was called on 315 fragments only, fewer than 1000",
+        "WARNING: PEAKS: ID/C/ip6 (sorted) was called WITHOUT control, its control ID/B/in.2 has no fragments "
+        "and it was called on 999 fragments only, fewer than 1000",
+        "WARNING: PEAKS: ID/C/ip7 (sorted) was called on 268 fragments only, fewer than 1000",
+        f"WARNING: PEAKS: 5 of 7 {COUNTED} {out}",
+    ]
+    assert not re.search(r"error|exception", proc.stdout, flags=re.IGNORECASE)
+    # the table of MultiQC shows the status and says what it means
+    mqc = tmp_path / "peak_summary_mqc.tsv"
+    assert run_cli("mqc", "--summary", out, "--type", "sorted", "--out", mqc).returncode == 0
+    header, _, rows = read_table(mqc)
+    assert "those that were called on fewer than 1000 fragments.'" in header[2] and header[2].count("'") == 2
+    assert [x[-1] for x in rows[3:]] == [FEW_WITH_CONTROL, FEW_EMPTY_CONTROL, FEW_NO_CONTROL]
+
+
 def test_table_of_a_run_without_such_a_call_prints_nothing(tmp_path):
     pk = peakfile(tmp_path / "p.bed.gz", 2)
     rows = tmp_path / "rows.tsv"
-    rows.write_text(f"A/ip1\tsorted\tA/in1\t5\t5\t{pk}\nA/ip2\tsorted\t-\t5\t-\t{pk}\n")
+    rows.write_text(f"A/ip1\tsorted\tA/in1\t1000\t5\t{pk}\nA/ip2\tsorted\t-\t1000\t-\t{pk}\n")
     proc = run_cli("table", "--rows", rows, "--out", tmp_path / "t.tsv")
     assert proc.returncode == 0 and proc.stdout == "" and proc.stderr == ""
     assert [x[-1] for x in read_table(tmp_path / "t.tsv")[2]] == [WITH_CONTROL, NO_CONTROL]
@@ -164,9 +218,9 @@ def test_mqc_table_holds_one_bam_type_and_labels(tmp_path):
     assert len(header) == 4
     assert columns == ["sample", "control", "fragments_ip", "fragments_control", "peaks", "status"]
     assert rows == [
-        ["ID_A_ip1", "ID_A_in1", "100", "80", "3", WITH_CONTROL],
-        ["ID_A_ip2", "ID_B_in_2", "90", "0", "2", EMPTY_CONTROL],
-        ["ID_B_ip_3", "NA", "70", "NA", "1", NO_CONTROL],
+        ["ID_A_ip1", "ID_A_in1", "1100", "80", "3", WITH_CONTROL],
+        ["ID_A_ip2", "ID_B_in_2", "1090", "0", "2", EMPTY_CONTROL],
+        ["ID_B_ip_3", "NA", "1070", "NA", "1", NO_CONTROL],
     ]
 
 
@@ -300,8 +354,10 @@ def _run(tmp_path, ips, controls, reads, peaks, env=None, damaged=None, formats=
 
 IPS = ["A/ip1", "A/ip2", "B/ip1"]
 CONTROLS = ["A/in1", "B/in1", "-"]
-READS = {("A/ip1", "sorted"): 7, ("A/ip1", "sorted_unique"): 5, ("A/ip2", "sorted"): 4, ("A/ip2", "sorted_unique"): 0,
-         ("B/ip1", "sorted"): 3, ("B/ip1", "sorted_unique"): 3, ("A/in1", "sorted"): 6, ("A/in1", "sorted_unique"): 6,
+# an IP that is called has 1000 reads and more, fewer would be a WARNING of their own
+READS = {("A/ip1", "sorted"): 1007, ("A/ip1", "sorted_unique"): 1005, ("A/ip2", "sorted"): 1004,
+         ("A/ip2", "sorted_unique"): 0,
+         ("B/ip1", "sorted"): 1003, ("B/ip1", "sorted_unique"): 1003, ("A/in1", "sorted"): 6, ("A/in1", "sorted_unique"): 6,
          ("B/in1", "sorted"): 0, ("B/in1", "sorted_unique"): 0}
 PEAKS = {("A/ip1", "sorted"): 3, ("A/ip1", "sorted_unique"): 2, ("A/ip2", "sorted"): 1, ("B/ip1", "sorted"): 1,
          ("B/ip1", "sorted_unique"): 1}
@@ -314,12 +370,12 @@ def test_rule_writes_the_table_of_all_samples_and_types(tmp_path):
     header, columns, rows = read_table(tmp_path / OUT)
     assert header == [] and columns == COLUMNS
     assert rows == [
-        ["A/ip1", "sorted", "A/in1", "7", "6", "3", WITH_CONTROL],
-        ["A/ip1", "sorted_unique", "A/in1", "5", "6", "2", WITH_CONTROL],
-        ["A/ip2", "sorted", "B/in1", "4", "0", "1", EMPTY_CONTROL],
+        ["A/ip1", "sorted", "A/in1", "1007", "6", "3", WITH_CONTROL],
+        ["A/ip1", "sorted_unique", "A/in1", "1005", "6", "2", WITH_CONTROL],
+        ["A/ip2", "sorted", "B/in1", "1004", "0", "1", EMPTY_CONTROL],
         ["A/ip2", "sorted_unique", "B/in1", "0", "0", "0", EMPTY_IP],
-        ["B/ip1", "sorted", "NA", "3", "NA", "1", NO_CONTROL],
-        ["B/ip1", "sorted_unique", "NA", "3", "NA", "1", NO_CONTROL],
+        ["B/ip1", "sorted", "NA", "1003", "NA", "1", NO_CONTROL],
+        ["B/ip1", "sorted_unique", "NA", "1003", "NA", "1", NO_CONTROL],
     ]
     # the reads of a call in the format BAM are taken from the index, the BAM of an IP and
     # that of its control
@@ -332,11 +388,12 @@ def test_rule_writes_the_table_of_all_samples_and_types(tmp_path):
 PE_IPS = ["A/ip1", "A/ip2", "B/ip1"]
 PE_CONTROLS = ["A/in1", "A/in2", "B/in1"]
 PE_FORMATS = ["BAMPE", "BAMPE", "BAMPE", "BAMPE", "BAM", "BAM"]
-PE_READS = {("A/ip1", "sorted"): (5, 3), ("A/ip1", "sorted_unique"): (4, 0),
-            ("A/ip2", "sorted"): (3, 2), ("A/ip2", "sorted_unique"): (0, 6),
+PE_READS = {("A/ip1", "sorted"): (1005, 3), ("A/ip1", "sorted_unique"): (1004, 0),
+            ("A/ip2", "sorted"): (1003, 2), ("A/ip2", "sorted_unique"): (0, 1006),
             ("A/in1", "sorted"): (6, 7), ("A/in1", "sorted_unique"): (6, 0),
             ("A/in2", "sorted"): (0, 9), ("A/in2", "sorted_unique"): (2, 1),
-            ("B/ip1", "sorted"): 8, ("B/ip1", "sorted_unique"): 7, ("B/in1", "sorted"): 9, ("B/in1", "sorted_unique"): 9}
+            ("B/ip1", "sorted"): 1008, ("B/ip1", "sorted_unique"): 1007,
+            ("B/in1", "sorted"): 9, ("B/in1", "sorted_unique"): 9}
 PE_PEAKS = {("A/ip1", "sorted"): 3, ("A/ip1", "sorted_unique"): 2, ("A/ip2", "sorted"): 1, ("B/ip1", "sorted"): 1,
             ("B/ip1", "sorted_unique"): 1}
 
@@ -349,14 +406,14 @@ def test_rule_counts_the_fragments_of_a_paired_end_call(tmp_path):
     _, columns, rows = read_table(tmp_path / OUT)
     assert columns == COLUMNS
     assert rows == [
-        ["A/ip1", "sorted", "A/in1", "5", "6", "3", WITH_CONTROL],
-        ["A/ip1", "sorted_unique", "A/in1", "4", "6", "2", WITH_CONTROL],
+        ["A/ip1", "sorted", "A/in1", "1005", "6", "3", WITH_CONTROL],
+        ["A/ip1", "sorted_unique", "A/in1", "1004", "6", "2", WITH_CONTROL],
         # 9 alignments of the control, none of them a fragment: FindPeaks leaves the control out
-        ["A/ip2", "sorted", "A/in2", "3", "0", "1", EMPTY_CONTROL],
-        # 6 alignments of the IP, none of them a fragment: FindPeaks does not call it
+        ["A/ip2", "sorted", "A/in2", "1003", "0", "1", EMPTY_CONTROL],
+        # 1006 alignments of the IP, none of them a fragment: FindPeaks does not call it
         ["A/ip2", "sorted_unique", "A/in2", "0", "2", "0", EMPTY_IP],
-        ["B/ip1", "sorted", "B/in1", "8", "9", "1", WITH_CONTROL],
-        ["B/ip1", "sorted_unique", "B/in1", "7", "9", "1", WITH_CONTROL],
+        ["B/ip1", "sorted", "B/in1", "1008", "9", "1", WITH_CONTROL],
+        ["B/ip1", "sorted_unique", "B/in1", "1007", "9", "1", WITH_CONTROL],
     ]
     bamdir = f"PEAKS/{COMBO}/FILTERED"
     fragments = "samtools view -c -f 3 -F 2956 "
@@ -372,7 +429,7 @@ def test_rule_counts_the_fragments_of_a_paired_end_call(tmp_path):
     assert proc.stderr.splitlines() == [
         "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control A/in2 has no fragments",
         "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no fragments",
-        f"WARNING: PEAKS: 2 of 6 peak calls without their control or without fragments, see {OUT}",
+        f"WARNING: PEAKS: 2 of 6 {COUNTED} {OUT}",
     ]
 
 
@@ -382,7 +439,7 @@ def test_rule_counts_the_alignments_of_a_paired_end_bam_that_is_read_as_bam(tmp_
     proc, calls = _run(tmp_path, PE_IPS, PE_CONTROLS, PE_READS, PE_PEAKS, formats=["BAM"] * 6)
     assert proc.returncode == 0, proc.stderr
     rows = read_table(tmp_path / OUT)[2]
-    assert [x[3:5] for x in rows[:4]] == [["13", "19"], ["8", "12"], ["8", "9"], ["6", "5"]]
+    assert [x[3:5] for x in rows[:4]] == [["2013", "19"], ["2008", "12"], ["2008", "9"], ["1006", "5"]]
     assert {x[-1] for x in rows} == {WITH_CONTROL}
     assert all(x.startswith("samtools idxstats ") for x in calls) and len(calls) == 12
 
@@ -409,7 +466,7 @@ def test_rule_puts_the_warnings_on_the_error_stream_and_in_the_log(tmp_path):
     expected = [
         "WARNING: PEAKS: A/ip2 (sorted) was called WITHOUT control, its control B/in1 has no fragments",
         "WARNING: PEAKS: A/ip2 (sorted_unique) was not called, it has no fragments",
-        f"WARNING: PEAKS: 2 of 6 peak calls without their control or without fragments, see {OUT}",
+        f"WARNING: PEAKS: 2 of 6 {COUNTED} {OUT}",
     ]
     assert proc.stderr.splitlines() == expected
     assert (tmp_path / LOG).read_text().splitlines() == expected
@@ -418,7 +475,7 @@ def test_rule_puts_the_warnings_on_the_error_stream_and_in_the_log(tmp_path):
 def test_rule_is_silent_if_every_sample_was_called_as_planned(tmp_path):
     reads = dict(READS)
     reads[("B/in1", "sorted")] = reads[("B/in1", "sorted_unique")] = 2
-    reads[("A/ip2", "sorted_unique")] = 1
+    reads[("A/ip2", "sorted_unique")] = 1000
     proc, _ = _run(tmp_path, IPS, CONTROLS, reads, PEAKS)
     assert proc.returncode == 0 and proc.stderr == "" and (tmp_path / LOG).read_text() == ""
     assert {x[-1] for x in read_table(tmp_path / OUT)[2]} == {WITH_CONTROL, NO_CONTROL}
@@ -614,11 +671,12 @@ def test_monsda_logs_every_call_without_its_control_as_a_warning_of_its_own(tmp_
     monkeypatch.setattr(mr, "_PEAK_WARNINGS", [])
     table = Path("PEAKS/bwa/macs3-setA/peak_summary.tsv")
     table.parent.mkdir(parents=True)
-    proc = run_cli("table", "--rows", _rows(tmp_path), "--out", table)
+    proc = run_cli("table", "--rows", _rows(tmp_path, few=True), "--out", table)
     assert proc.returncode == 0, proc.stderr
-    # the lines of the rule, the level is the one of the record
+    # the lines of the rule, the level is the one of the record: a call without its control,
+    # one that was not made, three on a few hundred fragments, and the line that counts them
     expected = [x.removeprefix("WARNING: ") for x in proc.stdout.splitlines()]
-    assert len(expected) == 3
+    assert len(expected) == 6 and len([x for x in expected if "fragments only, fewer than 1000" in x]) == 3
 
     def warnings():
         return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
@@ -629,11 +687,11 @@ def test_monsda_logs_every_call_without_its_control_as_a_warning_of_its_own(tmp_
         # another peak caller writes no such table, a run that wrote none says nothing
         mr._report_peak_calls(_peaks_job(tmp_path, engine, "bwa/macs3-setA", tool="scyphy"), "MONSDA.run: ")
         mr._report_peak_calls(_peaks_job(tmp_path, engine, "bwa/macs3-setB"), "MONSDA.run: ")
-        assert len(warnings()) == 3
+        assert len(warnings()) == 6
         caplog.clear()
         mr._peak_warning_block("MONSDA.main: ")
         block = warnings()
-    assert len(block) == 4 and "without their control or not at all" in block[0]
+    assert len(block) == 7 and "without their control, on few fragments or not at all" in block[0]
     assert block[1:] == ["MONSDA.main: " + x for x in expected]
 
 
@@ -642,7 +700,7 @@ def test_monsda_says_nothing_about_a_run_that_was_called_as_planned(tmp_path, mo
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(mr, "_PEAK_WARNINGS", [])
     pk = peakfile(tmp_path / "p.bed.gz", 2)
-    (tmp_path / "rows.tsv").write_text(f"A/ip1\tsorted\tA/in1\t10\t5\t{pk}\nA/ip2\tsorted\t-\t10\t-\t{pk}\n")
+    (tmp_path / "rows.tsv").write_text(f"A/ip1\tsorted\tA/in1\t1000\t5\t{pk}\nA/ip2\tsorted\t-\t1000\t-\t{pk}\n")
     table = Path("PEAKS/macs2/peak_summary.tsv")
     table.parent.mkdir(parents=True)
     assert run_cli("table", "--rows", tmp_path / "rows.tsv", "--out", table).returncode == 0
