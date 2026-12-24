@@ -34,7 +34,7 @@ process decompress_annotation_deseq{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DE/deseq2/decompress_annotation.log"
+        if (filename == "log")        "LOGS/${SCOMBO}/DE/deseq2/decompress_annotation.log"
     }
 
     input:
@@ -234,7 +234,7 @@ process filter_significant{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf("_table") > 0)      "DE/${SCOMBO}/Tables/${file(filename).getName()}"                                
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DE/deseq2/filter_deseq2.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DE/deseq2/filter_deseq2.log"
     }
 
     input:
@@ -260,7 +260,7 @@ process create_summary_snippet{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf(".Rmd") > 0)         "REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd"                               
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DE/deseq2/filter_deseq2.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DE/deseq2/create_summary_snippet.log"
     }
 
     input:
