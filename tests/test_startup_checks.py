@@ -320,6 +320,20 @@ def test_every_group_of_both_sides_of_a_comparison_is_looked_at(sides, single):
     assert msg.startswith(f"DEU: {single} a single sample") and "several groups" not in msg
 
 
+def test_a_group_name_with_a_plus_is_a_side_of_several_groups_as_for_the_scripts():
+    def mutate(config):
+        config["DE"].pop("COUNTON")
+        config["DE"].pop("PEAKTOOL")
+        config["SETTINGS"]["Ecoli"]["KO"]["GROUPS"] = ["KO+x", "KO+x", "KO_input", "KO_input"]
+        config["DE"].update(COMPARABLE={"plus": [["WT"], ["KO+x"]]}, EXCLUDE=["WT_ip2", "KO_ip2"])
+
+    # the string the scripts get, they split it at every "+"
+    assert mp.comparable_as_string(_config(mutate), "DE") == "plus:WT-vs-KO+x"
+    [msg] = mp.check_de_replicates(_config(mutate))
+    assert "In plus a side has several groups" in msg and "stop for such a comparison" in msg
+    assert "both groups" not in msg and "fixed BCV of 0.4" not in msg
+
+
 def test_with_postde_the_warning_says_that_edger_skips_the_comparison():
     from MONSDA.extras.PostDE import load_postde_config
 
