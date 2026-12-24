@@ -381,6 +381,86 @@ def test_no_warning_with_replicates_or_with_the_script_for_data_without(caplog):
     assert not _records(caplog, "WARNING", "a single sample")
 
 
+# --- the script of DE for data without replicates ----------------------------
+
+NO_REP_ENTRY = '"edger": "Analysis/DE/EDGER_no_rep.R"'
+
+
+def _no_rep_script(postde=None, genes=False):
+    def mutate(config):
+        config["DE"]["TOOLS"] = {"edger": "Analysis/DE/EDGER_no_rep.R"}
+        if genes:
+            config["DE"].pop("COUNTON")
+            config["DE"].pop("PEAKTOOL")
+        if postde is not None:
+            config["DE"]["POSTDE"] = {"enabled": postde}
+    return mutate
+
+
+@pytest.mark.parametrize("args", [(), ("--save",), ("--nextflow", "--save")])
+def test_the_script_for_data_without_replicates_is_one_warning(rundir, monkeypatch, caplog, args):
+    # every group of the example has replicates: the record is the one of the script
+    with caplog.at_level("WARNING"):
+        message, reached = _start(rundir, monkeypatch, _config(_no_rep_script()), *args)
+    assert message is None and reached
+    [warning] = _records(caplog, "WARNING", "EDGER_no_rep.R is a workaround")
+    assert warning.endswith(
+        f"DE: DE.TOOLS has {NO_REP_ENTRY}. EDGER_no_rep.R is a workaround for data without "
+        "replicates: it tests every comparison with a fixed BCV (DE option bcv=, default 0.2) "
+        "and estimates no dispersion, also for groups that have replicates. " + NOT_RECOMMENDED
+        + "If every compared group has replicates, use Analysis/DE/EDGER.R. " + SEE_DOCS
+    )
+    assert not _records(caplog, "WARNING", "a single sample")
+    assert not _records(caplog, "ERROR", "")
+
+
+def test_the_warning_for_the_script_needs_the_script_in_a_de_run():
+    # the standard scripts, and DE that is not part of the run
+    assert mp.check_de_no_rep_script(_config()) == []
+    config = _config(_no_rep_script())
+    config["WORKFLOWS"] = "MAPPING,PEAKS"
+    assert mp.check_de_no_rep_script(config) == []
+    # next to DESEQ2.R, with POSTDE disabled, on genes: the record of the script
+    for mutate in (_no_rep_script(False), _no_rep_script(genes=True)):
+        assert len(mp.check_de_no_rep_script(_config(mutate))) == 1
+
+    def next_to_deseq2(config):
+        config["DE"]["TOOLS"]["edger"] = "Analysis/DE/EDGER_no_rep.R"
+
+    [both] = mp.check_de_no_rep_script(_config(next_to_deseq2))
+    assert NO_REP_ENTRY in both and "deseq2" not in both
+
+
+@pytest.mark.parametrize("args", [(), ("--save",), ("--nextflow",)])
+def test_the_script_for_data_without_replicates_stops_with_postde(rundir, monkeypatch, caplog, args):
+    """The script writes no input for PostDE, the DE step of both engines waits for it"""
+    config = _config(_no_rep_script(postde=True, genes=True))
+    with caplog.at_level("WARNING"):
+        message, reached = _start(rundir, monkeypatch, config, *args)
+    assert not reached
+    assert message.startswith(
+        f"DE config invalid: DE.POSTDE is enabled and DE.TOOLS has {NO_REP_ENTRY}: "
+        "EDGER_no_rep.R writes no input for PostDE"
+    )
+    assert "Please set DE.POSTDE.enabled to false" in message
+    assert len(_records(caplog, "ERROR", "writes no input for PostDE")) == 1
+    # the error stands for the warning of the script
+    assert not _records(caplog, "WARNING", "is a workaround")
+
+
+@pytest.mark.skipif(not VALIDATOR.is_file(), reason="skill script not part of this tree")
+def test_validator_of_the_skill_reports_the_script_for_data_without_replicates(rundir):
+    code, out = _validate(rundir, _config(_no_rep_script(genes=True)))
+    assert code == 0, out
+    assert f"DE.TOOLS has {NO_REP_ENTRY}: EDGER_no_rep.R is a workaround" in out
+    code, out = _validate(rundir, _config(_no_rep_script(postde=True, genes=True)))
+    assert code == 1, out
+    assert f"DE.POSTDE is enabled and DE.TOOLS has {NO_REP_ENTRY}" in out
+    assert "is a workaround" not in out
+    code, out = _validate(rundir, _config())
+    assert code == 0 and "EDGER_no_rep.R" not in out, out
+
+
 def test_deu_is_warned_without_the_fallback_of_de():
     def mutate(config):
         config["WORKFLOWS"] += ", DEU"

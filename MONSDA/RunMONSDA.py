@@ -1394,6 +1394,9 @@ def main():
             # DE.EXCLUDE: an entry that names no sample is a warning, a
             # comparison left without samples stops the run here, for both engines
             mp.check_de_exclude(config)
+            # the script for data without replicates in DE.TOOLS is a warning,
+            # with DE.POSTDE enabled it stops the run: it writes no PostDE input
+            mp.check_de_no_rep_script(config)
         except mu.ConfigError as err:
             sys.exit("DE config invalid: " + str(err))
 

@@ -109,7 +109,8 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
   does not check it. DE without replicates is not recommended: for such data the
   `DE` `TOOLS` entry is `"edger": "Analysis/DE/EDGER_no_rep.R"` with the DE
   option `bcv=<number>`, a workaround whose p-values and FDR are not valid
-  statistics. Tell the user and get their confirmation before you write it,
+  statistics; MONSDA and the validator warn for that entry, and stop for it
+  with `DE.POSTDE` enabled. Tell the user and get their confirmation before you write it,
   see `reference/workflows.md` ("DE without replicates"). For
   ChIP-seq with `macs2`/`macs3`, `GROUPS` is also what says which IPs are
   replicates (consensus peaks, IDR, DE on peaks), see "ChIP-seq keys" below.
@@ -614,8 +615,10 @@ JSON file (methods: gProfiler/clusterProfiler/GSVA/decoupleR/dream; top-level
 and `shiny` are rejected until a reporting module ships. PostDE needs
 comparisons with replicates: with it enabled `EDGER.R` skips a comparison of
 two groups with one sample each instead of testing it with a fixed BCV, and
-`EDGER_no_rep.R` writes no PostDE input, see `reference/workflows.md` ("DE
-without replicates").
+`EDGER_no_rep.R` writes no PostDE input: with that script in `DE.TOOLS` and
+`DE.POSTDE` enabled MONSDA stops at startup (`DE config invalid: ...`, also
+an error of the validator), see `reference/workflows.md` ("DE without
+replicates").
 
 Key semantics (validated at startup, before any workflow is generated):
 

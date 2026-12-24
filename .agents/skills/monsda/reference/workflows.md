@@ -38,7 +38,13 @@ both directions and the record says so).
 For DE the record says `DE without replicates is not recommended: the
 p-values and the FDR of a comparison that is tested with a fixed BCV (fallback
 of EDGER.R, EDGER_no_rep.R) are not valid statistics` and ends with the name
-of the docs section. `validate_config.py` does not check it. With one sample
+of the docs section. `validate_config.py` does not check it.
+`EDGER_no_rep.R` in `DE.TOOLS` has a startup `WARNING` of its own, also with
+replicates in every group (`DE: DE.TOOLS has "edger":
+"Analysis/DE/EDGER_no_rep.R". EDGER_no_rep.R is a workaround for data without
+replicates: ...`), and with `DE.POSTDE` enabled it stops MONSDA (`DE config
+invalid: DE.POSTDE is enabled and DE.TOOLS has ...`); `validate_config.py`
+reports both. With one sample
 per group generation and dry run pass, the steps before DE and the counting
 run, and the R script of the DE step stops. Ask for the replicates per group
 before building the config, and read the `WARNING` records of `monsda --save`.
@@ -72,7 +78,8 @@ only if the user confirms.
 - Outputs: result tables, sorted tables, `Sig*` tables, MD and Volcano figures
   and the summary as with `EDGER.R`. The DataSet MDS, BCV and QLDisp figures
   are empty placeholders, no CPM/TPM tables, no PostDE bundle: `DE.POSTDE`
-  has to stay disabled.
+  has to stay disabled, MONSDA stops at startup otherwise (the DE step waits
+  for the bundle and would fail after the script has run).
 - What to tell the user: with a fixed BCV the dispersion is assumed, not
   measured. Fold changes are those of the data, the p-values follow from the
   chosen BCV (smaller BCV, more significant features): they and the FDR are

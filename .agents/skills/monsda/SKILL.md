@@ -97,7 +97,8 @@ one of them: the standard scripts test it as usual and do not flag it (see
   can be estimated, the p-values would rest on an assumed value. If the user
   confirms a pilot, use the script for this case and nothing else:
   `"TOOLS": {"edger": "Analysis/DE/EDGER_no_rep.R"}` (key stays `edger`; no
-  `deseq2`, no `DE.POSTDE`) with the assumed BCV as DE option,
+  `deseq2`, no `DE.POSTDE`: MONSDA stops at startup for this script with
+  `DE.POSTDE` enabled) with the assumed BCV as DE option,
   `"OPTIONS": {"DE": "bcv=0.1"}` in every condition (default `0.2`). Agree on
   the BCV with the user, name it in the report, and present the result as a
   ranking of candidates for a follow-up, not as significant genes.
@@ -113,7 +114,9 @@ one of them: the standard scripts test it as usual and do not flag it (see
   dispersion then comes from that group alone: tell the user.
 - **Reading such a result:** three signs. MONSDA's startup `WARNING` above
   names the groups with a single sample (from the config; none if
-  `EDGER_no_rep.R` is the only script in `DE.TOOLS`). The scripts print a
+  `EDGER_no_rep.R` is the only script in `DE.TOOLS`), and a second startup
+  `WARNING` names `EDGER_no_rep.R` whenever it is in `DE.TOOLS`, also with
+  replicates in every group. The scripts print a
   block `WARNING: DE WITHOUT REPLICATES` in the log and write
   `Tables/DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt`
   next to the tables of every comparison tested with a fixed BCV (not for
