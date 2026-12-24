@@ -6069,6 +6069,66 @@ def check_de_replicates(config: dict) -> list:
     return ret
 
 
+def check_de_no_rep_script(config: dict) -> list:
+    """NO_REP_SCRIPT as a script of DE, before anything is generated
+
+    The script tests every comparison with a fixed BCV, also when the groups
+    have replicates, and check_de_replicates is silent if it is the only
+    script: one warning names the entry of DE.TOOLS and says that the script
+    is a workaround whose p-values and FDR are not valid statistics
+    (NO_REP_STATEMENT).
+
+    The script writes no input for PostDE. With DE.POSTDE enabled the DE
+    step of both engines waits for that file (output bundle of run_edger) and
+    ends with an error after the script has run, so that is an error here.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+
+    Returns
+    -------
+    list
+        the warning that was logged, empty without the script in DE.TOOLS
+
+    Raises
+    ------
+    ConfigError
+        with the script in DE.TOOLS and DE.POSTDE enabled
+    """
+    logid = scriptname + ".Params_check_de_no_rep_script: "
+    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    de = config.get("DE")
+    if "DE" not in workflows or not mu.dict_inst(de) or not mu.dict_inst(de.get("TOOLS")):
+        return list()
+    named = ", ".join(
+        f'"{tool}": "{script}"'
+        for tool, script in de["TOOLS"].items()
+        if os.path.basename(str(script)) == NO_REP_SCRIPT
+    )
+    if not named:
+        return list()
+    if mu.dict_inst(de.get("POSTDE")) and de["POSTDE"].get("enabled"):
+        msg = (
+            f"DE.POSTDE is enabled and DE.TOOLS has {named}: {NO_REP_SCRIPT} writes "
+            "no input for PostDE, the DE step waits for that file and ends with an "
+            "error after the script has run. Please set DE.POSTDE.enabled to false, "
+            "or use Analysis/DE/EDGER.R if every compared group has replicates."
+        )
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    msg = (
+        f"DE: DE.TOOLS has {named}. {NO_REP_SCRIPT} is a workaround for data "
+        "without replicates: it tests every comparison with a fixed BCV (DE option "
+        "bcv=, default 0.2) and estimates no dispersion, also for groups that have "
+        f"replicates. {NO_REP_STATEMENT}If every compared group has replicates, "
+        f"use Analysis/DE/EDGER.R. {NO_REP_DOCS}"
+    )
+    log.warning(logid + msg)
+    return [msg]
+
+
 def _single_sample_groups(config: dict, step: str) -> list:
     """the messages of check_de_replicates for one step"""
     section = config[step]

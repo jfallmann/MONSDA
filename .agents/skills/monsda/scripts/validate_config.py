@@ -1247,6 +1247,40 @@ def check_de_counton(config, steps, errors):
                  "consensus peaks", errors)
 
 
+NO_REP_SCRIPT = "EDGER_no_rep.R"
+
+
+def check_de_no_rep_script(config, steps, errors, warnings):
+    """The DE script for data without replicates, as MONSDA's startup check reads it."""
+    de = config.get("DE")
+    if "DE" not in steps or not isinstance(de, dict) or not isinstance(de.get("TOOLS"), dict):
+        return
+    named = ", ".join(
+        f'"{tool}": "{script}"'
+        for tool, script in de["TOOLS"].items()
+        if os.path.basename(str(script)) == NO_REP_SCRIPT
+    )
+    if not named:
+        return
+    postde = de.get("POSTDE")
+    if isinstance(postde, dict) and postde.get("enabled"):
+        fail(
+            f"DE.POSTDE is enabled and DE.TOOLS has {named}: {NO_REP_SCRIPT} writes no "
+            "input for PostDE, the DE step waits for that file and ends with an error "
+            "after the script has run. Please set DE.POSTDE.enabled to false, or use "
+            "Analysis/DE/EDGER.R if every compared group has replicates.",
+            errors,
+        )
+        return
+    warnings.append(
+        f"DE.TOOLS has {named}: {NO_REP_SCRIPT} is a workaround for data without "
+        "replicates. It tests every comparison with a fixed BCV (DE option bcv=, "
+        "default 0.2), also for groups that have replicates, and its p-values and FDR "
+        "are not valid statistics. If every compared group has replicates, use "
+        "Analysis/DE/EDGER.R (reference/workflows.md, \"DE without replicates\")."
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", help="Path to the MONSDA config JSON")
@@ -1325,6 +1359,7 @@ def main():
         names = check_analysis_sets(config, steps, reads, errors, warnings)
         check_de_counton(config, steps, errors)
         check_de_exclude(config, steps, reads, errors, warnings)
+        check_de_no_rep_script(config, steps, errors, warnings)
         check_peaks_chipseq(config, steps, reads, base, names, errors, warnings)
         # a name of PEAKS.COMPARABLE that matches no sample: only the error, if
         # the control assignment already reports the name as MONSDA does
@@ -1339,6 +1374,7 @@ def main():
         ]
     else:
         check_de_counton(config, steps, errors)
+        check_de_no_rep_script(config, steps, errors, warnings)
 
     print(f"Checked {args.config} (base dir: {base})")
     if warnings:

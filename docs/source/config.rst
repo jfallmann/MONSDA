@@ -121,6 +121,13 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   compared group. For DE it says as well that DE without replicates is not recommended and that
   the p-values and the FDR of a comparison tested with a fixed BCV are not valid statistics. See
   :ref:`de-without-replicates` for what the scripts do with such a group.
+* ``Analysis/DE/EDGER_no_rep.R`` in 'TOOLS' of DE is a ``WARNING`` as well, in a run and with
+  ``--save``, also when every group has replicates: the script is a workaround that tests every
+  comparison with a fixed BCV, and its p-values and FDR are not valid statistics. With
+  ``DE.POSTDE`` enabled the same entry stops MONSDA, in a run and with ``--save``, with ``DE
+  config invalid: DE.POSTDE is enabled and DE.TOOLS has "edger": "Analysis/DE/EDGER_no_rep.R":
+  ...``: the script writes no input for PostDE and the DE step would end with an error after it
+  has run.
 
 .. _config-samplesheet-demux:
 

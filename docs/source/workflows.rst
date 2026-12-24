@@ -550,7 +550,8 @@ DE without replicates
    and nothing more, a statement on significance needs replicates.
 
    MONSDA says so before anything runs: it logs a ``WARNING`` at startup for every compared group
-   with a single sample. The two scripts say so where they are used: a block
+   with a single sample, and one if ``EDGER_no_rep.R`` is named in ``TOOLS``. The two scripts say
+   so where they are used: a block
    ``WARNING: DE WITHOUT REPLICATES`` in the log, an R warning, and a file
    ``DE_EDGER_<combo>_<comparison>_table_WARNING_no_replicates_pvalues_not_valid.txt``
    next to the result tables of every comparison that was tested this way, see **Where the
@@ -577,9 +578,16 @@ step and set. The samples are those the step counts, without ``EXCLUDE`` and, fo
 peaks, without the controls of the peak calling. Every group of a comparison is looked at on its
 own. Without ``COMPARABLE`` all groups are compared with each other and every pair in both
 directions (``A-vs-B`` and ``B-vs-A``): the record names such a pair once and says so.
-There is no warning if every compared group has two or more samples, and none if
-``Analysis/DE/EDGER_no_rep.R`` is the only configured script: that script then says itself what
-it does, see **Where the warning shows** below.
+There is no such warning if every compared group has two or more samples, and none if
+``Analysis/DE/EDGER_no_rep.R`` is the only configured script.
+
+That script has a ``WARNING`` of its own, logged at startup whenever it is named in ``TOOLS`` of
+DE, also when every group has replicates: ``DE: DE.TOOLS has "edger":
+"Analysis/DE/EDGER_no_rep.R". EDGER_no_rep.R is a workaround for data without replicates: it
+tests every comparison with a fixed BCV (DE option bcv=, default 0.2) and estimates no
+dispersion, also for groups that have replicates. ...``, followed by the same statement that the
+p-values and the FDR are not valid statistics. With ``DE.POSTDE`` enabled the script stops MONSDA
+instead, see **No replicates at all** below.
 
 The run goes on after the warning. If no group has replicates, the steps before DE and the
 counting of the DE step run, and only then the R script fails:
@@ -653,9 +661,12 @@ replicates. ``design=`` and ``controlgenes=`` are read as well; with ``controlge
 The result tables and the figures the workflow waits for have the file names of a run with
 ``EDGER.R``, so the tables of significant features and the summary are written as usual. The MDS,
 BCV and QLDisp figures of the data set are empty placeholders. Those of the single comparisons and
-the CPM and TPM tables of ``EDGER.R`` are not written. The script writes no input for PostDE, keep
-``DE.POSTDE`` disabled with it. It runs with Snakemake and with Nextflow, and it is named in the
-same way for DE on consensus peaks (``"COUNTON": "peaks"``).
+the CPM and TPM tables of ``EDGER.R`` are not written. The script writes no input for PostDE, and
+the DE step waits for that file when ``DE.POSTDE`` is enabled: it would end with an error after
+the script has run. MONSDA therefore stops at startup, in a run and with ``--save``, with ``DE
+config invalid: DE.POSTDE is enabled and DE.TOOLS has "edger": "Analysis/DE/EDGER_no_rep.R":
+...``. Set ``DE.POSTDE.enabled`` to ``false`` with this script. It runs with Snakemake and with
+Nextflow, and it is named in the same way for DE on consensus peaks (``"COUNTON": "peaks"``).
 
 **What a fixed BCV means.** The dispersion is not measured, it is assumed. The fold changes are
 those of the data, but the p-values follow from the assumed BCV: a smaller value gives more
@@ -664,10 +675,11 @@ These p-values and the FDR computed from them are not valid statistics, do not r
 those of a design with replicates. A run without replicates is a
 pilot at best: it ranks candidates for a follow-up, a statement on significance needs replicates.
 
-**Where the warning shows.** Before anything runs, MONSDA logs the ``WARNING`` of the startup
-described above. It is read from the config and names every compared group with a single sample,
-also if its comparison is then tested as usual (one sample against a group with replicates) or if
-the script stops. Which comparisons were tested with a fixed BCV is said by the scripts. The
+**Where the warning shows.** Before anything runs, MONSDA logs the ``WARNING`` records of the
+startup described above. They are read from the config: one names every compared group with a
+single sample, also if its comparison is then tested as usual (one sample against a group with
+replicates) or if the script stops, the other names ``EDGER_no_rep.R`` if it is in ``TOOLS``.
+Which comparisons were tested with a fixed BCV is said by the scripts. The
 fallback of ``EDGER.R`` and ``EDGER_no_rep.R`` say in three places that their statistics are not
 valid:
 
@@ -886,7 +898,7 @@ PostDE (GO/GSEA/GSVA/decoupleR/dream)
 
 PostDE runs enrichment and regulatory analysis on the results of a DE analysis (DESeq2/edgeR only; DEU/DTU/DAS are not supported). It is configured inline in the main config under ``DE.POSTDE``, see :ref:`config-file` for the schema, the background semantics and examples.
 
-PostDE needs comparisons with replicates. With ``DE.POSTDE`` enabled ``EDGER.R`` does not test a comparison of two groups with one sample each with its fixed-BCV fallback, it skips it, and ``EDGER_no_rep.R`` writes no input for PostDE at all, see :ref:`de-without-replicates`.
+PostDE needs comparisons with replicates. With ``DE.POSTDE`` enabled ``EDGER.R`` does not test a comparison of two groups with one sample each with its fixed-BCV fallback, it skips it, and ``EDGER_no_rep.R`` writes no input for PostDE at all: MONSDA stops at startup if that script is in ``DE.TOOLS`` while ``DE.POSTDE`` is enabled, see :ref:`de-without-replicates`.
 
 Outputs are written under ``POSTDE/<combo>/`` for each DE tool combo:
 
