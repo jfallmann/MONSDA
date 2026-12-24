@@ -1203,6 +1203,8 @@ Without both keys the filtered BAM is a link to the mapped BAM. Details:
   bedtools reads as a header is no chromosome for this check: empty lines, lines that start
   with ``#``, ``>`` or ``!``, lines that start with ``track``, ``browser`` or ``visibility``,
   and a line of column names (``chrom`` followed by a blank or tab; upper or lower case).
+  bedtools is given the blacklist without these lines, so a comment or track line at the end
+  of the file and a line of blanks, on which bedtools 2.31.1 fails, do no harm.
 * A filter that leaves no read gives a BAM that holds the header only. Later steps treat it like
   any BAM without reads.
 * A control is filtered like the other samples of its condition if that condition is part of the

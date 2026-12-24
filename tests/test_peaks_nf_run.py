@@ -395,13 +395,15 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir, tool):
             ), log
 
     # the tools were called as by the rule; the two ends of a pipe start in any order and
-    # the blacklist is staged below blacklist/
+    # bedtools reads the intervals of the blacklist from the temporary directory of the job
     for sample, case in CASES.items():
         calls = _task_calls(nf, f"> {_filterlog(tool, sample)};")
         smkcalls = (smk / "calls" / "filter" / (sample + ".txt"))
         smkcalls = smkcalls.read_text().splitlines() if smkcalls.exists() else []
-        staged = [x.replace(" -b blacklist/", " -b GENOMES/") for x in calls]
-        assert sorted(staged) == sorted(smkcalls), sample
+        calls, smkcalls = ([re.sub(r" -b TMP/filterpeakbam\.\w+/", " -b TMP/", x) for x in found]
+                           for found in (calls, smkcalls))
+        assert sorted(calls) == sorted(smkcalls), sample
+        assert (" -b TMP/blacklist.bed" in " ".join(calls)) == bool(case.get("blacklist")), sample
     quoted = _task_calls(nf, f"> {_filterlog(tool, 'B/quoted')};")
     assert quoted[0] == f"samtools view -b -e mapq >= 30 && !flag.dup {_mapped('B/quoted')}"
 
