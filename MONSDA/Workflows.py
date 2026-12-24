@@ -5107,6 +5107,31 @@ def nf_make_sub(
     return jobs
 
 
+def _nf_feature_calls(nfo, confo, tpl, para):
+    """Calls of a Nextflow sub-workflow, one per feature of COUNTING.FEATURES.
+
+    A Nextflow process cannot loop over the features as the Snakemake rules do
+    with the wildcard {feat}, so the countreads sub-workflow is called once per
+    feature. Every call has parameters of its own: COUNTINGFEAT, the feature
+    (the results go to COUNTS/Featurecounts_<feature>s), and COUNTINGMAP, the
+    featureCounts arguments -t <feature> -g <id>. The sub-workflow and the
+    sub-config are the same for all features, their names stay those of the
+    Snakemake run. Without a feature list in the parameters (every other tool
+    and step) it is one call.
+    """
+    if not para.get("COUNTINGFEATLIST"):
+        return [[nfo, confo, tpl, para]]
+    features = para.pop("COUNTINGFEATLIST").split(",")
+    ids = para.pop("COUNTINGIDLIST").split(",")
+    calls = list()
+    for feature, featureid in zip(features, ids):
+        fpara = para.copy()
+        fpara["COUNTINGFEAT"] = feature
+        fpara["COUNTINGMAP"] = f"'-t {feature} -g {featureid}'"
+        calls.append([nfo, confo, tpl, fpara])
+    return calls
+
+
 @check_run
 def nf_make_post(
     postworkflow,
@@ -5402,20 +5427,8 @@ def _nf_make_post_set(
                 # SCOMBO of the run: the combination and the directory of the tool
                 combi = list((str(envlist[i]), tooldir))
                 para = nf_fetch_params(confo, toolfirst, combi)
-                """
-                NOTE: Workaround for multi-feature featurecount, we can not run for loops for feature lists in nextflow so we need to rerun the jobs for single features and featuremaps (feature->id). This could break reproducibility for manual runs, could be better to loop at generation of nfo and confo and add feature name to output files, but this is inconsistent with snakemake runs so we choose this as workaround
-                """
                 log.debug(logid + f"PARAMS: {para}")
-                if para.get("COUNTINGFEATLIST"):
-                    fl = para.pop("COUNTINGFEATLIST").split(",")
-                    il = para.pop("COUNTINGIDLIST").split(",")
-                    for i in range(len(fl)):
-                        para["COUNTINGFEAT"] = fl[i]
-                        para["COUNTINGMAP"] = f"'-t {fl[i]} -g {il[i]}'"
-                        log.debug(logid + f"NEWPARAMS: {para}")
-                        jobs.append([nfo, confo, tpl, para])
-                else:
-                    jobs.append([nfo, confo, tpl, para])
+                jobs.extend(_nf_feature_calls(nfo, confo, tpl, para))
     else:
         subwork = postworkflow
         add = list()
@@ -5548,21 +5561,8 @@ def _nf_make_post_set(
             para = nf_fetch_params(
                 confo, toolconds[0], ["", combo] if setname else None
             )
-
-            """
-            NOTE: Workaround for multi-feature featurecount, we can not run for loops for feature lists in nextflow so we need to rerun the jobs for single features and featuremaps (feature->id). This could break reproducibility for manual runs, could be better to loop at generation of nfo and confo and add feature name to output files, but this is inconsistent with snakemake runs so we choose this as workaround
-            """
             log.debug(logid + f"PARAMS: {para}")
-            if para.get("COUNTINGFEATLIST"):
-                fl = para.pop("COUNTINGFEATLIST").split(",")
-                il = para.pop("COUNTINGIDLIST").split(",")
-                for i in range(len(fl)):
-                    para["COUNTINGFEAT"] = fl[i]
-                    para["COUNTINGMAP"] = f"'-t {fl[i]} -g {il[i]}'"
-                    log.debug(logid + f"NEWPARAMS: {para}")
-                    jobs.append([nfo, confo, tpl, para])
-            else:
-                jobs.append([nfo, confo, tpl, para])
+            jobs.extend(_nf_feature_calls(nfo, confo, tpl, para))
 
     return jobs
 
