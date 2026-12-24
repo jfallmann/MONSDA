@@ -197,7 +197,8 @@ process run_edger{
         else if (filename.indexOf("_figure") > 0)      "DE/${SCOMBO}/Figures/${file(filename).getName()}"                
         else if (filename.indexOf("SESSION") > 0)      "DE/${SCOMBO}/${file(filename).getName()}"                     
         else if (filename.indexOf("_postde") > 0)      "DE/${SCOMBO}/${file(filename).getName()}"
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DE/edger/run_edger.log"
+        // the file is named "log": the log of the rule run_edger of Snakemake
+        else if (filename == "log")        "LOGS/${SCOMBO}/DE/edger/run_edger.log"
     }
 
     input:

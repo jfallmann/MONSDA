@@ -865,3 +865,44 @@ def test_edger_fallback_skipped_with_postde_has_no_marker_and_is_named_as_skippe
     assert res.stderr.rstrip().splitlines()[-1] == "#" * 78
     # no R warning on a test that was not made
     assert "DE without replicates, comparison AvsB" not in res.stderr
+
+
+# --------------------------------------------------------------------------- #
+# the log of the DE script: Nextflow publishes it where the rule of Snakemake
+# writes it
+# --------------------------------------------------------------------------- #
+
+
+def _save_as(process):
+    """what the ``saveAs`` closure of a Nextflow process answers for a file name:
+    its conditions in their order, the target of the first one that holds"""
+    import re
+
+    rules = []
+    for line in _between(process, "saveAs: {filename ->", "\n    }").splitlines()[1:]:
+        found = re.match(r'\s*(?:else )?if \(filename(?:\.indexOf\("(?P<part>[^"]+)"\) > 0| == "(?P<name>[^"]+)")\)\s+"(?P<target>[^"]+)"', line)
+        if found:
+            rules.append(found.groupdict())
+
+    def answer(filename):
+        for rule in rules:
+            if (rule["name"] == filename) if rule["name"] is not None else (filename.find(rule["part"]) > 0):
+                return rule["target"]
+        return None
+
+    return answer
+
+
+@pytest.mark.parametrize("tool", ["edger", "deseq2"])
+def test_nextflow_publishes_the_log_of_the_de_script_where_snakemake_writes_it(tool):
+    process = _between((REPO / "workflows" / f"{tool}_DE.nf").read_text(), f"process run_{tool}{{", "process filter_significant{")
+    # the task writes the log of the R script into a file of this name and hands it on
+    assert " 2> log && " in process and 'path "log", emit: log' in process
+    target = _save_as(process)("log")
+    assert target == f"LOGS/${{SCOMBO}}/DE/{tool}/run_{tool}.log"
+    # the same file as the log of the rule
+    assert f'log:    expand("{target.replace("${SCOMBO}", "{combo}")}", combo=combo)' in (REPO / "workflows" / f"{tool}_DE.smk").read_text()
+    # and as DE on consensus peaks publishes it
+    assert f'path "{target}", emit: log' in (REPO / "workflows" / f"{tool}_DE_peaks.nf").read_text()
+    # the tables keep their place, a table can have "log" in its name
+    assert _save_as(process)(f"DE_{tool.upper()}_star_A-vs-B_table_scaling.log") == "DE/${SCOMBO}/Tables/${file(filename).getName()}"

@@ -197,7 +197,8 @@ process run_deseq2{
         else if (filename.indexOf("_figure") > 0)      "DE/${SCOMBO}/Figures/${file(filename).getName()}"                
         else if (filename.indexOf("SESSION") > 0)      "DE/${SCOMBO}/${file(filename).getName()}"                     
         else if (filename.indexOf("_postde") > 0)      "DE/${SCOMBO}/${file(filename).getName()}"
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DE/deseq2/run_deseq2.log"
+        // the file is named "log": the log of the rule run_deseq2 of Snakemake
+        else if (filename == "log")        "LOGS/${SCOMBO}/DE/deseq2/run_deseq2.log"
     }
 
     input:
