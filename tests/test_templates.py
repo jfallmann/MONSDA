@@ -36,6 +36,30 @@ NFWORKFLOW = re.compile(
 NFUPSTREAM = re.compile(UPSTREAM + r"/\$\{SCOMBO\}")
 
 
+def test_smk_templates_hold_no_invalid_escape_sequence():
+    """Python keeps the backslash of an escape it does not know (``\\_``, ``\\s``, ``\\.`` in
+    the sed and perl calls of a shell) and warns: every start of a generated workflow that
+    holds such a line printed ``SyntaxWarning: invalid escape sequence``, and Python says
+    such a literal will be an error. The templates write that backslash twice, which is
+    the same string. Every string literal is compiled with warnings as errors."""
+    import io
+    import tokenize
+    import warnings
+
+    bad = []
+    for path in sorted(WORKFLOWS.glob("*.smk")):
+        for tok in tokenize.generate_tokens(io.StringIO(path.read_text()).readline):
+            if tok.type != tokenize.STRING:
+                continue
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                try:
+                    compile(tok.string, path.name, "eval")
+                except SyntaxError as err:
+                    bad.append(f"{path.name}:{tok.start[0]}: {err.msg}")
+    assert not bad, bad
+
+
 def _postprocess_smk():
     """Templates that write into a postprocessing result directory."""
     return sorted(p for p in WORKFLOWS.glob("*.smk") if POSTDIR.search(p.read_text()))
