@@ -36,28 +36,77 @@ NFWORKFLOW = re.compile(
 NFUPSTREAM = re.compile(UPSTREAM + r"/\$\{SCOMBO\}")
 
 
+def _string_literals(text):
+    """(line, source text) of every string literal of a Python or Snakemake source. From
+    Python 3.12 on an f-string is no STRING token but a run of tokens from FSTRING_START to
+    FSTRING_END: it is given as a whole, with the literals of its replacement fields."""
+    import io
+    import tokenize
+
+    fstart, fend = getattr(tokenize, "FSTRING_START", None), getattr(tokenize, "FSTRING_END", None)
+    lines = text.splitlines(keepends=True)
+    depth, first = 0, None
+    for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+        if fstart is not None and tok.type == fstart:
+            if depth == 0:
+                first = tok.start
+            depth += 1
+        elif fend is not None and tok.type == fend:
+            depth -= 1
+            if depth == 0:
+                part = lines[first[0] - 1:tok.end[0]]
+                part[-1] = part[-1][:tok.end[1]]
+                part[0] = part[0][first[1]:]
+                yield first[0], "".join(part)
+        elif tok.type == tokenize.STRING and depth == 0:
+            yield tok.start[0], tok.string
+
+
+def _invalid_escapes(text, name):
+    """The string literals Python warns about: each is compiled with warnings as errors."""
+    import warnings
+
+    bad = []
+    for line, literal in _string_literals(text):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            try:
+                compile(literal, name, "eval")
+            except SyntaxError as err:
+                bad.append(f"{name}:{line}: {err.msg}")
+    return bad
+
+
 def test_smk_templates_hold_no_invalid_escape_sequence():
     """Python keeps the backslash of an escape it does not know (``\\_``, ``\\s``, ``\\.`` in
     the sed and perl calls of a shell) and warns: every start of a generated workflow that
     holds such a line printed ``SyntaxWarning: invalid escape sequence``, and Python says
     such a literal will be an error. The templates write that backslash twice, which is
     the same string. Every string literal is compiled with warnings as errors."""
-    import io
-    import tokenize
-    import warnings
-
     bad = []
     for path in sorted(WORKFLOWS.glob("*.smk")):
-        for tok in tokenize.generate_tokens(io.StringIO(path.read_text()).readline):
-            if tok.type != tokenize.STRING:
-                continue
-            with warnings.catch_warnings():
-                warnings.simplefilter("error")
-                try:
-                    compile(tok.string, path.name, "eval")
-                except SyntaxError as err:
-                    bad.append(f"{path.name}:{tok.start[0]}: {err.msg}")
+        bad += _invalid_escapes(path.read_text(), path.name)
     assert not bad, bad
+
+
+@pytest.mark.parametrize("source,lines", [
+    ('a = "x\\_y"\n', [1]),
+    ('a = 1\nb = f"x\\_{a}"\n', [2]),
+    ('a = 1\nb = f"""{a}\n  x\\.{a}"""\n', [2]),
+    ('a = 1\nb = f"{a:>{a}}{f"{a}\\s"}"\n', [2]),
+    ('a = 1\nb = f"{"x\\_y"}{a}"\n', [2]),
+    ('a = "x\\\\_y"\nb = f"x\\\\_{a}\\n"\nc = r"x\\_y"\nd = rf"x\\_{a}"\n', []),
+])
+def test_the_check_of_the_escape_sequences_reads_every_kind_of_literal(source, lines):
+    """A plain literal and an f-string (also one over two lines, a nested one and a literal
+    in a replacement field) with an invalid escape are found; a backslash that is written
+    twice and a raw literal are none."""
+    import sys
+
+    if sys.version_info < (3, 12) and 'f"{' in source:
+        pytest.skip("a quote of the same kind inside an f-string needs Python 3.12")
+    found = _invalid_escapes(source, "x.smk")
+    assert [int(x.split(":")[1]) for x in found] == lines, found
 
 
 def _postprocess_smk():
