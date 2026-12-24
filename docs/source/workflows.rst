@@ -576,7 +576,9 @@ is not recommended: the p-values and the FDR of a comparison that is tested with
 this section. It is one record per step, with analysis sets one per
 step and set. The samples are those the step counts, without ``EXCLUDE`` and, for DE on consensus
 peaks, without the controls of the peak calling. Every group of a comparison is looked at on its
-own. Without ``COMPARABLE`` all groups are compared with each other and every pair in both
+own, also the groups of a side that names several of them, as a list or joined by ``+`` in one
+name. For such a comparison the record of DE says as well that the DE scripts of MONSDA take one
+group per side and stop for it (``Comparison '<name>' uses compound groups``). Without ``COMPARABLE`` all groups are compared with each other and every pair in both
 directions (``A-vs-B`` and ``B-vs-A``): the record names such a pair once and says so.
 There is no such warning if every compared group has two or more samples, and none if
 ``Analysis/DE/EDGER_no_rep.R`` is the only configured script.
