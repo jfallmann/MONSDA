@@ -176,3 +176,18 @@ def test_diego_count_file_of_no_sample_is_an_error():
         mp.get_diego_groups(_count_files(DEDUP) + [stray], config, "DAS")
     with pytest.raises(ValueError, match=r"a_mapped_sorted\.bam is not the count file of a sample"):
         mp.get_diego_samples([f"DAS/{COMBO}/diego_DAS/Featurecounts/{ID}/wt/a_mapped_sorted.bam"], config, "DAS")
+
+
+@pytest.mark.parametrize("name", ["a_mapped_sorted.counts.gz", "a_mapped_sorted_dedup.counts.gz"])
+def test_diego_count_file_has_one_of_the_two_names_of_the_message(name):
+    """The DAS templates count the unique BAMs: a count file without '_unique' in its name is
+    none of theirs, and the message names exactly the two endings that are accepted."""
+    config = cfg("DAS")
+    countfile = f"DAS/{COMBO}/diego_DAS/Featurecounts/{ID}/wt/{name}"
+    message = (
+        rf"{re.escape(countfile)} is not the count file of a sample, its name has to end with "
+        rf"{re.escape(PLAIN)} or {re.escape(DEDUP)}$"
+    )
+    for table in (mp.get_diego_samples, mp.get_diego_groups):
+        with pytest.raises(ValueError, match=message):
+            table([countfile], config, "DAS")

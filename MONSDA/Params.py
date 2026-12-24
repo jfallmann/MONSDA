@@ -1735,7 +1735,7 @@ def get_reps_file(
 
 # a count file of the DE, DEU and DAS templates: <sample>_mapped_sorted_unique.counts.gz,
 # with DEDUP in the run <sample>_mapped_sorted_unique_dedup.counts.gz
-COUNT_FILE_SUFFIX = re.compile(r"_mapped_sorted(_unique)?(_dedup)?\.counts\.gz$")
+COUNT_FILE_SUFFIX = re.compile(r"_mapped_sorted_unique(_dedup)?\.counts\.gz$")
 
 
 def _diego_sample(countfile: str) -> str:
