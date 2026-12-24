@@ -618,6 +618,77 @@ def test_what_was_built_from_a_reference_does_not_replace_it(rundir, caplog, mut
     assert not _records(caplog, "WARNING", "is in place")
 
 
+ANNOTATION = "GENOMES/Ecoli/ecoli.gtf.gz"
+
+
+def _only(step, tools, options=None, workflows=None):
+    """the step with these tools as the run, the options in the entry of every condition"""
+    def mutate(config):
+        config["WORKFLOWS"] = workflows or step
+        config[step] = {
+            "TOOLS": {x: x for x in tools},
+            "Ecoli": {
+                c: {x: {"OPTIONS": dict(options or {})} for x in tools} for c in ("WT", "KO")
+            },
+        }
+    return mutate
+
+
+@pytest.mark.parametrize(
+    "step,tool,options,reference,annotation",
+    [
+        # salmon builds an index from the reference, with BAM it is given the file
+        ("COUNTING", "salmon", {"BAM": ""}, False, False),
+        ("COUNTING", "salmon", {"BAM": "transcriptome"}, True, False),
+        ("COUNTING", "salmon", {"BAM": "Genome"}, True, True),
+        ("COUNTING", "oarfish", {}, True, True),
+        ("COUNTING", "kallisto", {}, False, False),
+        ("COUNTING", "countreads", {}, False, True),
+        # the counter of DE on genes and of DTU
+        ("DE", "edger", {"COUNTTOOL": "featureCounts"}, False, True),
+        ("DE", "edger", {"COUNTTOOL": "oarfish"}, True, True),
+        ("DTU", "dexseq", {}, False, True),
+        ("DTU", "dexseq", {"COUNTTOOL": "salmon"}, False, True),
+        ("DTU", "dexseq", {"COUNTTOOL": "oarfish"}, True, True),
+    ],
+)
+def test_a_file_a_tool_reads_in_some_modes_is_checked_in_these_modes(
+    rundir, step, tool, options, reference, annotation
+):
+    config = _config(_only(step, [tool], options))
+    assert mp.check_reference_files(config) == []
+    for name, read in ((REFERENCE, reference), (ANNOTATION, annotation)):
+        (rundir / name).rename(rundir / (name + ".away"))
+        if read:
+            with pytest.raises(mu.ConfigError, match=name + rf" \(.*; read by {step}\)"):
+                mp.check_reference_files(config)
+        else:
+            assert mp.check_reference_files(config) == []
+        (rundir / (name + ".away")).rename(rundir / name)
+
+
+def test_rustqc_reads_the_annotation_the_mapping_run_resolves(rundir):
+    (rundir / ANNOTATION).unlink()
+    # the QC of the mapped reads is part of the MAPPING run: no MAPPING, no rustqc
+    assert mp.check_reference_files(_config(_only("QC", ["rustqc", "fastqc"]))) == []
+    assert mp.check_reference_files(_config(_only("QC", ["fastqc"], None, "QC,MAPPING"))) == []
+    with_mapping = _only("QC", ["rustqc", "fastqc"], None, "QC,MAPPING")
+    where = r"SETTINGS\.Ecoli\.WT\.ANNOTATION\.GTF, SETTINGS\.Ecoli\.KO\.ANNOTATION\.GTF; "
+    with pytest.raises(mu.ConfigError, match=where + r"conditions Ecoli/WT, Ecoli/KO; read by QC\)"):
+        mp.check_reference_files(_config(with_mapping))
+
+    def own_annotation(config):
+        with_mapping(config)
+        for condition in config["MAPPING"]["Ecoli"].values():
+            condition["bwa"]["ANNOTATION"] = "GENOMES/Ecoli/other.gtf.gz"
+
+    # the key is named where the header of the MAPPING run reads it
+    with pytest.raises(mu.ConfigError, match=r"other\.gtf\.gz \(MAPPING\.Ecoli\.WT\.bwa\.ANNOTATION"):
+        mp.check_reference_files(_config(own_annotation))
+    (rundir / "GENOMES" / "Ecoli" / "other.gtf.gz").write_text("")
+    assert mp.check_reference_files(_config(own_annotation)) == []
+
+
 # --- one config error, one ERROR record --------------------------------------
 
 

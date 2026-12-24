@@ -6840,12 +6840,18 @@ def check_peak_files(config: dict, run: bool = True) -> None:
 
 # Steps whose workflows read REFERENCE or ANNOTATION whenever they run, with the
 # tools that do (None: every tool of the step). PEAKS and DE read ANNOTATION
-# in some modes only, see _reads_annotation. Templates that read a file only
-# in some cases (a counter or DTU that builds an index, STAR and STAR-Fusion,
-# rustqc) are not listed: a missing file is left to the engine there, as before.
+# in some modes only, see _reads_annotation, COUNTING, DE and DTU the
+# REFERENCE, see _reads_reference. rustqc of QC runs on the mapped reads with
+# the annotation MAPPING resolves. Not listed is a tool that reads a file only
+# to build what it keeps in the directory of the reference (the index of
+# salmon without OPTIONS.BAM, kallisto, simpleaf and of DTU with salmon, the
+# table of alevinfry, the annotation in the index of STAR, the library of
+# STAR-Fusion): whether that is built again depends on what is in that
+# directory, a missing file is left to the engine there, as before.
 _REFERENCE_READERS = {"MAPPING": None, "PEAKS": None, "TRACKS": None, "CIRCS": None}
 _ANNOTATION_READERS = {
-    "COUNTING": ("countreads",),
+    "QC": ("rustqc",),
+    "COUNTING": ("countreads", "oarfish"),
     "DE": None,
     "DEU": None,
     "DAS": None,
@@ -6855,17 +6861,45 @@ _ANNOTATION_READERS = {
 }
 
 
-def _reads_annotation(config: dict, step: str, tool: str, level: str) -> bool:
+def _entry_option(entry, key: str) -> str:
+    """OPTIONS.<key> of the entry of a tool in a condition, '' without a value"""
+    options = entry.get("OPTIONS") if mu.dict_inst(entry) else None
+    value = options.get(key) if mu.dict_inst(options) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _reads_reference(config: dict, step: str, tool: str, entry) -> bool:
+    """True if the workflow of the tool reads the reference the step resolves
+
+    Next to the steps of _REFERENCE_READERS a quantifier that is given the
+    reference with the mapped reads: oarfish (COUNTING, and as COUNTTOOL of DE
+    on genes and of DTU) and salmon of COUNTING with OPTIONS.BAM.
+    """
+    if step == "COUNTING":
+        bam = _entry_option(entry, "BAM").lower()
+        return tool == "oarfish" or (tool == "salmon" and bam in ("transcriptome", "genome"))
+    if step == "DE":
+        counter = _entry_option(entry, "COUNTTOOL")
+        return de_counton(config) != "peaks" and counter not in ("", "featureCounts")
+    if step == "DTU":
+        return _entry_option(entry, "COUNTTOOL") not in ("", "salmon")
+    return step in _REFERENCE_READERS
+
+
+def _reads_annotation(config: dict, step: str, tool: str, level: str, entry=None) -> bool:
     """True if the workflow of the tool reads the annotation the step resolves
 
     PEAKS annotates the peaks only with an ANNOTATION of its own (level is not
     SETTINGS), and the profile of the ChIP QC of the MACS tools reads whatever
     is resolved. DE on consensus peaks counts on the peaks, not on an annotation.
+    salmon of COUNTING reads it for genome alignments (OPTIONS.BAM 'genome').
     """
     if step == "PEAKS":
         return level != "SETTINGS" or (tool in DE_PEAK_TOOLS and peak_chipqc(config))
     if step == "DE" and de_counton(config) == "peaks":
         return False
+    if step == "COUNTING" and tool == "salmon":
+        return _entry_option(entry, "BAM").lower() == "genome"
     tools = _ANNOTATION_READERS.get(step, ())
     return tools is None or tool in tools
 
@@ -6881,7 +6915,8 @@ def check_reference_files(
     values are those the header of a sub-workflow resolves (_step_reference:
     the section of the step, then SETTINGS, of ANNOTATION the GTF and the GFF
     only without one), for every condition and tool with an entry in a step of
-    WORKFLOWS that reads the file (_REFERENCE_READERS, _ANNOTATION_READERS).
+    WORKFLOWS that reads the file (_reads_reference, _reads_annotation, which
+    look at the options of the tool where the file is read in some modes only).
     A file that no such step reads is not looked at, e.g. a GFF next to a GTF
     or the annotation of a config that only maps.
 
@@ -6931,49 +6966,62 @@ def check_reference_files(
     missing = dict()  # path -> (its keys, conditions, steps that read it)
     try:
         conditions = sequencing_keysets(config)
-        for step in [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]:
-            section = config.get(step)
-            if not mu.dict_inst(section) or not (
-                step in _REFERENCE_READERS or step in _ANNOTATION_READERS
-            ):
+        workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+
+        def entries(step, condition):
+            """the tools of a step with their entries in a condition"""
+            section = node = config.get(step)
+            for k in condition:
+                node = node.get(k) if mu.dict_inst(node) else None
+            if step not in workflows or not mu.dict_inst(section) or not mu.dict_inst(node):
+                return dict()
+            return {str(x): node[x] for x in (section.get("TOOLS") or []) if x in node}
+
+        for step in workflows:
+            if not (step in _REFERENCE_READERS or step in _ANNOTATION_READERS):
                 continue
             for condition in conditions:
-                node = section
-                for k in condition:
-                    node = node.get(k) if mu.dict_inst(node) else None
                 settings = mu.sub_dict(config["SETTINGS"], list(condition))
-                for tool in [str(x) for x in (section.get("TOOLS") or [])]:
-                    if not mu.dict_inst(node) or tool not in node:
-                        continue
-                    ref, anno, reflevel, annolevel = _step_reference(config, step, condition, tool)
-                    wanted = list()
-                    # the sub-config of a MAPPING run holds the entry of the tool, a
-                    # REFERENCE at the level of the condition is left to the engine
-                    if step in _REFERENCE_READERS and not (
-                        step == "MAPPING" and reflevel == "condition"
-                    ):
-                        wanted.append(("REFERENCE", ref, reflevel))
-                    if step in _ANNOTATION_READERS and _reads_annotation(config, step, tool, annolevel):
-                        kind = "ANNOTATION"
-                        if annolevel == "SETTINGS":
-                            default = settings.get("ANNOTATION") if mu.dict_inst(settings) else None
-                            kind += ".GTF" if mu.dict_inst(default) and default.get("GTF") else ".GFF"
-                        wanted.append((kind, anno, annolevel))
-                    for key, path, level in wanted:
-                        if not isinstance(path, str) or not path.strip():
-                            continue
-                        if any(os.path.exists(os.path.join(x, path)) for x in bases):
-                            continue
-                        where = {
-                            "SETTINGS": ["SETTINGS"] + list(condition),
-                            "condition": [step] + list(condition),
-                            "tool": [step] + list(condition) + [tool],
-                            "step": [step],
-                        }[level]
-                        found = missing.setdefault(path, (dict(), dict(), dict()))
-                        found[0][".".join(where + [key])] = None
-                        found[1][os.sep.join(condition)] = None
-                        found[2][step] = None
+                for tool, entry in entries(step, condition).items():
+                    # the step and tool whose keys the header resolves the files
+                    # with: the QC of the mapped reads is part of the MAPPING run
+                    sources = [(step, tool)]
+                    if step == "QC":
+                        sources = [("MAPPING", x) for x in entries("MAPPING", condition)]
+                    for source, stool in sources:
+                        ref, anno, reflevel, annolevel = _step_reference(
+                            config, source, condition, stool
+                        )
+                        wanted = list()
+                        # the sub-config of a MAPPING run holds the entry of the tool, a
+                        # REFERENCE at the level of the condition is left to the engine
+                        if _reads_reference(config, step, tool, entry) and not (
+                            step == "MAPPING" and reflevel == "condition"
+                        ):
+                            wanted.append(("REFERENCE", ref, reflevel))
+                        if step in _ANNOTATION_READERS and _reads_annotation(
+                            config, step, tool, annolevel, entry
+                        ):
+                            kind = "ANNOTATION"
+                            if annolevel == "SETTINGS":
+                                default = settings.get("ANNOTATION") if mu.dict_inst(settings) else None
+                                kind += ".GTF" if mu.dict_inst(default) and default.get("GTF") else ".GFF"
+                            wanted.append((kind, anno, annolevel))
+                        for key, path, level in wanted:
+                            if not isinstance(path, str) or not path.strip():
+                                continue
+                            if any(os.path.exists(os.path.join(x, path)) for x in bases):
+                                continue
+                            where = {
+                                "SETTINGS": ["SETTINGS"] + list(condition),
+                                "condition": [source] + list(condition),
+                                "tool": [source] + list(condition) + [stool],
+                                "step": [source],
+                            }[level]
+                            found = missing.setdefault(path, (dict(), dict(), dict()))
+                            found[0][".".join(where + [key])] = None
+                            found[1][os.sep.join(condition)] = None
+                            found[2][step] = None
     except Exception as err:
         # a config this check cannot read is left to the sub-workflows, as before
         log.debug(logid + f"REFERENCE and ANNOTATION files not checked: {err!r}")

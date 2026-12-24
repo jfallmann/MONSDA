@@ -107,7 +107,16 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   ``-d``, where the workflows run. Checked are the
   reference of MAPPING, PEAKS, TRACKS and CIRCS, and the annotation of COUNTING with
   featureCounts (``countreads``), of DE on genes, DEU, DAS, DTU and CIRCS, and of PEAKS if it has
-  an 'ANNOTATION' of its own or runs the ChIP QC. The value is the one the step uses: its own
+  an 'ANNOTATION' of its own or runs the ChIP QC. Where a tool reads a file in some modes only,
+  its 'OPTIONS' decide: COUNTING with ``oarfish`` reads both files, ``salmon`` the reference with
+  ``"BAM": "transcriptome"`` or ``"genome"`` and the annotation with ``"genome"``; DE on genes
+  and DTU read the reference with ``"COUNTTOOL": "oarfish"``; ``rustqc`` of QC reads the
+  annotation that MAPPING resolves, if MAPPING is in 'WORKFLOWS'. Not checked are files a tool
+  reads only to build an index or a library that it keeps next to the reference, since that
+  depends on what is in that directory: the reference of ``salmon`` without ``BAM``, of
+  ``kallisto``, ``simpleaf`` and of DTU with ``salmon``, the annotation of ``alevinfry``,
+  ``simpleaf`` and of the index of ``star`` and ``rustar``, and both files of ``starfusion``.
+  There the engine reports a missing file as before. The value is the one the step uses: its own
   key before the one of 'SETTINGS', and of 'ANNOTATION' in 'SETTINGS' the ``GTF``, the ``GFF``
   only without one. A file that none of these steps reads is not looked at, for example the
   ``GFF`` next to a ``GTF``, or the annotation of a config that only maps. An index of the mapper
