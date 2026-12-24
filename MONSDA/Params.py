@@ -6205,9 +6205,16 @@ def _single_sample_groups(config: dict, step: str) -> list:
                 bygroup.setdefault(group, list()).append(sample)
         allpairs = not (mu.dict_inst(comparable) and comparable)
         if not allpairs:
+            # the groups of a side: a list, and the scripts split a name at
+            # "+" as well (comparable_as_string joins the list with it)
             comparisons = {
                 str(name): [
-                    [str(g) for g in (side if isinstance(side, (list, tuple)) else [side])]
+                    [
+                        g
+                        for entry in (side if isinstance(side, (list, tuple)) else [side])
+                        for g in ([str(entry)] if str(entry) in bygroup else str(entry).split("+"))
+                        if g
+                    ]
                     for side in sides
                 ]
                 for name, sides in comparable.items()
@@ -6305,6 +6312,14 @@ def _single_sample_groups(config: dict, step: str) -> list:
                         + f"test{'s' if alone else ''} such a comparison as usual, with "
                         + "the dispersion of the other group. "
                     )
+            several = [x for x in names if any(len(side) > 1 for side in comparisons[x])]
+            if several:
+                # validate_comparisons of scripts/lib/_lib.R, called by all three
+                msg += (
+                    f"In {', '.join(several)} a side has several groups: the DE scripts "
+                    + f"of MONSDA (EDGER.R, DESEQ2.R, {NO_REP_SCRIPT}) take one group per "
+                    + "side and stop for such a comparison. "
+                )
             if NO_REP_SCRIPT in scripts:
                 msg += (
                     f"Analysis/DE/{NO_REP_SCRIPT} of this config is a workaround that "

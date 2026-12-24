@@ -265,11 +265,59 @@ def test_what_the_scripts_do_follows_the_samples_that_are_counted():
         "the groups WT (Ecoli/WT/WT_ip1), KO (Ecoli/KO/KO_ip1) have a single sample and "
         "take part in the comparison ip-vs-input"
     ) in side
-    # what the scripts do is only said for one group on each side
+    # what the scripts do with a single sample is only said for one group on each side
     assert "both groups" not in side and "only one group" not in side
     # that it is not recommended and gives no valid statistics is said in every case
     for msg in (on_peaks, on_genes, side):
         assert msg.count(NOT_RECOMMENDED) == 1 and msg.endswith(SEE_DOCS)
+    # the scripts of DE stop for a side of several groups
+    stops = (
+        "In ip-vs-input a side has several groups: the DE scripts of MONSDA (EDGER.R, "
+        "DESEQ2.R, EDGER_no_rep.R) take one group per side and stop for such a comparison. "
+    )
+    assert stops in side and "several groups" not in on_genes
+
+
+@pytest.mark.parametrize(
+    "sides,single",
+    [
+        ([["WT_input"], ["WT", "KO"]], "the group KO (Ecoli/KO/KO_ip1) has"),
+        ([["WT", "WT_input"], ["KO_input", "KO"]], "the group KO (Ecoli/KO/KO_ip1) has"),
+        # the scripts split a name at "+", as MONSDA joins the groups of a side
+        ([["WT+KO"], ["WT_input"]], "the group KO (Ecoli/KO/KO_ip1) has"),
+        ([["WT", "KO"], ["WT_input"]], None),
+    ],
+    ids=["second-side", "both-sides", "plus", "replicates"],
+)
+def test_every_group_of_both_sides_of_a_comparison_is_looked_at(sides, single):
+    def mutate(config):
+        config["DE"].pop("COUNTON")
+        config["DE"].pop("PEAKTOOL")
+        config["DE"]["COMPARABLE"] = {"mixed": sides}
+        if single:
+            config["DE"]["EXCLUDE"] = ["KO_ip2"]
+
+    found = mp.check_de_replicates(_config(mutate))
+    if single is None:
+        assert found == []
+        return
+    [msg] = found
+    assert f"DE: {single} a single sample and takes part in the comparison mixed. " in msg
+    assert "In mixed a side has several groups" in msg
+
+    # the steps without a script of DE name the group as well, their scripts go on
+    def deu(config):
+        mutate(config)
+        config["WORKFLOWS"] += ", DEU"
+        config["DEU"] = {
+            "TOOLS": {"dexseq": "Analysis/DEU/DEXSEQ.R"},
+            "COMPARABLE": {"mixed": sides},
+            "EXCLUDE": ["KO_ip2"],
+            "Ecoli": {x: {"dexseq": {"OPTIONS": {"DEU": ""}}} for x in ("WT", "KO")},
+        }
+
+    msg = mp.check_de_replicates(_config(deu))[1]
+    assert msg.startswith(f"DEU: {single} a single sample") and "several groups" not in msg
 
 
 def test_with_postde_the_warning_says_that_edger_skips_the_comparison():

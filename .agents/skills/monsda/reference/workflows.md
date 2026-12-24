@@ -34,7 +34,10 @@ for it, it logs one `WARNING` per step and analysis set at startup, also with
 in the comparison <name>. ...`, with what the configured scripts will do; also
 for DEU, DAS, DTU; none if the only configured script is `EDGER_no_rep.R`;
 without `COMPARABLE` it names a pair of groups once, the run compares it in
-both directions and the record says so).
+both directions and the record says so; every group of a side with several
+groups is looked at, a list or `A+B`, and for DE the record says that the DE
+scripts stop for such a comparison: write one group per side in
+`DE.COMPARABLE`).
 For DE the record says `DE without replicates is not recommended: the
 p-values and the FDR of a comparison that is tested with a fixed BCV (fallback
 of EDGER.R, EDGER_no_rep.R) are not valid statistics` and ends with the name
