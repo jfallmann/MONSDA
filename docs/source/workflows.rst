@@ -1227,7 +1227,10 @@ Every run writes ``PEAKS/<combo>/peak_summary.tsv``, one line per IP sample and 
    * - ``status``
      - ``called with control``, ``called without control: none assigned``,
        ``WARNING: called without control: the control has no fragments`` or
-       ``WARNING: not called: the IP has no fragments``
+       ``WARNING: not called: the IP has no fragments``. An IP with fewer than 1000 fragments
+       has the status of its call as a ``WARNING`` that ends with
+       ``the IP has fewer than 1000 fragments``, e.g.
+       ``WARNING: called with control: the IP has fewer than 1000 fragments``
 
 A fragment of a paired-end sample is the alignment of the first mate of a proper pair, without
 secondary, supplementary and QC-failed alignments (``samtools view -c -f 3 -F 2956``). A read
@@ -1239,6 +1242,13 @@ the two numbers differ if the filtered BAM still holds such records. A paired-en
 control is single-end is read as ``BAM`` by MACS (see `Paired-end data`_), its alignment records
 are counted.
 
+MACS calls peaks on any number of fragments. An IP of a few hundred reads gave about one peak
+per read and a FRiP of 1.0 in test runs, and such peaks enter the consensus set like all others.
+Below 1000 fragments the call is therefore marked, the peak files are written as for every
+sample: check the sample (failed library, wrong file, a ``FILTER`` that removes nearly all
+reads) and take it out with ``PEAKS.EXCLUDE`` if it is not usable. The limit is fixed and far
+below what a usable sample has, it is no measure of sequencing depth.
+
 A call that silently lost its control is visible without opening a file. The rule that writes
 the table prints the lines with a ``WARNING`` status, they are part of the output of the
 sub-workflow. A run that MONSDA starts itself (no ``--save``) reads the table when the PEAKS run
@@ -1247,11 +1257,12 @@ of a tool has ended, with Snakemake and with Nextflow, and logs each of these li
 
     PEAKS: Ecoli/WT/WT_ip1 (sorted) was called WITHOUT control, its control Ecoli/WT/WT_in1 has no fragments
     PEAKS: Ecoli/WT/WT_ip2 (sorted) was not called, it has no fragments
-    PEAKS: 2 of 8 peak calls without their control or without fragments, see PEAKS/<combo>/peak_summary.tsv
+    PEAKS: Ecoli/KO/KO_ip1 (sorted) was called on 315 fragments only, fewer than 1000
+    PEAKS: 3 of 8 peak calls without their control, on few fragments or without fragments, see PEAKS/<combo>/peak_summary.tsv
 
 The same lines are repeated as the last lines of MONSDA, after all other steps, below
-``PEAKS: peak calls of this run were made without their control or not at all:``. The table is
-read, not the output of the sub-workflow: it is the same file for both engines, and it also
+``PEAKS: peak calls of this run were made without their control, on few fragments or not at all:``.
+The table is read, not the output of the sub-workflow: it is the same file for both engines, and it also
 holds the calls of a run in which the rule had nothing to do because the table was up to date.
 A run without such a call adds no line. The calls of ``JOBS/MONSDA.commands`` started by hand
 print the lines of the rule only.

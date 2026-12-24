@@ -156,7 +156,10 @@ with a set `bwa-picard/macs3-<set>`), `<type>` the BAM type
    control, `fragments_ip` and `fragments_control`, the number of peaks and a
    status (`called with control`, `called without control: none assigned`,
    `WARNING: called without control: the control has no fragments`, `WARNING:
-   not called: the IP has no fragments`); the `WARNING` lines are also printed
+   not called: the IP has no fragments`; an IP with fewer than 1000 fragments
+   has the status of its call as `WARNING: ... the IP has fewer than 1000
+   fragments`, its peaks are not usable: check the sample, `PEAKS.EXCLUDE` takes
+   it out); the `WARNING` lines are also printed
    in the log of the run. `none assigned` is no `WARNING` line: it is an IP
    without entry in `PEAKS.COMPARABLE`, which stops no run, so check the
    status column for it after the PEAKS step. The fragments are what MACS counts for the call in
