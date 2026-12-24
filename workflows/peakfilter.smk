@@ -13,6 +13,9 @@ from MONSDA.Params import peak_filter, peak_blacklist, peak_sequencing
 # holds none. A header line is what bedtools (2.31.1) skips as one, wherever it stands: a
 # line that starts with #, > or !, with track, browser or visibility, or with the word
 # chrom and a blank or tab (a line of column names), the words in any case. Empty lines too.
+# bedtools reads the intervals only, a copy of the blacklist without these lines in the
+# temporary directory of the job: bedtools 2.31.1 crashes on a header or comment line at
+# the end of the file and stops on a line of blanks.
 # A filter that leaves no read gives a BAM with the header only, samtools and bedtools write
 # it themselves. No valid BAM after filtering is an error: FILTER then holds an argument that
 # changes what samtools view writes, not one that selects reads. MONSDA refuses -c, -o and
@@ -46,19 +49,20 @@ rule FilterPeakBam:
             "if [[ -e {input.bam}.bai ]]; then ln -sfn {params.link}.bai {output.bai}; else samtools index {output.bam} 2>> {log}; fi; "
             "else "
             "echo \"filtering {input.bam}, FILTER: $pfilter, BLACKLIST: {input.blacklist}\" > {log}; "
+            "tmpd=$(mktemp -d -p TMP filterpeakbam.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
             "if [[ -n \"{input.blacklist}\" ]]; then "
             "chroms=$(samtools view -H {input.bam} | grep '^@SQ' | tr '\\t' '\\n' | grep '^SN:' | cut -c4- || true); "
-            "blchroms=$(gzip -cdf {input.blacklist} | awk -F '\\t' '{{l = tolower($0)}} !/^[[:space:]]*$/ && !/^[#>!]/ && l !~ /^(track|browser|visibility)/ && l !~ /^chrom[[:space:]]/ {{print $1}}' | sort -u); "
+            "gzip -cdf {input.blacklist} | awk '{{l = tolower($0)}} !/^[[:space:]]*$/ && !/^[#>!]/ && l !~ /^(track|browser|visibility)/ && l !~ /^chrom[[:space:]]/' > \"$tmpd/blacklist.bed\"; "
+            "blchroms=$(cut -f 1 \"$tmpd/blacklist.bed\" | sort -u); "
             "if [[ -z \"$blchroms\" ]]; then echo \"ERROR: blacklist {input.blacklist} holds no interval\" | tee -a {log} >&2; exit 1; fi; "
             "hit=$(grep -c -x -F -f <(printf '%s\\n' \"$chroms\") <<< \"$blchroms\" || true); "
             "if [[ \"$hit\" -lt 1 ]]; then echo \"ERROR: no blacklist chromosome found in BAM header\" | tee -a {log} >&2; exit 1; fi; "
             "miss=$(grep -v -x -F -f <(printf '%s\\n' \"$chroms\") <<< \"$blchroms\" | tr '\\n' ' ' || true); "
             "if [[ -n \"$miss\" ]]; then echo \"WARNING: blacklist chromosomes that are not in the BAM header, nothing is removed for them: $miss\" | tee -a {log} >&2; fi; "
-            "samtools view -b {params.filter} {input.bam} 2>> {log} | bedtools intersect -v -abam stdin -b {input.blacklist} > {output.bam} 2>> {log}; "
+            "samtools view -b {params.filter} {input.bam} 2>> {log} | bedtools intersect -v -abam stdin -b \"$tmpd/blacklist.bed\" > {output.bam} 2>> {log}; "
             "else samtools view -b {params.filter} {input.bam} > {output.bam} 2>> {log}; fi; "
             "if ! samtools quickcheck {output.bam} 2>> {log}; then echo \"ERROR: no valid BAM after filtering {input.bam}, FILTER has to select reads and must not change what samtools view writes\" | tee -a {log} >&2; exit 1; fi; "
             "if [[ \"{params.layout}\" == paired ]]; then "
-            "tmpd=$(mktemp -d -p TMP filterpeakbam.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
             "samtools view {output.bam} 2>> {log} | awk -F '\\t' -v OFS='\\t' '{{print $1, $2, $3, $4, $7, $8, $9, NR}}' "
             "| sort -T \"$tmpd\" -t \"$(printf '\\t')\" -k1,1 "
             "| awk -f \"{params.bins}/Shells/PairedBamMates.awk\" 2>> {log} | sort -T \"$tmpd\" -n > \"$tmpd/drop.txt\"; "

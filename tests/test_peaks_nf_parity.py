@@ -204,7 +204,6 @@ FILTER_SETUP = (
 FILTER_MAP = [
     # the staged blacklist is read, the path of the config is named in the log
     ("gzip -cdf {input.blacklist}", "gzip -cdf ${blf}"),
-    ("-abam stdin -b {input.blacklist}", "-abam stdin -b ${blf}"),
     ("{input.blacklist}", "${bl}"),
     ("{input.bam}", "${mb}"),
     ("{output.bam}", "${ob}"),

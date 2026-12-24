@@ -86,10 +86,13 @@ esac
 FAKE_BEDTOOLS = r"""#!/usr/bin/env bash
 echo "bedtools $*" >> "$FAKE_CALLS"
 [[ "$1 $2 $3 $4 $5" == "intersect -v -abam stdin -b" && -s "$6" ]] || exit 2
+if [[ -n "${FAKE_SEEN:-}" ]]; then cat "$6" > "$FAKE_SEEN"; fi
 if [[ "${FAKE_FAIL:-}" == bedtools ]]; then cat > /dev/null; exit 3; fi
 if [[ -n "${FAKE_NOTHING:-}" ]]; then cat > /dev/null; else grep -v 'black$'; fi
 """
 
+# bedtools reads the intervals of the blacklist, a file in the temporary directory of the job
+INTERSECT = r"bedtools intersect -v -abam stdin -b TMP/filterpeakbam\.\w+/blacklist\.bed"
 MAPPED = "MAPPED/map/A/s1_mapped_sorted.bam"
 OUT = "PEAKS/map/macs3/FILTERED/A/s1_mapped_sorted.bam"
 LOG = "LOGS/map/macs3/A/s1/PEAKS/macs3/filterpeakbam_sorted.log"
@@ -209,7 +212,7 @@ def test_peak_filter_shell_removes_the_blacklist(tmp_path, name, pfilter, kept):
     assert calls[0] == f"samtools view -H {MAPPED}"
     # the two ends of the pipe start in any order
     view = " ".join(f"samtools view -b {pfilter} {MAPPED}".split())
-    assert sorted(calls[1:3]) == sorted([view, f"bedtools intersect -v -abam stdin -b {blacklist}"])
+    assert view in calls[1:3] and any(re.fullmatch(INTERSECT, x) for x in calls[1:3])
     assert calls[3:] == [f"samtools quickcheck {OUT}", f"samtools index {OUT}"]
     assert (tmp_path / (OUT + ".bai")).is_file()
 
@@ -312,7 +315,21 @@ def test_peak_filter_shell_header_lines_of_the_blacklist_are_no_chromosomes(tmp_
     assert proc.returncode == 0, proc.stderr
     assert "WARNING" not in (tmp_path / LOG).read_text()
     assert _records(tmp_path) == ["r1", "r2"]
-    assert f"bedtools intersect -v -abam stdin -b {blacklist}" in calls
+    assert any(re.fullmatch(INTERSECT, x) for x in calls)
+
+
+@pytest.mark.parametrize("name", ["GENOMES/bl.bed", "GENOMES/bl.bed.gz"])
+@pytest.mark.parametrize("last", ["#comment at the end\n", "track name=late\n", "browser hide all\n", "  \t\n", "\n\n"])
+def test_peak_filter_shell_gives_bedtools_the_intervals_only(tmp_path, name, last):
+    """bedtools 2.31.1 crashes on a comment or header line at the end of the blacklist and
+    stops on a line of blanks (seen with the real tool): it reads a copy without them, which
+    is gone when the rule ends."""
+    blacklist = _blacklist_text(tmp_path, BED_HEADER + "chr2\t0\t100\tx y\n\n# more\nchr2\t200\t300\n" + last, name)
+    proc, calls = _run(tmp_path, blacklist=blacklist, env={"FAKE_SEEN": str(tmp_path / "seen.bed")})
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / "seen.bed").read_text() == "chr2\t0\t100\tx y\nchr2\t200\t300\n"
+    assert _records(tmp_path) == ["r1", "r2"]
+    assert list((tmp_path / "TMP").iterdir()) == []
 
 
 def test_peak_filter_shell_warning_names_chromosomes_only(tmp_path):

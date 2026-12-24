@@ -665,7 +665,9 @@ def test_peakfilter_smk_writes_the_filtered_bams():
     assert "peak_blacklist(wildcards.file, config)" in rule
     shell = rule.split("shell:")[1]
     assert "samtools view -b {params.filter} {input.bam}" in shell
-    assert "bedtools intersect -v -abam stdin -b {input.blacklist}" in shell
+    # bedtools reads the intervals of the blacklist, without its header and comment lines
+    assert 'gzip -cdf {input.blacklist} | awk' in shell and '> \\"$tmpd/blacklist.bed\\"; ' in shell
+    assert 'bedtools intersect -v -abam stdin -b \\"$tmpd/blacklist.bed\\"' in shell
     assert "samtools index {output.bam}" in shell
     assert "ln -s" in shell and "{params.link}" in shell
 
