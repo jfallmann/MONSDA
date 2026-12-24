@@ -6163,14 +6163,14 @@ def _single_sample_groups(config: dict, step: str) -> list:
                 bygroup.setdefault(group, list()).append(sample)
         allpairs = not (mu.dict_inst(comparable) and comparable)
         if not allpairs:
-            # the groups of a side: a list, and the scripts split a name at
-            # "+" as well (comparable_as_string joins the list with it)
+            # the groups of a side: a list, and the scripts split every name
+            # at "+" as well (comparable_as_string joins the list with it)
             comparisons = {
                 str(name): [
                     [
                         g
                         for entry in (side if isinstance(side, (list, tuple)) else [side])
-                        for g in ([str(entry)] if str(entry) in bygroup else str(entry).split("+"))
+                        for g in str(entry).split("+")
                         if g
                     ]
                     for side in sides
