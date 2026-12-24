@@ -92,7 +92,8 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
     tree qualifies it, so do not type the condition into `SAMPLES`.
 - `SEQUENCING`: `single`, `paired`, or `singlecell`; optionally append
   comma-separated strandedness (`rf` or `fr`, see RSeQC `infer_experiment.py`
-  convention) e.g. `"paired,fr"`. Leave strandedness empty if unstranded —
+  convention) e.g. `"paired,fr"`. Leave strandedness empty or write
+  `unstranded` if unstranded (same meaning, also in `SEQUENCING` of a step) —
   MONSDA configures per-tool strandedness flags automatically from this.
 - `REFERENCE` / `ANNOTATION.GTF` / `ANNOTATION.GFF` / `INDEX` / `PREFIX` /
   `DECOY`: per-condition defaults, can be overridden per workflow step.

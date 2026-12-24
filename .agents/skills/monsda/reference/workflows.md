@@ -232,6 +232,46 @@ With Snakemake, a run without `--executor` or `--profile` runs one rule that
 asks for `MAXTHREADS` threads at a time (startup WARNING `Most rules request
 MAXTHREADS ...`); for parallel jobs see "On a cluster" in `reference/cli.md`.
 
+## Changes that are not part of a release yet
+
+What a user sees of the changes after those of "Upgrading a run directory of
+MONSDA <= 1.6.3", same lists as in `docs/source/workflows.rst` (anchor
+`upgrade-notes-next`). One list per area, in this order: counting and
+differential analyses, tracks and peaks, DEMUX, startup checks, Nextflow
+paths. A list is added with its first entry.
+
+**Counting and differential analyses.**
+
+- Nextflow counts every feature of `COUNTING.FEATURES`. Before, every call
+  counted the last feature of the list: only
+  `COUNTS/Featurecounts_<last feature>s` was written. Snakemake was not
+  affected. A new COUNTING run in an existing directory adds the other
+  features.
+- Nextflow generates a COUNTING tool that follows `countreads` in `TOOLS` for
+  every combination. Before, it was generated twice for one combination and
+  never for another, or (one combination, several features) MONSDA logged an
+  `IndexError` and ran no COUNTING at all.
+- Snakemake, DEU and DAS with DEDUP: count files in
+  `DEU/<combination>/<tool>_DEU/Featurecounts` and
+  `DAS/<combination>/<tool>_DAS/Featurecounts`, as without DEDUP and as with
+  Nextflow; before below `DE/`. In an older run directory Snakemake counts
+  once more and reruns the DEU or DAS analysis; the old count files below
+  `DE/` are not read any more.
+- Snakemake, DAS with DIEGO and DEDUP: `<combination>_samplemap.txt` and
+  `<combination>_groupings.txt` in `DAS/<combination>/diego_DAS/Tables` hold
+  the sample names, as without DEDUP (before: `None` in the grouping file,
+  names ending with `_mapped_sorted_unique_dedup.counts.gz` in the sample
+  map). No step reads the content of the two files. A count file of no sample
+  of its condition stops the rule `create_samplemaps`.
+
+**Tracks and peaks.**
+
+- `unstranded` as the strand in `SEQUENCING` of a step (e.g.
+  `"paired,unstranded"` in `TRACKS`) means no strand, as in `SETTINGS`; at the
+  level of the step, of a condition and of a tool, and for the value the steps
+  after MAPPING take from `MAPPING`. Before, a Snakemake run of TRACKS with
+  such a value ended with a `MissingInputException` for the BED files.
+
 ## DEMUX pools
 
 Samples stay in `SETTINGS` as if already demultiplexed (plain name if unique in
