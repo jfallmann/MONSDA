@@ -563,9 +563,15 @@ with a single sample in DE, DEU, DAS and DTU (`<STEP>: the group <group>
 
 `REFERENCE` and `ANNOTATION` files: the validator warns for every path of
 `SETTINGS` that does not exist. MONSDA looks only at the files a step of
-`WORKFLOWS` reads (reference: MAPPING, PEAKS, TRACKS, CIRCS; annotation:
-COUNTING with `countreads`, DE on genes, DEU, DAS, DTU, CIRCS, PEAKS with an
-`ANNOTATION` of its own or with `CHIPQC`; the `GFF` only without a `GTF`).
+`WORKFLOWS` reads (reference: MAPPING, PEAKS, TRACKS, CIRCS, COUNTING with
+`oarfish` or with `salmon` and `OPTIONS.BAM`, DE on genes and DTU with
+`COUNTTOOL` `oarfish`; annotation: COUNTING with `countreads`, `oarfish` or
+`salmon` and `"BAM": "genome"`, DE on genes, DEU, DAS, DTU, CIRCS, PEAKS with an
+`ANNOTATION` of its own or with `CHIPQC`, QC with `rustqc` next to MAPPING;
+the `GFF` only without a `GTF`). Not checked, the engine reports them: files
+read only to build an index or library next to the reference (`salmon`
+without `BAM`, `kallisto`, `simpleaf`, `alevinfry`, DTU with `salmon`, the
+annotation of `star` and `rustar`, `starfusion`).
 One that is missing stops a run at startup (`Config invalid: File named in the
 config that does not exist: <path> (<key>; condition ...; read by ...)`) and is
 a `WARNING` with `--save`. A mapper index or other files built from the
