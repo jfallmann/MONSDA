@@ -238,7 +238,7 @@ What a user sees of the changes after those of "Upgrading a run directory of
 MONSDA <= 1.6.3", same lists as in `docs/source/workflows.rst` (anchor
 `upgrade-notes-next`). One list per area, in this order: counting and
 differential analyses, tracks and peaks, DEMUX, startup checks, Nextflow
-paths. A list is added with its first entry.
+paths. A list is added with its first entry, at the comment line of its area.
 
 **Counting and differential analyses.**
 
@@ -274,6 +274,12 @@ paths. A list is added with its first entry.
   level of the step, of a condition and of a tool, and for the value the steps
   after MAPPING take from `MAPPING`. Before, a Snakemake run of TRACKS with
   such a value ended with a `MissingInputException` for the BED files.
+
+<!-- DEMUX: -->
+
+<!-- Startup checks: -->
+
+<!-- Nextflow paths: -->
 
 ## DEMUX pools
 
