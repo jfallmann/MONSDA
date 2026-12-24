@@ -1787,6 +1787,58 @@ For a config that was written for 1.6.3 and gets the keys of this section:
 * With Snakemake, a run without an executor or profile runs one rule that asks for
   ``MAXTHREADS`` threads at a time, see :ref:`slurm`.
 
+.. _upgrade-notes-next:
+
+Changes that are not part of a release yet
+------------------------------------------
+
+What a user sees of the changes that came after those of the section above, one list per area.
+The section gets its version with the release these changes are part of.
+
+.. Every change that a user sees adds its line to the list of its area. The areas, in this
+   order: counting and differential analyses, tracks and peaks, DEMUX, startup checks,
+   Nextflow paths. The list of an area is added with its first entry.
+
+Counting and differential analyses:
+
+* Nextflow counts every feature of ``COUNTING.FEATURES``. Until now every call of the counting
+  workflow, one per feature, counted the last feature of the list: only
+  ``COUNTS/Featurecounts_<last feature>s`` was written and the other features had no count
+  tables. Snakemake was not affected. A new run of COUNTING in an existing run directory adds the
+  directories of the other features, the tables of the last feature stay as they are.
+* Nextflow generates a COUNTING tool that follows ``countreads`` in ``TOOLS`` for every
+  combination of tools. Until now such a tool was generated twice for one combination and never
+  for another, or, with one combination and several features, MONSDA logged an ``IndexError``
+  and ran no COUNTING at all.
+* Snakemake, DEU and DAS in a run with DEDUP: the count files are written to
+  ``DEU/<combination>/<tool>_DEU/Featurecounts`` and
+  ``DAS/<combination>/<tool>_DAS/Featurecounts``, as without DEDUP and as with Nextflow. Until
+  now they were written to ``DE/<combination>/<tool>_DEU/Featurecounts`` and
+  ``DE/<combination>/<tool>_DAS/Featurecounts``. In a run directory of an older version the
+  files are missing at the new place: Snakemake counts once more and runs the DEU or DAS
+  analysis again. The old count files below ``DE/`` are not read any more and can be deleted.
+* Snakemake, DAS with DIEGO in a run with DEDUP: ``<combination>_samplemap.txt`` and
+  ``<combination>_groupings.txt`` in ``DAS/<combination>/diego_DAS/Tables`` hold the names of
+  the samples, the same names as without DEDUP. Until now the grouping file held the text
+  ``None`` and the names of the sample map ended with
+  ``_mapped_sorted_unique_dedup.counts.gz``. No step reads the content of the two files, the
+  results of DIEGO did not depend on them. A count file that belongs to no sample of its
+  condition stops the rule ``create_samplemaps``.
+
+Tracks and peaks:
+
+* ``unstranded`` as the strand in ``SEQUENCING`` of a step, for example
+  ``"paired,unstranded"`` in ``TRACKS``, means no strand, as in ``SETTINGS``. This holds at
+  the level of the step, of a condition and of a tool, and for the value the steps after
+  MAPPING take from ``MAPPING``. Until now a Snakemake run of TRACKS with such a value ended
+  with a ``MissingInputException`` for the BED files.
+
+.. DEMUX:
+
+.. Startup checks:
+
+.. Nextflow paths:
+
 CIRCS
 ###############
 
