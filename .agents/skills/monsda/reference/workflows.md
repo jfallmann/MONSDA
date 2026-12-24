@@ -107,8 +107,8 @@ only if the user confirms.
   `EDGER_no_rep.R`: every one); a comparison with replicates that `EDGER.R`
   skipped after an error is named by that error line only. The log: Snakemake
   `LOGS/<combo>/edger_DE/DE/edger/run_edger.log`; Nextflow publishes it at
-  that path for DE on peaks only, for DE on genes it is the file `log` in the
-  work directory of the task. The tables and the summary report carry no such
+  that path once the task has ended without error (the log of a failed task
+  stays in its work directory). The tables and the summary report carry no such
   note (the summary report does not mark such a comparison yet): check for the
   file before you report from a DE table. Nextflow does not remove the file
   of an earlier run.

@@ -687,9 +687,9 @@ valid:
 
 * In the log of the DE rule and in the output of the script: a block between two lines of ``#``
   that starts with ``WARNING: DE WITHOUT REPLICATES``. With Snakemake the log is
-  ``LOGS/<combo>/edger_DE/DE/edger/run_edger.log``. With Nextflow it is published at the same
-  path for DE on consensus peaks; for DE on genes it is not published and is the file ``log`` in
-  the work directory of the task. ``EDGER.R`` prints the block in the first lines of the log with
+  ``LOGS/<combo>/edger_DE/DE/edger/run_edger.log``. Nextflow publishes it at the same path when
+  the task has ended without error; the log of a failed task stays in its work directory, see
+  above. ``EDGER.R`` prints the block in the first lines of the log with
   the comparisons that will take the fallback, again where the result table of such a comparison
   is written, with its two groups, their samples and the fixed BCV, and as the last lines of the
   log, which list the comparisons that were tested with a fixed BCV. ``EDGER_no_rep.R`` prints it
