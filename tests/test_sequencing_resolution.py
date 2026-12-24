@@ -169,9 +169,33 @@ def test_step_sequencing_order_and_missing_values():
     assert mp.step_sequencing({"PEAKS": {"A": {"macs2": None}}}, "PEAKS", ("A",), "macs2") is None
 
 
+def test_unstranded_in_the_value_of_a_step_is_no_strand():
+    """SETTINGS reads 'unstranded' as no strand (checkstranded). In SEQUENCING of a step it
+    was passed on as the strand: a template that asks for 'no strand, fr or rf' then found
+    none of the three, ucsc.smk defined no BamToBed rule and the TRACKS run had no BED files."""
+    assert mp.resolve_sequencing("paired,unstranded", "single", "rf") == ("paired", "")
+    assert mp.resolve_sequencing("single,rf", "paired", "") == ("single", "rf")
+    assert mp.resolve_sequencing(None, "paired", "fr") == ("paired", "fr")
+
+
 # --------------------------------------------------------------------------- #
 # lookup order, both engines, every step
 # --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("step", list(TOOLS))
+@pytest.mark.parametrize("level", ["tool_seq", "cond_seq", "step_seq"])
+def test_unstranded_at_every_level_of_a_step(tmp_path, monkeypatch, step, level):
+    cfg = base_cfg("paired,rf")
+    add_step(cfg, step, TOOLS[step], **{level: "single,unstranded"})
+    assert both(subconfig(cfg, step), step, tmp_path, monkeypatch) == ("single", "")
+
+
+@pytest.mark.parametrize("step", DOWNSTREAM)
+def test_unstranded_of_mapping_reaches_the_steps_after_it(tmp_path, monkeypatch, step):
+    cfg = mapping_cfg("paired,rf", mapping="paired,unstranded")
+    add_step(cfg, step, TOOLS[step])
+    assert both(subconfig(cfg, step), step, tmp_path, monkeypatch) == ("paired", "")
 
 
 @pytest.mark.parametrize("tools", [True, False], ids=["TOOLS", "noTOOLS"])
