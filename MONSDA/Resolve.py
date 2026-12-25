@@ -2,9 +2,12 @@
 
 A post-processing step is generated once per analysis set and tool (and once
 per combination of pre-processing tools) for several conditions. ``post_runs``
-lists these runs from the whole config.
+lists these runs from the whole config, ``resolve_run`` says for one of them
+what every condition gets and what the run takes once, and ``TOOL_KEYS`` which
+of the two holds for a key, per tool and engine.
 """
 
+import json
 import os
 from typing import NamedTuple, Optional
 
@@ -83,6 +86,121 @@ def post_mappers(config: dict, step: str) -> list:
     return mappers if mappers and step != "DTU" else [None]
 
 
+ENGINES = {"smk": "Snakemake", "nf": "Nextflow"}
+# every key of a condition
+ALL = "*"
+LAYOUT = ("paired", "stranded")
+RAWLAYOUT = ("rawpaired", "rawstranded")
+_FIELDS = LAYOUT + RAWLAYOUT + ("ip",)
+# strandedness with which ucsc reads the read layout: the reads are flipped by mate
+_FLIPPED = ("rf", "ISR")
+
+
+def _row(smk=(), nf=(), unread=()) -> dict:
+    return {"smk": tuple(smk), "nf": tuple(nf), "unread": tuple(unread)}
+
+
+_QUANT = ("options.QUANT",)
+_UCSC = ("options.UCSC", "options.TRACKS")
+_CLIP = ("options.FINDPEAKS", "options.PREPROCESS")
+# tools that count with featureCounts or quantify for a model of all samples
+_MODEL = _row(smk=_QUANT, unread=RAWLAYOUT + ("ip",))
+# the MACS chain resolves layout and options per sample: macs2.nf and macs3.nf read
+# the options of the condition (sample_params), the other templates of the chain
+# (filter, QC, consensus, IDR, summary) get theirs per sample in their own parameters
+_MACS = _row(smk=(ALL,), nf=(ALL,))
+_CLIPCALLER = _row(smk=_CLIP, unread=LAYOUT + ("rawpaired",))
+
+# What the templates of a tool do with the keys of a condition, per step and tool.
+# The keys are those of a condition in the map of resolve_run ("paired", "stranded",
+# "rawpaired", "rawstranded", "ip", "options.<KEY>") and "annotation" and "features".
+#   "smk", "nf": the keys the templates of that engine resolve per sample (ALL: every
+#                key). Conditions of a run can differ in them.
+#   "unread":    the keys the tool does not read in any engine. They are not compared.
+# Every other key, also every key of OPTIONS that is not named, is taken once per run:
+# the conditions of a run have to agree in it. A tool without a row has no key per
+# sample and none that is unread, so a template that is new or forgotten here is
+# refused on a mix instead of being silently wrong. REFERENCE is once for every tool.
+# tool_keys adds what depends on the options of a run.
+TOOL_KEYS = {
+    "COUNTING": {
+        # featureCounts with the layout of the step, the FASTQ counts with that of SETTINGS
+        "countreads": _row(smk=_QUANT, unread=("rawstranded", "ip")),
+        "salmon": _row(smk=_QUANT, unread=LAYOUT + ("ip", "features")),
+        "kallisto": _row(smk=_QUANT, unread=LAYOUT + ("ip", "features")),
+        "simpleaf": _row(smk=_QUANT, unread=LAYOUT + ("rawstranded", "ip", "features")),
+        "alevinfry": _row(
+            smk=_QUANT + ("options.PERMIT",), unread=RAWLAYOUT + ("ip", "features")
+        ),
+        "oarfish": _row(smk=_QUANT, unread=LAYOUT + RAWLAYOUT + ("ip", "features")),
+    },
+    # ucsc.nf gets the options of the condition of a sample in TRACKMETA
+    "TRACKS": {"ucsc": _row(smk=_UCSC, nf=_UCSC, unread=RAWLAYOUT + ("ip", "annotation"))},
+    "PEAKS": {
+        "macs2": _MACS,
+        "macs3": _MACS,
+        # the strandedness of SETTINGS picks the rule that makes the BED, IP the protocol
+        "peaks": _CLIPCALLER,
+        "piranha": _CLIPCALLER,
+        "scyphy": _row(smk=_CLIP + ("options.SOFTCLIP",), unread=LAYOUT + ("rawpaired",)),
+    },
+    "DE": {"deseq2": _MODEL, "edger": _MODEL},
+    "DEU": {"dexseq": _MODEL, "edger": _MODEL},
+    "DAS": {"diego": _MODEL, "edger": _MODEL},
+    "DTU": {"dexseq": _MODEL, "drimseq": _MODEL, "spit": _MODEL},
+    "CIRCS": {"ciri2": _row(smk=("options.CIRC",), unread=LAYOUT + RAWLAYOUT + ("ip",))},
+    "FUSIONS": {
+        "starfusion": _row(smk=("options.FUSION",), unread=LAYOUT + ("rawstranded", "ip"))
+    },
+}
+
+
+def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
+    """the keys a run resolves per sample and those it does not read
+
+    The row of the tool in TOOL_KEYS and what depends on the options of the run:
+
+    - DE on consensus peaks takes the read layout per sample from the PEAKS
+      run and reads no annotation.
+    - DE, DEU and DAS read no layout when no condition counts with
+      featureCounts.
+    - STAR-Fusion reads the layout of the FASTQ files in FASTQ mode only.
+    - ucsc reads the read layout only for an rf library, to flip the reads by
+      mate.
+
+    Parameters
+    ----------
+    cond : dict
+        the conditions of the run as resolve_run resolves them
+
+    Returns
+    -------
+    tuple
+        (keys per sample, keys that are not read), two sets
+    """
+    if engine not in ENGINES:
+        raise ValueError(f"engine has to be one of {', '.join(ENGINES)}, got {engine!r}")
+    row = TOOL_KEYS.get(run.step, {}).get(run.tool) or _row()
+    per_sample, unread = set(row[engine]), set(row["unread"])
+    options = [x["options"] for x in cond.values()]
+    if run.step == "DE" and mp.de_counton(config) == "peaks":
+        per_sample.update(LAYOUT)
+        unread.add("annotation")
+    elif run.step in ("DE", "DEU", "DAS") and all(
+        x.get("COUNTTOOL") and x["COUNTTOOL"] != "featureCounts" for x in options
+    ):
+        unread.update(LAYOUT)
+    if (run.step, run.tool) == ("FUSIONS", "starfusion") and not any(
+        str(x.get("FASTQ") or "").lower() in ("1", "true", "yes") for x in options
+    ):
+        unread.add("rawpaired")
+    if (run.step, run.tool) == ("TRACKS", "ucsc") and not any(
+        x["stranded"] in _FLIPPED for x in cond.values()
+    ):
+        unread.add("paired")
+    return per_sample, unread
+
+
 def _node(config: dict, section: str, keys) -> dict:
     """the dict below the keys in a section of the config, {} if there is none"""
     node = config.get(section)
@@ -138,7 +256,7 @@ def _counts_with_featurecounts(run: Run, options: dict) -> bool:
 
 
 def _condition(config: dict, run: Run, condition, mapper) -> dict:
-    """what a run takes for one of its conditions, see resolve_run"""
+    """what a run takes for one of its conditions, see resolve_run for the keys"""
     step, tool = run.step, run.tool
     onpeaks = step == "DE" and mp.de_counton(config) == "peaks"
     if onpeaks:
@@ -163,7 +281,83 @@ def _condition(config: dict, run: Run, condition, mapper) -> dict:
     }
 
 
-def resolve_run(config: dict, run: Run, mapper: str = None) -> dict:
+def resolve_conditions(config: dict, run: Run, mapper: str = None) -> dict:
+    """what a run takes for each of its conditions: ``cond`` of resolve_run
+
+    Without the comparison of the values the run takes once, so also for a
+    run that resolve_run refuses.
+    """
+    return {condition_name(x): _condition(config, run, x, mapper) for x in run.conditions}
+
+
+def _features(config: dict, condition):
+    """FEATURES of COUNTING: the level of the step, without it that of the condition"""
+    return (
+        _node(config, "COUNTING", ()).get("FEATURES")
+        or _node(config, "COUNTING", condition).get("FEATURES")
+        or None
+    )
+
+
+def _once(config: dict, run: Run, cond: dict, engine: str) -> dict:
+    """{key: {condition: value}} of what the run takes once for all its conditions"""
+    per_sample, unread = tool_keys(config, run, engine, cond)
+    values = dict()
+    for condition in run.conditions:
+        name = condition_name(condition)
+        ref, anno = mp.step_reference(config, run.step, condition, run.tool)
+        got = {"reference": ref, "annotation": anno}
+        if run.step == "COUNTING":
+            got["features"] = _features(config, condition)
+        if ALL not in per_sample:
+            got.update({k: cond[name][k] for k in _FIELDS})
+            got.update({"options." + k: v for k, v in cond[name]["options"].items()})
+        for key, value in got.items():
+            if key not in per_sample and key not in unread:
+                values.setdefault(key, dict())[name] = value
+    # a key of OPTIONS that only some conditions set: the others have no value
+    return {k: {x: v.get(x) for x in cond} for k, v in values.items()}
+
+
+_KEY_NAMES = {
+    "paired": "the read layout",
+    "stranded": "the strandedness",
+    "rawpaired": "the read layout of SETTINGS",
+    "rawstranded": "the strandedness of SETTINGS",
+    "ip": "IP",
+    "reference": "REFERENCE",
+    "annotation": "ANNOTATION",
+    "features": "FEATURES",
+}
+
+
+def _differences(run: Run, mapper, engine: str, differing: dict) -> str:
+    """the message for the keys a run takes once and its conditions differ in"""
+    parts = list()
+    for key, values in differing.items():
+        seen = dict()
+        for name, value in values.items():
+            if value is None:
+                shown = "not set"
+            elif value == "":
+                shown = "unstranded" if key.endswith("stranded") else "''"
+            else:
+                shown = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+            seen.setdefault(shown, list()).append(name)
+        detail = "; ".join(f"{', '.join(names)}: {shown}" for shown, names in seen.items())
+        parts.append(f"{_KEY_NAMES.get(key, key.replace('options.', 'OPTIONS.'))} ({detail})")
+    return (
+        f"{run.step}: {mp._set_label(run.setname)} "
+        + ("differ" if run.setname is None else "mixes conditions that differ")
+        + f" in {' and in '.join(parts)}"
+        + (f" with the mapper {mapper}" if mapper else "")
+        + f". {run.tool or run.step} takes "
+        + ("this value" if len(parts) == 1 else "these values")
+        + f" once for all conditions of a run under {ENGINES[engine]}."
+    )
+
+
+def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk") -> dict:
     """the resolved map of one post-processing run
 
     Always from the whole config: the sub-config of a run holds values of one
@@ -181,10 +375,19 @@ def resolve_run(config: dict, run: Run, mapper: str = None) -> dict:
         the mapper of the combination the run is generated for (post_mappers),
         SEQUENCING of MAPPING is read from its entry. Without it see
         mp.mapping_sequencing
+    engine : str
+        'smk' or 'nf': what a run takes once depends on the templates of the
+        engine (TOOL_KEYS)
 
     Returns
     -------
     dict
+        ``run``: what holds for the whole run, written after all its
+        conditions agree. ``reference`` and ``annotation`` (mp.step_reference,
+        the values of the config, not made absolute; no ``annotation`` where
+        the step reads none), ``features`` (COUNTING, where the tool reads
+        them) and ``options``, the keys of OPTIONS the tool takes once.
+
         ``cond``: per condition (condition_name)
 
         - ``paired``, ``stranded``: read layout and strandedness the step
@@ -202,7 +405,26 @@ def resolve_run(config: dict, run: Run, mapper: str = None) -> dict:
           names another tool. DE on consensus peaks takes the read layout of
           the PEAKS run it counts on, and no strand.
 
-        ``run`` and ``sample``: empty.
+        ``sample``: values of single samples, empty.
+
+    Raises
+    ------
+    ConfigError
+        if the conditions of the run differ in a key that the tool takes once
+        (tool_keys), naming step, tool, keys, conditions and values
     """
-    cond = {condition_name(x): _condition(config, run, x, mapper) for x in run.conditions}
-    return {"run": {}, "cond": cond, "sample": {}}
+    cond = resolve_conditions(config, run, mapper)
+    once = _once(config, run, cond, engine)
+    differing = {
+        k: v
+        for k, v in once.items()
+        if len({json.dumps(x, sort_keys=True) for x in v.values()}) > 1
+    }
+    if differing:
+        raise mu.ConfigError(_differences(run, mapper, engine, differing))
+    once = {k: next(iter(v.values())) for k, v in once.items()}
+    whole = {k: once[k] for k in ("reference", "annotation", "features") if k in once}
+    whole["options"] = {
+        k.split(".", 1)[1]: v for k, v in once.items() if k.startswith("options.")
+    }
+    return {"run": whole, "cond": cond, "sample": {}}
