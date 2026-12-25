@@ -184,3 +184,57 @@ def test_every_condition_gets_its_own_options_and_ip():
         "T/x": ("", {}),
     }
     assert got["sample"] == {}
+
+
+# --------------------------------------------------------------------------- #
+# Tool arguments derived from the values of a condition
+# --------------------------------------------------------------------------- #
+
+
+def args_of(config, step, tool=None):
+    """{condition: args} of the run of a tool (default: the only run of the step)"""
+    (run,) = [x for x in mr.post_runs(config, step) if tool in (None, x.tool)]
+    return {k: v["args"] for k, v in mr.resolve_run(config, run, "star")["cond"].items()}
+
+
+@pytest.mark.parametrize("sequencing, paired, stranded", [
+    ("paired", "-p --countReadPairs", ""),
+    ("paired,fr", "-p --countReadPairs", "-s 1"),
+    ("paired,rf", "-p --countReadPairs", "-s 2"),
+    ("single,rf", "", "-s 2"),
+    ("single,unstranded", "", ""),
+])
+def test_featurecounts_arguments_of_a_library(sequencing, paired, stranded):
+    config = add_step(cfg({"wt": sequencing}), "COUNTING", ["countreads"])
+    assert args_of(config, "COUNTING") == {"T/wt": {"fc_paired": paired, "fc_stranded": stranded}}
+
+
+def test_every_condition_gets_the_arguments_of_its_own_library():
+    config = cfg({"ko": "paired,rf", "ont": "single"})
+    add_step(config, "COUNTING", ["countreads", "salmon"])
+    assert args_of(config, "COUNTING", "countreads") == {
+        "T/ko": {"fc_paired": "-p --countReadPairs", "fc_stranded": "-s 2"},
+        "T/ont": {"fc_paired": "", "fc_stranded": ""},
+    }
+    assert args_of(config, "COUNTING", "salmon") == {"T/ko": {}, "T/ont": {}}
+
+
+def test_a_step_that_counts_with_another_tool_has_no_featurecounts_arguments():
+    config = cfg({"ko": "paired,rf", "ont": "single"})
+    add_step(config, "DEU", ["dexseq"])
+    add_step(config, "DE", ["deseq2"], options={"ko": {"COUNTTOOL": "featureCounts"}, "ont": {"COUNTTOOL": "oarfish"}})
+    assert args_of(config, "DEU")["T/ko"] == {"fc_paired": "-p --countReadPairs", "fc_stranded": "-s 2"}
+    assert args_of(config, "DE") == {
+        "T/ko": {"fc_paired": "-p --countReadPairs", "fc_stranded": "-s 2"},
+        "T/ont": {},
+    }
+
+
+def test_de_on_peaks_counts_with_the_layout_of_the_peaks_run_and_without_strand():
+    config = add_step(cfg({"k27": "paired,rf", "jun": "paired,rf"}), "PEAKS", ["macs3"])
+    config["PEAKS"][ID]["jun"]["macs3"]["SEQUENCING"] = "single"
+    add_step(config, "DE", ["edger"], COUNTON="peaks", SEQUENCING="paired,fr")
+    assert args_of(config, "DE") == {
+        "T/jun": {"fc_paired": "", "fc_stranded": "-s 0 -F SAF"},
+        "T/k27": {"fc_paired": "-p --countReadPairs", "fc_stranded": "-s 0 -F SAF"},
+    }
