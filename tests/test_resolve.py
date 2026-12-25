@@ -3,13 +3,20 @@
 Pure functions on the whole config: nothing is generated and no file is read.
 """
 
+import re
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("snakemake")
 
+from snakemake.common.configfile import load_configfile  # noqa: E402
+
+import MONSDA.Params as mp  # noqa: E402
 import MONSDA.Resolve as mr  # noqa: E402
 from MONSDA.Utils import ConfigError  # noqa: E402
 
+REPO = Path(__file__).resolve().parents[1]
 ID = "T"
 
 
@@ -385,3 +392,39 @@ def test_what_a_mix_of_conditions_does_per_tool(name, engine):
         with pytest.raises(ConfigError) as err:
             resolve(config(), step, engine, mapper)
         assert expected in str(err.value)
+
+
+# --------------------------------------------------------------------------- #
+# The table against the templates and the tools of the config templates
+# --------------------------------------------------------------------------- #
+
+ROWS = [(step, tool) for step, tools in mr.TOOL_KEYS.items() for tool in tools]
+
+
+def template(step, tool, engine):
+    """text of the template of a tool, <tool> or <tool>_<STEP>, DTU with the shared quantification"""
+    names = [f"{tool}.{engine}", f"{tool}_{step}.{engine}"] + ([f"dtu_base.{engine}"] if step == "DTU" else [])
+    return "".join((REPO / "workflows" / x).read_text() for x in names if (REPO / "workflows" / x).is_file())
+
+
+def test_the_tools_of_the_config_templates_are_the_rows_of_the_table():
+    # template.json is annotated with comments that no parser reads
+    configs = [load_configfile(str(x)) for x in sorted((REPO / "configs").glob("*.json")) if x.name != "template.json"]
+    tools = {(s, t) for c in configs for s in mp.SET_STEPS for t in (c.get(s) or {}).get("TOOLS") or {}}
+    assert tools == set(ROWS)
+
+
+@pytest.mark.parametrize("step, tool", ROWS)
+def test_a_row_names_the_options_the_snakemake_template_reads_per_sample(step, tool):
+    text = template(step, tool, "smk")
+    read = set(re.findall(r"tool_params\(wildcards\.file\b.*?\['OPTIONS'\]\.get\('(\w+)'", text))
+    if "opts['UCSC'] if 'UCSC' in opts else opts.get('TRACKS'" in text:  # track_options of ucsc.smk
+        read |= {"UCSC", "TRACKS"}
+    row = mr.TOOL_KEYS[step][tool]["smk"]
+    assert text and (mr.ALL in row or {x.split(".")[1] for x in row} == read)
+
+
+@pytest.mark.parametrize("step, tool", ROWS)
+def test_a_row_says_whether_the_nextflow_template_reads_values_per_sample(step, tool):
+    text = template(step, tool, "nf")
+    assert text and bool(re.search(r"\bsample_(params|meta)\(", text)) == bool(mr.TOOL_KEYS[step][tool]["nf"])
