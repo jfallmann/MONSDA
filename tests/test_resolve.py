@@ -95,3 +95,92 @@ def test_a_step_runs_once_per_mapper_dtu_takes_none():
     assert mr.post_mappers(config, "DTU") == [None]
     del config["MAPPING"]
     assert mr.post_mappers(config, "COUNTING") == [None]
+
+
+# --------------------------------------------------------------------------- #
+# The map of a run: what each condition gets
+# --------------------------------------------------------------------------- #
+
+# every level that can hold SEQUENCING with a value of its own, the first one that is set wins
+LEVELS = {
+    "tool": "single,rf",
+    "condition": "single,fr",
+    "step": "single",
+    "mapper": "paired,rf",
+    "mapping": "paired,fr",
+    "settings": "paired",
+}
+
+
+def layered(step, tool, levels):
+    """one condition, SEQUENCING set at the given levels with the value of LEVELS"""
+    config = add_step(cfg({"wt": LEVELS["settings"]}), step, [tool])
+    if "tool" in levels:
+        config[step][ID]["wt"][tool]["SEQUENCING"] = LEVELS["tool"]
+    if "condition" in levels:
+        config[step][ID]["wt"]["SEQUENCING"] = LEVELS["condition"]
+    if "step" in levels:
+        config[step]["SEQUENCING"] = LEVELS["step"]
+    if "mapper" in levels:
+        config["MAPPING"][ID]["wt"]["star"]["SEQUENCING"] = LEVELS["mapper"]
+    if "mapping" in levels:
+        config["MAPPING"][ID]["wt"]["SEQUENCING"] = LEVELS["mapping"]
+    return config
+
+
+def layout(config, step, mapper="star", cond="T/wt"):
+    (run,) = mr.post_runs(config, step)
+    got = mr.resolve_run(config, run, mapper)["cond"][cond]
+    return ",".join(x for x in (got["paired"], got["stranded"]) if x)
+
+
+@pytest.mark.parametrize("step, tool", [("COUNTING", "countreads"), ("DE", "deseq2"), ("TRACKS", "ucsc")])
+@pytest.mark.parametrize("winner", list(LEVELS))
+def test_the_first_level_that_sets_sequencing_wins(winner, step, tool):
+    below = list(LEVELS)[list(LEVELS).index(winner):]
+    assert layout(layered(step, tool, below), step) == LEVELS[winner]
+
+
+def test_dtu_does_not_read_sequencing_of_mapping():
+    config = layered("DTU", "drimseq", ["mapper", "mapping"])
+    assert layout(config, "DTU", mapper=None) == LEVELS["settings"]
+    config["DTU"]["SEQUENCING"] = LEVELS["step"]
+    assert layout(config, "DTU", mapper=None) == LEVELS["step"]
+
+
+def test_the_entry_of_the_mapper_of_the_run_is_read():
+    config = layered("COUNTING", "countreads", ["mapper", "mapping"])
+    config["MAPPING"]["TOOLS"]["hisat2"] = "hisat2"
+    config["MAPPING"][ID]["wt"]["hisat2"] = {"OPTIONS": {}}
+    assert layout(config, "COUNTING", "star") == LEVELS["mapper"]
+    assert layout(config, "COUNTING", "hisat2") == LEVELS["mapping"]
+
+
+def test_the_layout_of_the_fastq_files_is_the_one_of_settings():
+    config = layered("COUNTING", "countreads", ["tool", "mapper"])
+    config["SETTINGS"][ID]["wt"]["SEQUENCING"] = "paired,unstranded"
+    (run,) = mr.post_runs(config, "COUNTING")
+    got = mr.resolve_run(config, run, "star")["cond"]["T/wt"]
+    assert (got["paired"], got["stranded"]) == ("single", "rf")
+    assert (got["rawpaired"], got["rawstranded"]) == ("paired", "")
+
+
+def test_unstranded_is_no_strand_at_every_level():
+    config = layered("COUNTING", "countreads", [])
+    config["COUNTING"]["SEQUENCING"] = "single,unstranded"
+    assert layout(config, "COUNTING") == "single"
+
+
+def test_every_condition_gets_its_own_options_and_ip():
+    config = cfg({"ko": {"IP": "iCLIP"}, "wt": "single", "x": "paired"})
+    add_step(config, "PEAKS", ["peaks"], options={"ko": {"FINDPEAKS": "-l 0.6"}, "wt": {"PREPROCESS": "-b"}})
+    config["PEAKS"][ID]["wt"]["IP"] = "revCLIP"
+    config["PEAKS"][ID]["x"]["peaks"] = {}
+    (run,) = mr.post_runs(config, "PEAKS")
+    got = mr.resolve_run(config, run, "star")
+    assert {k: (v["ip"], v["options"]) for k, v in got["cond"].items()} == {
+        "T/ko": ("iCLIP", {"FINDPEAKS": "-l 0.6"}),
+        "T/wt": ("revCLIP", {"PREPROCESS": "-b"}),
+        "T/x": ("", {}),
+    }
+    assert got["sample"] == {}
