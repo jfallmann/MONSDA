@@ -113,17 +113,53 @@ def _ip(config: dict, condition) -> str:
     return ""
 
 
+def featurecounts_args(paired: str, stranded: str, saf: bool = False) -> dict:
+    """arguments of featureCounts for a library, the text both engines insert
+
+    ``fc_paired`` counts the fragments of a paired-end library, ``fc_stranded``
+    says on which strand of a feature its reads lie. ``saf``: the features are
+    consensus peaks, a SAF file without strand.
+    """
+    strand = "-s 0 -F SAF" if saf else {"fr": "-s 1", "rf": "-s 2"}.get(stranded, "")
+    return {
+        "fc_paired": "-p --countReadPairs" if paired == "paired" else "",
+        "fc_stranded": strand,
+    }
+
+
+def _counts_with_featurecounts(run: Run, options: dict) -> bool:
+    """True if the run counts the reads of a condition with featureCounts"""
+    if run.step == "COUNTING":
+        return run.tool == "countreads"
+    return (
+        run.step in ("DE", "DEU", "DAS")
+        and options.get("COUNTTOOL", "featureCounts") == "featureCounts"
+    )
+
+
 def _condition(config: dict, run: Run, condition, mapper) -> dict:
     """what a run takes for one of its conditions, see resolve_run"""
-    paired, stranded = mp.step_layout(config, run.step, condition, run.tool, mapper)
+    step, tool = run.step, run.tool
+    onpeaks = step == "DE" and mp.de_counton(config) == "peaks"
+    if onpeaks:
+        # the BAM files of the PEAKS run are counted: single-end or paired-end
+        # is what PEAKS resolves for the condition, not what DE says
+        step, tool = "PEAKS", mp.resolve_peak_env(config)
+    paired, stranded = mp.step_layout(config, step, condition, tool, mapper)
+    paired, stranded = paired or "", _strand(stranded)
     rawpaired, rawstranded = mp._settings_layout(config, condition)
+    options = _options(config, run.step, condition, run.tool)
+    args = {}
+    if _counts_with_featurecounts(run, options):
+        args = featurecounts_args(paired, stranded, saf=onpeaks)
     return {
-        "paired": paired or "",
-        "stranded": _strand(stranded),
+        "paired": paired,
+        "stranded": stranded,
         "rawpaired": rawpaired or "",
         "rawstranded": _strand(rawstranded),
         "ip": _ip(config, condition),
-        "options": _options(config, run.step, condition, run.tool),
+        "options": options,
+        "args": args,
     }
 
 
@@ -159,6 +195,12 @@ def resolve_run(config: dict, run: Run, mapper: str = None) -> dict:
           layout of the FASTQ files.
         - ``ip``: IP of SETTINGS, else of the condition in PEAKS, '' without.
         - ``options``: OPTIONS of the entry of the tool for the condition.
+        - ``args``: tool arguments derived from the values above, written
+          here once for both engines. ``fc_paired`` and ``fc_stranded``
+          (featurecounts_args) where the run counts the condition with
+          featureCounts: countreads, and DE, DEU and DAS unless COUNTTOOL
+          names another tool. DE on consensus peaks takes the read layout of
+          the PEAKS run it counts on, and no strand.
 
         ``run`` and ``sample``: empty.
     """
