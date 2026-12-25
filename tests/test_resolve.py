@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("snakemake")
 
 import MONSDA.Resolve as mr  # noqa: E402
+from MONSDA.Utils import ConfigError  # noqa: E402
 
 ID = "T"
 
@@ -130,7 +131,7 @@ def layered(step, tool, levels):
 
 def layout(config, step, mapper="star", cond="T/wt"):
     (run,) = mr.post_runs(config, step)
-    got = mr.resolve_run(config, run, mapper)["cond"][cond]
+    got = mr.resolve_conditions(config, run, mapper)[cond]
     return ",".join(x for x in (got["paired"], got["stranded"]) if x)
 
 
@@ -160,7 +161,7 @@ def test_the_layout_of_the_fastq_files_is_the_one_of_settings():
     config = layered("COUNTING", "countreads", ["tool", "mapper"])
     config["SETTINGS"][ID]["wt"]["SEQUENCING"] = "paired,unstranded"
     (run,) = mr.post_runs(config, "COUNTING")
-    got = mr.resolve_run(config, run, "star")["cond"]["T/wt"]
+    got = mr.resolve_conditions(config, run, "star")["T/wt"]
     assert (got["paired"], got["stranded"]) == ("single", "rf")
     assert (got["rawpaired"], got["rawstranded"]) == ("paired", "")
 
@@ -177,13 +178,12 @@ def test_every_condition_gets_its_own_options_and_ip():
     config["PEAKS"][ID]["wt"]["IP"] = "revCLIP"
     config["PEAKS"][ID]["x"]["peaks"] = {}
     (run,) = mr.post_runs(config, "PEAKS")
-    got = mr.resolve_run(config, run, "star")
-    assert {k: (v["ip"], v["options"]) for k, v in got["cond"].items()} == {
+    got = mr.resolve_conditions(config, run, "star")
+    assert {k: (v["ip"], v["options"]) for k, v in got.items()} == {
         "T/ko": ("iCLIP", {"FINDPEAKS": "-l 0.6"}),
         "T/wt": ("revCLIP", {"PREPROCESS": "-b"}),
         "T/x": ("", {}),
     }
-    assert got["sample"] == {}
 
 
 # --------------------------------------------------------------------------- #
@@ -194,7 +194,7 @@ def test_every_condition_gets_its_own_options_and_ip():
 def args_of(config, step, tool=None):
     """{condition: args} of the run of a tool (default: the only run of the step)"""
     (run,) = [x for x in mr.post_runs(config, step) if tool in (None, x.tool)]
-    return {k: v["args"] for k, v in mr.resolve_run(config, run, "star")["cond"].items()}
+    return {k: v["args"] for k, v in mr.resolve_conditions(config, run, "star").items()}
 
 
 @pytest.mark.parametrize("sequencing, paired, stranded", [
@@ -238,3 +238,150 @@ def test_de_on_peaks_counts_with_the_layout_of_the_peaks_run_and_without_strand(
         "T/jun": {"fc_paired": "", "fc_stranded": "-s 0 -F SAF"},
         "T/k27": {"fc_paired": "-p --countReadPairs", "fc_stranded": "-s 0 -F SAF"},
     }
+
+
+# --------------------------------------------------------------------------- #
+# What a run takes once for all its conditions, and what per sample
+# --------------------------------------------------------------------------- #
+
+
+def two(ko, wt, step, tool, options=None, **keys):
+    """the conditions ko and wt with their SETTINGS (or SEQUENCING), one tool of a step"""
+    return add_step(cfg({"ko": ko, "wt": wt}), step, [tool], options=options, **keys)
+
+
+def resolve(config, step, engine="smk", mapper="star"):
+    (run,) = mr.post_runs(config, step)
+    return mr.resolve_run(config, run, mapper, engine)
+
+
+def test_the_run_part_holds_what_all_conditions_agree_in():
+    config = two("paired,rf", "paired,rf", "COUNTING", "countreads", FEATURES={"exon": "gene_id"},
+                 options={"ko": {"QUANT": "-Q 10", "X": "1"}, "wt": {"QUANT": "-O", "X": "1"}})
+    got = resolve(config, "COUNTING")
+    assert got["run"] == {
+        "reference": "GENOMES/ref.fa", "annotation": "GENOMES/ref.gtf",
+        "features": {"exon": "gene_id"}, "options": {"X": "1"},
+    }
+    assert {k: v["options"]["QUANT"] for k, v in got["cond"].items()} == {"T/ko": "-Q 10", "T/wt": "-O"}
+    assert got["sample"] == {}
+
+
+def test_a_key_that_one_engine_resolves_per_sample_stops_the_other():
+    config = two("paired", "paired", "COUNTING", "countreads",
+                 options={"ko": {"QUANT": "-Q 10"}, "wt": {"QUANT": "-O"}})
+    resolve(config, "COUNTING", "smk")
+    with pytest.raises(ConfigError) as err:
+        resolve(config, "COUNTING", "nf")
+    assert str(err.value) == (
+        "COUNTING: the conditions without SET (they are analysed together) differ in "
+        "OPTIONS.QUANT (T/ko: -Q 10; T/wt: -O) with the mapper star. countreads takes this "
+        "value once for all conditions of a run under Nextflow."
+    )
+
+
+def test_a_tool_without_a_row_takes_every_key_once():
+    config = two("paired", {"IP": "iCLIP"}, "COUNTING", "newtool", options={"ko": {"QUANT": "-a"}})
+    with pytest.raises(ConfigError) as err:
+        resolve(config, "COUNTING")
+    assert "newtool takes these values once" in str(err.value)
+    assert "IP (T/ko: ''; T/wt: iCLIP)" in str(err.value)
+    assert "OPTIONS.QUANT (T/ko: -a; T/wt: not set)" in str(err.value)
+
+
+def test_the_message_names_the_analysis_set():
+    config = two({"SET": "one", "SEQUENCING": "paired,fr"}, {"SET": "one"}, "TRACKS", "ucsc")
+    with pytest.raises(ConfigError, match="the analysis set 'one' mixes conditions that differ in the strandedness"):
+        resolve(config, "TRACKS")
+
+
+def test_an_engine_that_is_not_known_is_an_error():
+    with pytest.raises(ValueError, match="engine"):
+        resolve(two("paired", "paired", "TRACKS", "ucsc"), "TRACKS", "cwl")
+
+
+def de(ko, wt, counttools=("featureCounts", "featureCounts"), **keys):
+    options = {"ko": {"COUNTTOOL": counttools[0]}, "wt": {"COUNTTOOL": counttools[1]}}
+    return two(ko, wt, "DE", "deseq2", options=options, **keys)
+
+
+def chip(**keys):
+    """single-end next to paired-end, a narrow next to a broad mark, MACS and DE on the peaks"""
+    config = two("paired", "single", "PEAKS", "macs3", **keys, options={
+        "ko": {"FINDPEAKS": "-g mm", "FILTER": "-q 30"}, "wt": {"FINDPEAKS": "-g mm --broad"},
+    })
+    return add_step(config, "DE", ["edger"], COUNTON="peaks")
+
+
+def changed(config, *path, value):
+    node = config
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    return config
+
+
+# What a mix does today, per tool: None if the run resolves, else the part of the
+# message that names key, conditions and values. One value: the same in both engines.
+MIXES = {
+    "countreads, single and paired": (lambda: two("paired", "single", "COUNTING", "countreads"), "COUNTING",
+                                      "the read layout (T/ko: paired; T/wt: single)"),
+    "countreads, strandedness": (lambda: two("paired,rf", "paired", "COUNTING", "countreads"), "COUNTING",
+                                 "the strandedness (T/ko: rf; T/wt: unstranded)"),
+    "countreads, features of the conditions": (
+        lambda: changed(two("paired", "paired", "COUNTING", "countreads"), "COUNTING", ID, "ko", "FEATURES",
+                        value={"exon": "gene_id"}), "COUNTING", 'FEATURES (T/ko: {"exon": "gene_id"}; T/wt: not set)'),
+    "salmon reads SETTINGS, not the step": (
+        lambda: two("paired", "single", "COUNTING", "salmon", SEQUENCING="paired"), "COUNTING",
+        "the read layout of SETTINGS (T/ko: paired; T/wt: single)"),
+    "oarfish reads no layout": (lambda: two("paired,rf", "single", "COUNTING", "oarfish"), "COUNTING", None),
+    "ucsc, strandedness": (lambda: two("paired,rf", "paired,fr", "TRACKS", "ucsc"), "TRACKS",
+                           "the strandedness (T/ko: rf; T/wt: fr)"),
+    "ucsc, single and paired with an rf library": (
+        lambda: two("paired,rf", "single,rf", "TRACKS", "ucsc"), "TRACKS", "the read layout (T/ko: paired; T/wt: single)"),
+    "ucsc, single and paired without": (lambda: two("paired,fr", "single,fr", "TRACKS", "ucsc"), "TRACKS", None),
+    "ucsc, options and annotation": (
+        lambda: changed(two("paired", "paired", "TRACKS", "ucsc", options={"ko": {"UCSC": "-n a"}, "wt": {"TRACKS": "-n b"}}),
+                        "SETTINGS", ID, "ko", "ANNOTATION", value={"GTF": "other.gtf"}), "TRACKS", None),
+    "piranha, protocol": (lambda: two({"IP": "iCLIP"}, {"IP": "revCLIP"}, "PEAKS", "piranha"), "PEAKS",
+                          "IP (T/ko: iCLIP; T/wt: revCLIP)"),
+    "piranha, strandedness of SETTINGS": (lambda: two("paired,rf", "paired", "PEAKS", "piranha", SEQUENCING="paired,rf"),
+                                          "PEAKS", "the strandedness of SETTINGS (T/ko: rf; T/wt: unstranded)"),
+    "piranha reads no read layout": (lambda: two("paired", "single", "PEAKS", "piranha"), "PEAKS", None),
+    "piranha, options": (lambda: two("paired", "paired", "PEAKS", "piranha", options={"ko": {"FINDPEAKS": "-b 20"}}),
+                         "PEAKS", (None, "OPTIONS.FINDPEAKS (T/ko: -b 20; T/wt: not set)")),
+    "macs, layout and options per sample": (chip, "PEAKS", None),
+    "macs, two genomes": (lambda: changed(chip(), "SETTINGS", ID, "ko", "REFERENCE", value="GENOMES/mm.fa"),
+                          "PEAKS", "REFERENCE (T/ko: GENOMES/mm.fa; T/wt: GENOMES/ref.fa)"),
+    "DE on peaks, layout of the PEAKS run": (chip, "DE", None),
+    "DE, single and paired": (lambda: de("paired", "single"), "DE", "the read layout (T/ko: paired; T/wt: single)"),
+    "DE, sequencing of one condition": (
+        lambda: changed(de("paired,rf", "paired,rf"), "DE", ID, "wt", "SEQUENCING", value="paired,fr"), "DE",
+        "the strandedness (T/ko: rf; T/wt: fr)"),
+    "DE, counting tools": (lambda: de("paired", "paired", ("featureCounts", "oarfish")), "DE",
+                           "OPTIONS.COUNTTOOL (T/ko: featureCounts; T/wt: oarfish)"),
+    "DE without featureCounts reads no layout": (lambda: de("paired,rf", "single", ("oarfish", "oarfish")), "DE", None),
+    "DE, annotation": (lambda: changed(de("paired", "paired"), "DE", ID, "wt", "ANNOTATION", value="other.gtf"), "DE",
+                       "ANNOTATION (T/ko: GENOMES/ref.gtf; T/wt: other.gtf)"),
+    "DTU, R options": (lambda: two("paired", "paired", "DTU", "drimseq", options={"ko": {"DTU": "a"}, "wt": {"DTU": "b"}}),
+                       "DTU", "OPTIONS.DTU (T/ko: a; T/wt: b)"),
+    "STAR-Fusion, junction mode": (lambda: two("paired", "single", "FUSIONS", "starfusion"), "FUSIONS", None),
+    "STAR-Fusion, FASTQ mode": (
+        lambda: two("paired", "single", "FUSIONS", "starfusion", options={x: {"FASTQ": "true"} for x in ("ko", "wt")}),
+        "FUSIONS", "the read layout of SETTINGS (T/ko: paired; T/wt: single)"),
+}
+
+
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+@pytest.mark.parametrize("name", list(MIXES))
+def test_what_a_mix_of_conditions_does_per_tool(name, engine):
+    config, step, expected = MIXES[name]
+    if isinstance(expected, tuple):
+        expected = expected[list(mr.ENGINES).index(engine)]
+    mapper = None if step == "DTU" else "star"
+    if expected is None:
+        assert sorted(resolve(config(), step, engine, mapper)["cond"]) == ["T/ko", "T/wt"]
+    else:
+        with pytest.raises(ConfigError) as err:
+            resolve(config(), step, engine, mapper)
+        assert expected in str(err.value)
