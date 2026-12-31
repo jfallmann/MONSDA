@@ -67,6 +67,23 @@ from MONSDA.extras.DAP import DAPConfigError, dap_jobs
 from MONSDA.extras.PostDE import load_postde_config
 
 
+def _nextflow_option_present(optionalargs, *names):
+    """Return True if one of the Nextflow options in names is passed through.
+
+    Unknown MONSDA arguments are handed to Nextflow unchanged, so they keep
+    their leading dash (for example ``-resume`` or ``-with-conda``). Accept the
+    dashed and bare spellings, and ``-option=value`` forms.
+    """
+    wanted = {name.lstrip("-") for name in names}
+    for arg in optionalargs or []:
+        if not isinstance(arg, str):
+            continue
+        key = arg.split("=", 1)[0].lstrip("-")
+        if key in wanted:
+            return True
+    return False
+
+
 # CODE
 def parseargs():
     parser = argparse.ArgumentParser(
@@ -799,27 +816,24 @@ def run_nextflow(
         argslist = list()
         writeout = True
         config = mu.link_bgz_to_gz(load_configfile(configfile))
-        if useconda and not any(
-            [
-                x in optionalargs
-                for x in [
-                    "-without-conda",
-                    "apptainer",
-                    "singularity",
-                ]
-            ]
+        if useconda and not _nextflow_option_present(
+            optionalargs,
+            "without-conda",
+            "with-conda",
+            "with-apptainer",
+            "apptainer",
+            "with-singularity",
+            "singularity",
         ):
             argslist.append("-with-conda")
         else:
-            if not any(
-                [
-                    x in optionalargs
-                    for x in [
-                        "with-conda",
-                        "apptainer",
-                        "singularity",
-                    ]
-                ]
+            if not _nextflow_option_present(
+                optionalargs,
+                "with-conda",
+                "with-apptainer",
+                "apptainer",
+                "with-singularity",
+                "singularity",
             ):
                 log.warning(
                     logid
@@ -830,9 +844,10 @@ def run_nextflow(
         if optionalargs and len(optionalargs) > 0:
             log.debug(logid + "OPTIONALARGS: " + str(optionalargs))
             argslist.extend(optionalargs)
-            if "resume" in optionalargs:
+            if _nextflow_option_present(optionalargs, "resume"):
+                # Always write the workflow files again, also with -resume, so
+                # a changed config cannot silently run an old workflow.
                 log.info(logid + "Resuming workflow")
-                writeout = False
 
         if clean:
             log.info(logid + "Cleaning working directory")
