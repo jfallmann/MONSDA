@@ -220,7 +220,7 @@ Besides the sample FASTQ files, side outputs go to ``DEMUX/<pool>/`` (unmatched 
 Not yet supported
 -----------------
 
-Chaining several tools within one pool (e.g. BCL split by index, then inline split), AVITI and 10x data, UMI handling in read headers, MultiQC sections for fqtk and multx, and the Configurator. The old ``scripts/Preprocessing/multx_standalone.smk`` is left untouched.
+Chaining several tools within one pool (e.g. BCL split by index, then inline split), AVITI and 10x data, UMI handling in read headers, MultiQC sections for fqtk and multx, and the Configurator.
 
 QUALITY CONTROL I
 ##################
