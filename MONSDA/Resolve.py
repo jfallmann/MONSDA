@@ -410,8 +410,8 @@ def _effective(run: Run, engine: str, key: str, value, paired: bool = False):
     if key in ("stranded", "rawstranded"):
         if run.tool in _FLIPPING:
             return value in _FLIPPED
-        # ISF is fr and ISR is rf for salmon and kallisto, not for featureCounts under Snakemake
-        if paired and (run.tool in ("salmon", "kallisto") or run.step == "DTU"):
+        # ISF is fr and ISR is rf, only featureCounts under Snakemake does not know them
+        if paired and (engine == "nf" or run.tool in ("salmon", "kallisto") or run.step == "DTU"):
             return {"ISF": "fr", "ISR": "rf"}.get(value, value)
         return value
     if key == "ip" and run.tool in _FLIPPING:
