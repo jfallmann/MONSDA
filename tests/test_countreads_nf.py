@@ -120,6 +120,17 @@ def test_both_reads_of_a_sample_are_counted(tmp_path, counting, layout, engine):
     assert _counts(table) == {"ID": "g1", "Length": "50", "ip1": "7", "ip10": "3"}
 
 
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
+def test_paired_end_sample_without_mapped_reads_has_zero_counts(tmp_path, counting, engine):
+    fastq = {f"{folder}_{read}{step}.fastq.gz": 1 for read in ("R1", "R2")
+             for folder, step in (("FASTQ/{cond}/{sample}", ""), ("TRIMMED_FASTQ/star-picard/{cond}/{sample}", "_trimmed"))}
+    done = counting(engine, "paired", fastq, {"ip1": 7, "ip10": 0}, "picard")()
+    assert done.returncode == 0, done.stdout + done.stderr
+    tables = {path.name: path for path in (tmp_path / "COUNTS/Featurecounts_genes").rglob("COUNTS_*.counts.gz")}
+    for kind in ("", "_unique", "_dedup", "_unique_dedup"):
+        assert _counts(tables[f"COUNTS_mapped{kind}.counts.gz"]) == {"ID": "g1", "Length": "50", "ip1": "7", "ip10": "0"}
+
+
 @pytest.mark.engine
 def test_simulated_trimming_after_a_deduplication_gives_the_names_of_a_trimming_tool(tmp_path, bindir):  # noqa: F811
     """The mapping names its files after them."""
