@@ -47,6 +47,16 @@ verbatim, e.g. `-n` (Snakemake dry-run), `--omit-from <rule>` (skip a rule and
 everything downstream without removing it from `WORKFLOWS`), `--profile
 <dir>` (cluster profile).
 
+Conda is the default: MONSDA adds `--software-deployment-method conda`
+(Snakemake) or `-with-conda` (Nextflow, unless it is given). For the container
+images give `--use-apptainer`, `--use-singularity` or `--sdm apptainer`
+(Snakemake), `-with-apptainer`, `-with-singularity` or the profile
+`-profile apptainer` of `profile_nextflow` (Nextflow): no conda
+option is added then and `BINS` in the generated configs is
+`/opt/MONSDA/scripts`, the place of the scripts in the image. A container that
+a profile of another name or `nextflow.config` enables is not seen by MONSDA. `-resume` is
+handed on to Nextflow, the workflows are written again in any case.
+
 ## Validate-before-run recipe (do this before a real execution)
 
 1. Run the repo's lightweight structural check first:

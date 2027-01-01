@@ -44,3 +44,29 @@ To run **MONSDA** in **Nextflow** mode just add '--nextflow'
 
 
 As with **Snakemake** additional arguments for **Nextflow** can be added and will be passed through.
+
+
+.. _run-conda-container:
+
+Conda or a container
+--------------------
+
+Without another option **MONSDA** runs the tools in conda environments, it adds
+``--software-deployment-method conda`` to the calls of **Snakemake** and ``-with-conda`` to those
+of **Nextflow**. Give one of these options for the container images instead:
+
+.. code-block::
+
+    monsda --use-apptainer ...                          # or --use-singularity, --sdm apptainer
+    monsda --nextflow -with-apptainer ...               # or -with-singularity, -profile apptainer
+
+**MONSDA** then adds no option for conda, and the scripts it comes with are called at their place
+inside the image (``/opt/MONSDA/scripts``, the value of ``BINS`` in the generated configs). It
+looks at the options of the command line only, and knows a **Nextflow** profile by its name,
+``apptainer`` (the one in ``profile_nextflow``) or ``singularity``: for a container that another
+profile or ``nextflow.config`` enables, give the option as well. ``-with-conda`` for **Nextflow** can be given with or
+without the path of an environment. ``-without-conda`` without a container runs the tools that are
+on the ``PATH``, **MONSDA** warns that this will most likely not work.
+
+``-resume`` is handed on to **Nextflow**. **MONSDA** writes the workflows again in any case, so a
+change of the config takes effect in a resumed run.

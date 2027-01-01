@@ -321,6 +321,11 @@ paths. A list is added with its first entry, at the comment line of its area.
 - `POSTDE` at the top level of the config stops MONSDA (`DE.POSTDE config
   invalid: ...`), it belongs to `DE.POSTDE`. Before, the block was ignored.
 
+- Options for conda and containers are recognised, see `reference/cli.md`.
+  Before, `-with-conda` was added twice (Nextflow refused the run), and
+  `-with-apptainer` or `--sdm apptainer` ran with conda options and with the
+  scripts of the host.
+
 <!-- Nextflow paths: -->
 
 ## DEMUX pools
