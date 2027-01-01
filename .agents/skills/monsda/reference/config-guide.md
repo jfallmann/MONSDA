@@ -188,8 +188,8 @@ Each step listed in `WORKFLOWS` needs:
   their own — a MAPPING-level override already propagates to DE/DEU/DAS
   automatically, e.g. so their featureCounts calls use the right `-p`/`-s`
   flags. DTU is the exception: its default salmon path quantifies from the
-  trimmed FASTQ directly, independent of MAPPING, so it falls back to the
-  global value instead.
+  trimmed FASTQ (from `FASTQ` in a run without TRIMMING and MAPPING),
+  independent of MAPPING, so it falls back to the global value instead.
 - `MAPPING.UNIQUEPAIRS` (`"on"`, the default, or `"off"`; step level or any
   level of the condition path, deepest wins; not inside a tool entry): for
   paired-end data `"on"` keeps only complete pairs in the `sorted_unique` BAM
