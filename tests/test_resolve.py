@@ -328,6 +328,13 @@ def de_on_peaks(options):
     return config
 
 
+def with_inputs():
+    """de_on_peaks with the inputs in a condition of their own that has an (empty) entry in PEAKS and DE"""
+    config = cfg({"ko": "paired", "wt": "single", "in": "paired"})
+    add_step(config, "PEAKS", ["macs3"], COMPARABLE={f"{x}{i}": f"in{i}" for x in ("ko", "wt") for i in (1, 2)})
+    return add_step(config, "DE", ["edger"], options={x: {"DE": "a"} for x in ("ko", "wt")}, COUNTON="peaks")
+
+
 def changed(config, *path, value):
     node = config
     for key in path[:-1]:
@@ -403,6 +410,19 @@ def test_what_a_mix_of_conditions_does_per_tool(name, engine):
         with pytest.raises(ConfigError) as err:
             resolve(config(), step, engine, mapper)
         assert expected in str(err.value)
+
+
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+def test_de_on_peaks_compares_the_conditions_with_a_de_sample(engine):
+    config = with_inputs()
+    got = resolve(config, "DE", engine)
+    assert got["run"] == {"reference": "GENOMES/ref.fa", "options": {"DE": "a"}}
+    assert sorted(got["cond"]) == ["T/in", "T/ko", "T/wt"]
+    config["DE"][ID]["wt"]["edger"]["OPTIONS"] = {}
+    with pytest.raises(ConfigError, match=r"OPTIONS.DE \(T/ko: a; T/wt: not set\)"):
+        resolve(config, "DE", engine)
+    config["DE"]["EXCLUDE"] = ["wt1", "T/wt/wt2"]
+    assert resolve(config, "DE", engine)["run"]["options"] == {"DE": "a"}
 
 
 # --------------------------------------------------------------------------- #
