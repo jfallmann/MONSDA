@@ -70,6 +70,26 @@ def test_every_peak_of_piranha_is_kept(tmp_path, engine):
     assert _gz(tmp_path / "peak.bed.gz") == peaks
 
 
+@pytest.mark.parametrize("damaged", ["", "map_re_rev"])
+def test_scyphy_tracks_of_a_sample_without_reads_on_a_strand(tmp_path, damaged):
+    """bedGraphToBigWig stops at an empty file; a file that can not be read stops the rule."""
+    names = ["fw", "re"] + [f"map_{strand}{kind}" for kind in ("", "_ext", "_rev") for strand in ("fw", "re")]
+    for name in names:
+        with gzip.open(tmp_path / name, "wt") as handle:
+            handle.write("" if "re" in name.split("_") else "chr1\t1\t2\t3\n")
+    if damaged:
+        (tmp_path / damaged).write_bytes((tmp_path / "fw").read_bytes()[:-9])
+    script = _smk_shell(
+        "scyphy.smk", "PeakToTRACKS", log="log", input=SimpleNamespace(fas="sizes", **{x: x for x in names}),
+        output=SimpleNamespace(**{x: f"{x}.bw" for x in names}, **{f"t{x.replace('_', '', 1)}": f"{x}.tmp" for x in names}))[-1]
+    done = subprocess.run(["bash", "-euo", "pipefail", "-c", 'bedGraphToBigWig(){ [[ -s $1 ]] && cp "$1" "$3"; }; ' + script],
+                          cwd=tmp_path, capture_output=True, text=True)
+    assert (done.returncode != 0) == bool(damaged), done.stderr
+    if not damaged:
+        assert (tmp_path / "map_fw_rev.bw").read_text() == "chr1\t1\t2\t3\n"
+        assert _gz(tmp_path / "map_re.bw") == ""
+
+
 @pytest.mark.parametrize("env,pin,reason", [
     ("piranha", "bamtools =2.5.1", "conda takes an old build of piranha 1.2.1 next to a later version, which can not start"),
     ("scyphy", "bamtools =2.5.1", "as for piranha"),
