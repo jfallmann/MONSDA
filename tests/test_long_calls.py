@@ -60,14 +60,22 @@ def test_nextflow_reads_the_same_parameters_from_the_call_and_the_file(tmp_path,
     (tmp_path / "x_subflow.nf").write_text(
         "workflow { file(\"${launchDir}/seen.json\").text = groovy.json.JsonOutput.toJson(params) }\n")
 
+    def call_of(params):
+        return mr._nextflow_call([str(tmp_path / "x_subflow.nf"), "", TOOL, params], str(tmp_path / "work"), [])
+
     def seen(params):
-        call = mr._nextflow_call([str(tmp_path / "x_subflow.nf"), "", TOOL, params], str(tmp_path / "work"), [])
+        call = call_of(params)
         done = subprocess.run(call, shell=True, capture_output=True, text=True)
         assert done.returncode == 0, done.stdout + done.stderr
         return "-params-file" in call, json.loads((tmp_path / "seen.json").read_text())
 
     _, got = seen(PARAMS)
     assert got["SAMPLES"] == NAMES and got["DEREPS"] == f"-r {NAMES} -c wt,ko"
+    # the longest call without a file: the start script of Nextflow needs more room than the call itself
+    longest = "x" * (mr.ARG_LIMIT - 1 - len(call_of({"A": ""})))
+    assert len(call_of({"A": longest})) == mr.ARG_LIMIT - 1
+    in_file, got = seen({"A": longest})
+    assert in_file is False and got["A"] == longest
     short = {x: y.replace(NAMES, NAMES[:5000]) if isinstance(y, str) else y for x, y in PARAMS.items()}
     whole = seen(short)
     monkeypatch.setattr(mr, "ARG_LIMIT", 1000)
