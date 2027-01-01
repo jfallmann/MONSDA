@@ -593,7 +593,7 @@ def _bcl_workflow(root, mw, monkeypatch, engine, tool, binary):
     _require_engine(engine)
     cfg = _engine_config(
         tools={tool: binary}, TOOL=tool, INPUT="RAW/run42", READ_STRUCTURE="+T 8B 8B +T",
-        BARCODES={"WT_1": "ACGTACGT-TTGACCAA", "WT.2": "TTGACCAA-ACGTACGT"},
+        BARCODES={"WT_1": "ACGTACGT-TTGACCAA", "WT.2": "TTGACCAA-ACGTACGT"}, OPTIONS={"EXTRA": "--x '{sheet} b'"},
     )
     samples = md.demux_manifest(cfg)["lane1"]["samples"]
     full, empty = samples["Test/WT/WT_1"]["tool_id"], samples["Test/WT/WT.2"]["tool_id"]
@@ -610,7 +610,7 @@ def _bcl_workflow(root, mw, monkeypatch, engine, tool, binary):
     assert (d / ("Logs" if tool == "bclconvert" else "Stats")).is_dir()
     sheet = root / ("SubFlows" if engine == "nf" else "SubSnakes") / "PreDEMUX_lane1_SampleSheet.csv"
     calls = (root / "stub.log").read_text().splitlines()
-    assert len(calls) == 1 and calls[0].startswith(binary + " "), calls
+    assert len(calls) == 1 and calls[0].startswith(binary + " ") and calls[0].endswith(" --x {sheet} b"), calls
     if engine == "nf":
         # the sheet is a staged process input (relative name), not the absolute host path
         assert f"--sample-sheet {sheet.name} " in calls[0] and str(sheet) not in calls[0], calls

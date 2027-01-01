@@ -6,8 +6,9 @@
 ##   <tool>.smk and footer.smk. The subconfig carries DEMUXENV, DEMUXBIN and
 ##   DEMUX_MANIFEST, the absolute path of PreDEMUX_<tool>.manifest.json. That file holds
 ##   the tool's pools as returned by MONSDA.Demux.demux_job_manifest. BCL pools also get
-##   `samplesheet` (absolute path of the generated sample sheet); BAM pools get
-##   `bam_fastqs` and `bam2fastq`, see MONSDA.Demux.bam_to_fastq_cmd.
+##   `samplesheet` (absolute path of the generated sample sheet) and `bcl_cmd` (see
+##   MONSDA.Demux.bcl_cmd); BAM pools get `bam_fastqs` and `bam2fastq`, see
+##   MONSDA.Demux.bam_to_fastq_cmd.
 ## - POOLS and DEMUXOUT are defined here. DEMUXOUT maps
 ##   "<pool>/<tool_id>_R<n>.fastq.gz" to the final FASTQ/<cond>/<sample>[_R<n>].fastq.gz.
 ## - rule themall (here, so it stays the first rule) requests every DEMUXOUT value.
@@ -19,8 +20,8 @@
 ##   a pool without reads for any sample fails the job with an ERROR line in the log.
 ##   Side outputs (unmatched reads, metrics, sample sheets) stay in DEMUX/{pool}/.
 ## - BCL tools (bcl-convert, bcl2fastq) name their files <Sample_ID>_S<k>_R<n>_001.fastq.gz
-##   with k in sample sheet row order; the templates match the <tool_id>_S*_ prefix
-##   (demux_finish src "out/{id}_S*_R{read}_001.fastq.gz") instead of relying on k.
+##   with k in sample sheet row order; demux_bcl, the shell text of both, matches the
+##   <tool_id>_S*_ prefix instead of relying on k.
 ## - rule demux_link (here) hard-links each canonical file to its FASTQ path.
 
 import shlex
@@ -75,6 +76,14 @@ def demux_inputs(pool, inputs):
     if p["input_type"] == "bam":
         return " ".join('"$fqdir/' + f + '"' for f in p["bam_fastqs"])
     return " ".join(shlex.quote(str(i)) for i in inputs)
+
+def demux_bcl(pool, runfolder, sheet):
+    """Shell snippet of a BCL tool: `bcl_cmd` of the manifest with the binary, the paths
+    of this job and EXTRA, then demux_finish on the files the tool names <tool_id>_S<k>_R<read>_001.fastq.gz."""
+    p = POOLS[pool]
+    values = {"bcl": DEMUXBIN, "runfolder": shlex.quote(str(runfolder)), "sheet": shlex.quote(str(sheet)), "extra": p["extra"]}
+    cmd = re.sub(r"\{(bcl|runfolder|sheet|extra)\}", lambda m: values[m.group(1)], p["bcl_cmd"])
+    return cmd + "\n" + demux_finish(pool, "out/{id}_S*_R{read}_001.fastq.gz")
 
 rule themall:
     input:  list(DEMUXOUT.values())
