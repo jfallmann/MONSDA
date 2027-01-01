@@ -212,7 +212,7 @@ Inputs
 * **Reads without bases**, as in trimmed files: fqtk stops with ``had too few bases to demux``. With ``"EXTRA": "--skip-reasons too-few-bases"`` it leaves these reads out, they are not in the unmatched files either. fastq-multx keeps them.
 * **Unaligned BAM** (facility BAM): fqtk and multx convert it with ``samtools fastq`` inside the same job, the index read is taken from the ``BC`` tag. Reading the index from the BC tag is still to be confirmed on a real facility BAM.
 * **Run folder**: bcl-convert and bcl2fastq read the BCL files directly. MONSDA writes the sample sheet for the pool (``SubSnakes/`` or ``SubFlows/``, ``PreDEMUX_<pool>_SampleSheet.csv``) and names the samples ``S1`` to ``Sn`` for the tool, so sample names never reach the tool. Barcodes inline in a non-index read are not supported yet for BCL tools. In a hand-written ``READ_STRUCTURE`` each index read holds at most one ``B`` segment and no ``T`` segment, and the first barcode segment has to be in the first index read (i7): the sheet takes the segments in order as ``Index`` and ``Index2``, a barcode in index read 2 only is rejected.
-* multx accepts only whole index reads (``<n>B`` reads) or a leading inline barcode of R1 (``<n>B+T``); inline barcodes are demultiplexed in two passes, the second one retries the unmatched reads after trimming their first base, which rescues barcodes shifted by one base. Everything else needs fqtk.
+* multx accepts only whole index reads (``<n>B`` reads) or a leading inline barcode of R1 (``<n>B+T``); inline barcodes are demultiplexed in two passes, the second one retries the unmatched reads after trimming their first base, which rescues barcodes shifted by one base. R1 in the unmatched files is without this base. Everything else needs fqtk.
 
 Check of the inputs
 -------------------
@@ -1946,6 +1946,11 @@ DEMUX:
   are not made again. An older run of fastq-multx can be checked with its log: the ``total`` in
   ``LOGS/DEMUX/<pool>/multx.log`` (with an inline barcode the first one) has to be the number of
   reads in R1. For fqtk this is the sum of ``templates`` in ``DEMUX/<pool>/demux-metrics.txt``.
+* fastq-multx with an inline barcode: unmatched reads with 0 or 1 base in R1, as in trimmed files,
+  stay in the second pass. Until now they were lost, and in a paired-end pool all reads the second
+  pass took after the first of them had wrong mates, in the files of the samples too. In the log of
+  an older run the second ``total`` has to be the ``unmatched`` of the first table. The files
+  ``fastp_pass2.json`` and ``fastp_pass2.html`` are not written any more.
 * fqtk and fastq-multx: a pool fails with an ``ERROR`` line if its unaligned BAM is cut off or
   damaged. Until now ``samtools fastq`` wrote the reads up to a cut without an error, sometimes did
   not end, or failed without a message in the output of Nextflow.

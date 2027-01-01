@@ -328,6 +328,11 @@ paths. A list is added with its first entry, at the comment line of its area.
   an older run: number of reads in R1 = (first) `total` in
   `LOGS/DEMUX/<pool>/multx.log`, or the sum of `templates` in
   `DEMUX/<pool>/demux-metrics.txt` for fqtk.
+- fastq-multx with an inline barcode: unmatched reads with 0 or 1 base in R1 stay
+  in the second pass. Before, they were lost and, paired-end, all reads the second
+  pass took after the first of them had wrong mates, in the sample files too. To
+  check an older run: second `total` in its log = `unmatched` of the first table.
+  `fastp_pass2.json`/`.html` are not written any more.
 - fqtk and fastq-multx: a pool fails with an `ERROR` line if its unaligned BAM is
   cut off or damaged. Before, `samtools fastq` wrote the reads up to a cut
   without an error, sometimes did not end, or failed without a message in the
@@ -413,11 +418,11 @@ tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
 - fqtk and reads without bases (trimmed files): `had too few bases to demux`; set
   `OPTIONS.EXTRA` to `--skip-reasons too-few-bases`, the reads are then left out.
 - multx takes only whole index reads (`<n>B`) or a leading inline R1 barcode
-  (`<n>B+T`, two-pass rescue); BCL tools reject inline barcodes in non-index
-  reads (not supported yet). Anything else needs fqtk. A hand-written BCL
-  `READ_STRUCTURE` puts at most one `B` and no `T` in each index read, the first
-  barcode segment in the first index read (i7); barcode only in index read 2 is
-  rejected.
+  (`<n>B+T`, two-pass rescue, the unmatched R1 lose their first base); BCL tools
+  reject inline barcodes in non-index reads (not supported yet). Anything else
+  needs fqtk. A hand-written BCL `READ_STRUCTURE` puts at most one `B` and no
+  `T` in each index read, the first barcode segment in the first index read
+  (i7); barcode only in index read 2 is rejected.
 - Inputs of fqtk and multx pools are checked during the demultiplexing (complete
   files, FASTQ records, same number, names and order of the reads). An `ERROR:
   pool <pool>: <file> ...` line in the engine output means the file has to be

@@ -935,12 +935,12 @@ def multx_cmd(pool: dict, name: str) -> str:
     `$out/unmatched_R<n>.fastq.gz`. Index reads go first with output `n/a`.
 
     An inline barcode at the start of R1 gets a second pass: the unmatched reads of
-    pass 1 lose their first base (`fastp --trim_front1 1` on R1 only, all filters
-    off) and go through fastq-multx again; both passes are concatenated per sample.
+    pass 1 lose their first base (R1 only) and go through fastq-multx again; both
+    passes are concatenated per sample. awk cuts the base, as it keeps a read that
+    has no base left: a tool that drops it puts R1 and R2 out of step.
 
     The inputs are checked, see input_check. The job also fails if fastq-multx has not
-    taken all reads, and if pass 2 of a paired pool does not get all unmatched reads
-    (fastp drops a read without bases, R2 would be out of step).
+    taken all reads, in pass 2 all unmatched reads of pass 1.
     """
     index, reads, inline = multx_layout(pool["read_structures"])
     nreads = range(1, len(reads) + 1)
@@ -976,10 +976,6 @@ def multx_cmd(pool: dict, name: str) -> str:
 
     p1, p2 = "$out/pass1", "$out/pass2"
     files2 = [f'"{p2}/trimmed.R1.fq.gz"'] + [f'"{p1}/unmatched.R{n}.fq.gz"' for n in nreads if n > 1]
-    in_step = [
-        'if [ "$(summary total)" != "$unmatched" ]; then pool_error "$1 has reads of less than 2 bases, '
-        'the second pass on the unmatched reads would mix up the pairs"; stop_if_failed; fi'
-    ]
     return "\n".join(
         head
         + [f'rm -rf "{p1}" "{p2}"; mkdir -p "{p1}" "{p2}"']
@@ -987,16 +983,13 @@ def multx_cmd(pool: dict, name: str) -> str:
         + [
             f'src="{p1}"; unmatched=$(summary unmatched)',
             'if [ "$unmatched" -gt 0 ]; then',
-            f'fastp --in1 "{p1}/unmatched.R1.fq.gz" --out1 "{p2}/trimmed.R1.fq.gz" --trim_front1 1 '
-            "--disable_adapter_trimming --disable_quality_filtering --disable_trim_poly_g "
-            '--disable_length_filtering --dont_eval_duplication --thread 1 '
-            '--json "$out/fastp_pass2.json" --html "$out/fastp_pass2.html" >> "$log" 2>&1',
+            f'(set -o pipefail; gzip -cd "{p1}/unmatched.R1.fq.gz" | '
+            "LC_ALL=C awk 'NR % 2 == 0 {$0 = substr($0, 2)} {print}' | "
+            f'gzip -1 > "{p2}/trimmed.R1.fq.gz") 2>> "$log" || {{ '
+            'pool_error "the first base of the unmatched reads could not be cut off"; stop_if_failed; }',
             run(files2, p2),
-            'if [ "$rc" -ne 0 ]; then pool_error "fastq-multx ended with exit status $rc in the second pass"; '
-            "stop_if_failed; fi",
-        ]
-        + (in_step if len(reads) == 2 else [])
-        + [
+            'if [ "$rc" -ne 0 ] || [ "$(summary total)" != "$unmatched" ]; then pool_error "fastq-multx ended with '
+            'exit status $rc in the second pass and took $(summary total) of $unmatched reads"; stop_if_failed; fi',
             f'src="{p2}"',
             "fi",
             'keep_unmatched "$src"',

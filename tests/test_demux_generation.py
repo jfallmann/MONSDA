@@ -190,7 +190,7 @@ def test_multx_job_fields(raw):
         '$multx -B "$out/barcodes.txt" -m 1 -d 2 -b "$3" "$1" "$2" '
         '-o n/a -o "$out/%.R1.fq.gz" -o "$out/%.R2.fq.gz" >> "$log" 2>&1'
     ) in cmd
-    assert cmd.count("$multx ") == 1 and "fastp" not in cmd
+    assert cmd.count("$multx ") == 1 and "pass2/" not in cmd
     assert '"$out/unmatched_R$r.fastq.gz"' in cmd
 
     pool = _multx_pool(
@@ -200,17 +200,12 @@ def test_multx_job_fields(raw):
     assert pool["multx_barcodes"] == "S1\tACGTACGT-TTGACCAA\nS2\tTTGACCAA-ACGTACGT\n"
     assert '"$3" "$4" "$1" "$2" -o n/a -o n/a -o "$out/%.R1.fq.gz"' in pool["multx_cmd"]
 
-    # inline R1: second pass on the unmatched reads with 1 nt trimmed off by fastp
+    # inline R1: second pass on the unmatched reads without their first base
     pool = _multx_pool("6B+T", ["RAW/single.fastq.gz"], SIX, SINGLE, OPTIONS={"EXTRA": "-q 20"})
     cmd = pool["multx_cmd"]
     assert cmd.count("$multx -B") == 2 and cmd.count("-q 20") == 2 and "-m 0 " in cmd
     assert "-o n/a" not in cmd and '-o "$out/pass1/%.R1.fq.gz"' in cmd
     assert '-o "$out/pass2/%.R1.fq.gz"' in cmd and "%.R2" not in cmd
-    for flag in (
-        "--trim_front1 1", "--thread 1 ", "--disable_adapter_trimming", "--disable_quality_filtering",
-        "--disable_trim_poly_g", "--disable_length_filtering", "--dont_eval_duplication",
-    ):
-        assert flag in cmd, flag
     pool = _multx_pool("6B+T +T", P3[:2], SIX)
     assert '"$out/pass2/trimmed.R1.fq.gz" "$out/pass1/unmatched.R2.fq.gz"' in pool["multx_cmd"]
 

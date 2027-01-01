@@ -1,6 +1,6 @@
 """DEMUX: the generated sub-workflows run by Snakemake and Nextflow with stub binaries.
 
-``fqtk``, ``samtools``, ``fastq-multx``, ``fastp``, ``bcl-convert`` and ``bcl2fastq`` are small
+``fqtk``, ``samtools``, ``fastq-multx``, ``bcl-convert`` and ``bcl2fastq`` are small
 scripts on PATH that check their arguments and write the files the real tools would write.
 """
 import gzip
@@ -116,7 +116,10 @@ tag = os.path.basename(inputs[sum(na)])
 skip = set(os.environ.get("STUB_MULTX_SKIP", "").split(","))
 rows = [line.split() for line in open(opts["-B"]) if line.strip()]
 print("Id\tCount\tFile(s)")
-for sid, bc in rows + [["unmatched", os.environ.get("STUB_MULTX_UNMATCHED", "NNNNNN")]]:
+unmatched = [os.environ.get("STUB_MULTX_UNMATCHED", "NNNNNN")]
+if tag.startswith("trimmed"):  # the second pass, its unmatched read is the one it was given
+    unmatched = gzip.open(inputs[0], "rt").read().split("\n")[1:2]
+for sid, bc in rows + [["unmatched", read] for read in unmatched]:
     print(f"{sid}\t{int(sid not in skip)}\t{outs[-1]}")
     if sid in skip:
         continue
@@ -132,28 +135,6 @@ for f in inputs[1:]:
     if reads(f) < total:
         sys.exit(f"# of rows in mate file '{f}' doesn't match primary file, quitting!")
 print(f"total\t{total}")
-'''
-
-# a read without bases is dropped, as by the real fastp with all filters off
-STUB_FASTP = r'''#!/usr/bin/env python3
-import gzip, os, sys
-args = sys.argv[1:]
-with open(os.environ["STUB_LOG"], "a") as fh:
-    fh.write("fastp " + " ".join(args) + "\n")
-for flag in ("--disable_adapter_trimming", "--disable_quality_filtering", "--disable_trim_poly_g",
-             "--disable_length_filtering", "--dont_eval_duplication"):
-    assert flag in args, flag
-assert args[args.index("--trim_front1") + 1] == "1" and "--in2" not in args, args
-src, dst = args[args.index("--in1") + 1], args[args.index("--out1") + 1]
-lines = gzip.open(src, "rt").read().splitlines()
-with gzip.open(dst, "wt") as f:
-    for n in range(0, len(lines), 4):
-        head, seq, plus, qual = lines[n:n + 4]
-        if seq[1:]:
-            f.write(f"{head}\n{seq[1:]}\n{plus}\n{qual[1:]}\n")
-for key in ("--json", "--html"):
-    if key in args:
-        open(args[args.index(key) + 1], "w").write("{}")
 '''
 
 # bcl-convert and bcl2fastq (mode from the program name): sample sheet rows give
@@ -213,7 +194,7 @@ def demux_dir(tmp_path, monkeypatch):
     stubs.mkdir()
     for name, body in (
         ("fqtk", STUB_FQTK), ("samtools", STUB_SAMTOOLS), ("fastq-multx", STUB_MULTX),
-        ("fastp", STUB_FASTP), ("bcl-convert", STUB_BCL), ("bcl2fastq", STUB_BCL),
+        ("bcl-convert", STUB_BCL), ("bcl2fastq", STUB_BCL),
     ):
         (stubs / name).write_text(body)
         (stubs / name).chmod(0o755)
@@ -412,8 +393,7 @@ def test_multx_workflow(demux_dir, mw, engine, layout):
     assert (demux_dir / "LOGS" / "DEMUX" / "lane1" / "multx.log").is_file()
     calls = (demux_dir / "stub.log").read_text().splitlines()
     multx = [c for c in calls if c.startswith("fastq-multx ")]
-    fastp = [c for c in calls if c.startswith("fastp ")]
-    assert len(multx) == (2 if inline else 1) and len(fastp) == (1 if inline else 0), calls
+    assert len(multx) == len(calls) == (2 if inline else 1), calls
     assert f" -m {0 if inline else 1} " in multx[0], multx
     if not inline:
         # the index read goes first and its output is discarded
@@ -618,13 +598,24 @@ def test_multx_takes_all_reads_or_fails(demux_dir, structure):
     _fails(_multx_shell(structure, "again"), r"RAW/p_R1.fastq.gz has no line end after its last line", "again")
 
 
-def test_multx_second_pass_keeps_pairs_in_step(demux_dir, monkeypatch):
-    """fastp drops an unmatched R1 read of one base, all pairs after it would be mixed up."""
-    monkeypatch.setenv("STUB_MULTX_UNMATCHED", "N")
+@pytest.mark.parametrize("structure", ["8B+T", "8B+T +T"])
+def test_multx_second_pass_takes_short_reads(demux_dir, monkeypatch, structure):
+    """Unmatched reads of 0 or 1 base stay in, the second pass gets all reads without their first base."""
     for path in INPUTS:
         _write(path, RECORDS)
-    assert _multx_shell("8B+T", "single").returncode == 0
-    _fails(_multx_shell("8B+T +T", "paired"), "RAW/p_R1.fastq.gz has reads of less than 2 bases", "paired")
+    for read in ("", "N", "NA", "NACGTA"):
+        monkeypatch.setenv("STUB_MULTX_UNMATCHED", read)
+        out = f"read{len(read)}"
+        result = _multx_shell(structure, out)
+        assert result.returncode == 0 and result.stderr == "", (read, result.stderr)
+        assert _gz(Path(out, "unmatched_R1.fastq.gz")).split("\n")[1] == read[1:], read
+        assert sorted(f.name for f in Path(out).glob("*R1*")) == ["S1.R1.fq.gz", "S2.R1.fq.gz", "unmatched_R1.fastq.gz"]
+    # the cut stops in the middle
+    (demux_dir / "stubs" / "awk").write_text(
+        f"""#!/bin/sh\ncase "$*" in *'substr($0, 2)'*) head -n 2; exit 137;; esac\nexec {shutil.which("awk")} "$@"\n"""
+    )
+    (demux_dir / "stubs" / "awk").chmod(0o755)
+    _fails(_multx_shell(structure, "cut"), "the first base of the unmatched reads could not be cut off", "cut")
 
 
 @pytest.mark.parametrize("tool,path", [("multx", INPUTS[2]), ("fqtk", INPUTS[1]), ("fqtk", "RAW/pool.bam")])
