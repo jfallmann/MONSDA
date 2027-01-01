@@ -29,7 +29,7 @@ def condition_name(condition) -> str:
     return os.sep.join(str(x) for x in condition)
 
 
-def post_runs(config: dict, step: str, conditions: list = None) -> list:
+def post_runs(config: dict, step: str) -> list:
     """the runs of a post-processing step
 
     One per analysis set that takes part in the step (mp.step_sets) and tool
@@ -45,25 +45,17 @@ def post_runs(config: dict, step: str, conditions: list = None) -> list:
         the whole config, not the sub-config of a run
     step : str
         post-processing step
-    conditions : list, optional
-        the conditions, by default all conditions with read data in the order
-        the generators use (mp.get_conditions)
 
     Returns
     -------
     list
-        Run tuples, empty for a step without a section in the config
-
-    Raises
-    ------
-    ConfigError
-        see mp.step_sets
+        Run tuples in the order of the generators, empty for a step without a
+        section in the config
     """
     section = config.get(step)
     if step not in mp.SET_STEPS or not mu.dict_inst(section):
         return []
-    if conditions is None:
-        conditions = mp.get_conditions(config)
+    conditions = mp.get_conditions(config)
     runs = []
     for setname, setconds in mp.step_sets(config, step, conditions).items():
         named = [_node(config, step, x).get("POSTENV") for x in setconds]
@@ -190,32 +182,10 @@ def _on_peaks(config: dict, run: Run) -> bool:
 
 
 def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
-    """the keys a run resolves per sample and those it does not read
+    """the keys a run resolves per sample and those it does not read, two sets
 
-    The row of the tool in TOOL_KEYS and what depends on the options of the run:
-
-    - DE, DEU and DAS read no layout when no condition counts with
-      featureCounts, DTU no layout, DECOY, INDEX and TERMINUS when none
-      counts with salmon. With salmon it reads no DTU_IMPORT.
-    - salmon of COUNTING reads no layout and no index when it quantifies from
-      the BAM files of the mapper (BAM in OPTIONS). Without TRIMMING in
-      WORKFLOWS Snakemake takes salmon_trim.smk, which counts the FASTQ files
-      whatever BAM says.
-    - STAR-Fusion reads the layout of the FASTQ files in FASTQ mode only.
-    - ucsc reads the read layout only for an rf library, to flip the reads by
-      mate.
-    - DE on consensus peaks takes the read layout per sample from the PEAKS
-      run, in both engines also QUANT, and reads no annotation.
-
-    Parameters
-    ----------
-    cond : dict
-        the conditions of the run as resolve_run resolves them
-
-    Returns
-    -------
-    tuple
-        (keys per sample, keys that are not read), two sets
+    The row of the tool in TOOL_KEYS and what depends on the options of the
+    conditions, ``cond`` of resolve_conditions.
     """
     if engine not in ENGINES:
         raise ValueError(f"engine has to be one of {', '.join(ENGINES)}, got {engine!r}")
@@ -223,17 +193,20 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     per_sample, unread = set(row[engine]), set(row["unread"])
     options = [x["options"] for x in cond.values()]
     if _on_peaks(config, run):
-        # DEPEAKS of Nextflow (nf_de_peaks) holds both per sample
+        # the layout is that of the PEAKS run, and both engines read QUANT per sample
         per_sample.update(LAYOUT + _QUANT)
         unread.add("annotation")
     elif run.step in _COUNTTOOL and all(
         x.get("COUNTTOOL") not in (None, "", _COUNTTOOL[run.step]) for x in options
     ):
+        # the tools for long reads count the BAM files whatever the library is
         unread.update(LAYOUT + _INDEX)
         if run.step == "DTU":
             unread.update(("options.INDEX", "options.TERMINUS"))
     elif run.step == "DTU":
         unread.add("options.DTU_IMPORT")
+    # salmon takes the BAM files of the mapper, but not in salmon_trim.smk, the template
+    # of Snakemake without TRIMMING: it counts the FASTQ files whatever BAM says
     on_bam = engine == "nf" or "TRIMMING" in str(config.get("WORKFLOWS"))
     if (run.step, run.tool, on_bam) == ("COUNTING", "salmon", True) and all(
         str(x.get("BAM") or "").lower() in ("transcriptome", "genome") for x in options
@@ -246,7 +219,7 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     if (run.step, run.tool) == ("TRACKS", "ucsc") and not any(
         x["stranded"] in _FLIPPED for x in cond.values()
     ):
-        unread.add("paired")
+        unread.add("paired")  # read to flip the reads of an rf library by mate
     return per_sample, unread
 
 
@@ -498,17 +471,13 @@ def _differences(run: Run, mapper, engine: str, differing: dict) -> str:
 
 
 def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk") -> dict:
-    """the resolved map of one post-processing run
-
-    Always from the whole config: the sub-config of a run holds values of one
-    condition at the level of the step. A sample has different values in
-    different runs (SEQUENCING of a step or of the entry of a mapper), so the
-    map is built per run.
+    """what one post-processing run takes, as a whole and for each of its conditions
 
     Parameters
     ----------
     config : dict
-        the whole config
+        the whole config: the sub-config of a run holds values of one
+        condition at the level of the step
     run : Run
         a run of post_runs
     mapper : str, optional
@@ -522,40 +491,27 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
     Returns
     -------
     dict
-        ``run``: what holds for the whole run, written after all its
-        conditions agree. ``reference`` and ``annotation`` (mp.step_reference,
-        the values of the config, not made absolute; no ``annotation`` where
-        the step reads none), ``features`` (COUNTING), ``decoy`` and ``index``
-        (salmon, kallisto, simpleaf, DTU), each where the tool reads it, and
-        ``options``, the keys of OPTIONS the tool takes once, as the first
-        condition that sets a key writes it: an option without a value or with
-        other white space is no difference.
+        ``run``: what the conditions agree in, each key only where the tool
+        reads it: ``reference``, ``annotation`` (mp.step_reference, not made
+        absolute), ``features``, ``decoy``, ``index`` and ``options``, the
+        keys of OPTIONS the tool takes once as the first condition that sets a
+        key writes them. The values are those of Snakemake. Nextflow
+        (nf_fetch_params) still takes another one in two cases: for CIRCS and
+        FUSIONS it ignores REFERENCE in the entry of the tool, and with an
+        empty GTF next to a GFF in SETTINGS a step other than PEAKS gets no
+        annotation.
 
-        The values are those of Snakemake. Nextflow (nf_fetch_params) still
-        takes another one in two cases: for CIRCS and FUSIONS it ignores
-        REFERENCE in the entry of the tool, and with an empty GTF next to a
-        GFF in SETTINGS a step other than PEAKS gets no annotation.
-
-        ``cond``: per condition (condition_name)
-
-        - ``paired``, ``stranded``: read layout and strandedness the step
-          resolves (mp.step_layout: SEQUENCING of the entry of the tool, of
-          the condition and of the level of the step, then of MAPPING for the
-          mapper, then of SETTINGS). ``stranded`` is '' for none.
-        - ``rawpaired``, ``rawstranded``: the same of SETTINGS alone, the
-          layout of the FASTQ files.
-        - ``ip``: IP of SETTINGS, else of the condition in PEAKS, '' without.
-        - ``options``: OPTIONS of the entry of the tool for the condition.
-
-        ``sample``: values of single samples, empty.
+        ``cond``: per condition (condition_name) ``paired`` and ``stranded``
+        of the step (mp.step_layout), ``rawpaired`` and ``rawstranded`` of
+        SETTINGS, the layout of the FASTQ files ('' for not stranded), ``ip``
+        and ``options``, all OPTIONS of the entry of the tool.
 
     Raises
     ------
     ConfigError
-        if the conditions of the run differ in a key that the tool takes once
-        (tool_keys), naming step, tool, keys, conditions and values, and for a
-        SEQUENCING that is no text. What DE does not count is not compared,
-        see _compared
+        if the conditions the run uses (_compared) differ in a key that the
+        tool takes once, naming step, tool, keys, conditions and values, and
+        for a SEQUENCING that is no text
     """
     cond = resolve_conditions(config, run, mapper)
     once = _once(config, run, cond, engine)
@@ -573,4 +529,4 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
     whole["options"] = {
         k.split(".", 1)[1]: v for k, v in once.items() if k.startswith("options.")
     }
-    return {"run": whole, "cond": cond, "sample": {}}
+    return {"run": whole, "cond": cond}

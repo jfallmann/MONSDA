@@ -239,7 +239,6 @@ def test_the_run_part_holds_what_all_conditions_agree_in():
         "features": {"exon": "gene_id"}, "options": {"X": "1"},
     }
     assert {k: v["options"]["QUANT"] for k, v in got["cond"].items()} == {"T/ko": "-Q 10", "T/wt": "-O"}
-    assert got["sample"] == {}
 
 
 def test_a_key_that_one_engine_resolves_per_sample_stops_the_other():
