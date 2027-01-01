@@ -1915,6 +1915,10 @@ Startup checks (see :ref:`config-startup-checks`):
   other way to give them. Until now it ended in a ``KeyError``.
 * A name in ``WORKFLOWS`` that is no step, a typo or ``UCSC`` for ``TRACKS``, stops MONSDA. Until
   now it was left out of the run without a message.
+* A step in ``WORKFLOWS`` without its section in the config, and a postprocessing step whose
+  section names no condition, stop MONSDA. Until now this was a traceback or an error after the
+  preprocessing, and Snakemake left ``QC`` out without a message if only postprocessing steps
+  followed.
 * The mapping section of ``configs/template_umicollapse.json`` is named ``MAPPING``, as the step.
   It was named ``MAP``, which is no step, and MONSDA could not generate a workflow from it: a
   config made from this template needs the same change.
