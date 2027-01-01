@@ -217,6 +217,10 @@ def test_prepare_does_not_warn_about_the_merged_lanes_of_a_former_paired_run(fas
     for sequencing, merged in (("paired", 1), ("single", 1), ("single", 0)):
         assert mp.prepare_lane_split_fastqs(_settings(["S1"], sequencing=sequencing)) == merged
     assert not [x for x in caplog.records if x.levelname == "WARNING"]
+    # a lane that came later is in none of the merged files
+    _write_fastq(fastq, "S1_L003_R1.fastq.gz", "lane 3, a later one\n")
+    assert mp.prepare_lane_split_fastqs(_settings(["S1"], sequencing="single")) == 0
+    assert ["S1_L003_R1" in x.message for x in caplog.records if x.levelname == "WARNING"] == [True]
 
 
 def test_prepare_does_not_cross_sample_prefixes(fastq_cwd):

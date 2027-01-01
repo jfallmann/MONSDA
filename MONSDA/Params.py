@@ -821,11 +821,15 @@ def prepare_lane_split_fastqs(config: dict, max_workers: Optional[int] = None) -
                     continue
                 targets.add(target)
                 if os.path.exists(target):
-                    # a merged file is as large as its parts together: all files, or those left
-                    # of the lanes an earlier paired-end run merged
+                    # a merged file is as large as its parts together. After a paired-end run these
+                    # are the file that run has merged and, once more, the lanes it is made of
                     candidates = list(filter(os.path.exists, candidates))
-                    parts = (candidates, _filter_lane_files_when_merged_exists(candidates))
-                    if candidates and os.path.getsize(target) not in [sum(map(os.path.getsize, x)) for x in parts]:
+                    kept = _filter_lane_files_when_merged_exists(candidates)
+                    size, every, merged, lanes = (
+                        sum(map(os.path.getsize, x))
+                        for x in ([target], candidates, kept, set(candidates) - set(kept))
+                    )
+                    if candidates and size != every and not size == merged == lanes:
                         log.warning(
                             logid
                             + f"{target} exists and is used as it is, these files are ignored: "
