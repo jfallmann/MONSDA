@@ -383,6 +383,11 @@ paths. A list is added with its first entry, at the comment line of its area.
   `configs/template_clean.json`), or a pool without `BARCODES`, stops MONSDA with
   an error. Before, MONSDA logged that all DEMUX outputs are already available
   and ran no demultiplexing.
+- Lane files next to an existing `<sample>_R1.fastq.gz` or `<sample>.fastq.gz`
+  that are not part of it (a lane that came later) are named in a `WARNING`
+  (`... exists and is used as it is, these files are ignored: ...`): delete the
+  existing file to merge all lanes. Before, an `INFO` line (`Found split files
+  for ...`) came for every paired-end or single-cell sample.
 
 - Options for conda and containers are recognised, see `reference/cli.md`.
   Before, `-with-conda` was added twice (Nextflow refused the run), and
