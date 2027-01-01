@@ -295,7 +295,8 @@ def create_Rmd(files, directory, output, env):
     lines = [f"# {STEPS[step]} {{.tabset}}\n"]
     analyses = {(x["tool"], x["combi"]) for x in [*results.values(), *sessions.values()]}
     for tool, combi in sorted(analyses):
-        lines.append(f"\n## {tool}{' ' + aset if aset else ''} {{.tabset}}\n\n### {combi} {{.tabset}}\n")
+        # DTU quantifies the reads itself, without MAPPING the combination is empty
+        lines.append(f"\n## {tool}{' ' + aset if aset else ''} {{.tabset}}\n\n### {combi or 'no MAPPING'} {{.tabset}}\n")
         own = {file: x for file, x in results.items() if (x["tool"], x["combi"]) == (tool, combi)}
         # every comparison has a table, a figure of a single feature goes to its comparison
         tested = {comparison_of(x) for x in own.values() if x["kind"] == "table"}
