@@ -315,7 +315,8 @@ workflow COUNTING{
     take: collection
 
     main:
-    mapsamples_ch = Channel.fromList(LONGSAMPLES as List).map{ sample -> sample_files("MAPPED/${COMBO}", sample, "_mapped_sorted{,_*}.bam") }.flatten()
+    def types = ['sorted', 'sorted_unique'] + (RUNDEDUP == 'enabled' ? ['sorted_dedup', 'sorted_unique_dedup'] : [])
+    mapsamples_ch = Channel.fromList(LONGSAMPLES as List).combine(Channel.fromList(types)).map{ sample, type -> sample_files("MAPPED/${COMBO}", sample, "_mapped_${type}.bam")[0] }
     annofile = Channel.fromPath(COUNTANNO)
     //annofile.subscribe {  println "ANNO: $it \t COMBO: ${COMBO} SCOMBO: ${SCOMBO} LONG: ${LONGSAMPLES}"  }
 
