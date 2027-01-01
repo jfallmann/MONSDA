@@ -1,0 +1,140 @@
+"""A command that fails stops the run, wherever it stands in a pipe.
+
+Nextflow runs a script with ``bash -ue``: without ``set -o pipefail`` in the script a mapper that
+was killed left a SAM file with the reads so far, and the run went on. Snakemake sets pipefail for
+every rule. What is no error is handled at the command: ``grep`` without a hit ends with 1, and
+``zcat file | head -c 1`` with 141 for a file that holds something.
+"""
+
+import ast
+import gzip
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from MONSDA.Workflows import nf_paramize
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
+
+
+SAM = "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:1000\n"
+READ = "r1\t0\tchr1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
+# a mapper that maps the text in $FAKE_SAM and is killed then if $FAKE_KILL is set, the calls of
+# samtools in the two scripts, and pigz
+FAKES = {
+    "bwa": 'printf "%s" "$FAKE_SAM"; if [[ -n "$FAKE_KILL" ]]; then kill -9 $$; fi\n',
+    "samtools": r'''case "$*" in
+    "view -h -F 4 -U "*) tee "$6" ;;
+    "view -H "*) zcat "$3" | sed -n '/^@/p' ;;
+    "view "*) zcat "$2" | sed '/^@/d' ;;
+    collate*|"fastq -n "*.bam) : ;;
+    fastq*) for f in "${@:5}"; do [[ $f != *.gz ]] || gzip < /dev/null > $f; done ;;
+    *) exit 2 ;;
+esac
+''',
+    "pigz": "gzip -c\n",
+}
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name, text in FAKES.items():
+        (bindir / name).write_text("#!/usr/bin/env bash\n" + text)
+        (bindir / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
+
+    def call(cmd, sam, kill=""):
+        return subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, timeout=600, env=dict(
+            os.environ, FAKE_SAM=sam, FAKE_KILL=kill, JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport"))
+    return call
+
+
+def _gz(path):
+    with gzip.open(path, "rt") as handle:
+        return handle.read()
+
+
+def _smk_shell(template, rule, number=0, **values):
+    """The shell of a rule, filled as Snakemake does, with its strict mode."""
+    smk_utils = pytest.importorskip("snakemake.utils")
+    body = re.split(rf"rule {rule}:", (WORKFLOWS / template).read_text())[number + 1]
+    shell = re.search(r"shell:\s*(\".*\")", body).group(1)
+    return ["bash", "-c", "set -euo pipefail; " + smk_utils.format(ast.literal_eval(shell), **values)]
+
+
+@pytest.mark.parametrize("paired", [True, False])
+def test_killed_mapper_stops_the_snakemake_rule(tmp_path, run, paired):
+    cmd = _smk_shell(
+        "bwa.smk", "mapping", 0 if paired else 1, threads=1, log="log",
+        params=SimpleNamespace(mapp="bwa mem", mpara=""),
+        input=SimpleNamespace(index="idx", uidx="idx", r1="r1", r2="r2", query="r1"),
+        output=SimpleNamespace(mapped="mapped.sam.gz", unmapbam="unmapped.bam", unmapped="un.fastq.gz",
+                               unmapped1="un1.fastq.gz", unmapped2="un2.fastq.gz"))
+    assert run(cmd, SAM + READ, kill="yes").returncode != 0
+    # a sample without reads is no error
+    result = run(cmd, SAM)
+    assert result.returncode == 0, result.stderr
+    assert _gz(tmp_path / "mapped.sam.gz") == SAM
+    for name in ["un1.fastq.gz", "un2.fastq.gz"] if paired else ["un.fastq.gz"]:
+        assert _gz(tmp_path / name) == ""
+
+
+@pytest.mark.parametrize("template", ["bwameth.smk", "salmonalign.smk"])
+def test_mapper_that_fails_for_a_sample_without_reads(tmp_path, run, template):
+    """Only the error of an empty sample is none."""
+    (tmp_path / "bin/mapper").write_text('#!/usr/bin/env bash\nprintf "%s" "$FAKE_SAM"; exit 1\n')
+    (tmp_path / "bin/mapper").chmod(0o755)
+    cmd = _smk_shell(
+        template, "mapping", threads=1, log="log",
+        params=SimpleNamespace(mapp="mapper", mpara="", stranded="", outdir="out"),
+        input=SimpleNamespace(uidx="idx", r1="r1.gz", r2="r2.gz", q1="r1.gz", q2="r2.gz"),
+        output=SimpleNamespace(mapped="mapped.sam.gz", unmapbam="unmapped.bam", unmapped1="un1.fastq.gz",
+                               unmapped2="un2.fastq.gz"))
+    for reads, stops in (("@r1\nA\n+\nI\n", True), ("", False)):
+        with gzip.open(tmp_path / "r1.gz", "wt") as handle:
+            handle.write(reads)
+        result = run(cmd, SAM)
+        assert (result.returncode != 0) == stops, result.stderr
+    assert _gz(tmp_path / "mapped.sam.gz") == SAM
+
+
+def _nf_mapping():
+    """bwa_mapping of bwa.nf and sortsam of mapping.nf, as a workflow of their own."""
+    header, bwa, mapping = ((WORKFLOWS / x).read_text() for x in ("header.nf", "bwa.nf", "mapping.nf"))
+    sort_reads = header[header.index("def sort_reads("):]
+    return nf_paramize(
+        "def get_always(parameter){\n    return params.containsKey(parameter) ? params[parameter] : null\n}\n"
+        "THREADS = 1\nCOMBO = 'map'\nCONDITION = 'A'\nMAPPINGPAIRED = 'paired'\n"
+        + sort_reads[:sort_reads.index("\n}\n") + 3]
+        + re.search(r"^def get_sortmem\(.*?^\}\n", header, flags=re.S | re.M).group(0)
+        + bwa.split("workflow MAPPING{")[0] + mapping.split("process sam2bam{")[0]
+        + "\nworkflow {\n    bwa_mapping(Channel.of([file('idx'), file('s_R1_trimmed.fastq.gz'), "
+          "file('s_R2_trimmed.fastq.gz')]))\n    sortsam(bwa_mapping.out.maps)\n}\n")
+
+
+@pytest.mark.engine
+def test_killed_mapper_stops_the_nextflow_run(tmp_path, run):
+    if not shutil.which("nextflow"):
+        pytest.skip("nextflow not on PATH")
+    (tmp_path / "map.nf").write_text(_nf_mapping())
+    (tmp_path / "test.config").write_text("executor.memory = '32 GB'\n")
+    for name in ("idx", "s_R1_trimmed.fastq.gz", "s_R2_trimmed.fastq.gz"):
+        (tmp_path / name).write_text("")
+    cmd = ["nextflow", "run", "map.nf", "-ansi-log", "false", "-work-dir", str(tmp_path / "work"), "-c", "test.config",
+           "--MAPPINGENV", "bwa", "--MAPPINGBIN", "bwa_mem", "--MAPPINGIDX", "bwa.idx", "--MAPPINGUIDX", "bwa.idx",
+           "--MAPPINGUIDXNAME", "bwa_0", "--MAPPINGREF", "ref.fa.gz", "--MAPPINGREFDIR", ".", "--MAPPINGPREFIX", "bwa"]
+    result = run(cmd, SAM + READ, kill="yes")
+    assert result.returncode != 0
+    assert "terminated with an error exit status (137)" in result.stdout + result.stderr
+    # a sample without reads goes through
+    result = run(cmd, SAM)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _gz(tmp_path / "MAPPED/map/A/s_mapped_sorted.sam.gz") == SAM
+    assert _gz(tmp_path / "UNMAPPED/map/A/s_R1_unmapped.fastq.gz") == ""

@@ -44,7 +44,7 @@ process extract_fq{
         ubam = sn+"_fgumi_extract.bam"
         outf = samples[0].getSimpleName()+"_dedup.fastq.gz"
         """
-            mkdir -p tmp && $DEDUPBIN extract $EXTRACTPARAMS --inputs $r1 --sample $sn --library $sn --output $ubam > ex.log 2>&1 && samtools fastq -n $ubam | gzip -c > $outf && echo done >> ex.log
+            set -o pipefail; mkdir -p tmp && $DEDUPBIN extract $EXTRACTPARAMS --inputs $r1 --sample $sn --library $sn --output $ubam > ex.log 2>&1 && samtools fastq -n $ubam | gzip -c > $outf && echo done >> ex.log
         """
     }
 }

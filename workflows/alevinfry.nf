@@ -24,7 +24,7 @@ process generate_t2g{
 
     script:
     """
-    zcat $anno | awk 'BEGIN{FS="\\t";OFS="\\t"} \$3=="transcript"{match(\$9,/transcript_id "[^"]+"/); t=substr(\$9,RSTART+15,RLENGTH-16); match(\$9,/gene_id "[^"]+"/); g=substr(\$9,RSTART+9,RLENGTH-10); print t,g}' > t2g.tsv
+    set -o pipefail; zcat $anno | awk 'BEGIN{FS="\\t";OFS="\\t"} \$3=="transcript"{match(\$9,/transcript_id "[^"]+"/); t=substr(\$9,RSTART+15,RLENGTH-16); match(\$9,/gene_id "[^"]+"/); g=substr(\$9,RSTART+9,RLENGTH-10); print t,g}' > t2g.tsv
     """
 }
 

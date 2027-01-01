@@ -87,6 +87,7 @@ process bwameth_mapping{
     path "*.log", emit: logs
 
     script:
+    // bwameth ends with an error for a sample without reads
     idx = reads[0]
     if (MAPPINGPAIRED == 'paired'){
         rds = sort_reads(reads[1..2])
@@ -98,7 +99,7 @@ process bwameth_mapping{
         uf2 = fn+"_R2_unmapped.fastq.gz"
         lf = "bwameth_"+fn+".log"
         """
-        touch ${idx}/${MAPPREFIX}*c2t*; $MAPBIN $MAPPARAMS --threads ${task.cpus} --reference ${idx}/${MAPPREFIX}*.fa $r1 $r2 2> $lf|tee >(samtools view -h -F 4 |gzip > $pf) >(samtools view -h -f 4 |samtools collate -u -O -|samtools fastq -n -c 6 -1 $uf1 -2 $uf2 ) 2>> $lf >/dev/null && touch $uf1 $uf2 2>> $lf >/dev/null
+        set -o pipefail; touch ${idx}/${MAPPREFIX}*c2t*; first=\$(zcat $r1 | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; { $MAPBIN $MAPPARAMS --threads ${task.cpus} --reference ${idx}/${MAPPREFIX}*.fa $r1 $r2 2> $lf || [[ -z \$first ]]; } | samtools view -h -F 4 -U unmapped.bam - | gzip > $pf && samtools collate -u -O unmapped.bam | samtools fastq -n -c 6 -1 $uf1 -2 $uf2 && rm -f unmapped.bam
         """
     }else{
         read = reads[1]
@@ -107,7 +108,7 @@ process bwameth_mapping{
         uf = fn+"_unmapped.fastq.gz"
         lf = "bwameth_"+fn+".log"
         """
-        touch ${idx}/${MAPPREFIX}*c2t*; $MAPBIN $MAPPARAMS --threads ${task.cpus} --reference ${idx}/${MAPPREFIX}*.fa $read 2> $lf|tee >(samtools view -h -F 4 |gzip > $pf) >(samtools view -h -f 4 |samtools fastq -n - | pigz > $uf) 2>> $lf >/dev/null && touch $uf
+        set -o pipefail; touch ${idx}/${MAPPREFIX}*c2t*; first=\$(zcat $read | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; { $MAPBIN $MAPPARAMS --threads ${task.cpus} --reference ${idx}/${MAPPREFIX}*.fa $read 2> $lf || [[ -z \$first ]]; } | samtools view -h -F 4 -U unmapped.bam - | gzip > $pf && samtools fastq -n unmapped.bam | pigz > $uf && rm -f unmapped.bam
         """
     }
 }

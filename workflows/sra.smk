@@ -27,7 +27,7 @@ if paired == 'paired':
                 spara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'FETCH', FETCHENV)['OPTIONS'].get('DOWNLOAD', ""),
                 wd = lambda wildcards: os.getcwd()+os.sep,
                 sra = lambda wildcards: os.path.splitext(os.path.basename(wildcards.srafile))[0]
-        shell: "set +euo pipefail; export NCBI_SETTINGS=\"{params.fpara}\"; fasterq-dump -O {params.outdir[0]} -e {threads} -t TMP {params.spara} --split-files {params.ids} &> {params.wd}{log} ; cd {params.outdir[0]} ; rename 's/(.sra)*_([1|2])/_R$2/' {params.sra}*.fastq &>> {params.wd}{log} ; for i in {params.sra}*.fastq;do gzip $i &>> {params.wd}{log};done ; exit 0"
+        shell: "export NCBI_SETTINGS=\"{params.fpara}\"; fasterq-dump -O {params.outdir[0]} -e {threads} -t TMP {params.spara} --split-files {params.ids} &> {params.wd}{log} ; cd {params.outdir[0]} ; rename 's/(.sra)*_([1|2])/_R$2/' {params.sra}*.fastq &>> {params.wd}{log} ; for i in {params.sra}*.fastq;do gzip $i &>> {params.wd}{log};done"
 
 else:
     log.info('Downloading single-end fastq files from SRA')
@@ -56,4 +56,4 @@ else:
                 spara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'FETCH', FETCHENV)['OPTIONS'].get('DOWNLOAD', ""),
                 wd = lambda wildcards: os.getcwd()+os.sep,
                 sra = lambda wildcards:  os.path.splitext(os.path.basename(wildcards.srafile))[0]
-        shell: "set +euo pipefail; export NCBI_SETTINGS=\"{params.fpara}\"; fasterq-dump -O {params.outdir[0]} -e {threads} -t TMP {params.spara} {params.ids} &> {params.wd}{log} ; cd {params.outdir[0]} ; rename 's/(.sra)*_([1|2])/_R$2/' {params.sra}*.fastq &>> {params.wd}{log} ; for i in {params.sra}*.fastq; do gzip $i &>> {params.wd}{log};done ; exit 0"
+        shell: "export NCBI_SETTINGS=\"{params.fpara}\"; fasterq-dump -O {params.outdir[0]} -e {threads} -t TMP {params.spara} {params.ids} &> {params.wd}{log} ; cd {params.outdir[0]} ; rename 's/(.sra)*_([1|2])/_R$2/' {params.sra}*.fastq &>> {params.wd}{log} ; for i in {params.sra}*.fastq; do gzip $i &>> {params.wd}{log};done"
