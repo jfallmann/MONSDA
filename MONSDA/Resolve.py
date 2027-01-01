@@ -186,7 +186,8 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     The row of the tool in TOOL_KEYS and what depends on the options of the run:
 
     - DE, DEU and DAS read no layout when no condition counts with
-      featureCounts, DTU no DECOY and INDEX when none counts with salmon.
+      featureCounts, DTU no layout, DECOY and INDEX when none counts with
+      salmon.
     - salmon of COUNTING reads no layout and no index when it quantifies from
       the BAM files of the mapper (BAM in OPTIONS).
     - STAR-Fusion reads the layout of the FASTQ files in FASTQ mode only.
@@ -217,7 +218,7 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     elif run.step in _COUNTTOOL and all(
         x.get("COUNTTOOL") not in (None, "", _COUNTTOOL[run.step]) for x in options
     ):
-        unread.update(_INDEX if run.step == "DTU" else LAYOUT)
+        unread.update(LAYOUT + _INDEX)
     if (run.step, run.tool) == ("COUNTING", "salmon") and all(
         str(x.get("BAM") or "").lower() in ("transcriptome", "genome") for x in options
     ):
