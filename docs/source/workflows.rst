@@ -225,7 +225,7 @@ With fqtk and multx, MONSDA checks the FASTQ files of a pool (also those made fr
 
 The files that sequencers, bcl-convert, bcl2fastq, SRA and ENA give pass the comparison of the names. A pool fails although its files fit together if they were renamed or processed and have different names for the same read, for example ``read7_1`` and ``read7_2``, or a UMI in the names of R1 and R2 but not in that of the index read. Set ``"IGNORE_NAMES": "True"`` in the ``OPTIONS`` of such a pool. The records and the numbers of reads are still checked, but another order of the reads is not seen any more: the mates would be mixed up without an error.
 
-The ``ERROR`` line in the output of Snakemake or Nextflow and in ``LOGS/DEMUX/<pool>/<tool>.log`` (with Nextflow in the work directory of the task) names the pool, the file and the record, and no FASTQ file of the pool is left. Both tools accept a part of these inputs without an error and then lose reads or pair the wrong mates. The check can not see changed bases in a file that is not compressed, or reads that are missing in all files alike. It reads every input a second time: on four busy cores a pool of 2 million read pairs took 12.5 instead of 9.5 seconds with multx and 8.3 instead of 5.3 with fqtk. fastq-multx also needs a line end after the last line of a file.
+The ``ERROR`` line in the output of Snakemake or Nextflow and in ``LOGS/DEMUX/<pool>/<tool>.log`` (with Nextflow in the work directory of the task) names the pool, the file and the record, and no FASTQ file of the pool is left. Both tools accept a part of these inputs without an error and then lose reads or pair the wrong mates. The check can not see changed bases in a file that is not compressed, or reads that are missing in all files alike. A file that is listed twice in ``INPUT``, also through a link, stops MONSDA at the start; a copy of R1 in the place of R2 passes, as it has the same names. The check reads every input a second time: on four busy cores a pool of 2 million read pairs took 12.5 instead of 9.5 seconds with multx and 8.3 instead of 5.3 with fqtk. fastq-multx also needs a line end after the last line of a file.
 
 Outputs
 -------
@@ -1978,6 +1978,8 @@ Startup checks (see :ref:`config-startup-checks`):
 * A condition without an entry in ``QC``, ``TRIMMING``, ``MAPPING`` or ``DEDUP`` stops a run if a
   later step reads files of it that are not there, with ``--save`` it is a ``WARNING``. Until now
   the post-processing waited for files no step writes, or was not generated for any condition.
+* DEMUX: the same file twice in ``INPUT`` of a pool stops MONSDA with an error. Until now a pool with
+  R1 in the place of R2 gave samples in which both mates are the same read.
 * ``DEMUX`` in ``WORKFLOWS`` without an entry in ``DEMUX.POOLS``, as in
   ``configs/template_clean.json``, stops MONSDA with an error that says what is missing. The same
   holds for a pool without ``BARCODES``. Until now MONSDA logged that all outputs of DEMUX are

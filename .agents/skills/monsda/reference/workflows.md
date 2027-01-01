@@ -367,6 +367,8 @@ paths. A list is added with its first entry, at the comment line of its area.
   not on disk (`Config invalid: The condition <condition> has no entry in
   <step>: ...`), `--save` logs a warning. Before, the post-processing waited for
   files no step writes, or was not generated for any condition.
+- DEMUX: the same file twice in `INPUT` of a pool is an error. Before, R1 in the
+  place of R2 gave samples with the same read as both mates.
 - `DEMUX` in `WORKFLOWS` without an entry in `DEMUX.POOLS` (as in
   `configs/template_clean.json`), or a pool without `BARCODES`, stops MONSDA with
   an error. Before, MONSDA logged that all DEMUX outputs are already available
@@ -427,7 +429,8 @@ tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
   files, FASTQ records, same number, names and order of the reads). An `ERROR:
   pool <pool>: <file> ...` line in the engine output means the file has to be
   repaired or copied again. Not visible to the check: changed bases in
-  uncompressed files, reads missing in all files alike.
+  uncompressed files, reads missing in all files alike, a copy of R1 in the place
+  of R2 (the same path or a link twice in `INPUT` is an error at the start).
 - `do not have the same reads in the same order, read <n> is <a> and <b>`: look at
   the two names. Two different reads: the order is lost, the files have to be
   made again. The same read named in two ways (`read7_1`/`read7_2`, a UMI in some

@@ -417,6 +417,9 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
     for i in inputs:
         if not os.path.exists(i):
             raise ValueError(f"input {i} does not exist")
+        same = [x for x in inputs if os.path.realpath(x) == os.path.realpath(i)]
+        if len(same) > 1:
+            raise ValueError(f"INPUT has the same file twice: {', '.join(same)}")
     input_type = _input_type(inputs)
     if tool in BCL_TOOLS and input_type != "runfolder":
         raise ValueError(f"TOOL {tool} needs a run folder as INPUT, got {inputs}")
