@@ -586,7 +586,9 @@ def test_missing_sample_not_matched_by_longer_name(fastq_cwd):
     assert mp.get_samples_from_dir(["Test"], cfg) == ["Test/S10"]
     assert mp.get_samples(cfg) == ["Test/S10_R1", "Test/S10_R2"]
     assert mp.check_samples(cfg) is False
-    _touch(fastq, "S1_R1.fastq.gz", "S1_R2.fastq.gz")
+    _touch(fastq, "S1_R1.fastq.gz")
+    assert mp.check_samples(cfg) is False  # a pair is two files
+    _touch(fastq, "S1_R2.fastq.gz")
     assert mp.check_samples(cfg) is True
     assert mp.get_samples(cfg) == [
         "Test/S1_R1",
@@ -1415,14 +1417,22 @@ def test_save_first_stage_with_processing_steps(tmp_path, monkeypatch, repo_path
 
 
 @pytest.mark.parametrize("engine", ["smk", "nf"])
-def test_save_fetch_already_on_disk(tmp_path, monkeypatch, repo_paths, engine):
-    # all FASTQs present: processing is generated from the files on disk; nextflow
-    # drops the FETCH job, snakemake keeps it and lets the rules skip existing outputs
-    cmds = _save_first_stage(tmp_path, monkeypatch, engine, "FETCH", on_disk=True)
-    assert any("FETCH" in c for c in cmds) == (engine == "smk"), cmds
+def test_save_fetch_already_on_disk(tmp_path, monkeypatch, repo_paths, caplog, engine):
+    # all FASTQs present: processing is generated from the files on disk, without the FETCH job
+    with caplog.at_level(logging.INFO, mr.log.name):
+        cmds = _save_first_stage(tmp_path, monkeypatch, engine, "FETCH", on_disk=True)
+    assert "All SAMPLES already available, skipping FETCH process" in caplog.text
+    assert not any("FETCH" in c for c in cmds), cmds
     ext = "subflow.nf" if engine == "nf" else "subsnake.smk"
     for cond in FIRST_STAGE_CONDITIONS:
         assert any(f"Test_{cond}_fastqc-bowtie2_{ext}" in c for c in cmds), cmds
+
+
+def test_snakemake_looks_at_fastq_of_a_killed_run(tmp_path, monkeypatch, repo_paths):
+    # a killed Snakemake leaves half written files, its marker is the only sign of them
+    _touch(tmp_path / ".snakemake" / "incomplete", "RkFTVFEvVGVzdC9XVC9TMV9SMS5mYXN0cS5neg==")
+    cmds = _save_first_stage(tmp_path, monkeypatch, "smk", "FETCH", on_disk=True)
+    assert any("FETCH" in c for c in cmds), cmds
 
 
 STUB_FASTQC = """#!/usr/bin/env bash

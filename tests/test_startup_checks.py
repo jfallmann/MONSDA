@@ -361,7 +361,7 @@ def test_only_a_tool_that_the_generators_would_run_is_looked_at(rundir, tree_pat
     condition["POSTENV"] = "macs4"
     with pytest.raises(mu.ConfigError, match=r"PEAKS uses macs4 \(no template macs4.smk\)"):
         mw.check_tool_templates(config)
-    # FETCH is skipped by Nextflow when the reads are there, never by Snakemake
+    # FETCH is skipped when the reads are there
     config = _config()
     config.update(WORKFLOWS="FETCH", FETCH={"TOOLS": {"ena": "ena"}, "Ecoli": {
         x: {"ena": {"OPTIONS": {}}} for x in config["SETTINGS"]["Ecoli"]}})
@@ -373,8 +373,7 @@ def test_only_a_tool_that_the_generators_would_run_is_looked_at(rundir, tree_pat
             for read in ("", "_R1", "_R2"):
                 (rundir / "FASTQ" / "Ecoli" / condition / f"{sample}{read}.fastq.gz").touch()
     mw.check_tool_templates(config, nextflow=True)
-    with pytest.raises(mu.ConfigError, match="FETCH uses ena .* with Snakemake"):
-        mw.check_tool_templates(config)
+    mw.check_tool_templates(config)
 
 
 # --- a comparison of a group without an entry in the step --------------------

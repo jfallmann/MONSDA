@@ -388,6 +388,10 @@ paths. A list is added with its first entry, at the comment line of its area.
   (`... exists and is used as it is, these files are ignored: ...`): delete the
   existing file to merge all lanes. Before, an `INFO` line (`Found split files
   for ...`) came for every paired-end or single-cell sample.
+- `FETCH` is skipped with both engines if the FASTQ files of all samples are
+  there, both files of a paired-end sample (`All SAMPLES already available,
+  skipping FETCH process`). Before, Snakemake started a FETCH workflow without
+  jobs, and Nextflow skipped the download of a missing second file.
 
 - Options for conda and containers are recognised, see `reference/cli.md`.
   Before, `-with-conda` was added twice (Nextflow refused the run), and
