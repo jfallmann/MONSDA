@@ -2035,8 +2035,9 @@ Startup checks (see :ref:`config-startup-checks`):
   exists``, came for every paired-end or single-cell sample, with and without lane files.
 * Snakemake skips ``FETCH``, as Nextflow does, if the FASTQ files of all samples are there, and says
   so (``All SAMPLES already available, skipping FETCH process``). Until now it wrote and started a
-  FETCH workflow that had nothing to do. With both engines a paired-end sample is there if both
-  files are: until now Nextflow skipped the download if one of them was missing.
+  FETCH workflow that had nothing to do. With both engines a paired-end or single-cell sample is
+  there if both files are and none of them is empty: until now Nextflow skipped the download if one of
+  them was missing. Snakemake keeps an empty file, delete it to download it again.
 
 * The options for conda and containers are recognised, see :ref:`run-conda-container`. Nextflow:
   ``-with-conda`` is not added a second time, Nextflow refused such a run with ``Can only

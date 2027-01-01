@@ -195,7 +195,7 @@ def test_prepare_warns_only_about_files_it_ignores(fastq_cwd, caplog):
     _write_fastq(fastq, "S1_L002_R2.fastq.gz", "lane 2\n")
     assert [x for x, _ in lines()] == ["INFO", "INFO"]  # R2 is merged, nothing about R1
     assert lines() == []  # the lanes are in the merged file
-    _write_fastq(fastq, "S1_L003_R2.fastq.gz", "lane 3\n")
+    _write_fastq(fastq, "S1_L003_R2.fastq.gz", "lane 3, a later one\n")
     assert lines() == [
         (
             "WARNING",
@@ -203,6 +203,20 @@ def test_prepare_warns_only_about_files_it_ignores(fastq_cwd, caplog):
             "S1_L001_R2.fastq.gz, S1_L002_R2.fastq.gz, S1_L003_R2.fastq.gz",
         )
     ]
+    # a link to a file that was cleaned away is no file, and no reason to stop
+    for name in ("S1_L001_R1.fastq.gz", "S1_L001_R2.fastq.gz"):
+        (fastq / name).unlink(missing_ok=True)
+        (fastq / name).symlink_to("/gone/" + name)
+    assert [x.split(": ")[1] for _, x in lines()] == ["S1_L002_R2.fastq.gz, S1_L003_R2.fastq.gz"]
+
+
+def test_prepare_does_not_warn_about_the_merged_lanes_of_a_former_paired_run(fastq_cwd, caplog):
+    fastq = fastq_cwd / "FASTQ" / "Test"
+    _write_fastq(fastq, "S1_L001_R1.fastq.gz", "lane 1\n")
+    _write_fastq(fastq, "S1_L002_R1.fastq.gz", "lane 2\n")
+    for sequencing, merged in (("paired", 1), ("single", 1), ("single", 0)):
+        assert mp.prepare_lane_split_fastqs(_settings(["S1"], sequencing=sequencing)) == merged
+    assert not [x for x in caplog.records if x.levelname == "WARNING"]
 
 
 def test_prepare_does_not_cross_sample_prefixes(fastq_cwd):
@@ -587,16 +601,25 @@ def test_missing_sample_not_matched_by_longer_name(fastq_cwd):
     assert mp.get_samples_from_dir(["Test"], cfg) == ["Test/S10"]
     assert mp.get_samples(cfg) == ["Test/S10_R1", "Test/S10_R2"]
     assert mp.check_samples(cfg) is False
-    _touch(fastq, "S1_R1.fastq.gz")
-    assert mp.check_samples(cfg) is False  # a pair is two files
-    _touch(fastq, "S1_R2.fastq.gz")
-    assert mp.check_samples(cfg) is True
+    _touch(fastq, "S1_R1.fastq.gz", "S1_R2.fastq.gz")
     assert mp.get_samples(cfg) == [
         "Test/S1_R1",
         "Test/S1_R2",
         "Test/S10_R1",
         "Test/S10_R2",
     ]
+
+
+@pytest.mark.parametrize("sequencing", ["paired,rf", "singlecell", "single"])
+def test_check_samples_needs_every_read_with_content(fastq_cwd, sequencing):
+    fastq = fastq_cwd / "FASTQ" / "Test"
+    names = ["S1.fastq.gz"] if sequencing == "single" else ["S1_R1.fastq.gz", "S1_R2.fastq.gz"]
+    for name in names:
+        assert mp.check_samples(_settings(["S1"], sequencing=sequencing)) is False
+        _write_fastq(fastq, name, "read\n")
+    assert mp.check_samples(_settings(["S1"], sequencing=sequencing)) is True
+    (fastq / names[-1]).write_bytes(b"")
+    assert mp.check_samples(_settings(["S1"], sequencing=sequencing)) is False
 
 
 def test_check_samples_without_configured_samples(fastq_cwd):
@@ -649,9 +672,11 @@ def test_discovery_does_not_rename_files(fastq_cwd):
 
 def test_discovery_cache_is_per_call(fastq_cwd):
     fastq = fastq_cwd / "FASTQ" / "Test"
-    _touch(fastq, "S1_R1.fastq.gz", "S1_R2.fastq.gz")
+    for name in ("S1_R1.fastq.gz", "S1_R2.fastq.gz"):
+        _write_fastq(fastq, name, "x\n")
     assert mp.get_samples(_settings(["S1"])) == ["Test/S1_R1", "Test/S1_R2"]
-    _touch(fastq, "S2_R1.fastq.gz", "S2_R2.fastq.gz")
+    for name in ("S2_R1.fastq.gz", "S2_R2.fastq.gz"):
+        _write_fastq(fastq, name, "x\n")
     cfg = _settings(["S1", "S2"])
     assert mp.get_samples(cfg) == [
         "Test/S1_R1",
@@ -1429,9 +1454,13 @@ def test_save_fetch_already_on_disk(tmp_path, monkeypatch, repo_paths, caplog, e
         assert any(f"Test_{cond}_fastqc-bowtie2_{ext}" in c for c in cmds), cmds
 
 
-def test_snakemake_looks_at_fastq_of_a_killed_run(tmp_path, monkeypatch, repo_paths):
-    # a killed Snakemake leaves half written files, its marker is the only sign of them
-    _touch(tmp_path / ".snakemake" / "incomplete", "RkFTVFEvVGVzdC9XVC9TMV9SMS5mYXN0cS5neg==")
+@pytest.mark.parametrize("marker", [
+    "RkFTVFEvVGVzdC9XVC9TMV9SMS5mYXN0cS5neg==", "@RkFTVFEvVGVzdC9XV/C9TMV9SMS5mYXN0cS5neg=="], ids=["short", "long"])
+def test_snakemake_looks_at_fastq_of_a_killed_run(tmp_path, monkeypatch, repo_paths, marker):
+    # a killed Snakemake leaves half written files, its marker is the only sign of them. The
+    # marker of a path of more than 190 characters is split into directories.
+    marker = tmp_path / ".snakemake" / "incomplete" / marker
+    _touch(marker.parent, marker.name)
     cmds = _save_first_stage(tmp_path, monkeypatch, "smk", "FETCH", on_disk=True)
     assert any("FETCH" in c for c in cmds), cmds
 
