@@ -145,7 +145,7 @@ tools:
       - name: quant
         args: ["quant"]
         expect_exit: [0, 1]
-        expected_flags: ["-i", "-o", "--single", "-t"]
+        expected_flags: ["-i", "-o", "--single", "-t", "--fr-stranded", "--rf-stranded"]
         source_refs: [workflows/kallisto.smk, workflows/kallisto_trim.smk]
 
   bwameth:
