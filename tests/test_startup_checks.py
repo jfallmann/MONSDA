@@ -1080,6 +1080,28 @@ def test_deu_is_warned_without_the_fallback_of_de():
     assert "fixed BCV" not in deu and deu.endswith(SEE_DOCS)
 
 
+# --- DEMUX without a pool ----------------------------------------------------
+
+
+@pytest.mark.parametrize("args", [(), ("--save",), ("--nextflow",)])
+@pytest.mark.parametrize("demux", [None, {"TOOLS": {"fqtk": "fqtk"}}, {"TOOLS": {"fqtk": "fqtk"}, "POOLS": {}}])
+def test_demux_without_pools_stops_a_run_and_a_save(rundir, monkeypatch, demux, args):
+    def mutate(config):
+        config["WORKFLOWS"] = "DEMUX, " + config["WORKFLOWS"]
+        config.pop("DEMUX", None)
+        if demux is not None:
+            config["DEMUX"] = demux
+
+    message, reached = _start(rundir, monkeypatch, _config(mutate), *args)
+    assert not reached
+    assert message.startswith("DEMUX config invalid: DEMUX is in WORKFLOWS but DEMUX.POOLS is missing or empty")
+
+
+def test_pools_are_needed_only_with_demux_in_workflows(rundir, monkeypatch):
+    unused = _config(lambda config: config.update(DEMUX={"TOOLS": {}, "POOLS": {}}))
+    assert _start(rundir, monkeypatch, unused) == (None, True)
+
+
 # --- a REFERENCE or ANNOTATION file that does not exist ----------------------
 
 REFERENCE = "GENOMES/Ecoli/ecoli.fa.gz"

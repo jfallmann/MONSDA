@@ -1375,6 +1375,12 @@ def main():
         except mu.ConfigError as err:
             sys.exit("TOOLS config invalid: " + str(err))
 
+        # DEMUX without a pool has no outputs to wait for and would count as finished
+        try:
+            mdx.check_pools(config)
+        except mu.ConfigError as err:
+            sys.exit("DEMUX config invalid: " + str(err))
+
         # UNIQUEPAIRS of MAPPING, read when the MAPPING sub-workflow is generated
         try:
             mp.check_mapping_options(config)
