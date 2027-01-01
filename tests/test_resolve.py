@@ -194,6 +194,7 @@ def test_every_condition_gets_its_own_options_and_ip():
     config = cfg({"ko": {"IP": "iCLIP"}, "wt": "single", "x": "paired"})
     add_step(config, "PEAKS", ["peaks"], options={"ko": {"FINDPEAKS": "-l 0.6"}, "wt": {"PREPROCESS": "-b"}})
     config["PEAKS"][ID]["wt"]["IP"] = "revCLIP"
+    config["PEAKS"][ID]["ko"]["IP"] = "revCLIP"  # SETTINGS comes first
     config["PEAKS"][ID]["x"]["peaks"] = {}
     (run,) = mr.post_runs(config, "PEAKS")
     got = mr.resolve_conditions(config, run, "star")
@@ -277,10 +278,13 @@ def resolve(config, step, engine="smk", mapper="star"):
 
 def test_the_run_part_holds_what_all_conditions_agree_in():
     config = two("paired,rf", "paired,rf", "COUNTING", "countreads", FEATURES={"exon": "gene_id"},
-                 options={"ko": {"QUANT": "-Q 10", "X": "1"}, "wt": {"QUANT": "-O", "X": "1"}})
+                 options={"ko": {"QUANT": "-Q 10", "X": "1"}, "wt": {"COUNT": "-O", "X": "1"}})
+    config["COUNTING"][ID]["ko"]["FEATURES"] = {"gene": "gene_id"}  # the level of the step comes first
+    for cond in ("ko", "wt"):
+        config["COUNTING"][ID][cond]["countreads"].update(REFERENCE="tool.fa", ANNOTATION="tool.gtf")
     got = resolve(config, "COUNTING")
     assert got["run"] == {
-        "reference": "GENOMES/ref.fa", "annotation": "GENOMES/ref.gtf",
+        "reference": "tool.fa", "annotation": "tool.gtf",
         "features": {"exon": "gene_id"}, "options": {"X": "1"},
     }
     assert {k: v["options"]["QUANT"] for k, v in got["cond"].items()} == {"T/ko": "-Q 10", "T/wt": "-O"}
