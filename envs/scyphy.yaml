@@ -4,6 +4,7 @@ channels:
   - bioconda
   - nodefaults
 dependencies:
+  # see piranha.yaml
   - bamtools =2.5.1
   - bc =1.07.1
   - bzip2 =1.0.8
@@ -14,5 +15,5 @@ dependencies:
   - python =3.10.8
   - readline =8.3
   - samtools =1.18
-  # pyfaidx 0.7.0 imports pkg_resources, which later versions do not have any more
+  # pyfaidx 0.7.0 imports pkg_resources, which setuptools 82 and later do not have
   - setuptools =80.9.0

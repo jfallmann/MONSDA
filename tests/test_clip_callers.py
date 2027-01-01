@@ -68,3 +68,14 @@ def test_every_peak_of_piranha_is_kept(tmp_path, engine):
                             of="peak.bed.gz", ol="log")
     _bash("Piranha(){ cat peaks; }; " + script, tmp_path)
     assert _gz(tmp_path / "peak.bed.gz") == peaks
+
+
+@pytest.mark.parametrize("env,pin,reason", [
+    ("piranha", "bamtools =2.5.1", "conda takes an old build of piranha 1.2.1 next to a later version, which can not start"),
+    ("scyphy", "bamtools =2.5.1", "as for piranha"),
+    ("scyphy", "setuptools =80.9.0", "pyfaidx 0.7.0 imports pkg_resources, which setuptools 82 and later do not have"),
+])
+def test_a_pin_the_tools_need_is_kept(env, pin, reason):
+    """An environment that solves is not enough: with other versions of these the tool does not start."""
+    pins = (WORKFLOWS.parent / "envs" / f"{env}.yaml").read_text().splitlines()
+    assert f"  - {pin}" in pins, reason
