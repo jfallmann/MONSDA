@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import MONSDA.Params
+import MONSDA.Utils
 import MONSDA.Workflows
 
 REPO = Path(__file__).resolve().parents[1]
@@ -271,6 +272,13 @@ def test_checks_cover_all_templates():
     """Guard against the selectors silently matching nothing."""
     assert len(_postprocess_smk()) > 20
     assert len(_postprocess_nf()) > 20
+
+
+def test_two_globs_of_a_command_are_no_comment():
+    """MONSDA takes the comments out of a template line by line: ``mv A/* B_*/* .`` would lose its middle."""
+    lines = [(path.name, x) for path in [*WORKFLOWS.glob("*.nf"), *WORKFLOWS.glob("*.smk")]
+             for x in path.read_text().splitlines() if re.search(r"\S/\*.*\*/", x)]
+    assert [x for x in lines if MONSDA.Utils.comment_remover([x[1]]) != [x[1]]] == []
 
 
 def test_multiqc_does_not_ignore_linked_inputs():
