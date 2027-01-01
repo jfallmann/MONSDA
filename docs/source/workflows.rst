@@ -1992,9 +1992,10 @@ Startup checks (see :ref:`config-startup-checks`):
   the tools the step can use. Until now the generation ended with a traceback.
 * ``POSTDE`` at the top level of the config stops MONSDA and points to ``DE.POSTDE``. Until now
   the block was ignored and PostDE did not run.
-* A condition without an entry in ``QC``, ``TRIMMING``, ``MAPPING`` or ``DEDUP`` stops a run if a
-  later step reads files of it that are not there, with ``--save`` it is a ``WARNING``. Until now
-  the post-processing waited for files no step writes, or was not generated for any condition.
+* A condition with an entry in some of ``QC``, ``TRIMMING``, ``MAPPING`` and ``DEDUP`` only, or
+  without one for a tool of these steps, stops MONSDA. One without any entry in them stops a run if
+  a later step reads files of it that are not there, with ``--save`` it is a ``WARNING``
+  (:ref:`config-startup-checks`).
 * DEMUX: the same file twice in ``INPUT`` of a pool stops MONSDA with an error. Until now a pool with
   R1 in the place of R2 gave samples in which both mates are the same read.
 * ``DEMUX`` in ``WORKFLOWS`` without an entry in ``DEMUX.POOLS``, as in

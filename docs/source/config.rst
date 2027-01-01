@@ -141,17 +141,24 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   reads the reference next to the index, and the index of another reference path is not the one
   of this run. The check does not look at the outputs, so a directory in which everything is
   done stops as well if a file the config names was removed.
-* ``QC``, ``TRIMMING``, ``MAPPING`` and ``DEDUP`` need an entry for every condition. Without one
-  in a step of 'WORKFLOWS', none of these steps is generated for the condition, also not those
-  that have an entry. A later step still reads its files: if they are not below the working
-  directory either, for example from an earlier run, a run stops with ``Config invalid: The
-  condition <condition> has no entry in <step>: ... Later steps read files of it that are not
-  there: <file> (read by <steps>). ...``. The same text is a ``WARNING`` with ``--save``. If
-  the files are there, or no later step has an entry for the condition, a ``WARNING`` says
-  that nothing is generated for it. The files are those of the combination of tools of the
-  run, ``MAPPED/<combination>/<condition>/<sample>_mapped_*``, or the trimmed reads in
+* ``QC``, ``TRIMMING``, ``MAPPING`` and ``DEDUP`` are generated together for a condition, which
+  needs an entry in each of those that 'WORKFLOWS' lists. With an entry in some of them only MONSDA
+  stops, in a run and with ``--save``, with ``Config invalid: The condition <condition> has an
+  entry in <steps>, but none in <steps>: ...``. Conditions that are processed in another way, for
+  example without deduplication, go into a config of their own.
+* A condition without an entry in any of these steps is left out of them, and a ``WARNING`` says so.
+  A later step still reads its files: if they are not below the working directory, for example from
+  an earlier run, a run stops with ``Config invalid: The condition <condition> has no entry in
+  <steps>: ... Later steps read files of it that are not there: <file> (read by <steps>). ...``.
+  The same text is a ``WARNING`` with ``--save``. The files are those of the combination of tools
+  of the run, ``MAPPED/<combination>/<condition>/<sample>_mapped_*``, or the trimmed reads in
   ``TRIMMED_FASTQ`` for a step that reads these. The check does not look at the results of the
   later steps: a condition whose results are there, but not its mapped files, stops a run as well.
+* Every tool in 'TOOLS' of these and of the postprocessing steps runs for all conditions with an
+  entry in the step, and needs an entry with ``OPTIONS`` there. A condition without one stops MONSDA, in a run and with ``--save``,
+  with ``Config invalid: <STEP>: <conditions> have no entry with OPTIONS for <tool>. ...``. Only
+  the MACS tools of PEAKS run for the conditions with an entry for them. An entry for a tool that is
+  not in 'TOOLS' does not run, which is a ``WARNING``.
 * A comparison of DE, DEU, DAS or DTU that names a group which only conditions without an entry in
   the step have stops MONSDA, in a run and with ``--save``, with ``Config invalid: <STEP>: the
   comparison <name> of <STEP>.COMPARABLE names the group <group>. The condition(s) ... have no

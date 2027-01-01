@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("snakemake")
 
-from test_resolve import ID, MIXES, REPO, ROWS, add_step, cfg, changed, chip, chipseq, every_step, template, two  # noqa: E402
+from test_resolve import ID, MIXES, REPO, ROWS, add_step, cfg, changed, chip, chipseq, every_step, mappers, template, two  # noqa: E402
 
 from snakemake.common.configfile import load_configfile  # noqa: E402
 
@@ -85,13 +85,13 @@ def test_the_engine_is_named_where_the_other_one_can_do_it():
 
 def test_the_mapper_is_named_where_it_makes_the_difference():
     config = two("paired", "paired", "COUNTING", "countreads")
-    config["MAPPING"]["TOOLS"]["hisat2"] = "hisat2"
-    config["MAPPING"][ID]["wt"]["hisat2"] = {"SEQUENCING": "paired,rf"}
+    mappers(config, "star", "hisat2")
+    config["MAPPING"][ID]["wt"]["hisat2"]["SEQUENCING"] = "paired,rf"
     (text,) = problems(config)
     assert "(T/ko: unstranded; T/wt: rf) with the mapper hisat2. " in text
     config["SETTINGS"][ID]["ko"]["SEQUENCING"] = "single"
     assert [re.findall(r" with the mapper (\w+)\.", x) for x in problems(config)] == [["star"], ["hisat2"]]
-    del config["MAPPING"][ID]["wt"]["hisat2"]
+    del config["MAPPING"][ID]["wt"]["hisat2"]["SEQUENCING"]
     assert len(problems(config)) == 1 and "mapper" not in problems(config)[0]
 
 
@@ -108,7 +108,7 @@ def test_a_step_that_is_not_generated_is_not_compared(step, tool, key, mapper):
     config = two("paired", "paired", step, tool, options={"ko": {key: "a"}, "wt": {key: "b"}})
     for tools, steps, refused in (((mapper,), "MAPPING", 1), (("hisat2",), "MAPPING", 0), (("hisat2", mapper), "MAPPING", 1),
                                   (("hisat2",), "", 1)):
-        config["MAPPING"]["TOOLS"] = dict.fromkeys(tools, "x")
+        mappers(config, *tools)
         config["WORKFLOWS"] = f"{steps},{step}".strip(",")
         assert len(problems(config, "nf")) == refused
 
@@ -291,7 +291,7 @@ def test_a_word_a_tool_does_not_know_stops_also_if_all_agree(step, tool, value, 
 @BOTH
 def test_a_word_is_refused_only_where_the_tool_runs(engine):
     config = cfg({"ko": "single,rf", "wt": "single,SR"})
-    config["MAPPING"]["TOOLS"] = {"hisat2": "hisat2"}
+    mappers(config, "hisat2")
     config.update(WORKFLOWS="QC,MAPPING", QC={"TOOLS": {"rustqc": "rustqc"}, ID: {x: {"rustqc": {"OPTIONS": {}}} for x in ("ko", "wt")}})
     assert [x.split(":")[0] for x in problems(config, engine)] == ["QC", "MAPPING"]
     del config["QC"][ID]["wt"]
@@ -315,7 +315,7 @@ def test_the_message_says_what_to_do_about_the_word_of_hisat2():
         for engine in mr.ENGINES:
             assert problems(config, engine)[0].endswith(
                 f" and unstranded. Only hisat2 knows ff: set SEQUENCING in {step} for this step, e.g. 'paired,unstranded'.")
-        config["MAPPING"]["TOOLS"] = {"hisat2": "hisat2"}
+        mappers(config, "hisat2")
         config[step]["SEQUENCING"] = "paired,unstranded"
         assert problems(config) == problems(config, "nf") == []
     for step, tool in (("COUNTING", "kallisto"), ("PEAKS", "piranha")):
@@ -323,10 +323,11 @@ def test_the_message_says_what_to_do_about_the_word_of_hisat2():
         assert problems(config)[0].endswith(
             f" Only hisat2 knows ff: {tool} reads SEQUENCING of SETTINGS, please set ff in MAPPING only.")
         config = two("paired", "paired", step, tool)
-        config["MAPPING"].update(TOOLS={"hisat2": "hisat2"}, SEQUENCING="paired,ff")
+        mappers(config, "hisat2")
+        config["MAPPING"]["SEQUENCING"] = "paired,ff"
         assert problems(config) == problems(config, "nf") == []
     config = cfg({"wt": "single,ff"})
-    config["MAPPING"]["TOOLS"] = {"hisat2": "hisat2"}
+    mappers(config, "hisat2")
     assert problems(config)[0].endswith("for single-end reads. Known are fr, rf and unstranded.")
 
 
@@ -342,12 +343,12 @@ def test_the_message_says_which_word_means_the_same():
 def test_the_mapper_and_rustqc_know_their_words(engine):
     config = cfg({"ko": "paired,ff", "wt": "paired,ISF"})
     assert problems(config, engine) == []  # star reads none for bulk reads
-    config["MAPPING"]["TOOLS"] = {"hisat2": "hisat2", "bwa": "bwa mem"}
+    mappers(config, "hisat2", "bwa")
     (text,) = problems(config, engine)
     assert text.startswith("MAPPING: the strandedness ISF in SEQUENCING of T/wt is not known to hisat2. Known are fr, rf, ff")
     config["MAPPING"]["SEQUENCING"] = "paired"
     assert problems(config, engine) == []
-    config.update(WORKFLOWS="QC,MAPPING", QC={"TOOLS": {"fastqc": "fastqc", "rustqc": "rustqc"}, ID: {x: {"rustqc": {}} for x in ("ko", "wt")}})
+    config.update(WORKFLOWS="QC,MAPPING", QC={"TOOLS": {"rustqc": "rustqc"}, ID: {x: {"rustqc": {"OPTIONS": {}}} for x in ("ko", "wt")}})
     assert [x.split(" Known")[0] for x in problems(config, engine)] == [
         f"QC: the strandedness {x} in SEQUENCING of T/{y} is not known to rustqc." for x, y in (("ff", "ko"), ("ISF", "wt"))]
     config = cfg({"wt": "singlecell,ISF"})
@@ -385,6 +386,40 @@ def test_a_condition_without_an_entry_for_a_tool_stops(engine):
     config["PEAKS"][ID]["in"] = {}
     config["PEAKS"][ID]["igg"]["macs3"] = {}
     assert problems(config, engine) == []
+
+
+@BOTH
+@pytest.mark.parametrize("step", mp.SUB_STEPS)
+def test_every_tool_of_the_preprocessing_needs_the_entry_of_a_condition(step, engine):
+    """the generators combine all tools of TOOLS for every condition"""
+    config = add_step(cfg({"ko": "paired", "wt": "paired", "x": "paired"}), step, ["one", "two"], conds=["ko", "wt"])
+    assert problems(config, engine) == []
+    del config[step][ID]["ko"]["two"], config[step][ID]["wt"]["two"]["OPTIONS"]
+    assert problems(config, engine) == [
+        f"{step}: T/ko, T/wt have no entry with OPTIONS for two. A tool of {step} runs for every condition with an entry "
+        f'in {step}. Please add it, "OPTIONS": {{}} takes the defaults.']
+    config[step][ID]["ko"] = {"REFERENCE": "GENOMES/other.fa"}
+    assert problems(config, engine)[0].startswith(f"{step}: T/ko has no entry with OPTIONS for one.")
+
+
+@BOTH
+def test_an_entry_for_a_tool_that_is_not_in_tools_is_a_warning_in_every_step(caplog, engine):
+    config = every_step()
+    before = warned(config, caplog, engine)
+    steps = [x for x in mp.workflow_steps(config) if x in mp.SUB_STEPS + mp.POST_STEPS]
+    assert set(steps) >= {"MAPPING", *mp.POST_STEPS}
+    names = {x: [y for y in config["SETTINGS"][ID] if y in config[x][ID]] for x in steps}
+    for step in steps:
+        config[step][ID][names[step][0]]["other"] = {"OPTIONS": {}}
+    text = "an entry for other, which is not in TOOLS of {0} and does not run."
+    got = [x for x in warned(config, caplog, engine) if x not in before]
+    assert got == [f"{x}: T/{names[x][0]} has " + text.format(x) for x in steps]
+    config["COUNTING"][ID][names["COUNTING"][1]]["other"] = {"OPTIONS": {}}
+    both = ", ".join(f"T/{x}" for x in names["COUNTING"][:2])
+    assert f"COUNTING: {both} have " + text.format("COUNTING") in warned(config, caplog, engine)
+    for name in names["COUNTING"]:  # a tool of the condition itself
+        config["COUNTING"][ID][name]["POSTENV"] = "other"
+    assert not [x for x in warned(config, caplog, engine) if x.startswith("COUNTING: ") and "other" in x]
 
 
 # --------------------------------------------------------------------------- #

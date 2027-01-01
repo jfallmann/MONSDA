@@ -733,6 +733,30 @@ def _entry_problems(config: dict, run: Run, compared: list) -> list:
     return problems
 
 
+def _pre_runs(config: dict, step: str) -> list:
+    """a Run per tool of a pre-processing step: each runs for all conditions with an entry in it"""
+    conditions = mp.get_conditions(config) if step in mp.SUB_STEPS else ()
+    conditions = tuple(tuple(x) for x in conditions if mp._step_has_entry(config, step, x))
+    tools = _node(config, step, ("TOOLS",)) if conditions else ()
+    return [Run(step, x, None, conditions) for x in tools]
+
+
+def _unused_entries(config: dict, step: str) -> list:
+    """a warning per tool that conditions have an entry for, but that the step does not run"""
+    unused, tools = dict(), _node(config, step, ("TOOLS",))
+    for condition in mp.get_conditions(config) if step in mp.SUB_STEPS + mp.POST_STEPS else ():
+        entry = _node(config, step, condition)
+        run = (*tools, entry.get("POSTENV"))
+        for tool, node in entry.items():
+            if mu.dict_inst(node) and "OPTIONS" in node and tool not in run:
+                unused.setdefault(tool, list()).append(condition_name(condition))
+    return [
+        f"{step}: {', '.join(names)} ha{'ve' if len(names) > 1 else 's'} an entry for {tool}, "
+        + f"which is not in TOOLS of {step} and does not run."
+        for tool, names in unused.items()
+    ]
+
+
 def _library_warnings(config: dict, run: Run, compared: list) -> list:
     """comparisons between groups of other libraries: a run that can count them can not tell
     the difference between the libraries from that between the groups"""
@@ -768,7 +792,7 @@ def _library_warnings(config: dict, run: Run, compared: list) -> list:
 
 
 def check_runs(config: dict, engine: str) -> list:
-    """what the conditions of a post-processing run have to share, before anything is generated
+    """what the conditions of a run need and have to share, before anything is generated
 
     Parameters
     ----------
@@ -781,8 +805,9 @@ def check_runs(config: dict, engine: str) -> list:
     Returns
     -------
     list
-        the warnings that were logged: comparisons of groups that differ in read
-        layout or strandedness, in a run that can count them
+        the warnings that were logged: an entry for a tool the step does not run,
+        and comparisons of groups that differ in read layout or strandedness, in
+        a run that can count them
 
     Raises
     ------
@@ -804,6 +829,10 @@ def check_runs(config: dict, engine: str) -> list:
                 layouts = _tool_layouts(config, step, tool)
                 for text in _strand_problems(step, engine, tool, layouts):
                     problems.setdefault(text, dict())[tool] = None
+            for run in _pre_runs(config, step):
+                for text in _entry_problems(config, run, run.conditions):
+                    problems.setdefault(text, dict())[run.tool] = None
+            warnings += _unused_entries(config, step)
             mappers = post_mappers(config, step)
             for run in post_runs(config, step) if mappers else []:
                 tool, key = run.tool, (run.setname, run.conditions)
