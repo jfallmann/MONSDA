@@ -3582,10 +3582,11 @@ def nf_fetch_params(
                 retconf[x + "COUNTTOOL"] = mp.tool_params(
                     SAMPLES[0], None, config, x, XENV
                 )["OPTIONS"].get("COUNTTOOL", "featureCounts")
-                if x == "DAS" and XBIN == "DIEGO.py":
+                if x == "DAS" and XENV.split("_")[0] == "diego":
+                    dedup = "_dedup" if rundedup else ""
                     cnd = [
-                        f"Featurecounts/{x}_mapped_sorted_unique.counts.gz"
-                        for x in LONGSAMPLES
+                        f"DAS/{retconf['SCOMBO']}/Featurecounts/{s}_mapped_sorted_unique{dedup}.counts.gz"
+                        for s in LONGSAMPLES
                     ]
                     retconf[x + "SAMPLES"] = (
                         "'"

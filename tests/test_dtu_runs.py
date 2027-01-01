@@ -195,18 +195,19 @@ def test_long_reads_are_quantified_from_the_mapped_reads_with_both_engines(tmp_p
 # --------------------------------------------------------------------------- #
 
 
-def _analysis(root, step, tool, comparable=None):
-    """A config with one tool of a step and the BAM files it starts from"""
+def _analysis(root, step, tool, comparable=None, dedup=False):
+    """A config with one tool of a step and the BAM files it starts from, dedup: after DEDUP"""
     entry = {tool: {"OPTIONS": {}}}
     (root / "anno.gtf.gz").write_bytes(gzip.compress(b'chr1 x exon 11 60 . + . gene_id "g1";\n' * 3))
     for group in "ab":
-        bam = root / f"MAPPED/E/{group}/{group}1_mapped_sorted_unique.bam"
+        bam = root / f"MAPPED/{'umitools/' * dedup}E/{group}/{group}1_mapped_sorted_unique{'_dedup' * dedup}.bam"
         bam.parent.mkdir(parents=True)
         bam.write_text("bam\n")
     return {
-        "WORKFLOWS": step, "MAXTHREADS": "2", "BINS": str(root / "bins"),
+        "WORKFLOWS": "DEDUP," * dedup + step, "MAXTHREADS": "2", "BINS": str(root / "bins"),
         "SETTINGS": {"E": {x: {"SAMPLES": [f"{x}1"], "GROUPS": [x], "SEQUENCING": "single", "ANNOTATION": {"GTF": "anno.gtf.gz", "GFF": ""}} for x in "ab"}},
         step: {"TOOLS": {tool: f"Analysis/{step}/{tool.upper()}{'.py' if tool == 'diego' else '.R'}"}, "COMPARABLE": comparable or {COMP: [["a"], ["b"]]}, "CUTOFFS": {"padj": "0.05", "lfc": "1"}, "E": {"a": entry, "b": entry}},
+        **({"DEDUP": {"TOOLS": {"umitools": "umi_tools"}, "E": {x: {"umitools": {"OPTIONS": {}}} for x in "ab"}}} if dedup else {}),
     }
 
 
@@ -233,31 +234,44 @@ for comp in "${comps[@]%%:*}"; do
 done
 echo session | gzip > "DEU_DEXSEQ_${combi}_SESSION.gz"
 """
+# the result of a comparison is its base condition and its list of samples
+FAKE_DIEGO = r"""#!/bin/bash
+while (( $# )); do case "$1" in -b) list=$2 ;; -x) base=$2 ;; -f) figure=$2 ;; esac; shift; done
+text="$base of $(tr '\n\t' ',=' < "$list") in $(wc -l) rows"
+if [[ -n "$figure" ]]; then echo "$text" > "$figure.pdf"; else printf 'gene\tsignificant\n%s\tyes\n' "$text"; fi
+"""
 # what a tool leaves for one comparison, next to the files of all comparisons
 RESULTS = {
-    "dexseq": ("DEXSeqReport__{0}/DEXSeq__{0}.html DEXSeqReport__{0}/files/g_table_1.html Figures/DEU_DEXSEQ__{0}_figure_DispEsts.png "
-               "Figures/DEU_DEXSEQ__{0}_figure_plotMA.png Figures/DEU_DEXSEQ__{0}_list_sigGroupsFigures.tsv Tables/DEU_DEXSEQ__{0}_table_results.tsv.gz "
-               "Tables/Sig_DEU_DEXSEQ__{0}_table_results.tsv.gz Tables/SigUP_DEU_DEXSEQ__{0}_table_results.tsv.gz Tables/SigDOWN_DEU_DEXSEQ__{0}_table_results.tsv.gz"),
+    "diego": ("Figures/DAS_DIEGO_{0}_figure_dendrogram.pdf Figures/DAS_DIEGO_{0}_figure_dendrogram.png Tables/DAS_DIEGO_{0}_table_results.csv "
+              "Tables/Sig_DAS_DIEGO_{0}_table_results.csv Tables/{0}_contrast.txt"),
+    "dexseq": ("DEXSeqReport_{0}/DEXSeq_{0}.html DEXSeqReport_{0}/files/g_table_1.html Figures/DEU_DEXSEQ_{0}_figure_DispEsts.png "
+               "Figures/DEU_DEXSEQ_{0}_figure_plotMA.png Figures/DEU_DEXSEQ_{0}_list_sigGroupsFigures.tsv Tables/DEU_DEXSEQ_{0}_table_results.tsv.gz "
+               "Tables/Sig_DEU_DEXSEQ_{0}_table_results.tsv.gz Tables/SigUP_DEU_DEXSEQ_{0}_table_results.tsv.gz Tables/SigDOWN_DEU_DEXSEQ_{0}_table_results.tsv.gz"),
 }
 
 
 @pytest.mark.engine
-@pytest.mark.parametrize("step,tool", [("DEU", "dexseq")])
-def test_results_of_every_comparison_are_the_same_with_both_engines(tmp_path, bindir, monkeypatch, tree_paths, step, tool):
+@pytest.mark.parametrize("step,tool,dedup", [("DEU", "dexseq", False), ("DAS", "diego", False), ("DAS", "diego", True)])
+def test_results_of_every_comparison_are_the_same_with_both_engines(tmp_path, bindir, monkeypatch, tree_paths, step, tool, dedup):
     comps = {"day_7_ko-vs-day_0": [["a"], ["b"]], "day_8_ko-vs-day_0": [["b"], ["a"]]}
     (bindir / "featureCounts").write_text(FAKE_FC)
     (bindir / "Rscript").write_text(FAKE_SUMMARY + FAKE_DEXSEQ)
+    (bindir / "convert").write_text('#!/bin/bash\ncp "${@: -2:1}" "${@: -1}"\n')
+    (bindir / "convert").chmod(0o755)
     left = []
     for engine in ("smk", "nf"):
         root = tmp_path / engine
         root.mkdir()
-        config = _analysis(root, step, tool, comps)
+        config = _analysis(root, step, tool, comps, dedup)
         shutil.copytree(REPO / "scripts", root / "bins")
         # the annotation of the exons, HTSeq is not in the environment of the tests
         (root / "bins/Analysis/DEU/prepare_deu_annotation.py").write_text('#!/bin/bash\ngzip -c < /dev/null | tee "${@: -3:1}" > "${@: -1}"\n')
+        (root / "bins/Analysis/DAS/DIEGO.py").write_text(FAKE_DIEGO)
         done, found = _run(config, root, bindir, monkeypatch, engine, step)
         assert done.returncode == 0, done.stdout + done.stderr
         left.append({path: text for path, text in found.items() if "/Featurecounts/" not in path})
     assert sorted(left[1]) == sorted(left[0])
     assert left[1] == left[0]
-    assert {f"{tool}_{step}/{x}" for comp in comps for x in RESULTS[tool].format(comp).split()} <= set(left[1])
+    combo = "umitools" * dedup
+    names = {f"{tool}_{step}/{x}" for comp in comps for x in RESULTS[tool].format(f"{combo}_{comp}").split()}
+    assert {str(Path(combo) / x) for x in names} <= set(left[1])
