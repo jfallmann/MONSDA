@@ -2972,7 +2972,8 @@ def _nf_index(config, step, tool, sample, reference, annotation, decoy, ending):
 
     <step>UIDX is the index the run reads: FINISHED_INDEX of the sub-config, which
     has to be there (<step>FINISHED), or the one the template builds if it is not
-    there, named by what it is made of, as in the .smk file of the tool.
+    there. Its name is made of the text of the config, not of absolute paths: all
+    directories with the same GENOMES share it, and for COUNTING both engines.
     <step>IDX is the link to the latest index that was built for the tool.
     """
     refdir = os.path.dirname(reference) if reference else ""
@@ -2982,7 +2983,7 @@ def _nf_index(config, step, tool, sample, reference, annotation, decoy, ending):
         # not the name of an index that was built without its decoys
         keydict["DECOY"] = f"-d {decoy}"
     if tool == "simpleaf":
-        keydict["ANNOTATION"] = os.path.abspath(annotation) if annotation else annotation
+        keydict["ANNOTATION"] = annotation
     name = f"{tool}_{mu.get_dict_hash(keydict)}"
     finished = config.get("FINISHED_INDEX")
     return {
@@ -3424,9 +3425,9 @@ def nf_fetch_params(
                     ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
                 )  # by default GTF format
             if XDECOY and not mu.dict_inst(XDECOY):
-                DECOY = os.path.abspath(XDECOY)
+                DECOY = XDECOY
             elif mu.dict_inst(DECOY) and DECOY.get(XENV):
-                DECOY = os.path.abspath(DECOY.get(XENV))
+                DECOY = DECOY.get(XENV)
             else:
                 DECOY = None
             if REF:
@@ -3447,7 +3448,7 @@ def nf_fetch_params(
             retconf[x + "REF"] = REFERENCE
             retconf[x + "REFDIR"] = REFDIR
             retconf[x + "ANNO"] = ANNOTATION
-            retconf[x + "DECOY"] = DECOY
+            retconf[x + "DECOY"] = os.path.abspath(DECOY) if DECOY else None
 
     # DE/DEU/DAS/DTU Variables
     for x in ["DE", "DEU", "DAS", "DTU"]:
@@ -3491,9 +3492,9 @@ def nf_fetch_params(
                     ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
                 )  # by default GTF format
             if XDECOY and not mu.dict_inst(XDECOY):
-                DECOY = os.path.abspath(XDECOY)
+                DECOY = XDECOY
             elif mu.dict_inst(DECOY) and DECOY.get(XENV):
-                DECOY = os.path.abspath(DECOY.get(XENV))
+                DECOY = DECOY.get(XENV)
             else:
                 DECOY = None
             log.debug(
@@ -3590,7 +3591,7 @@ def nf_fetch_params(
             retconf[x + "REF"] = REFERENCE
             retconf[x + "REFDIR"] = REFDIR
             retconf[x + "ANNO"] = ANNOTATION
-            retconf[x + "DECOY"] = DECOY
+            retconf[x + "DECOY"] = os.path.abspath(DECOY) if DECOY else None
 
     # CIRCS Variables
     if "CIRCS" in config:

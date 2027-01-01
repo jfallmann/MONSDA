@@ -133,25 +133,35 @@ def test_snakemake_builds_no_index_over_one_of_its_own_that_is_given(rundir, ste
         assert out.count(f" {path}{'/index' if tool == 'simpleaf' else ''} ") == 4, out
 
 
-@pytest.mark.parametrize("tool, trimming, key, value, other", [
-    ("salmon", False, "DECOY", "", None),
-    ("salmon", False, "DECOY", {"salmon": "GENOMES/decoys.txt"}, "-d {}/GENOMES/decoys.txt"),
-    ("salmon", True, "DECOY", {"salmon": "GENOMES/decoys.txt"}, "-d {}/GENOMES/decoys.txt"),
-    ("simpleaf", True, "ANNOTATION", {"GTF": "GENOMES/t.gtf.gz", "GFF": ""}, "{}/GENOMES/t.gtf.gz"),
-    ("simpleaf", True, "ANNOTATION", {"GTF": "GENOMES/new.gtf.gz", "GFF": ""}, "{}/GENOMES/new.gtf.gz"),
+@pytest.mark.parametrize("step, tool, trimming, key, value, text", [
+    ("COUNTING", "salmon", False, "DECOY", "", None),
+    *(("COUNTING", "salmon", x, "DECOY", y, f"-d {y}") for x in (False, True) for y in ("GENOMES/one.txt", "GENOMES/two.txt")),
+    *((*x, True, "DECOY", "GENOMES/one.txt", "GENOMES/one.txt") for x in TOOLS if x[1] not in ("salmon", "simpleaf")),
+    *(("COUNTING", "simpleaf", True, "ANNOTATION", {"GTF": x, "GFF": ""}, x) for x in ("GENOMES/t.gtf.gz", "GENOMES/new.gtf.gz")),
 ])
-def test_both_engines_name_a_built_index_by_what_it_is_made_of(rundir, tool, trimming, key, value, other):
-    """a decoy list or another annotation gives another index, and not one that was built without it"""
-    trimmed_files()
+def test_an_index_is_named_by_the_text_of_the_config(rundir, monkeypatch, step, tool, trimming, key, value, text):
+    """one index for all directories with the same GENOMES and for both engines (DTU: one for each), another
+    one for other decoys or another annotation, and not the one that was built without its decoys"""
     Path("GENOMES/new.gtf.gz").write_text("")
-    conf = config("COUNTING", tool, trimming=trimming)
+    Path("second").mkdir()
+    for name in ("GENOMES", "FASTQ"):
+        Path("second", name).symlink_to(rundir / name)
+    conf = config(step, tool, trimming=trimming)
     for leaf in conf["SETTINGS"]["T"].values():
-        leaf[key] = value
-    (built,) = INDEX_RULE.findall(dry_run(generate(conf, "COUNTING", "smk")))
-    names = set(re.findall(rf"/INDICES/({tool}_\w+)", built))
-    *_, para = generate(conf, "COUNTING", "nf")
-    made_of = {"INDEX": "", "REF": "GENOMES/t.fa.gz", "DECOY": None, "ENV": tool, key: other and other.format(rundir)}
-    assert names == {para["COUNTINGUIDXNAME"]} == {f"{tool}_{mu.get_dict_hash(made_of)}"}
+        leaf[key] = {tool: value} if key == "DECOY" else value
+    made_of = {"INDEX": "", "REF": "GENOMES/t.fa.gz", "DECOY": None, "ENV": tool, key: text}
+    for directory in (rundir, rundir / "second"):
+        monkeypatch.chdir(directory)
+        trimmed_files()
+        *_, para = generate(conf, step, "nf")
+        assert para[step + "UIDXNAME"] == f"{tool}_{mu.get_dict_hash(made_of)}"
+        # the path the tool is given does not depend on the directory it runs in
+        assert para[step + "DECOY"] == (f"{directory}/{value}" if key == "DECOY" and value else None)
+        (built,) = INDEX_RULE.findall(dry_run(generate(conf, step, "smk")))
+        name = para[step + "UIDXNAME"]
+        if step == "DTU":
+            name = f"salmon_{mu.get_dict_hash({**made_of, 'ENV': tool + '_DTU'})}"
+        assert f"/INDICES/{name}" in built, built
 
 
 @pytest.mark.parametrize("step, tool", TOOLS)
