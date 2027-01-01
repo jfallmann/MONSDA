@@ -1,0 +1,50 @@
+"""The CLIP peak callers peaks, piranha and scyphy: the shell text of their rules, in both engines."""
+
+import gzip
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from test_template_errors import WORKFLOWS, _gz, _scripts, _smk_shell
+
+CALLERS = ["peaks", "piranha", "scyphy"]
+
+# What bedtools bamtobed prints for a fragment of an RNA of the plus strand: a mate has the suffix
+# /1 or /2, a single-end read has none
+FORWARD, REVERSE = "chr1\t100\t130\tr{}\t60\t+\n", "chr1\t170\t200\tr{}\t60\t-\n"
+READS = {
+    ("single", "fr"): FORWARD.format(""),
+    ("single", "rf"): REVERSE.format(""),
+    ("paired", "fr"): FORWARD.format("/1") + REVERSE.format("/2"),
+    ("paired", "rf"): FORWARD.format("/2") + REVERSE.format("/1"),
+}
+
+
+def _bash(script, cwd):
+    result = subprocess.run(["bash", "-uec", script], cwd=cwd, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    return result
+
+
+def _nf_script(tool, process, number=0, **values):
+    """A script of a process, its variables filled by name."""
+    script = [x for name, x in _scripts(WORKFLOWS / f"{tool}.nf") if name == process][number]
+    for name, value in dict({"{task.cpus}": 1, "{sortmem}": 1}, **values).items():
+        script = script.replace(f"${name}", str(value))
+    return script
+
+
+@pytest.mark.parametrize("layout,stranded", READS)
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("tool", CALLERS)
+def test_reads_get_the_strand_of_the_rna(tmp_path, tool, engine, layout, stranded):
+    (tmp_path / "TMP").mkdir()
+    (tmp_path / "reads").write_text(READS[layout, stranded])
+    if engine == "smk":
+        script = _smk_shell(f"{tool}.smk", "BamToBed", int(stranded == "rf"), input=["r.bam"], output=["r.bed.gz"],
+                            log="log", params=SimpleNamespace(sortmem=1))[-1]
+    else:
+        script = _nf_script(tool, "BamToBed", int(stranded != "rf"), bam="r.bam", fo="r.bed.gz", ol="log")
+    _bash("bedtools(){ cat reads; }; " + script, tmp_path)
+    assert {x.split("\t")[5] for x in _gz(tmp_path / "r.bed.gz").splitlines()} == {"+"}
