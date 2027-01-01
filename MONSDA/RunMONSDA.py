@@ -833,8 +833,9 @@ def run_snakemake(
         sys.exit(1)
 
 
-# bytes an argument of a process can have on Linux. runjob hands a whole call to sh as one
-ARG_LIMIT = 128 * 1024
+# an argument of a process can have 128 KB on Linux. runjob hands a whole call to sh as one,
+# and the start script of Nextflow exports it with a few words of its own
+ARG_LIMIT = 120 * 1024
 
 
 def _nextflow_call(job, workdir, argslist):
