@@ -229,10 +229,16 @@ Each step listed in `WORKFLOWS` needs:
     by that tool, not in that tool's hub, but its samples can still be named
     as control of an IP of another condition. To skip a MACS tool for a
     condition, omit that tool's entry there. An existing but empty entry
-    (`{}`) is not a skip, the tool runs without options. This holds for
-    `macs2`/`macs3` only: other peak callers need an entry for each
-    condition, and a condition without any `PEAKS` entry is only skipped if
-    all `PEAKS` tools are `macs2`/`macs3`.
+    (`{}`) is not a skip, the tool runs without options. That the entry
+    decides per tool holds for `macs2`/`macs3` only.
+- A condition without any entry in the section of a post-processing step
+  (`COUNTING`, `TRACKS`, `PEAKS`, `DE`, `DEU`, `DAS`, `DTU`, `CIRCS`,
+  `FUSIONS`) is left out of the step, which runs for the others; MONSDA logs a
+  warning. For `DE` on consensus peaks only a condition without samples to
+  count can be left out. A comparison of `DE`, `DEU`, `DAS` or `DTU` that names
+  a group only such conditions have, or less than two groups left without
+  `COMPARABLE`, stops MONSDA at startup. The steps before (`QC`, `TRIMMING`,
+  `MAPPING`, `DEDUP`) need an entry for every condition.
 
 ## Analysis sets (`SET` in `SETTINGS`)
 
@@ -559,7 +565,8 @@ agree" options between conditions, a control that `SETTINGS` lists but that
 has no FASTQ file (checked on the files before the first step),
 another `COUNTTOOL` than
 featureCounts, a condition without `DE` entry that holds samples to
-count, a comparison of `DE.COMPARABLE` that names a group without a counted
+count (DE on peaks), a comparison that loses a group because its conditions have
+no entry in the step, a comparison of `DE.COMPARABLE` that names a group without a counted
 sample, a sample of the DE step on peaks without called peaks that is not in
 `DE.EXCLUDE`, samples that get the same label, and what the conditions of one run
 have to share but for `SEQUENCING` (`REFERENCE`, `ANNOTATION`, the groups of a

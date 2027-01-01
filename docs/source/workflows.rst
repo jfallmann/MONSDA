@@ -1893,6 +1893,12 @@ Counting and differential analyses:
   ``<sample>_counts.gz``, as with TRIMMING. Until now it asked for ``<sample>_counts.sf.gz``,
   which no rule writes, and ended with an ``InputFunctionException`` before its first job.
 
+* A condition without an entry in the section of a postprocessing step is left out of the step,
+  with a warning, and the step runs for the other conditions, with Snakemake and with Nextflow.
+  Until now this was so for PEAKS with ``macs2`` or ``macs3`` only, no workflow was
+  generated for any other step. A comparison of DE, DEU, DAS or DTU that loses a group this
+  way stops MONSDA at startup, see :ref:`config-startup-checks`.
+
 Tracks and peaks:
 
 * ``unstranded`` as the strand in ``SEQUENCING`` of a step, for example

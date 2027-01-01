@@ -293,6 +293,14 @@ paths. A list is added with its first entry, at the comment line of its area.
   `<sample>_counts.gz`, as with TRIMMING. Before, it ended with an
   `InputFunctionException` before its first job.
 
+- A condition without an entry in the section of a post-processing step is left
+  out of it with a warning (`Condition <condition> has no entry for <STEP>,
+  skipping <STEP> for its samples`), both engines. Before, only PEAKS with
+  `macs2`/`macs3` did so, no workflow was generated for any other step. A
+  comparison of DE, DEU, DAS or DTU that names a group only such
+  conditions have stops MONSDA at startup (`Config invalid: <STEP>: the
+  comparison ...`).
+
 **Tracks and peaks.**
 
 - `unstranded` as the strand in `SEQUENCING` of a step (e.g.

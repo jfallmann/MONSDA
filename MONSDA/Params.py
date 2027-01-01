@@ -6130,6 +6130,57 @@ NO_REP_STATEMENT = (
 )
 
 
+def check_compared_groups(config: dict) -> None:
+    """a comparison whose group is only in conditions without an entry in the step
+
+    DE, DEU, DAS and DTU leave a condition without an entry in their section
+    out. A group that only such conditions have gets no column in the count
+    table, and R would stop on a comparison that names it after the mapping and
+    the counting. DE on consensus peaks is checked in check_de_counton.
+
+    Raises
+    ------
+    ConfigError
+        for a comparison of COMPARABLE that names such a group, and without
+        COMPARABLE if the conditions left have less than two groups and all
+        conditions have more
+    """
+    logid = scriptname + ".Params_check_compared_groups: "
+    for step in [x for x in REPLICATE_STEPS if x in workflow_steps(config)]:
+        conditions = sequencing_keysets(config)
+        without = [x for x in conditions if not _step_has_entry(config, step, x)]
+        if (
+            not without
+            or len(without) == len(conditions)
+            or (step == "DE" and de_counton(config) == "peaks")
+        ):
+            continue
+        run = [x for x in conditions if x not in without]
+        every, left = (
+            {x for x in peak_groups(_settings_samples(config, y, step), config) if x}
+            for y in (conditions, run)
+        )
+        comparable = config[step].get("COMPARABLE")
+        lost = [
+            f"the comparison {name} of {step}.COMPARABLE names the group {part}"
+            for name, group in _comparable_groups(comparable)
+            for part in ([group] if group in every else group.split("+"))
+            if part in every - left
+        ]
+        if not comparable and len(left) < 2 <= len(every):
+            lost = [f"{step} has no COMPARABLE and less than two groups left to compare"]
+        if lost:
+            msg = (
+                f"{step}: {'; '.join(dict.fromkeys(lost))}. The condition(s) "
+                + f"{', '.join(os.sep.join(x) for x in without)} have no entry in {step} and "
+                + "are left out of it, groups of the other conditions: "
+                + f"{', '.join(sorted(left)) or 'none'}. Please give them an entry in "
+                + f"{step}{' or take the comparison out' if comparable else ''}."
+            )
+            log.error(logid + msg)
+            raise mu.ConfigError(msg)
+
+
 def check_de_replicates(config: dict) -> list:
     """warn for a compared group with a single sample, before anything is generated
 

@@ -137,6 +137,11 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   reads the reference next to the index, and the index of another reference path is not the one
   of this run. The check does not look at the outputs, so a directory in which everything is
   done stops as well if a file the config names was removed.
+* A comparison of DE, DEU, DAS or DTU that names a group which only conditions without an entry in
+  the step have stops MONSDA, in a run and with ``--save``, with ``Config invalid: <STEP>: the
+  comparison <name> of <STEP>.COMPARABLE names the group <group>. The condition(s) ... have no
+  entry in <STEP> and are left out of it, ...``. Without 'COMPARABLE' at least two groups have to
+  be left.
 * A group of 'GROUPS' with a single sample that takes part in a comparison of DE, DEU, DAS or DTU
   does not stop MONSDA. It is a ``WARNING``, in a run and with ``--save``, that names the group,
   its sample and the comparisons: these steps need replicates, at least two samples in every
@@ -233,7 +238,9 @@ Here ``WT_ip1`` is called with ``WT_input1`` as control and ``WT_ip2`` with ``WT
 
 The bigWig tracks of all conditions of a 'MACS' run are collected in one UCSC track hub per tool combination, written to 'TRACKS/PEAKS/<combo>/hub.txt', 'genomes.txt' and 'trackdb.txt'. Name and labels of the hub are the conditions of the run, path separators replaced by '_', sorted and joined with '-' (e.g. 'Ecoli_KO-Ecoli_WT'). Track names and short labels start with the condition of the sample (e.g. 'Ecoli_KO_sample_peak_sorted'), so samples of the same name in several conditions stay distinct. With analysis sets (:ref:`config-sets`) every set has its own hub, named after the set, below 'TRACKS/PEAKS/<combo>/' of the set.
 
-A condition without an entry for 'macs2' or 'macs3' under 'PEAKS' is skipped for that tool: the tool calls no peaks for its samples and the condition is not part of the hub of that tool, **MONSDA** logs the skipped condition and tool when the workflows are generated. This is decided per tool, a condition that is configured for 'macs2' only runs with 'macs2' and is skipped for 'macs3'. An entry that exists but is empty is not a skip, the tool then runs without options. The samples of a skipped condition can still be named as control of an IP of another condition in 'COMPARABLE'. This applies to 'macs2' and 'macs3' only, every other tool needs an entry for each condition. A condition without any entry under 'PEAKS' is only skipped if all 'PEAKS' tools are 'macs2' or 'macs3'. The hub is written by one job after the tracks of all samples exist, so a failed sample leaves no hub.
+A condition without an entry for 'macs2' or 'macs3' under 'PEAKS' is skipped for that tool: the tool calls no peaks for its samples and the condition is not part of the hub of that tool, **MONSDA** logs the skipped condition and tool when the workflows are generated. This is decided per tool, a condition that is configured for 'macs2' only runs with 'macs2' and is skipped for 'macs3'. An entry that exists but is empty is not a skip, the tool then runs without options. The samples of a skipped condition can still be named as control of an IP of another condition in 'COMPARABLE'. That the entry decides per tool applies to 'macs2' and 'macs3' only. For every other tool a condition with an entry for any tool of the step takes part. The hub is written by one job after the tracks of all samples exist, so a failed sample leaves no hub.
+
+A condition without any entry in the section of a postprocessing step (COUNTING, TRACKS, PEAKS, DE, DEU, DAS, DTU, CIRCS, FUSIONS) is left out of this step, which runs for the other conditions. **MONSDA** logs ``Condition <condition> has no entry for <STEP>, skipping <STEP> for its samples`` when the workflows are generated. For DE on consensus peaks see :ref:`de-on-peaks`: only a condition without samples to count can be left out there.
 
 For everything else please refer to the :ref:`tutorials`, the :ref:`condition-tree<condition-tree>` and the :ref:`Workflow Overview<WFoverview>`.
 
