@@ -473,12 +473,19 @@ def _published(root, tops=("PEAKS", "QC", "LOGS")):
     }
 
 
+def _content(path):
+    """The bytes of a file, those of a gzip file unpacked: its header holds the second it was
+    made. By the first bytes, the fake tools write text into some files named .gz."""
+    data = path.read_bytes()
+    return gzip.decompress(data) if data.startswith(b"\x1f\x8b") else data
+
+
 def _assert_same(nf, smk):
     published, expected = _published(nf), _published(smk)
     assert sorted(published) == sorted(expected)
     assert published == expected
     for path in published:
-        assert (nf / path).read_bytes() == (smk / path).read_bytes(), path
+        assert _content(nf / path) == _content(smk / path), path
     return published
 
 
