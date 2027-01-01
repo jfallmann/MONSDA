@@ -343,6 +343,11 @@ def de(ko, wt, counttools=("featureCounts", "featureCounts"), **keys):
     return two(ko, wt, "DE", "deseq2", options=options, **keys)
 
 
+def on_bam(ko, wt, **options):
+    """salmon that is to quantify the BAM files of the mapper, options of ko"""
+    return two(ko, wt, "COUNTING", "salmon", options={"ko": {"BAM": "genome", **options}, "wt": {"BAM": "genome"}})
+
+
 def chip(**keys):
     """single-end next to paired-end, a narrow next to a broad mark, MACS and DE on the peaks"""
     config = two("paired", "single", "PEAKS", "macs3", **keys, options={
@@ -391,8 +396,11 @@ MIXES = {
         lambda: two("paired", "single", "COUNTING", "salmon", SEQUENCING="paired"), "COUNTING",
         "the read layout of SETTINGS (T/ko: paired; T/wt: single)"),
     "salmon on BAM files reads no layout and no index": (
-        lambda: two({"SEQUENCING": "paired,rf", "DECOY": {"salmon": "one"}}, "single", "COUNTING", "salmon", options={
-            "ko": {"BAM": "genome", "INDEX": "-k 25"}, "wt": {"BAM": "genome"}}), "COUNTING", None),
+        lambda: changed(on_bam({"SEQUENCING": "paired,rf", "DECOY": {"salmon": "one"}}, "single", INDEX="-k 25"),
+                        "WORKFLOWS", value="TRIMMING,MAPPING,COUNTING"), "COUNTING", None),
+    "salmon without TRIMMING, Snakemake counts the FASTQ files": (
+        lambda: on_bam("paired,rf", "paired"), "COUNTING",
+        ("the strandedness of SETTINGS (T/ko: rf; T/wt: unstranded)", None)),
     "salmon, BAM next to FASTQ files": (
         lambda: two("paired", "single", "COUNTING", "salmon", options={"ko": {"BAM": "genome"}}), "COUNTING",
         "the read layout of SETTINGS (T/ko: paired; T/wt: single) and in OPTIONS.BAM (T/ko: genome; T/wt: not set)"),
