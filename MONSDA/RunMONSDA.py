@@ -1380,6 +1380,7 @@ def main():
         try:
             load_postde_config(config)
         except ValueError as err:
+            log.error("DE.POSTDE config invalid: " + str(err))
             sys.exit("DE.POSTDE config invalid: " + str(err))
 
         # Analysis sets (SET in SETTINGS) and what the conditions of one run of a

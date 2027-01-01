@@ -306,6 +306,8 @@ paths. A list is added with its first entry, at the comment line of its area.
   MONSDA (`Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA.
   Known steps: ...`), also with `--save`. Before, it was left out of the run
   without a message.
+- `POSTDE` at the top level of the config stops MONSDA (`DE.POSTDE config
+  invalid: ...`), it belongs to `DE.POSTDE`. Before, the block was ignored.
 
 <!-- Nextflow paths: -->
 

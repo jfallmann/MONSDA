@@ -123,6 +123,29 @@ def test_validator_of_the_skill_knows_the_steps_of_monsda(rundir):
     assert "is no step of MONSDA" not in out, out
 
 
+# --- POSTDE at the top level of the config -----------------------------------
+
+
+@pytest.mark.parametrize("args", [(), ("--save",), ("--nextflow", "--save")])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_postde_at_the_top_level_stops_a_run_and_a_save(rundir, monkeypatch, caplog, args, enabled):
+    def mutate(config):
+        config["POSTDE"] = {"enabled": enabled, "config": "postde_analysis.json"}
+
+    with caplog.at_level("ERROR"):
+        message, reached = _start(rundir, monkeypatch, _config(mutate), *args)
+    assert not reached
+    assert message.startswith("DE.POSTDE config invalid: POSTDE at the top level of the config is not read")
+    assert "Please move the block to DE.POSTDE" in message
+    assert len(_records(caplog, "ERROR", "POSTDE at the top level")) == 1
+
+
+@pytest.mark.skipif(not VALIDATOR.is_file(), reason="skill script not part of this tree")
+def test_validator_of_the_skill_refuses_postde_at_the_top_level(rundir):
+    code, out = _validate(rundir, _config(lambda c: c.__setitem__("POSTDE", {"enabled": True})))
+    assert code == 1 and "Please move the block to DE.POSTDE" in out, out
+
+
 # --- a binary name that is known to be wrong ---------------------------------
 
 

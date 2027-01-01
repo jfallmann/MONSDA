@@ -97,6 +97,9 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
 * A name in 'WORKFLOWS' that is no step of MONSDA stops MONSDA, in a run and with ``--save``,
   with ``Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA. Known steps: ...``.
   Blanks and empty entries, for example of a comma at the end, are no names.
+* ``POSTDE`` at the top level of the config, its place up to 1.5, stops MONSDA, in a run and with
+  ``--save``, with ``DE.POSTDE config invalid: POSTDE at the top level of the config is not read,
+  ...``. The block belongs to ``DE.POSTDE``, with the settings in the block itself.
 * A binary name in 'TOOLS' that is known to be wrong stops MONSDA, in a run and with ``--save``,
   with ``TOOLS config invalid: <message>``. Today that is ``"bwa2": "bwa2-mem"`` in
   ``MAPPING.TOOLS``, as the config templates up to 1.6.3 had it: the program of the environment is

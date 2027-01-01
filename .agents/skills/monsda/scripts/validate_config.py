@@ -1338,6 +1338,12 @@ def main():
                 errors,
             )
     check_tool_binaries(config, steps, errors)
+    if "POSTDE" in config:
+        fail(
+            "POSTDE at the top level of the config is not read, PostDE is configured as "
+            "a key of DE. Please move the block to DE.POSTDE",
+            errors,
+        )
 
     version = config.get("VERSION")
     if version is not None:
