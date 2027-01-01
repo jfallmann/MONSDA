@@ -179,6 +179,17 @@ def test_unstranded_is_no_strand_at_every_level():
     assert layout(config, "COUNTING") == "single"
 
 
+@pytest.mark.parametrize("path", [
+    ("SETTINGS", ID, "wt"), ("MAPPING", ID, "wt", "star"), ("COUNTING",), ("COUNTING", ID, "wt", "countreads"),
+])
+def test_sequencing_that_is_no_text_is_an_error(path):
+    config = changed(layered("COUNTING", "countreads", []), *path, "SEQUENCING", value=["single", "rf"])
+    (run,) = mr.post_runs(config, "COUNTING")
+    for mapper in ("star", None):
+        with pytest.raises(ConfigError, match=r"SEQUENCING of the condition T/wt has to be text.*\['single', 'rf'\]"):
+            mr.resolve_conditions(config, run, mapper)
+
+
 def test_every_condition_gets_its_own_options_and_ip():
     config = cfg({"ko": {"IP": "iCLIP"}, "wt": "single", "x": "paired"})
     add_step(config, "PEAKS", ["peaks"], options={"ko": {"FINDPEAKS": "-l 0.6"}, "wt": {"PREPROCESS": "-b"}})
