@@ -28,7 +28,7 @@ else:
                 expand("COUNTS/Featurecounts_{feat}s/{combo}/TPM_COUNTS_mapped_unique_dedup.counts.gz", file=samplecond(SAMPLES, config), feat='gene' if 'gene' in config['COUNTING']['FEATURES'].keys() else None, combo=combo) if 'gene' in config['COUNTING']['FEATURES'].keys() else [],
                 expand("COUNTS/{combo}/{file}.summary", file=samplecond(SAMPLES, config), combo=combo)
 
-if paired == 'paired':
+if paired in ['paired', 'singlecell']:
     rule count_fastq:
         input:  r1 = lambda wildcards: "FASTQ/{rawfile}_R1.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)),
                 r2 = lambda wildcards: "FASTQ/{rawfile}_R2.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)),
