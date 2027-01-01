@@ -107,6 +107,11 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   ``MAPPING.TOOLS``, as the config templates up to 1.6.3 had it: the program of the environment is
   ``bwa-mem2``, the run would stop with ``command not found`` when the index is built. The
   message gives the entry to write, ``"bwa2": "bwa-mem2"``.
+* A tool in 'TOOLS' (or in ``POSTENV`` of a condition) that has no template for the chosen engine
+  stops MONSDA, in a run and with ``--save``, with ``Config invalid: <STEP> uses <tool> (no
+  template <file>), which MONSDA cannot run with <engine>. Tools for <STEP> with <engine>: ...``.
+  Only the steps in 'WORKFLOWS' with an entry for a condition are looked at, and no ``FETCH``
+  or ``DEMUX`` that is skipped because its FASTQ files are there.
 * A 'REFERENCE' or 'ANNOTATION' file that a step of 'WORKFLOWS' reads and that does not exist
   stops a run that MONSDA starts, before the first job: ``Config invalid: File named in the
   config that does not exist: <path> (<key>; condition <condition>; read by <steps>). ...``.

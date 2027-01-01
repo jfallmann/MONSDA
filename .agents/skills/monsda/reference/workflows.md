@@ -311,6 +311,10 @@ paths. A list is added with its first entry, at the comment line of its area.
   MONSDA (`Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA.
   Known steps: ...`), also with `--save`. Before, it was left out of the run
   without a message.
+- A tool in `TOOLS` (or `POSTENV` of a condition) without a template for the
+  chosen engine stops MONSDA, also with `--save` (`Config invalid: <STEP> uses
+  <tool> (no template <file>), which MONSDA cannot run with <engine>. Tools for
+  <STEP> with <engine>: ...`). Before, the generation ended with a traceback.
 - `POSTDE` at the top level of the config stops MONSDA (`DE.POSTDE config
   invalid: ...`), it belongs to `DE.POSTDE`. Before, the block was ignored.
 

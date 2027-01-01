@@ -151,6 +151,9 @@ Each step listed in `WORKFLOWS` needs:
   `--save` (`TOOLS config invalid: ...`), and is an error of
   `scripts/validate_config.py`: `"bwa2": "bwa2-mem"` (templates up to 1.6.3),
   the message gives the entry to write, `"bwa2": "bwa-mem2"`.
+  A tool without a template `workflows/<tool>*.smk` (Snakemake) or `.nf`
+  (Nextflow) stops MONSDA at startup too, with the tools the step can use; the
+  validator does not know the templates.
 - `ENV`/`BIN` at the condition level override the step-level default (useful
   to benchmark two installs of the same tool, or point at a local binary for
   tools without a conda package, e.g. `guppy`, `dorado`).
