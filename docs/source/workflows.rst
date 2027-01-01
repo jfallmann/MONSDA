@@ -255,8 +255,8 @@ This workflow step can be run as preprocessing step if none of the processing wo
   +---------------------------+--------------------------------------------------------------------+--------+--------+------------------------------------------------------------------------+-----------+--------------+
 
 RastQC (ENV and BIN ``rastqc``, includes MULTIQC) can take the place of FASTQC, its results have the
-same names. Use one of the two in a config: a run with both stops, also if they belong to different
-conditions.
+same names. Use one of the two in a config: MONSDA stops at startup with both, also if they belong to
+different conditions.
 
 PROCESSING
 ==========
@@ -447,7 +447,8 @@ file ``uniq.log`` of the task.
 DEDUP
 #####
 
-Deduplicate reads by UMI or based on mapping position and CIGAR string
+Deduplicate reads by UMI or based on mapping position and CIGAR string. *Picard tools* read the BAM files of
+MAPPING: with ``picard`` but without MAPPING in ``WORKFLOWS`` MONSDA stops at startup.
 
 .. table:: 
   :widths: 10, 40, 10, 10, 10, 10, 10

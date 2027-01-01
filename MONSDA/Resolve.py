@@ -741,6 +741,18 @@ def _pre_runs(config: dict, step: str) -> list:
     return [Run(step, x, None, conditions) for x in tools]
 
 
+def _tool_problems(config: dict, step: str) -> list:
+    """tools in TOOLS of QC and DEDUP that cannot run together, or not without MAPPING"""
+    tools = _node(config, step, ("TOOLS",))
+    if step == "QC" and "fastqc" in tools and "rastqc" in tools:
+        return ["QC: the results of fastqc and rastqc have the same names, a config can use only one of "
+                "them. Please take the other one out of TOOLS of QC."]
+    if step == "DEDUP" and "picard" in tools and "MAPPING" not in mp.workflow_steps(config):
+        return ["DEDUP: picard reads the BAM files of MAPPING, which is not in WORKFLOWS. Please add "
+                "MAPPING, or take picard out of TOOLS of DEDUP."]
+    return []
+
+
 def _unused_entries(config: dict, step: str) -> list:
     """a warning that names the tools conditions have an entry for, but that the step does not run"""
     unused, tools = dict(), _node(config, step, ("TOOLS",))
@@ -814,8 +826,8 @@ def check_runs(config: dict, engine: str) -> list:
         one line per problem: conditions of a run that differ in what its tool
         takes once (TOOL_KEYS), a SEQUENCING that is no text or has a word the
         tool does not know, a condition without OPTIONS for a tool, an empty
-        COUNTTOOL, an unknown BAM of salmon, and any other exception: a run that
-        cannot be resolved
+        COUNTTOOL, an unknown BAM of salmon, tools of QC or DEDUP that cannot run
+        (_tool_problems), and any other exception: a run that cannot be resolved
         would be generated with values nobody compared
     """
     logid = mp.scriptname + ".Resolve_check_runs: "
@@ -828,7 +840,9 @@ def check_runs(config: dict, engine: str) -> list:
                 layouts = _tool_layouts(config, step, tool)
                 for text in _strand_problems(step, engine, tool, layouts):
                     problems.setdefault(text, dict())[tool] = None
-            for run in _pre_runs(config, step):
+            unfit = _tool_problems(config, step)
+            problems.update((x, dict()) for x in unfit)
+            for run in [] if unfit else _pre_runs(config, step):
                 for text in _entry_problems(config, run, run.conditions):
                     problems.setdefault(text, dict())[run.tool] = None
             warnings += _unused_entries(config, step)
