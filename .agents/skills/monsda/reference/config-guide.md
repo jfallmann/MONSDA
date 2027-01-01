@@ -21,6 +21,8 @@ Full human docs: `docs/source/config.rst`, `docs/source/conditiontree.rst`,
 
 - `WORKFLOWS`: comma-separated step names, in run order. Every step listed
   here needs a matching top-level key with its own settings, or MONSDA errors.
+  A name that is no step stops MONSDA at startup, also with `--save`, and is an
+  error of the validator; blanks and empty entries are ignored.
   Available steps: see `reference/workflows.md`.
 - `VERSION` must equal the installed `MONSDA.__version__` for the interpreter
   that will run the job, or the run aborts.

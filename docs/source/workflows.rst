@@ -1900,7 +1900,10 @@ Tracks and peaks:
 
 .. DEMUX:
 
-.. Startup checks:
+Startup checks (see :ref:`config-startup-checks`):
+
+* A name in ``WORKFLOWS`` that is no step, a typo or ``UCSC`` for ``TRACKS``, stops MONSDA. Until
+  now it was left out of the run without a message.
 
 .. Nextflow paths:
 

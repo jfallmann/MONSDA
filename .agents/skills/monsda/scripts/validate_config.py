@@ -21,10 +21,11 @@ import re
 import shlex
 import sys
 
-KNOWN_WORKFLOW_STEPS = {
+# as in MONSDA/Params.py (KNOWN_STEPS)
+KNOWN_WORKFLOW_STEPS = (
     "FETCH", "BASECALL", "DEMUX", "QC", "TRIMMING", "MAPPING", "DEDUP", "COUNTING",
-    "TRACKS", "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS",
-}
+    "TRACKS", "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS", "DAP",
+)
 
 
 def fail(msg, errors):
@@ -1325,9 +1326,10 @@ def main():
         fail("WORKFLOWS is empty: no workflow step selected", errors)
     for step in steps:
         if step not in KNOWN_WORKFLOW_STEPS:
-            warnings.append(
-                f"WORKFLOWS lists {step!r}, which is not in the known step "
-                f"list ({sorted(KNOWN_WORKFLOW_STEPS)}); check reference/workflows.md"
+            fail(
+                f"WORKFLOWS lists {step}, which is no step of MONSDA. Known steps: "
+                f"{', '.join(KNOWN_WORKFLOW_STEPS)}; check reference/workflows.md",
+                errors,
             )
         elif step not in config:
             fail(

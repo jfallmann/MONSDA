@@ -94,6 +94,9 @@ The next key-level is the *OPTIONS* key which is where you can define additional
 The checks of single steps are described with the step (:ref:`config-sets`, :ref:`chipseq-peaks`,
 :ref:`de-on-peaks`), these hold for every config:
 
+* A name in 'WORKFLOWS' that is no step of MONSDA stops MONSDA, in a run and with ``--save``,
+  with ``Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA. Known steps: ...``.
+  Blanks and empty entries, for example of a comma at the end, are no names.
 * A binary name in 'TOOLS' that is known to be wrong stops MONSDA, in a run and with ``--save``,
   with ``TOOLS config invalid: <message>``. Today that is ``"bwa2": "bwa2-mem"`` in
   ``MAPPING.TOOLS``, as the config templates up to 1.6.3 had it: the program of the environment is
