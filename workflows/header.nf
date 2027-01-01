@@ -145,6 +145,13 @@ def shell_quote(text){
     return "'"+text.toString().replace("'", "'\"'\"'")+"'"
 }
 
+//Memory in GB for the sort calls of a task, as get_sortmem of header.smk: 2 GB are kept back for
+//the other commands, 4 GB for a run that sets no memory. 'sorts' of them run at the same time.
+def get_sortmem(memory, sorts = 1){
+    def giga = memory ? Math.max((memory.toGiga() as int) - 2, 1) : 4
+    return Math.max(giga.intdiv(sorts), 1)
+}
+
 //Params from CL
 REFERENCE = "${workflow.workDir}/../"+get_always('REFERENCE')
 REFDIR = "${workflow.workDir}/../"+get_always('REFDIR')

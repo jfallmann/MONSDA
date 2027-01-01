@@ -1072,11 +1072,10 @@ section says "the run", that is the run of one set, or the one run of a config w
     and with Nextflow (``--nextflow``): the keys, the startup checks, the result files and the
     log files are the same. Where this section says "rule", that is a process with Nextflow.
 
-    The processes that sort and set no memory of their own (those of the peak callers and of
-    ``TRACKS`` with ``ucsc``) give the sort the memory of the process if the Nextflow
-    configuration of the run sets one (``process.memory``, as
-    ``profile_nextflow/nextflow.config`` of the repository does), and 4 GB if it sets none, like
-    the Snakemake rules without a memory resource. No Nextflow run needs a ``process.memory``.
+    With Nextflow the sort calls get the memory of their process minus 2 GB, if the process or
+    the configuration of the run (``process.memory``, as ``profile_nextflow/nextflow.config`` of
+    the repository) sets one, and 4 GB if neither does, like the Snakemake rules without a memory
+    resource. No Nextflow run needs a ``process.memory``.
 
     The other peak callers (``peaks``, ``piranha``, ``scyphy``) do not read the keys of this
     section with either engine. A warning names ``BLACKLIST``, ``IDR`` and ``CHIPQC`` if they are

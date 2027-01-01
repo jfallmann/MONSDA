@@ -132,11 +132,11 @@ peaks"); keys and levels: `reference/config-guide.md`.
 
 **Engine status.** Everything below works with Snakemake and with
 `--nextflow`: same keys, same startup checks, same result and log files. No
-Nextflow run needs a `process.memory` in its configuration: the sort calls of
-the peak callers and of `TRACKS` with `ucsc` take the memory of the process
-if one is set and 4 GB otherwise. `peaks`, `piranha` and `scyphy` do not read
-the keys of this part with either engine. The container images of the new ChIP
-environments are built with the next release, use conda until then.
+Nextflow run needs a `process.memory` in its configuration: the sort calls take
+the memory of their process minus 2 GB if one is set and 4 GB otherwise.
+`peaks`, `piranha` and `scyphy` do not read the keys of this part with either
+engine. The container images of the new ChIP environments are built with the
+next release, use conda until then.
 
 One PEAKS run covers all conditions with an entry for the tool; with analysis
 sets (`SET` in `SETTINGS`, see `reference/config-guide.md`) there is one run
