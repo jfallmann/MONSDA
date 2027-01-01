@@ -150,6 +150,25 @@ def test_blanks_and_empty_entries_of_workflows_are_no_step_names(rundir, monkeyp
         assert found == [step]
 
 
+def test_the_sections_of_the_shipped_configs_are_the_steps_they_list():
+    """the comments of a tutorial config are read as MONSDA reads them, template.json is no config"""
+    from snakemake.common.configfile import load_configfile
+    from snakemake.exceptions import WorkflowError
+
+    unreadable = list()
+    for path in sorted((REPO / "configs").glob("*.json")):
+        try:
+            config = load_configfile(str(path))
+        except WorkflowError:
+            unreadable.append(path.name)
+            continue
+        steps = mp.workflow_steps(config)
+        assert [x for x in steps if not config.get(x)] == [], path.name
+        general = {"WORKFLOWS", "BINS", "MAXTHREADS", "VERSION", "SETTINGS", "comment"}
+        assert set(config) - general <= set(mp.KNOWN_STEPS), path.name
+    assert unreadable == ["template.json"]
+
+
 @pytest.mark.skipif(not VALIDATOR.is_file(), reason="skill script not part of this tree")
 def test_validator_of_the_skill_knows_the_steps_of_monsda(rundir):
     code, out = _validate(rundir, _config(lambda c: c.__setitem__("WORKFLOWS", "MAPPING,UCSC")))
