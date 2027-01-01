@@ -327,6 +327,16 @@ def test_a_tool_without_a_row_takes_every_key_once():
     assert "OPTIONS.QUANT (T/ko: -a; T/wt: not set)" in str(err.value)
 
 
+def test_a_step_without_tools_takes_the_tool_of_its_conditions():
+    config = two("paired", "paired", "COUNTING", "countreads", options={"ko": {"X": "1"}})
+    del config["COUNTING"]["TOOLS"]
+    assert mr.post_runs(config, "COUNTING") == []
+    for cond in ("ko", "wt"):
+        config["COUNTING"][ID][cond].update(POSTENV="countreads", POSTBIN="featureCounts")
+    with pytest.raises(ConfigError, match=r"OPTIONS.X \(T/ko: 1; T/wt: not set\)\. countreads takes"):
+        resolve(config, "COUNTING")
+
+
 def test_the_message_names_the_analysis_set():
     config = two({"SET": "one", "SEQUENCING": "paired,rf"}, {"SET": "one"}, "TRACKS", "ucsc")
     with pytest.raises(ConfigError, match="the analysis set 'one' mixes conditions that differ in the strandedness"):

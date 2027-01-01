@@ -19,7 +19,7 @@ class Run(NamedTuple):
     """one run of a post-processing step: a tool over the conditions of an analysis set"""
 
     step: str
-    tool: Optional[str]  # None for a step without TOOLS
+    tool: str
     setname: Optional[str]  # None for the one run of a config without SET
     conditions: tuple  # the conditions as tuples of their keys
 
@@ -36,7 +36,8 @@ def post_runs(config: dict, step: str, conditions: list = None) -> list:
     of the step, in that order. A condition takes part if it has an entry in
     the section of the step. A MACS tool of PEAKS runs for the conditions with
     an entry for the tool only, every other tool for all conditions of the set.
-    A tool that is left without a condition has no run.
+    A tool that is left without a condition has no run. Without TOOLS the tools
+    are those the conditions name in POSTENV.
 
     Parameters
     ----------
@@ -63,10 +64,10 @@ def post_runs(config: dict, step: str, conditions: list = None) -> list:
         return []
     if conditions is None:
         conditions = mp.get_conditions(config)
-    tools = [str(x) for x in (section.get("TOOLS") or {})] or [None]
     runs = []
     for setname, setconds in mp.step_sets(config, step, conditions).items():
-        for tool in tools:
+        named = [_node(config, step, x).get("POSTENV") for x in setconds]
+        for tool in dict.fromkeys(str(x) for x in section.get("TOOLS") or named if x):
             called = mp._set_tool_conditions(step, tool, setconds, config)
             if called:
                 runs.append(Run(step, tool, setname, tuple(tuple(x) for x in called)))
@@ -517,7 +518,7 @@ def _differences(run: Run, mapper, engine: str, differing: dict) -> str:
         + ("differ" if run.setname is None else "mixes conditions that differ")
         + f" in {' and in '.join(parts)}"
         + (f" with the mapper {mapper}" if mapper else "")
-        + f". {run.tool or run.step} takes "
+        + f". {run.tool} takes "
         + ("this value" if len(parts) == 1 else "these values")
         + f" once for all conditions of a run under {ENGINES[engine]}."
     )
