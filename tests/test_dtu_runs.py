@@ -1,12 +1,20 @@
 """DTU, and DE, DEU and DAS without a mapping step: what a user's config runs, in both engines."""
 
+import gzip
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+import test_summary_report as tsr  # noqa: E402
+from test_analysis_sets_nf import FAKE_SUMMARY, bindir  # noqa: E402,F401
+
 ANALYSIS = REPO / "scripts" / "Analysis"
+COMP = tsr.COMP
 
 
 def _lib_paths():
@@ -19,3 +27,132 @@ def _lib_paths():
 @pytest.mark.parametrize("script,lib", _lib_paths())
 def test_script_finds_its_library(script, lib):
     assert (script.parent / lib / "Logger.py").is_file()
+
+
+# --------------------------------------------------------------------------- #
+# Runs of DTU with stand-ins for salmon and the three scripts
+# --------------------------------------------------------------------------- #
+
+SCRIPTS = {"dexseq": "DEXSEQ.R", "drimseq": "DRIMSEQ.R", "spit": "SPIT.py"}
+# the quantification of a sample is the text of its reads, below that of the decoy of the index
+FAKE_SALMON = r"""#!/usr/bin/env bash
+set -e
+mode=$1; decoy=/dev/null; reads=()
+while (( $# )); do case "$1" in -d) decoy=$2 ;; -i) index=$2 ;; -o) out=$2 ;; -1|-2|-r) reads+=("$2") ;; esac; shift; done
+if [[ $mode == index ]]; then cat "$decoy"; mkdir -p "$index"; cat "$decoy" > "$index/decoy"; exit; fi
+mkdir -p "$out/aux_info"; cat "$index/decoy" > "$out/quant.sf"; zcat "${reads[@]}" >> "$out/quant.sf"
+"""
+# the same for long reads, from a BAM file
+FAKE_OARFISH = r"""#!/usr/bin/env bash
+while (( $# )); do case "$1" in --genome-alignments) bam=$2 ;; --output) out=$2 ;; esac; shift; done
+printf 'tname\tlen\tnum_reads\n%s\t100\t5\n' "$(cat "$bam")" > "$out.quant"
+"""
+# all files of tsr.WRITTEN; a row of a table is a sample with its group and its quantification
+FAKE_DTU = r"""
+import gzip, sys
+from pathlib import Path
+written = %r
+tool, (anno, gtf, out, comp, combi) = Path(sys.argv[0]).stem, sys.argv[1:6]
+table = "sample\tlfc\tadj_pvalue\tpvalue\n"
+for row in gzip.open(anno, "rt").read().splitlines()[1:]:
+    name, group, quant = row.split("\t")[:3]
+    quant = Path(quant) / "quant.sf.gz" if Path(quant).is_dir() else Path(quant)
+    table += f"{name} {group} {gzip.open(quant, 'rt').read().split(chr(10))}\t3\t0.01\t0.01\n"
+start = f"DTU_{tool}_{combi.replace('none', '')}"
+for (group, kind), names in written[tool].items():
+    for name in names.replace("*", "").split():
+        path = Path(out) / ("Tables" if kind == "table" else "Figures") / f"{start}_{group}_{kind}_{name}"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(gzip.compress(table.encode()) if name.endswith(".gz") else b"text\n")
+(Path(out) / f"{start}_SESSION.gz").write_bytes(gzip.compress(b"session"))
+""" % {Path(y).stem: {k: v for k, v in tsr.WRITTEN[f"{x}_DTU"].items() if k[1] != "sig"} for x, y in SCRIPTS.items()}
+
+
+def _dtu(root, bindir, tool, layout="paired", before=None, reads="FASTQ", names="{}{}", **entry):
+    """A config with one DTU tool, the files it starts from and the stand-ins. before: the step
+    before it with its tool, reads: the directory that holds the reads, names: those of the samples.
+    The files in FASTQ are the newest, as after a copy of them."""
+    config = {
+        "WORKFLOWS": ",".join([*(before or {}), "DTU"]), "MAXTHREADS": "2", "BINS": str(root / "bins"), "SETTINGS": {"E": {}},
+        "DTU": {"TOOLS": {tool: f"Analysis/DTU/{SCRIPTS[tool]}"}, "COMPARABLE": {COMP: [["a"], ["b"]]}, "CUTOFFS": {"pvalue": "0.05", "lfc": "1"}, "E": {}},
+        **{step: {"TOOLS": {x: x}, "E": {}} for step, x in (before or {}).items()},
+    }
+    ends, step = ("_R1", "_R2") if layout == "paired" else ("",), {"FASTQ": ".fastq.gz", "TRIMMED": "_trimmed.fastq.gz", "DEDUP": "_dedup.fastq.gz", "MAPPED": "_mapped_sorted.bam"}
+    for group in "ab":
+        samples = [names.format(group, x) for x in (1, 2)]
+        config["SETTINGS"]["E"][group] = {
+            "SAMPLES": samples, "GROUPS": [group] * 2, "SEQUENCING": layout, "REFERENCE": "GENOMES/tx.fa.gz",
+            "ANNOTATION": {"GTF": "GENOMES/anno.gtf.gz", "GFF": ""}}
+        config["DTU"]["E"][group] = {tool: {"OPTIONS": {}, **entry}}
+        for key, x in (before or {}).items():
+            config[key]["E"][group] = {x: {"OPTIONS": {}}}
+        for folder in (reads, "FASTQ"):
+            for name in (f"{x}{end}" for x in samples for end in ends):
+                path = root / folder / "E" / group / f"{name}{step[re.split('[_/]', folder)[0]]}"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                text = f"{group}/{name} of {folder}\n".encode()
+                path.write_bytes(text if path.suffix == ".bam" else gzip.compress(text))
+    (root / "GENOMES").mkdir()
+    for name in ("tx.fa.gz", "anno.gtf.gz"):
+        (root / "GENOMES" / name).write_bytes(gzip.compress(b"text\n"))
+    (root / "GENOMES/decoy.txt").write_text("decoy\n")
+    (root / "bins/Analysis/DTU").mkdir(parents=True)
+    for path in [*(REPO / "scripts").iterdir(), *ANALYSIS.iterdir()]:
+        link = root / "bins" / path.relative_to(REPO / "scripts")
+        if not link.exists():
+            link.symlink_to(path)
+    for name in SCRIPTS.values():
+        (root / "bins/Analysis/DTU" / name).write_text(FAKE_DTU)
+    for name, text in (("salmon", FAKE_SALMON), ("oarfish", FAKE_OARFISH), ("samtools", '#!/bin/bash\ncp "$6" "$5"\n'), ("Rscript", FAKE_SUMMARY + 'while [[ "$1" == --* ]]; do shift; done; exec python3 "$@"\n')):
+        (bindir / name).write_text(text)
+        (bindir / name).chmod(0o755)
+    return config
+
+
+def _run(config, root, bindir, monkeypatch, engine):
+    """The saved call of DTU and what it leaves below DTU: path -> text"""
+    monkeypatch.setattr(tsr.tas, "_fastq", lambda *_: None)
+    call = next(x for x in tsr._save(config, root, monkeypatch, engine) if "_DTU_" in x)
+    done = tsr._call(root, bindir, call)
+    found = {}
+    for path in (x for x in (root / "DTU").rglob("*") if x.is_file()):
+        found[str(path.relative_to(root / "DTU"))] = gzip.decompress(path.read_bytes()).decode() if path.name.endswith(".gz") else path.read_text()
+    return done, found
+
+
+# id: tool, layout of the reads, step before DTU, directory of the reads, entry of the tool, quantified reads
+RUNS = {
+    "paired": ("dexseq", "paired", None, "FASTQ", {}, ["_R1", "_R2"]),
+    "single": ("spit", "single", None, "FASTQ", {}, [""]),
+    "paired, trimmed": ("drimseq", "paired", {"TRIMMING": "cutadapt"}, "TRIMMED_FASTQ/cutadapt", {}, ["_R1", "_R2"]),
+    "single, trimmed": ("dexseq", "single", {"TRIMMING": "cutadapt"}, "TRIMMED_FASTQ/cutadapt", {"DECOY": "GENOMES/decoy.txt"}, [""]),
+    "paired, UMIs extracted": ("spit", "paired", {"DEDUP": "umitools"}, "DEDUP_FASTQ/umitools", {}, ["_R1", "_R2"]),
+    "mapped, not trimmed": ("dexseq", "single", {"MAPPING": "star"}, "TRIMMED_FASTQ/star", {}, [""]),
+    "only R1 of paired": ("drimseq", "paired", None, "FASTQ", {"SEQUENCING": "single"}, ["_R1"]),
+}
+
+
+@pytest.mark.parametrize("engine", ["smk"])
+@pytest.mark.parametrize("run", RUNS)
+def test_every_sample_is_quantified_from_its_reads(tmp_path, bindir, monkeypatch, tree_paths, run, engine):
+    tool, layout, before, reads, entry, ends = RUNS[run]
+    config = _dtu(tmp_path, bindir, tool, layout, before, reads, **entry)
+    done, found = _run(config, tmp_path, bindir, monkeypatch, engine)
+    assert done.returncode == 0, done.stdout + done.stderr
+    combo = "".join(f"{x}/" for x in (before or {}).values()) + f"{tool}_DTU"
+    decoy = "decoy\n" if "DECOY" in entry else ""
+    quant = {f"{group}{x}": decoy + "".join(f"{group}/{group}{x}{end} of {reads}\n" for end in ends) for group in "ab" for x in (1, 2)}
+    for name, text in quant.items():
+        for path in (f"{name}/quant.sf.gz", f"{name}_counts.sf.gz"):
+            assert found.pop(f"{combo}/salmon/E/{name[0]}/{path}") == text
+    tables = {path: text for path, text in found.items() if "_table_" in path and "/Sig" not in path}
+    assert len(tables) == len([x for (_, kind), names in tsr.WRITTEN[f"{tool}_DTU"].items() if kind == "table" for x in names.split()])
+    rows = "".join(f"{name} {name[0]} {text.split(chr(10))}\t3\t0.01\t0.01\n" for name, text in quant.items())
+    assert {text for path, text in tables.items() if path.endswith(".gz")} == {"sample\tlfc\tadj_pvalue\tpvalue\n" + rows}
+
+
+def test_samples_of_two_conditions_can_have_the_same_name_with_snakemake(tmp_path, bindir, monkeypatch, tree_paths):
+    config = _dtu(tmp_path, bindir, "dexseq", "single", names="s{1}")
+    done, found = _run(config, tmp_path, bindir, monkeypatch, "smk")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert [found[f"dexseq_DTU/salmon/E/{x}/quant.sf.gz"] for x in ("a/s1", "b/s1")] == ["a/s1 of FASTQ\n", "b/s1 of FASTQ\n"]

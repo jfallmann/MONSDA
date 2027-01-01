@@ -8,7 +8,6 @@ importmode = dtuimport if (COUNTTOOL == 'oarfish' and dtuimport) else ('no' if C
 
 comparison = comparable_as_string(config,'DTU')
 compstr = [i.split(":")[0] for i in comparison.split(",")]
-usededup = config.get('RUNDEDUP', False)
 
 TERMINUSENV = 'terminus'
 termpara = tool_params(SAMPLES[0], None, config, 'DTU', DTUENV)['OPTIONS'].get('TERMINUS', None)

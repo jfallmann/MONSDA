@@ -1230,6 +1230,15 @@ def create_subworkflow(
                             # templates take them out of the samples the header
                             # finds for SETTINGS (mp.without_excluded)
                             tempconf[subwork]["EXCLUDE"] = config[subwork]["EXCLUDE"]
+                        if subwork == "DTU":
+                            # the directory of the reads that salmon quantifies, a mapping
+                            # without TRIMMING writes TRIMMED_FASTQ as well
+                            before = config.get("WORKFLOWS", "")
+                            tempconf["DTUREADS"] = "FASTQ"
+                            if "DEDUP" in before:
+                                tempconf["DTUREADS"] = "DEDUP_FASTQ"
+                            if "TRIMMING" in before or "MAPPING" in before:
+                                tempconf["DTUREADS"] = "TRIMMED_FASTQ"
                         if subwork == "PEAKS" and config[subwork].get("BLACKLIST"):
                             # step level blacklist of the filtered BAMs, the one of
                             # a condition comes with the entry of that condition
