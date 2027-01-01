@@ -319,11 +319,11 @@ def test_the_mapper_is_named_where_it_makes_the_difference():
 
 
 def test_a_tool_without_a_row_takes_every_key_once():
-    config = two("paired", {"IP": "iCLIP"}, "COUNTING", "newtool", options={"ko": {"QUANT": "-a"}})
+    config = two("paired", {"IP": "CLIP"}, "COUNTING", "newtool", options={"ko": {"QUANT": "-a"}})
     with pytest.raises(ConfigError) as err:
         resolve(config, "COUNTING")
     assert "newtool takes these values once" in str(err.value)
-    assert "IP (T/ko: ''; T/wt: iCLIP)" in str(err.value)
+    assert "IP (T/ko: ''; T/wt: CLIP)" in str(err.value)
     assert "OPTIONS.QUANT (T/ko: -a; T/wt: not set)" in str(err.value)
 
 
