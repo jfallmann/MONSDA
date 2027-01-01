@@ -8,19 +8,21 @@ sample/reference files that don't exist) before you spend time on a real
 generate/run.
 
 Usage:
-    python validate_config.py CONFIG.json [--base DIR]
+    python validate_config.py CONFIG.json [--base DIR] [--nextflow]
 
 ``--base`` is the run/project directory paths in the config are resolved
-against (defaults to the config file's own directory). ``--nextflow`` is
-accepted and changes nothing: MONSDA's startup checks are the same for both
-engines.
+against (defaults to the config file's own directory). ``--nextflow`` is for a
+config that is meant for a Nextflow run: what the conditions of a
+post-processing run have to share depends on the engine.
 """
 import argparse
 import json
 import os
 import re
 import shlex
+import subprocess
 import sys
+import tempfile
 
 # as in MONSDA/Params.py (KNOWN_STEPS)
 KNOWN_WORKFLOW_STEPS = (
@@ -235,10 +237,10 @@ def check_peaks_comparable(config, leaves, errors, unmatched):
 # check_de_exclude, check_peak_options). They are the same for Snakemake and
 # Nextflow. An error here is an error of MONSDA; where MONSDA only checks an
 # option for the samples that use it and this script cannot tell, it warns.
-# Left to `monsda --save`: what needs the samples found in FASTQ, what
-# compares options between conditions, equal sample labels, the samples and
-# groups of a DE on peaks, and what the conditions of one run have to share but
-# for SEQUENCING (REFERENCE, ANNOTATION, the groups of a comparison per set).
+# check_runs asks MONSDA itself, per engine.
+# Left to `monsda --save`: what needs the samples found in FASTQ, the options of
+# PEAKS that have to agree, equal sample labels, the samples and groups of a DE
+# on peaks, and the groups of a comparison per set.
 # ---------------------------------------------------------------------------
 
 MACS_TOOLS = ("macs2", "macs3")
@@ -479,140 +481,40 @@ def peak_control_use(peaks, leaves):
     return users, resolved
 
 
-# What of SEQUENCING a tool takes once for all conditions of a run, and if from the
-# step or from SETTINGS, as in MONSDA/Params.py (_LAYOUT_PARTS, _layout_reads)
-LAYOUT_DEFAULT = ((("paired", "stranded"), "step"),)
-LAYOUT_PARTS = {
-    "piranha": ((("stranded",), "settings"),),
-    "peaks": ((("stranded",), "settings"),),
-    "scyphy": ((("stranded",), "settings"),),
-    "countreads": LAYOUT_DEFAULT + ((("paired",), "settings"),),
-    "salmon": ((("paired", "stranded"), "settings"),),
-    "kallisto": ((("paired", "stranded"), "settings"),),
-    "simpleaf": ((("paired",), "settings"),),
-    "oarfish": (),
-    "ciri2": (),
-    "starfusion": ((("paired",), "settings"),),
-}
+# What the conditions of a post-processing run have to share depends on the templates of
+# the tools, so MONSDA is asked. In a process of its own and in an empty directory: MONSDA
+# writes a directory LOGS where it is imported.
+ASK_MONSDA = """
+import json, sys
+from MONSDA.Resolve import check_runs
+from MONSDA.Utils import ConfigError
+config, engine = json.load(sys.stdin)
+try:
+    found = [[], check_runs(config, engine)]
+except ConfigError as err:
+    found = [str(err).splitlines(), []]
+print("\\n" + json.dumps(found))
+"""
 
 
-def tool_option(config, step, path, tool, key):
-    options = sub_node(config.get(step), tuple(path) + (tool, "OPTIONS"))
-    return options.get(key) if isinstance(options, dict) else None
-
-
-def sequencing(config, step, path, tool, mapper):
-    """(paired, stranded) of a condition: step, then MAPPING (not for DTU), then SETTINGS.
-
-    In a step the entry of the tool wins over the condition, that over the step.
-    step None: SEQUENCING of SETTINGS.
-    """
-    values = []
-    for name, used in ((step, tool), ("MAPPING" if step and step != "DTU" else None, mapper)):
-        section = config.get(name) if name else None
-        for keys in (tuple(path) + (used,), tuple(path), ()):
-            node = sub_node(section, keys)
-            values.append(node.get("SEQUENCING") if isinstance(node, dict) else None)
-    values.append(sub_node(config["SETTINGS"], tuple(path) + ("SEQUENCING",)))
-    parts = (str(next((x for x in values if x), "")) + ",").split(",")
-    return parts[0], "" if parts[1] == "unstranded" else parts[1]
-
-
-def layout_detail(layouts, parts):
-    """The conditions by their value of the parts of SEQUENCING, '' if all agree."""
-    seen = {}
-    for name, (paired, stranded) in layouts:
-        value = [paired] if "paired" in parts else []
-        value += [stranded or "unstranded"] if "stranded" in parts else []
-        seen.setdefault(",".join(value), []).append(name)
-    return "; ".join(f"{', '.join(v)}: {k}" for k, v in seen.items()) if len(seen) > 1 else ""
-
-
-def check_read_layout(config, step, groups, errors, warnings):
-    """SEQUENCING of the conditions a step analyses together, _check_set_layout of MONSDA.
-
-    Conditions of one set that differ are an error. Without SET single-end next
-    to paired-end conditions are one where the tool reads the layout (TRACKS: with
-    an rf library only), another strandedness is a warning.
-    """
-    section = config[step]
-    mappers = sub_node(config, ("MAPPING", "TOOLS"))
-    mappers = list(mappers) if isinstance(mappers, dict) and step != "DTU" else []
-    own = "Conditions that must not be analysed together need their own SET in SETTINGS."
-    for tool in list(section.get("TOOLS") or {}) or [None]:
-        tool = tool.split("_")[0] if tool else None
-        if step == "PEAKS" and tool in MACS_TOOLS:
-            continue
-        for name, paths in groups.items():
-            reads = LAYOUT_DEFAULT
-            if step in ("PEAKS", "COUNTING", "CIRCS", "FUSIONS"):
-                reads = LAYOUT_PARTS.get(tool, LAYOUT_DEFAULT)
-            if tool == "starfusion" and not any(
-                str(tool_option(config, step, x, tool, "FASTQ") or "").lower() in ("1", "true", "yes")
-                for x in paths
-            ):
-                reads = ()
-            if step in ("DE", "DEU", "DAS") and tool:
-                counttools = [tool_option(config, step, x, tool, "COUNTTOOL") for x in paths]
-                if all(x and x != "featureCounts" for x in counttools):
-                    reads = ()
-            if name is not None:
-                reads = LAYOUT_DEFAULT + tuple(x for x in reads if x not in LAYOUT_DEFAULT)
-            for parts, source in reads:
-                runs = {}
-                for mapper in (mappers if source == "step" else None) or [None]:
-                    at = step if source == "step" else None
-                    layouts = tuple(
-                        ("/".join(x), sequencing(config, at, x, tool, mapper)) for x in paths
-                    )
-                    runs.setdefault(layouts, []).append(mapper)
-                for layouts, used in runs.items():
-                    mapped = f" with the mapper {', '.join(used)}" if len(runs) > 1 else ""
-                    if name is not None:
-                        detail = layout_detail(layouts, parts)
-                        what = {("paired",): "the read layout", ("stranded",): "the strandedness"}
-                        where = "SEQUENCING of SETTINGS" if source == "settings" else "SEQUENCING"
-                        msg = (
-                            f"{step}: the analysis set '{name}' mixes conditions that differ in "
-                            f"{where} ({detail}){mapped}. {step} reads "
-                            f"{what.get(parts, 'read layout and strandedness')} from one "
-                            f"condition for all of them. {own}"
-                        )
-                        if detail and msg not in errors:
-                            fail(msg, errors)
-                        continue
-                    only = (
-                        f" {tool or step} reads SEQUENCING of SETTINGS, the one of {step} or of "
-                        "MAPPING does not change it."
-                        if source == "settings"
-                        else ""
-                    )
-                    start = f"{step}: the conditions without SET (they are analysed together) differ in"
-                    detail = layout_detail(layouts, ("stranded",)) if "stranded" in parts else ""
-                    msg = (
-                        f"{start} strandedness ({detail}){mapped}. {tool or step} takes the "
-                        "strandedness once for all conditions of a run: the conditions with "
-                        "another value than the run takes are processed with a strandedness "
-                        f"that is not theirs.{only} {own}"
-                    )
-                    if detail and msg not in warnings:
-                        warnings.append(msg)
-                    detail = layout_detail(layouts, ("paired",)) if "paired" in parts else ""
-                    if step != "TRACKS":
-                        why = "single-end and paired-end data cannot be processed in one run"
-                    elif any(x[1][1] in ("rf", "ISR") for x in layouts):
-                        why = (
-                            "the reads of an rf library are flipped by mate, the samples of "
-                            "the other read layout would get the wrong strand"
-                        )
-                    else:
-                        continue
-                    msg = (
-                        f"{start} the read layout ({detail}){mapped}. {tool or step} takes the "
-                        f"read layout once for all conditions of a run: {why}.{only} {own}"
-                    )
-                    if detail and msg not in errors:
-                        fail(msg, errors)
+def check_runs(config, engine, errors, warnings):
+    """The startup check of MONSDA for conditions that differ inside a run (MONSDA/Resolve.py)."""
+    with tempfile.TemporaryDirectory() as empty:
+        result = subprocess.run(
+            [sys.executable, "-c", ASK_MONSDA], input=json.dumps([config, engine], default=str),
+            cwd=empty, capture_output=True, text=True,
+        )
+    if result.returncode:
+        warnings.append(
+            "Could not ask MONSDA if the conditions of every post-processing run agree in what "
+            "the run takes once (SEQUENCING, OPTIONS): run this script with the Python of the "
+            "MONSDA environment, or `monsda --save`"
+        )
+        return
+    wrong, noted = json.loads(result.stdout.splitlines()[-1])
+    for msg in wrong:
+        fail(msg, errors)
+    warnings += noted
 
 
 def check_analysis_sets(config, steps, leaves, errors, warnings):
@@ -728,8 +630,6 @@ def check_analysis_sets(config, steps, leaves, errors, warnings):
                 f"generated once per set ({', '.join(groups)}), but it is not "
                 "adapted to sets and was not run with them"
             )
-        if step != "DE" or not verified:
-            check_read_layout(config, step, groups, errors, warnings)
     return names
 
 
@@ -1476,8 +1376,8 @@ def main():
     )
     parser.add_argument(
         "--nextflow", action="store_true",
-        help="Accepted for a config that is meant for a Nextflow run; the checks are "
-        "the same for both engines",
+        help="Check what the conditions of a run have to share for a Nextflow run "
+        "(default: for Snakemake)",
     )
     args = parser.parse_args()
 
@@ -1546,6 +1446,8 @@ def main():
         check_de_exclude(config, steps, reads, errors, warnings)
         check_de_no_rep_script(config, steps, errors, warnings)
         check_peaks_chipseq(config, steps, reads, base, names, errors, warnings)
+        if not errors:  # it relies on the checks before, as in MONSDA
+            check_runs(config, "nf" if args.nextflow else "smk", errors, warnings)
         # a name of PEAKS.COMPARABLE that matches no sample: only the error, if
         # the control assignment already reports the name as MONSDA does
         warnings[at:at] = [
