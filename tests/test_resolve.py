@@ -427,8 +427,8 @@ MIXES = {
                        "ANNOTATION (T/ko: GENOMES/ref.gtf; T/wt: other.gtf)"),
     "DTU, R options": (lambda: two("paired", "paired", "DTU", "drimseq", options={"ko": {"DTU": "a"}, "wt": {"DTU": "b"}}),
                        "DTU", "OPTIONS.DTU (T/ko: a; T/wt: b)"),
-    "DTU without salmon reads no decoy": (
-        lambda: two({"DECOY": {"spit": "one"}}, "paired", "DTU", "spit",
+    "DTU without salmon reads no layout and no decoy": (
+        lambda: two({"SEQUENCING": "single,rf", "DECOY": {"spit": "one"}}, "paired", "DTU", "spit",
                     options={x: {"COUNTTOOL": "oarfish"} for x in ("ko", "wt")}), "DTU", None),
     "simpleaf, an empty INDEX": (lambda: two("paired", "paired", "COUNTING", "simpleaf", options={"ko": {"INDEX": ""}}),
                                  "COUNTING", ("OPTIONS.INDEX (T/ko: ''; T/wt: not set)", None)),
