@@ -26,7 +26,9 @@ monsda -c CONFIG.json -d DIRECTORY -j PROCS [options]
 - `-j/--procs`: parallelism, capped by the config's `MAXTHREADS`.
 - `--save`: **generate only** — write the sub-workflow files and the CLI
   calls to `JOBS/` without executing anything. This is the key step for
-  validating a config cheaply.
+  validating a config cheaply. A Nextflow call that would get too long for the
+  shell (very many samples) reads its long parameters from
+  `SubFlows/<workflow>_params.json`.
 - `-s/--skeleton`: just create the minimal directory hierarchy, no config
   processing.
 - `--snakemake` (default) / `--nextflow`: pick the execution engine.
