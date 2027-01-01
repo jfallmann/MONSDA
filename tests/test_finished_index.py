@@ -2,6 +2,7 @@
 
 INDEX stands in the entry of the tool, at the condition in the step or in SETTINGS
 (mp.step_index). In a config with a MAPPING section the one of SETTINGS is the mapper's.
+Without it MONSDA builds one, whose name says what it was made of.
 """
 import os
 import re
@@ -130,6 +131,27 @@ def test_snakemake_builds_no_index_over_one_of_its_own_that_is_given(rundir, ste
         out = dry_run(generate(conf, step, "smk"))
         assert not INDEX_RULE.search(out), path
         assert out.count(f" {path}{'/index' if tool == 'simpleaf' else ''} ") == 4, out
+
+
+@pytest.mark.parametrize("tool, trimming, key, value, other", [
+    ("salmon", False, "DECOY", "", None),
+    ("salmon", False, "DECOY", {"salmon": "GENOMES/decoys.txt"}, "-d {}/GENOMES/decoys.txt"),
+    ("salmon", True, "DECOY", {"salmon": "GENOMES/decoys.txt"}, "-d {}/GENOMES/decoys.txt"),
+    ("simpleaf", True, "ANNOTATION", {"GTF": "GENOMES/t.gtf.gz", "GFF": ""}, "{}/GENOMES/t.gtf.gz"),
+    ("simpleaf", True, "ANNOTATION", {"GTF": "GENOMES/new.gtf.gz", "GFF": ""}, "{}/GENOMES/new.gtf.gz"),
+])
+def test_both_engines_name_a_built_index_by_what_it_is_made_of(rundir, tool, trimming, key, value, other):
+    """a decoy list or another annotation gives another index, and not one that was built without it"""
+    trimmed_files()
+    Path("GENOMES/new.gtf.gz").write_text("")
+    conf = config("COUNTING", tool, trimming=trimming)
+    for leaf in conf["SETTINGS"]["T"].values():
+        leaf[key] = value
+    (built,) = INDEX_RULE.findall(dry_run(generate(conf, "COUNTING", "smk")))
+    names = set(re.findall(rf"/INDICES/({tool}_\w+)", built))
+    *_, para = generate(conf, "COUNTING", "nf")
+    made_of = {"INDEX": "", "REF": "GENOMES/t.fa.gz", "DECOY": None, "ENV": tool, key: other and other.format(rundir)}
+    assert names == {para["COUNTINGUIDXNAME"]} == {f"{tool}_{mu.get_dict_hash(made_of)}"}
 
 
 @pytest.mark.parametrize("step, tool", TOOLS)
