@@ -1922,6 +1922,9 @@ Startup checks (see :ref:`config-startup-checks`):
   the tools the step can use. Until now the generation ended with a traceback.
 * ``POSTDE`` at the top level of the config stops MONSDA and points to ``DE.POSTDE``. Until now
   the block was ignored and PostDE did not run.
+* A condition without an entry in ``QC``, ``TRIMMING``, ``MAPPING`` or ``DEDUP`` stops a run if a
+  later step reads files of it that are not there, with ``--save`` it is a ``WARNING``. Until now
+  the post-processing waited for files no step writes, or was not generated for any condition.
 
 * The options for conda and containers are recognised, see :ref:`run-conda-container`. Nextflow:
   ``-with-conda`` is not added a second time, Nextflow refused such a run with ``Can only
