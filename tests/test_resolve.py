@@ -456,6 +456,7 @@ def test_values_that_give_the_same_commands_do_not_differ(step, tool, ko, wt, ha
     ("COUNTING", "countreads", "paired,fr", "paired,ISF", ("nf",)),  # featureCounts of Snakemake knows fr and rf only
     ("DEU", "edger", "paired,rf", "paired,ISR", ("nf",)),
     ("TRACKS", "ucsc", "single,fr", "single,ISF", ("smk", "nf")), ("TRACKS", "ucsc", "single,fr", "single,SR", ()),
+    ("TRACKS", "ucsc", "single,fr", "single,SF", ("smk", "nf")), ("PEAKS", "scyphy", "single,SF", "single,rf", ()),
     ("PEAKS", "peaks", "single,", "single,SR", ()),  # no rule for the BED files of Snakemake if all are SR
 ])
 @pytest.mark.parametrize("engine", list(mr.ENGINES))

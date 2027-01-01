@@ -88,7 +88,7 @@ _FIELDS = LAYOUT + RAWLAYOUT + ("ip",)
 _INDEX = ("decoy", "index")
 # tools that read of the strandedness only whether the reads are flipped, and what they know
 _FLIPPING = ("ucsc", "peaks", "piranha", "scyphy")
-_FLIPPED = {"": False, "fr": False, "ISF": False, "rf": True, "ISR": True}
+_FLIPPED = {"": False, "fr": False, "SF": False, "ISF": False, "rf": True, "ISR": True}
 # COUNTTOOL of a step without one in OPTIONS
 _COUNTTOOL = {"DE": "featureCounts", "DEU": "featureCounts", "DAS": "featureCounts", "DTU": "salmon"}
 # what the templates take for another option without a value, where that is not nothing
