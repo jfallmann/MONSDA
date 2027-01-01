@@ -292,6 +292,7 @@ process trim{
     saveAs: {filename ->
         if (filename.indexOf("_trimmed.fastq.gz") > 0)     "TRIMMED_FASTQ/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName().replaceAll(/_val_\d{1}|_trimmed|_dedup/,"")}_trimmed.fastq.gz"
         else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName().replaceAll(/.fastq.gz/,"")}_trimming_report.txt"
+        else if (filename.indexOf("report.json") >0)       "TRIMMED_FASTQ/${params.gCOMBO}/${params.gCONDITION}/$filename"
         else if (filename.indexOf(".log") >0)              "LOGS/${params.gCOMBO}/${params.gCONDITION}/TRIMMING/trimgalore/${file(filename).getSimpleName()}.log"
         else null
     }
@@ -299,7 +300,7 @@ process trim{
     path reads
     output:
     path "*_trimmed.fastq.gz", emit: trim
-    path "*trimming_report.txt", emit: rep
+    path "*trimming_report.{txt,json}", emit: rep
     script:
     if (params.gTRIMMINGPAIRED == 'paired'){
         rds = sort_reads(reads)
