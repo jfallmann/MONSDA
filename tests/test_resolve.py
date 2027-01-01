@@ -355,11 +355,16 @@ def de_on_peaks(options):
     return config
 
 
-def with_inputs():
-    """de_on_peaks with the inputs in a condition of their own that has an (empty) entry in PEAKS and DE"""
-    config = cfg({"ko": "paired", "wt": "single", "in": "paired"})
-    add_step(config, "PEAKS", ["macs3"], COMPARABLE={f"{x}{i}": f"in{i}" for x in ("ko", "wt") for i in (1, 2)})
-    return add_step(config, "DE", ["edger"], options={x: {"DE": "a"} for x in ("ko", "wt")}, COUNTON="peaks")
+def chipseq(sets=False):
+    """a narrow next to a broad mark, each with its inputs in a condition with an empty entry, DE on the peaks"""
+    marks = {"narrow": "in", "broad": "igg"}
+    config = cfg({"narrow": {"SET": "one"} if sets else "paired", "broad": {"SET": "two"} if sets else "single",
+                  "in": "paired", "igg": "single"})
+    add_step(config, "TRACKS", ["ucsc"], options={"narrow": {"UCSC": "-n a"}})
+    add_step(config, "PEAKS", ["macs3"], COMPARABLE={f"{x}{i}": f"{y}{i}" for x, y in marks.items() for i in (1, 2)},
+             options={"narrow": {"FINDPEAKS": "-q 0.05", "FILTER": "-q 30"}, "broad": {"FINDPEAKS": "--broad"}})
+    return add_step(config, "DE", ["edger"], conds=list(marks) if sets else None, COUNTON="peaks",
+                    options={"narrow": {"DE": "a", "QUANT": "-Q 10"}, "broad": {"DE": "a", "QUANT": ""}})
 
 
 def changed(config, *path, value):
@@ -503,15 +508,39 @@ def test_dtu_without_salmon_reads_no_decoy(engine):
 
 @pytest.mark.parametrize("engine", list(mr.ENGINES))
 def test_de_on_peaks_compares_the_conditions_with_a_de_sample(engine):
-    config = with_inputs()
+    config = chipseq()
     got = resolve(config, "DE", engine)
-    assert got["run"] == {"reference": "GENOMES/ref.fa", "options": {"DE": "a"}}
-    assert sorted(got["cond"]) == ["T/in", "T/ko", "T/wt"]
-    config["DE"][ID]["wt"]["edger"]["OPTIONS"] = {}
-    with pytest.raises(ConfigError, match=r"OPTIONS.DE \(T/ko: a; T/wt: not set\)"):
+    assert got["run"]["options"] == {"DE": "a"}
+    assert sorted(got["cond"]) == ["T/broad", "T/igg", "T/in", "T/narrow"]
+    config["DE"][ID]["broad"]["edger"]["OPTIONS"] = {}
+    with pytest.raises(ConfigError, match=r"OPTIONS.DE \(T/broad: not set; T/narrow: a\)"):
         resolve(config, "DE", engine)
-    config["DE"]["EXCLUDE"] = ["wt1", "T/wt/wt2"]
+    config["DE"]["EXCLUDE"] = ["broad1", "T/broad/broad2"]
     assert resolve(config, "DE", engine)["run"]["options"] == {"DE": "a"}
+
+
+def resolve_all(config, engine):
+    """every run of every step of a config, {(step, tool, set)}"""
+    runs = [x for step in mp.SET_STEPS for x in mr.post_runs(config, step)]
+    for run in runs:
+        for mapper in mr.post_mappers(config, run.step):
+            mr.resolve_run(config, run, mapper, engine)
+    return {(x.step, x.tool, x.setname) for x in runs}
+
+
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+def test_no_run_of_a_chipseq_experiment_is_refused(engine):
+    steps = {("TRACKS", "ucsc"), ("PEAKS", "macs3"), ("DE", "edger")}
+    assert resolve_all(chipseq(), engine) == {(*x, None) for x in steps}
+    assert resolve_all(chipseq(sets=True), engine) == {(*x, name) for x in steps for name in ("one", "two")}
+
+
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+def test_no_run_of_a_tutorial_is_refused(engine):
+    configs = {x.stem: load_configfile(str(x)) for x in (REPO / "configs").glob("tutorial_*.json")}
+    assert {"tutorial_" + x for x in ("chipseq", "chipseq_sets", "exhaustive", "postprocess")} == {
+        name for name, config in configs.items() if resolve_all(config, engine)
+    }
 
 
 # --------------------------------------------------------------------------- #
