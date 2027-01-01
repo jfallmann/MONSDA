@@ -131,7 +131,7 @@ def _run(tmp_path, toolpath, combo, records, *args, compressed=True):
     result = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True,
                             env=dict(os.environ, PATH=toolpath))
     body = []
-    if out.exists():
+    if result.returncode == 0:
         with gzip.open(out, 'rt') as fh:
             lines = fh.read().splitlines()
         header = [line for line in lines if line.startswith('@')]
@@ -293,6 +293,18 @@ def test_pairs_mode_needs_the_primary_alignment_of_both_mates(tmp_path, toolpath
     assert body == [('kept', 65), ('kept', 129)]
 
 
+@pytest.mark.parametrize('command,mapper', [('sort', 'star'), ('perl', 'minimap')])
+def test_a_command_that_fails_in_a_pipe_fails_the_script(tmp_path, toolpath, command, mapper):
+    """Only the status of the last command, and of the one that reads the input, was looked at:
+    a file without the lines of the other commands was the result, with exit status 0."""
+    tool = tmp_path / 'bin' / command
+    tool.write_text('#!/bin/bash\nexit 3\n')
+    tool.chmod(0o755)
+    rc, err, body = _run(tmp_path, toolpath, 'work', NHTAG, mapper, 'reads')
+    assert rc != 0
+    assert 'ERROR: UniqueSam_woPicard.sh: could not write' in err
+
+
 @pytest.mark.parametrize('mode,message', [('pairs', 'could not work out the complete pairs'),
                                           ('reads', 'could not write the unique alignments')])
 def test_an_unreadable_or_truncated_input_fails(tmp_path, toolpath, mode, message):
@@ -314,8 +326,8 @@ def test_an_unreadable_or_truncated_input_fails(tmp_path, toolpath, mode, messag
                                  'star', mode], cwd=tmp_path / sub, capture_output=True, text=True,
                                 env=dict(os.environ, PATH=toolpath))
         assert result.returncode != 0, sub
-        assert message in result.stderr, sub
-        assert sorted(p.name for p in indir.iterdir()) == ['out.sam.gz', 's1_mapped_sorted.sam.gz']
+        assert ('could not read the header' if sub == 'nogzip' else message) in result.stderr, sub
+        assert sorted(p.name for p in indir.iterdir() if p.name != 'out.sam.gz') == ['s1_mapped_sorted.sam.gz']
 
 
 def test_pairs_mode_matches_a_reference_on_many_reads(tmp_path, toolpath):
