@@ -202,13 +202,11 @@ def read_runinfo(runfolder: str) -> list:
         raise ValueError(f"Cannot parse {path}: {err}")
     reads = []
     for r in root.iter("Read"):
-        reads.append(
-            {
-                "number": int(r.get("Number")),
-                "cycles": int(r.get("NumCycles")),
-                "index": r.get("IsIndexedRead", "N").upper() == "Y",
-            }
-        )
+        try:
+            number, cycles = int(r.get("Number")), int(r.get("NumCycles"))
+        except (TypeError, ValueError):
+            raise ValueError(f"<Read> without a number in Number or NumCycles in {path}") from None
+        reads.append({"number": number, "cycles": cycles, "index": r.get("IsIndexedRead", "N").upper() == "Y"})
     if not reads:
         raise ValueError(f"No <Read> entries in {path}")
     return sorted(reads, key=lambda x: x["number"])
@@ -303,10 +301,7 @@ def _lane_list(lanes) -> list:
 
 def _sheet_indexes(pool: dict) -> tuple:
     """Per sample list of index segments, and the number of segments."""
-    n = len(barcode_lengths(pool["read_structures"]))
-    if n > 2:
-        raise ValueError("BCL sample sheets support at most two barcode segments")
-    return n, {
+    return len(barcode_lengths(pool["read_structures"])), {
         info["tool_id"]: info["barcode"].split("-")
         for info in pool["samples"].values()
     }
@@ -389,6 +384,8 @@ def _check_bcl_structures(structures: list, reads: list) -> None:
                 "first index read (i7), a barcode in the second index read only is not supported"
             )
         with_barcode.append((read["number"], bool(nb)))
+    if sum(has for _, has in with_barcode) > 2:
+        raise ValueError("BCL sample sheets support at most two barcode segments")
 
 
 _warned = set()
@@ -399,6 +396,18 @@ def _warn_once(msg: str) -> None:
     if msg not in _warned:
         _warned.add(msg)
         log.warning(msg)
+
+
+def _pool_settings(pool) -> dict:
+    """The entry of a pool in DEMUX.POOLS, which has to be a dict, as its OPTIONS."""
+    pool = pool or {}
+    if not isinstance(pool, dict):
+        raise ValueError(
+            f"the settings of a pool must be a dict with TOOL, INPUT, READ_STRUCTURE and BARCODES, got a {type(pool).__name__}"
+        )
+    if not isinstance(pool.get("OPTIONS") or {}, dict):
+        raise ValueError(f"OPTIONS must be a dict, got {pool['OPTIONS']!r}")
+    return pool
 
 
 def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
@@ -559,8 +568,8 @@ def demux_manifest(config: dict, tool: str = None) -> dict:
                 f"Pool name '{name}' may only contain letters, digits, '.', '_' and '-' "
                 "and must not start with '.' or '-'"
             )
-        pool = section["POOLS"][name]
         with pool_errors(name):
+            pool = _pool_settings(section["POOLS"][name])
             ptool = pool.get("TOOL")
             if not ptool:
                 if len(tool_names) != 1:
@@ -600,8 +609,8 @@ def expected_outputs(config: dict) -> dict:
     section = config.get("DEMUX") or {}
     ret = {}
     for name in natsorted(section.get("POOLS") or {}):
-        pool = section["POOLS"][name] or {}
         with pool_errors(name):
+            pool = _pool_settings(section["POOLS"][name])
             barcodes = load_barcodes(pool.get("BARCODES", {}))
             if not barcodes:
                 raise ValueError("BARCODES is empty")

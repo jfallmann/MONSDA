@@ -172,6 +172,9 @@ def test_manifest_errors(raw):
         ({"BARCODES": {"WT_1": "A-C-G", "WT_2": "C-G-T"}}, "3 barcode segments but the run has only 2 index reads"),
         ({"READ_STRUCTURE": "+T 6B 8B +T"}, "Read structure '6B' covers 6 cycles but read 2 has 8 cycles"),
         ({"LANES": "1,x"}, "LANES entry 'x' is not a positive integer"),
+        ({"INPUT": "RAW/nonumber", "TOOL": "bclconvert"}, "<Read> without a number in Number or NumCycles in RAW/nonumber/RunInfo.xml"),
+        ({"OPTIONS": "--x"}, "OPTIONS must be a dict, got '--x'"),
+        ({"OPTIONS": ["--x"]}, "OPTIONS must be a dict, got ['--x']"),
     ],
 )
 def test_errors_name_the_pool(raw, pool, message):
@@ -180,6 +183,8 @@ def test_errors_name_the_pool(raw, pool, message):
     (raw / "RAW" / "norun").mkdir()
     (raw / "RAW" / "broken").mkdir()
     (raw / "RAW" / "broken" / "RunInfo.xml").write_text("<RunInfo>")
+    (raw / "RAW" / "nonumber").mkdir()
+    (raw / "RAW" / "nonumber" / "RunInfo.xml").write_text('<RunInfo><Read NumCycles="8"/></RunInfo>')
     _runfolder(raw)
     bcl = "cycles" in message or "index reads" in message or "LANES" in message
     cfg = _demux_config(
@@ -195,6 +200,15 @@ def test_errors_name_the_pool(raw, pool, message):
         with pytest.raises(ValueError) as err:
             md.demux_done(cfg)
         assert str(err.value).startswith(f"Pool lane1: {message}")
+
+
+@pytest.mark.parametrize("pool", ["RAW/p_R1.fastq.gz", ["RAW/p_R1.fastq.gz"]])
+def test_pool_that_is_no_dict_is_named(raw, pool):
+    cfg = _demux_config({"lane1": pool}, PAIRED)
+    for call in (md.demux_manifest, md.demux_done):
+        with pytest.raises(ValueError) as err:
+            call(cfg)
+        assert str(err.value).startswith("Pool lane1: the settings of a pool must be a dict with TOOL, INPUT, ")
 
 
 @pytest.mark.parametrize("barcodes", [None, {}, "empty.tsv"])
@@ -306,6 +320,16 @@ def test_bcl_structure_guards(raw, tool, structure, barcodes, match):
     pool = _bcl_pool(TOOL=tool, READ_STRUCTURE=structure, BARCODES=barcodes)
     with pytest.raises(ValueError, match="^Pool r: .*" + match):
         md.demux_manifest(_demux_config({"r": pool}, PAIRED, {tool: tool}))
+
+
+@pytest.mark.parametrize("tool", ["bclconvert", "bcl2fastq"])
+def test_bcl_pool_with_three_barcode_segments(raw, tool):
+    run = _runfolder(raw) / "RunInfo.xml"
+    run.write_text(run.read_text().replace("</Reads>", '<Read Number="5" NumCycles="8" IsIndexedRead="Y"/></Reads>'))
+    barcodes = {"WT_1": "ACGTACGT-TTGACCAA-CCCCCCCC", "WT_2": "TTGACCAA-ACGTACGT-GGGGGGGG"}
+    for pool in (_bcl_pool(TOOL=tool, BARCODES=barcodes), _bcl_pool(TOOL=tool, BARCODES=barcodes, READ_STRUCTURE="+T 8B 8B +T 8B")):
+        with pytest.raises(ValueError, match="^Pool r: BCL sample sheets support at most two barcode segments"):
+            md.demux_manifest(_demux_config({"r": pool}, PAIRED, {tool: tool}))
 
 
 def test_bcl_structure_guards_accept_valid(raw):
