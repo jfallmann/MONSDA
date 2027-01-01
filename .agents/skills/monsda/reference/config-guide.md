@@ -99,6 +99,11 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
   convention) e.g. `"paired,fr"`. Leave strandedness empty or write
   `unstranded` if unstranded (same meaning, also in `SEQUENCING` of a step) —
   MONSDA configures per-tool strandedness flags automatically from this.
+  Prefer `fr`/`rf`, every tool knows them. Salmon's words work for some tools
+  only: `ISF`/`ISR`/`IU` (paired) and `SF`/`SR`/`U` (single) for salmon,
+  salmonalign and DTU, `ISF`/`ISR`/`SF`/`SR` for kallisto, `ISF`/`ISR` for ucsc,
+  peaks, piranha, scyphy and, with Nextflow, countreads, DE, DEU, DAS. `ff` is
+  for hisat2, paired-end. A word the tool does not know stops MONSDA at startup.
 - `REFERENCE` / `ANNOTATION.GTF` / `ANNOTATION.GFF` / `INDEX` / `PREFIX` /
   `DECOY`: per-condition defaults, can be overridden per workflow step.
 - `GROUPS` / `BATCHES` / `TYPES`: optional, same length as `SAMPLES`, used
@@ -330,17 +335,30 @@ analysed together (several ChIP targets, two genomes, two experiments).
   the conditions a post-processing step analyses together differ in
   `REFERENCE` or `ANNOTATION`. The fix is a `SET` per group of conditions that
   belong together. A MAPPING-only config is not affected.
-- **`SEQUENCING` that differs** inside one post-processing run (not MACS
-  PEAKS, not DE on peaks, they resolve it per sample): a run takes it once for
-  all its conditions. Inside a set every difference is an error
-  (`... mixes conditions that differ in SEQUENCING`). Without `SET`:
-  single-end next to paired-end conditions are an error where the tool reads
-  the read layout (`<STEP>: the conditions without SET (they are analysed
-  together) differ in the read layout ...`: COUNTING with countreads, salmon,
-  kallisto, simpleaf; DE, DEU, DAS on genes; DTU; starfusion in FASTQ mode;
-  TRACKS with an `rf` library), another strandedness is a warning (`... differ
-  in strandedness ...`) and the run uses one strandedness for all; tell the
-  user. The fix for both is a `SET` per layout, or a config per layout.
+- **Values that differ** between the conditions of one post-processing run
+  stop MONSDA at startup, inside a set and without `SET`, if the tool takes
+  them once for the run (`Config invalid: <STEP>: the conditions without SET
+  (they are analysed together) differ in <key> (<values>). A run of <tool> takes
+  this value once for all its conditions. ...`):
+  - read layout and strandedness: COUNTING with countreads, salmon and kallisto
+    (not salmon on BAM), DE on genes, DEU, DAS, DTU (not with a `COUNTTOOL` for
+    long reads). Strandedness only: ucsc (read layout too with an `rf` library),
+    peaks, piranha, scyphy. Read layout only: simpleaf, starfusion on FASTQ.
+    Neither: MACS, DE on peaks, oarfish, alevinfry, ciri2.
+  - every key of `OPTIONS`, also one the tool does not read. Per sample are only
+    `UCSC` and `TRACKS` of ucsc, the options of MACS (but those that must agree,
+    see below), `QUANT` of DE on peaks, and with Snakemake only: `QUANT`, `PERMIT`,
+    `FINDPEAKS`, `PREPROCESS`, `SOFTCLIP`, `CIRC`, `FUSION`.
+
+  Fix: equal values, or a `SET` per group of conditions. The message says so if
+  `SET` cannot help, because a comparison needs the groups of both sides. Never
+  make values equal that differ for a reason, e.g. the strandedness of two
+  libraries: ask the user, or use a config per library.
+- **Entries a run cannot start with** stop MONSDA as well: a condition with an
+  entry in a step but none with `OPTIONS` for one of its tools (not MACS; `{}`
+  takes the defaults), and an empty `COUNTTOOL` (take the key out).
+- **Compared groups of other libraries** (read layout or strandedness) that the
+  run can count are a `WARNING`; tell the user.
 - **Existing run directory:** results made without sets stay in
   `<STEP>/<combination>/<tool>/` and are not reused when `SET` is added; the
   sets write to `<tool>-<set>/` and the post-processing runs again. Remove the
@@ -543,8 +561,9 @@ set `VERSION` to the installed version):
 }
 ```
 
-`scripts/validate_config.py` follows MONSDA's startup checks, for both engines
-(`--nextflow` is accepted and changes nothing). It checks: `DE.COUNTON` value,
+`scripts/validate_config.py` follows MONSDA's startup checks. Give it
+`--nextflow` for a config that is run with Nextflow: what the conditions of a
+run have to share depends on the engine. It checks: `DE.COUNTON` value,
 `PEAKS` in `WORKFLOWS` before `DE` for `peaks`, `DE.PEAKTOOL` is a MACS tool of
 `PEAKS.TOOLS`, `COUNTON`/`PEAKTOOL` below the `DE` top level; every ChIP key of
 `PEAKS` at a level where nothing reads it (tool options outside `OPTIONS`,
@@ -556,8 +575,9 @@ cycle; the errors of MONSDA in its words); arguments in `FINDPEAKS` and
 `FILTER` that the rules set themselves;
 `MAPPING.UNIQUEPAIRS` (value `"on"`/`"off"`, level); `SET` in `SETTINGS` (name,
 `SETTINGS.SET`, names that differ only in case, conditions of a step with and
-without `SET`); `SEQUENCING` that differs between the conditions of one run of a
-step (see above); `DE.EXCLUDE` (unknown entry is a warning, a group left without
+without `SET`); values that differ between the conditions of one run of a step
+(see above; it asks the installed MONSDA, without other errors only, and warns
+if it cannot be imported: use the Python of the MONSDA environment); `DE.EXCLUDE` (unknown entry is a warning, a group left without
 samples in gene mode an error); a missing `BLACKLIST` file (warning: MONSDA
 stops a run for it, with `--save` it warns as well), IPs without a control in
 `COMPARABLE` (warning) and a step that is not verified with sets (warning).
@@ -576,8 +596,8 @@ count (DE on peaks), a comparison that loses a group because its conditions have
 no entry in the step, a comparison of `DE.COMPARABLE` that names a group without a counted
 sample, a sample of the DE step on peaks without called peaks that is not in
 `DE.EXCLUDE`, samples that get the same label, and what the conditions of one run
-have to share but for `SEQUENCING` (`REFERENCE`, `ANNOTATION`, the groups of a
-comparison in every set, the `FILTER` of a shared control). A
+have to share and the validator does not compare (`REFERENCE`, `ANNOTATION`, the
+groups of a comparison in every set, the `FILTER` of a shared control). A
 validator run without errors is therefore no substitute for `monsda --save`.
 Read its `WARNING` records as well: only MONSDA warns for a compared group
 with a single sample in DE, DEU, DAS and DTU (`<STEP>: the group <group>

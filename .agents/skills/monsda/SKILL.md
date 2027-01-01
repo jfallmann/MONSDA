@@ -53,8 +53,8 @@ Read the reference files below on demand (do not load all of them up front):
      (`python -c "import MONSDA; print(MONSDA.__version__)"` with the same
      interpreter/env as the run) — a mismatch aborts the run.
 4. **Validate before executing anything expensive.** Run
-   `scripts/validate_config.py <config.json>` (does structural/JSON checks,
-   cross-checks referenced sample/reference files and the ChIP-seq keys of
+   `scripts/validate_config.py <config.json>`, with `--nextflow` for a Nextflow
+   run (does structural/JSON checks, cross-checks referenced sample/reference files and the ChIP-seq keys of
    `PEAKS`/`DE`) and then the
    generate-only + dry-run recipe in `reference/cli.md` (`monsda --save` then
    `snakemake -n` / nextflow equivalent on the generated sub-workflows). This
