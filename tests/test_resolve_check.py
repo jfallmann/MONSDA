@@ -4,8 +4,11 @@ What each tool takes once is tested in test_resolve.py, here: when MONSDA stops,
 message, and that the advice of the message helps.
 """
 
+import inspect
+import json
 import logging
 import re
+import sys
 
 import pytest
 
@@ -17,6 +20,7 @@ from snakemake.common.configfile import load_configfile  # noqa: E402
 
 import MONSDA.Params as mp  # noqa: E402
 import MONSDA.Resolve as mr  # noqa: E402
+import MONSDA.RunMONSDA as run_monsda  # noqa: E402
 from MONSDA.Utils import ConfigError  # noqa: E402
 
 BOTH = pytest.mark.parametrize("engine", list(mr.ENGINES))
@@ -275,6 +279,28 @@ def test_an_exception_of_the_resolver_stops_monsda(monkeypatch, engine):
     tracks, counting = problems(config, engine)
     assert tracks.startswith("TRACKS: the conditions")
     assert counting.startswith("COUNTING with salmon: what a run takes for its conditions cannot be resolved (KeyError: 'boom').")
+
+
+def test_the_check_runs_after_the_one_of_de_on_peaks():
+    """an unresolvable control of the peak calling is the error of that check, not of the resolver"""
+    source = inspect.getsource(run_monsda.main)
+    call = 'check_runs(config, "nf" if knownargs.nextflow else "smk")'
+    assert source.index("mp.check_peak_options(config)") < source.index("mp.check_de_counton(config)") < source.index(call)
+    assert source.index("mw.check_tool_templates(") < source.index(call)
+
+
+@BOTH
+def test_monsda_stops_before_anything_is_generated(tmp_path, monkeypatch, tree_paths, engine):
+    config = two("paired,rf", "paired", "COUNTING", "countreads")
+    config["VERSION"] = run_monsda.__version__
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["monsda", "-c", "config.json", "-d", str(tmp_path), "--save"]
+                        + (["--nextflow"] if engine == "nf" else []))
+    with pytest.raises(SystemExit) as err:
+        run_monsda.main()
+    assert str(err.value).startswith("Config invalid: COUNTING: the conditions without SET")
+    assert not [x for x in ("SubSnakes", "SubFlows", "JOBS") if (tmp_path / x).exists()]
 
 
 @BOTH

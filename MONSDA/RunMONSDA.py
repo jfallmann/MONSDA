@@ -65,6 +65,7 @@ import MONSDA.Versions as mv
 import MONSDA.Workflows as mw
 from MONSDA.extras.DAP import DAPConfigError, dap_jobs
 from MONSDA.extras.PostDE import load_postde_config
+from MONSDA.Resolve import check_runs
 
 
 # CODE
@@ -1393,7 +1394,7 @@ def main():
             log.error("DE.POSTDE config invalid: " + str(err))
             sys.exit("DE.POSTDE config invalid: " + str(err))
 
-        # Analysis sets (SET in SETTINGS) and what the conditions of one run of a
+        # Analysis sets (SET in SETTINGS) and the genome the conditions of one run of a
         # post-processing step have to share, also without any SET. Before the
         # checks of DE and PEAKS, which group their conditions by set. For both
         # engines, their generators group with the same helper (mp.analysis_sets).
@@ -1433,6 +1434,9 @@ def main():
         try:
             mp.check_compared_groups(config)
             mw.check_tool_templates(config, nextflow=bool(knownargs.nextflow))
+            # what the tools take once for all conditions of a run, per engine. After the
+            # checks of PEAKS and DE: it resolves the controls of the peak calling
+            check_runs(config, "nf" if knownargs.nextflow else "smk")
         except mu.ConfigError as err:
             sys.exit("Config invalid: " + str(err))
 

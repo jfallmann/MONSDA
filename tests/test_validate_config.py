@@ -45,16 +45,18 @@ def _base(example=EXAMPLE):
     return config
 
 
-def _monsda_error(config):
+def _monsda_error(config, engine="smk"):
     """the ConfigError of MONSDA's startup checks for the config, None without one"""
     mp = pytest.importorskip("MONSDA.Params")
     mu = pytest.importorskip("MONSDA.Utils")
+    mr = pytest.importorskip("MONSDA.Resolve")
     for check in (
         mp.check_mapping_options,
         mp.check_analysis_sets,
         mp.check_peak_options,
         mp.check_de_counton,
         mp.check_de_exclude,
+        lambda x: mr.check_runs(x, engine),
     ):
         try:
             check(json.loads(json.dumps(config)))
@@ -400,11 +402,11 @@ def test_step_that_is_not_verified_with_sets_is_a_warning(tmp_path, rundir):
     assert _monsda_error(config) is None
 
 
-# --- read layout of the conditions a step analyses together ------------------
+# --- what the conditions of a run have to share ------------------------------
 
 
-def _layouts(wt, ko, **keys):
-    """DE on genes and TRACKS of a single-end and a paired-end condition"""
+def _pair(wt, ko, **keys):
+    """DE on genes and TRACKS of two conditions with their SEQUENCING"""
     def mutate(config):
         config["WORKFLOWS"] = "MAPPING,DE,TRACKS"
         config["DE"]["COUNTON"] = "genes"
@@ -413,41 +415,40 @@ def _layouts(wt, ko, **keys):
         for condition, layout in (("WT", wt), ("KO", ko)):
             config["SETTINGS"]["Ecoli"][condition]["SEQUENCING"] = layout
         config["SETTINGS"]["Ecoli"].update(keys.get("settings", {}))
-        config["MAPPING"]["Ecoli"]["WT"].update(keys.get("mapping", {}))
-        for tool in keys.get("counttool", ()):
-            for condition in ("WT", "KO"):
-                config["DE"]["Ecoli"][condition][tool]["OPTIONS"]["COUNTTOOL"] = "salmon"
+        config["DE"]["Ecoli"]["KO"]["deseq2"]["OPTIONS"].update(keys.get("options", {}))
     return mutate
 
 
-@pytest.mark.parametrize("mutate,message", [
-    (_layouts("single", "paired"), "DE: the conditions without SET (they are analysed together) "
-     "differ in the read layout (Ecoli/WT: single; Ecoli/KO: paired). deseq2 takes"),
-    (_layouts("single,rf", "paired,rf", counttool=("deseq2", "edger")), "TRACKS: the conditions without SET"),
-    (_layouts("single", "single,rf", settings={"SET": "K12"}), "DE: the analysis set 'K12' mixes conditions"),
-    (_layouts("single", "single", mapping={"SEQUENCING": "paired"}), "(Ecoli/WT: paired; Ecoli/KO: single)"),
-], ids=["de", "tracks-rf", "set", "mapping"])
-def test_a_mixed_read_layout_is_the_error_of_monsda(tmp_path, rundir, mutate, message):
-    code, out = _run(tmp_path, rundir, mutate)
-    assert code == 1, out
-    config = _base()
-    mutate(config)
-    assert message in _monsda_error(config) and _monsda_error(config) in out
-
-
-def test_a_layout_no_tool_takes_once_is_no_error(tmp_path, rundir):
-    for mutate in (
-        _layouts("single", "paired", counttool=("deseq2", "edger")),
-        _layouts("single", "single,rf"),
-        lambda c: c["SETTINGS"]["Ecoli"]["KO"].update(SEQUENCING="paired"),  # DE on peaks
-    ):
-        code, out = _run(tmp_path, rundir, mutate)
-        assert code == 0, out
+@pytest.mark.parametrize("mutate, engines, message", [
+    (_pair("single", "paired"), "smk nf", "DE: the conditions without SET (they are analysed together) "
+     "differ in the read layout (Ecoli/KO: paired; Ecoli/WT: single)"),
+    (_pair("single", "single,rf", settings={"SET": "K12"}), "smk nf", "TRACKS: the analysis set 'K12' mixes conditions"),
+    (_pair("single", "single", options={"QUANT": "-Q 30"}), "nf", "takes this value once for all its conditions under Nextflow"),
+    (_pair("single,reverse", "single"), "smk nf", "the strandedness 'reverse' is none of"),
+    (_pair("single", "single", options={"COUNTTOOL": ""}), "smk nf", "COUNTTOOL in OPTIONS of deseq2 is empty"),
+], ids=["layout", "set", "engine", "word", "counttool"])
+def test_conditions_that_cannot_share_a_run_are_the_errors_of_monsda(tmp_path, rundir, mutate, engines, message):
+    for engine in ("smk", "nf"):
+        code, out = _run(tmp_path, rundir, mutate, *(["--nextflow"] if engine == "nf" else []))
         config = _base()
         mutate(config)
-        assert _monsda_error(config) is None
-        assert ("differ in strandedness (Ecoli/WT: unstranded; Ecoli/KO: rf)" in out) == (
-            config["SETTINGS"]["Ecoli"]["KO"]["SEQUENCING"] == "single,rf")
+        error = _monsda_error(config, engine)
+        assert (code == 1) == (error is not None) == (engine in engines.split()), out
+        if error:
+            assert message in error and all(x in out for x in error.splitlines())
+    assert not (rundir / "LOGS").exists() and not (tmp_path / "LOGS").exists()
+
+
+def test_groups_of_another_library_are_the_warning_of_monsda(tmp_path, rundir):
+    code, out = _run(tmp_path, rundir, lambda c: c["SETTINGS"]["Ecoli"]["KO"].update(SEQUENCING="paired"))  # DE on peaks
+    assert code == 0 and "differ in the read layout (" in out.split("warning(s):")[1], out
+
+
+def test_without_monsda_the_validator_says_what_it_leaves_out(tmp_path, rundir):
+    (tmp_path / "MONSDA").mkdir()
+    (tmp_path / "MONSDA" / "__init__.py").write_text(f"__version__ = {_base()['VERSION']!r}\n")
+    code, out = _validate_text(tmp_path, rundir, json.dumps(_base()), PYTHONPATH=str(tmp_path))
+    assert code == 0 and "Could not ask MONSDA" in out, out
 
 
 # --- a config with comments --------------------------------------------------
