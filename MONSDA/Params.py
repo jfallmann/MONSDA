@@ -1587,13 +1587,15 @@ def create_skeleton(runner: str, skeleton: str = None) -> None:
 COUNT_STAGES = ("COUNTING", "DE", "DEU", "DAS", "DTU")
 
 
-def normalize_count_options(options: dict) -> dict:
+def normalize_count_options(options: dict, quiet: bool = False) -> dict:
     """Normalize the public OPTIONS.QUANT key, folding the legacy OPTIONS.COUNT into it
 
     Parameters
     ----------
     options : dict
         tool OPTIONS dict, not modified
+    quiet : bool, optional
+        no warning about the legacy key
 
     Returns
     -------
@@ -1611,7 +1613,7 @@ def normalize_count_options(options: dict) -> dict:
     elif not quant_set and "QUANT" not in opts and "COUNT" in opts:
         opts["QUANT"] = opts["COUNT"]
     opts.pop("COUNT", None)
-    if "COUNT" in options and count_set != quant_set:
+    if "COUNT" in options and count_set != quant_set and not quiet:
         used = "OPTIONS.QUANT" if quant_set else "OPTIONS.COUNT"
         log.warning(
             logid
@@ -3516,6 +3518,30 @@ def _comparable_groups(comparable) -> list:
             for group in side if isinstance(side, (list, tuple)) else [side]:
                 ret.append((str(name), str(group)))
     return ret
+
+
+def comparison_sides(comparable, groups) -> dict:
+    """{name of the comparison: [groups of a side, groups of the other]}
+
+    Without COMPARABLE all of ``groups`` against all, see comparable_as_string.
+    The run compares such a pair in both directions, here it comes once.
+    """
+    if not (mu.dict_inst(comparable) and comparable):
+        return {f"{a}-vs-{b}": [[a], [b]] for a, b in itertools.combinations(sorted(groups), 2)}
+    # a side is a list, and the scripts split every name at "+" as well
+    return {
+        str(name): [
+            [
+                g
+                for entry in (side if isinstance(side, (list, tuple)) else [side])
+                for g in str(entry).split("+")
+                if g
+            ]
+            for side in sides
+        ]
+        for name, sides in comparable.items()
+        if isinstance(sides, (list, tuple))
+    }
 
 
 def _check_set_comparisons(config: dict, step: str, groups: dict) -> None:
@@ -6357,30 +6383,7 @@ def _single_sample_groups(config: dict, step: str) -> list:
             if group:
                 bygroup.setdefault(group, list()).append(sample)
         allpairs = not (mu.dict_inst(comparable) and comparable)
-        if not allpairs:
-            # the groups of a side: a list, and the scripts split every name
-            # at "+" as well (comparable_as_string joins the list with it)
-            comparisons = {
-                str(name): [
-                    [
-                        g
-                        for entry in (side if isinstance(side, (list, tuple)) else [side])
-                        for g in str(entry).split("+")
-                        if g
-                    ]
-                    for side in sides
-                ]
-                for name, sides in comparable.items()
-                if isinstance(sides, (list, tuple))
-            }
-        else:
-            # all against all, see comparable_as_string. The run compares a
-            # pair in both directions, it is named once here and the message
-            # says so
-            comparisons = {
-                f"{a}-vs-{b}": [[a], [b]]
-                for a, b in itertools.combinations(sorted(bygroup), 2)
-            }
+        comparisons = comparison_sides(comparable, bygroup)
         single, names, both, one = dict(), list(), list(), list()
         for name, sides in comparisons.items():
             groups = [g for side in sides for g in side]
