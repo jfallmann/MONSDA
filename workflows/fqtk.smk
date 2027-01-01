@@ -21,6 +21,7 @@ rule demux_fqtk:
             structures = lambda wildcards: " ".join(POOLS[wildcards.pool]["read_structures"]),
             mm = lambda wildcards: POOLS[wildcards.pool]["mismatches"],
             extra = lambda wildcards: POOLS[wildcards.pool]["extra"],
+            # fqtk refuses to run with fewer than 5 threads, also if the job has fewer cores
             fqthreads = lambda wildcards, threads: max(5, threads),
             finish = lambda wildcards: demux_finish(wildcards.pool, "{id}.R{read}.fq.gz")
     shell:

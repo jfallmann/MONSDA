@@ -499,25 +499,26 @@ def samplesheet_demux_barcodes(samplesheet_path: str) -> dict:
 
 def _merge_samplesheet_barcodes(config: dict, sheet_barcodes: dict) -> bool:
     """Merge samplesheet barcodes into ``config["DEMUX"]["POOLS"]``; True if changed."""
-    from MONSDA.Demux import load_barcodes, resolve_sample  # lazy: Demux imports Params
+    from MONSDA.Demux import load_barcodes, pool_errors, resolve_sample  # lazy: Demux imports Params
 
     demux = config.setdefault("DEMUX", {})
     pools = demux.setdefault("POOLS", {})
     for pool, bcs in sheet_barcodes.items():
         entry = pools.setdefault(pool, {})
-        current = load_barcodes(entry.get("BARCODES", {}))
-        resolved = {resolve_sample(k, config): v for k, v in current.items()}
-        merged = dict(current)
-        for key, bc in bcs.items():
-            full = resolve_sample(key, config)
-            if full in resolved:
-                if resolved[full] != bc:
-                    raise ValueError(
-                        f"Pool {pool}: sample {full} has barcode {resolved[full]} "
-                        f"in the config but {bc} in the samplesheet"
-                    )
-                continue
-            merged[key] = bc
+        with pool_errors(pool):
+            current = load_barcodes(entry.get("BARCODES", {}))
+            resolved = {resolve_sample(k, config): v for k, v in current.items()}
+            merged = dict(current)
+            for key, bc in bcs.items():
+                full = resolve_sample(key, config)
+                if full in resolved:
+                    if resolved[full] != bc:
+                        raise ValueError(
+                            f"sample {full} has barcode {resolved[full]} "
+                            f"in the config but {bc} in the samplesheet"
+                        )
+                    continue
+                merged[key] = bc
         entry["BARCODES"] = merged
     return bool(sheet_barcodes)
 
