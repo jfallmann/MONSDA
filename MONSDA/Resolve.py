@@ -449,13 +449,15 @@ def _shown(key: str, value) -> str:
     return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
 
 
-def _advice(config: dict, run: Run, engine: str, differing: dict) -> str:
+def _advice(config: dict, run: Run, mapper: str, engine: str, differing: dict) -> str:
     """what to do about conditions that differ
 
     Conditions in different sets are never analysed together, in no step. So
-    SET is no way out if a set would lack a group that a comparison needs.
+    SET is no way out if a set would lack a group that a comparison needs, and
+    to leave a condition out of the step is none if a single group remains.
+    What SEQUENCING says about a library is only to be changed if it is wrong.
     """
-    alike = dict()
+    alike, lacks, out = dict(), list(), f"take its entry out of {run.step}"
     for condition in run.conditions:
         name = condition_name(condition)
         found = [_effective(run, engine, k, v[name]) for k, v in differing.items() if name in v]
@@ -470,17 +472,33 @@ def _advice(config: dict, run: Run, engine: str, differing: dict) -> str:
             for name, pair in sides.items()
             if any(x and every.intersection(sum(pair, [])) - x for x in parts)
         ]
-        lacks = f"the groups of every comparison of {step} ({', '.join(split)})" if split else None
-        if not sides and len(every) > 1 and any(len(x) == 1 for x in parts):
-            lacks = f"two groups to compare in {step}"
-        if lacks:
-            return (
-                "Please give them equal values. A SET of their own does not help, every set "
-                + f"needs {lacks}."
-            )
+        if split:
+            lacks.append(f"the groups of every comparison of {step} ({', '.join(split)})")
+        elif not sides and len(every) > 1 and any(len(x) == 1 for x in parts):
+            lacks.append(f"two groups to compare in {step}")
+        if step == run.step and max(map(len, parts)) == 1:
+            out = None
+        elif step == run.step and split:
+            out += ", and out of COMPARABLE the groups that only it has"
+    no_set = f" A SET of their own does not help, every set needs {lacks[0]}." if lacks else ""
+    own_set = "a SET of their own in SETTINGS if they are not to be analysed together"
+    library = set(differing).intersection(_FIELDS)
+    if not library:
+        return f"Please give them equal values{'' if lacks else ', or ' + own_set}.{no_set}"
+    ways = [] if lacks else [f"give them {own_set}"]
+    if library == {"stranded"}:
+        name = next(iter(differing["stranded"]))
+        paired = resolve_conditions(config, run, mapper)[name]["paired"] or "single"
+        ways.append(
+            f"set one SEQUENCING for all of them in {run.step} ('{paired},unstranded' takes all "
+            + "of them without strand)"
+        )
+    if out:
+        ways.append(f"leave a condition out: {out}")
     return (
-        "Please give them equal values, or a SET of their own in SETTINGS if they are "
-        + "not to be analysed together."
+        "If the libraries are the same, please give them equal values. If not, "
+        + (", or ".join(ways) or f"{run.step} cannot analyse them in one run")
+        + f".{no_set}"
     )
 
 
@@ -533,7 +551,7 @@ def _refusals(config: dict, run: Run, engine: str, compared: list) -> list:
                 if not differing(mapper, other)
                 else ". "
             )
-            + _advice(config, run, engine, keys)
+            + _advice(config, run, mapper, engine, keys)
         )
     return ret
 
@@ -668,6 +686,22 @@ def _strand_problems(step: str, engine: str, tool: str, layouts: dict) -> list:
     """the words for the strandedness in the layouts that a tool does not know"""
     other = next(x for x in ENGINES if x != engine)
     unknown = dict()
+
+    def hint(word, paired):
+        if word != "ff":
+            return f", {STRANDS[word] or 'unstranded'} means the same."
+        if tool == "hisat2":
+            return "."
+        if "stranded" in TOOL_KEYS.get(step, {}).get(tool, {}).get("unread", ()):
+            return (
+                ". Only hisat2 knows ff: {tools} reads SEQUENCING of SETTINGS, please set ff in "
+                + "MAPPING only."
+            )
+        return (
+            f". Only hisat2 knows ff: set SEQUENCING in {step} for this step, e.g. "
+            + f"'{paired or 'single'},unstranded'."
+        )
+
     for name, (paired, word) in layouts.items():
         known = ("fr", "rf") + strand_words(step, tool, engine, paired)
         if word and word not in known:
@@ -680,7 +714,7 @@ def _strand_problems(step: str, engine: str, tool: str, layouts: dict) -> list:
         f"{step}: the strandedness {word} in SEQUENCING of {', '.join(names)} is not known to "
         + "{tools}"
         + f"{where}. Known are {', '.join(known)} and unstranded"
-        + (f", {STRANDS[word] or 'unstranded'} means the same." if STRANDS[word] != "ff" else ".")
+        + hint(word, layouts[names[0]][0])
         for (word, where, known), names in unknown.items()
     ]
 
