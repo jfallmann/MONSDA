@@ -155,7 +155,7 @@ workflow DTU{
                 element -> return "${workflow.workDir}/../TRIMMED_FASTQ/${COMBO}/"+element+"_{R1,R2}*.fastq.gz"
             }
         trimsamples_ch =  Channel.fromPath(TRIMSAMPLES.sort())
-        checkidx = file(DTUUIDX)
+        checkidx = file(DTUUIDX, checkIfExists: get_always('DTUFINISHED') as boolean)
 
         if (checkidx.exists()){
             idxfile = Channel.fromPath(DTUUIDX)

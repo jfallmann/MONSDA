@@ -80,7 +80,7 @@ workflow COUNTING{
 
     main:
 
-    checkidx = file(COUNTUIDX)
+    checkidx = file(COUNTUIDX, checkIfExists: get_always('COUNTINGFINISHED') as boolean)
 
     TRIMSAMPLES = LONGSAMPLES.collect{
         element -> return "${workflow.workDir}/../TRIMMED_FASTQ/${COMBO}/"+element+"_{R1,R2}_trimmed.fastq.gz"

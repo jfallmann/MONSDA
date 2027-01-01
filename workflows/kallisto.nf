@@ -157,7 +157,7 @@ workflow COUNTING{
 
     main:
    
-    checkidx = file(COUNTUIDX)
+    checkidx = file(COUNTUIDX, checkIfExists: get_always('COUNTINGFINISHED') as boolean)
     checktrim = file("${workflow.workDir}/../TRIMMED_FASTQ/${COMBO}")
 
     if (PAIRED == 'paired'){

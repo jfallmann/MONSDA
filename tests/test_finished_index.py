@@ -81,19 +81,50 @@ def dry_run(job):
     return run.stdout
 
 
-# simpleaf reads the trimmed FASTQ files of a run with TRIMMING
-@pytest.mark.parametrize("step, tool, trimming", [
-    (*x, y) for x in TOOLS for y in (False, True) if y or x[1] != "simpleaf"
-])
-def test_snakemake_takes_the_finished_index_and_builds_none(rundir, step, tool, trimming):
+def trimmed_files():
     for x in (f"TRIMMED_FASTQ/cutadapt/T/{c}/{s}_{r}_trimmed.fastq.gz"
-              for c, samples in CONDS.items() for s in samples for r in ("R1", "R2") if trimming):
+              for c, samples in CONDS.items() for s in samples for r in ("R1", "R2")):
         Path(x).parent.mkdir(parents=True, exist_ok=True)
         Path(x).write_text("")
+
+
+INDEX_RULE = re.compile(r"^rule (?:salmon_index|kallisto_index|generate_index):.*?^ +output: (.*?)$", re.M | re.S)
+# simpleaf reads the trimmed FASTQ files of a run with TRIMMING
+SNAKEMAKE = pytest.mark.parametrize("step, tool, trimming", [
+    (*x, y) for x in TOOLS for y in (False, True) if y or x[1] != "simpleaf"
+])
+
+
+@SNAKEMAKE
+def test_snakemake_takes_the_finished_index_and_builds_none(rundir, step, tool, trimming):
+    if trimming:
+        trimmed_files()
     out = dry_run(generate(config(step, tool, "condition", trimming), step, "smk"))
-    assert not re.search(r"^rule (salmon_index|kallisto_index|generate_index):", out, re.M)
+    assert not INDEX_RULE.search(out)
     wanted = f"{rundir}/{INDEX}" + ("/index" if tool == "simpleaf" else "")
     assert out.count(f" {wanted} ") == 4, out
+
+
+@SNAKEMAKE
+def test_snakemake_builds_no_index_over_one_of_its_own_that_is_given(rundir, step, tool, trimming):
+    if trimming:
+        trimmed_files()
+    conf = config(step, tool, "condition", trimming)
+    for leaf in conf["SETTINGS"]["T"].values():
+        leaf["REFERENCE"] = f"{rundir}/GENOMES/t.fa.gz"
+    own = config(step, tool, None, trimming)
+    own["SETTINGS"] = conf["SETTINGS"]
+    (built,) = INDEX_RULE.findall(dry_run(generate(own, step, "smk")))
+    built = [x for x in built.split(", ") if "/INDICES/" in x and not x.endswith(".json")]
+    assert len(built) == (1 if tool == "simpleaf" else 2), built
+    for path in built:
+        Path(path, "index").mkdir(parents=True, exist_ok=True)
+        os.utime(path, (1, 1))  # older than the reference
+        for entry in conf[step]["T"].values():
+            entry["INDEX"] = path
+        out = dry_run(generate(conf, step, "smk"))
+        assert not INDEX_RULE.search(out), path
+        assert out.count(f" {path}{'/index' if tool == 'simpleaf' else ''} ") == 4, out
 
 
 @pytest.mark.parametrize("step, tool", TOOLS)
@@ -161,3 +192,21 @@ def test_nextflow_quantifies_with_the_finished_index(rundir, monkeypatch):
     assert run.returncode == 0, run.stdout + run.stderr
     calls = Path("calls").read_text().splitlines()
     assert len(calls) == 4 and all(x.startswith("quant ") and " -i mine.idx " in x for x in calls), calls
+
+
+@pytest.mark.engine
+@pytest.mark.parametrize("step, tool", TOOLS)
+def test_nextflow_builds_no_index_if_the_finished_one_is_missing(rundir, step, tool):
+    """a call that --save wrote, and the index is not there when it runs"""
+    if not shutil.which("nextflow"):
+        pytest.skip("nextflow not on PATH")
+    trimmed_files()
+    shutil.rmtree("IDX")
+    for level in ("condition", None):
+        nfo, _conf, tools, para = generate(config(step, tool, level, True), step, "nf")
+        pars = " ".join(f"--{k} {v}" for k, v in para.items())
+        run = subprocess.run(f"nextflow run {nfo} -preview -ansi-log false -w {rundir}/NextFlowWork {pars} {tools}",
+                             shell=True, capture_output=True, text=True)
+        text = run.stdout + run.stderr
+        assert run.returncode == (1 if level else 0), text
+        assert (f"{rundir}/{INDEX}" in text) == bool(level), text

@@ -206,7 +206,7 @@ workflow COUNTING{
         outlogs = salmon_quant_bam.out.logs
     }
     else{
-        checkidx = file(COUNTUIDX)
+        checkidx = file(COUNTUIDX, checkIfExists: get_always('COUNTINGFINISHED') as boolean)
         checktrim = file("${workflow.workDir}/../TRIMMED_FASTQ/${COMBO}")
 
         if (PAIRED == 'paired'){

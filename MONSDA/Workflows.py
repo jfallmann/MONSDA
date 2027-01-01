@@ -3043,8 +3043,9 @@ def sm_check_version(v):
 def _nf_index(config, step, tool, sample, reference, decoy, ending):
     """the parameters of the index of COUNTING or DTU for the Nextflow templates
 
-    <step>UIDX is the index the run reads: FINISHED_INDEX of the sub-config, or
-    the one the template builds if it is not there, named by what it is made of.
+    <step>UIDX is the index the run reads: FINISHED_INDEX of the sub-config, which
+    has to be there (<step>FINISHED), or the one the template builds if it is not
+    there, named by what it is made of.
     <step>IDX is the link to the latest index that was built for the tool.
     """
     refdir = os.path.dirname(reference) if reference else ""
@@ -3056,6 +3057,7 @@ def _nf_index(config, step, tool, sample, reference, decoy, ending):
         step + "IDX": os.path.abspath(f"{refdir}/INDICES/{tool}.idx"),
         step + "UIDX": os.path.abspath(finished) if finished else f"{refdir}/INDICES/{name}{ending}",
         step + "UIDXNAME": name,
+        **({step + "FINISHED": "true"} if finished else {}),
     }
 
 
