@@ -209,6 +209,8 @@ def args_of(config, step, tool=None):
     ("paired,fr", "-p --countReadPairs", "-s 1"),
     ("paired,rf", "-p --countReadPairs", "-s 2"),
     ("single,rf", "", "-s 2"),
+    ("paired,ISF", "-p --countReadPairs", "-s 1"),
+    ("paired,ISR", "-p --countReadPairs", "-s 2"),
     ("single,unstranded", "", ""),
 ])
 def test_featurecounts_arguments_of_a_library(sequencing, paired, stranded):
