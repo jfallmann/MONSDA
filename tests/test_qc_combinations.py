@@ -46,7 +46,7 @@ def _step(tool, **options):
     return {"TOOLS": {tool: tool}, "Test": {tool: {"OPTIONS": options}}}
 
 
-def _commands(root, engine, steps, qc, dedup, sequencing, trimming="cutadapt"):
+def _commands(root, engine, steps, qc, dedup, sequencing, trimming="cutadapt", trim=""):
     """The calls MONSDA writes for the steps, for two samples without content."""
     reads = ["_R1", "_R2"] if sequencing == "paired" else [""]
     for name in [f"FASTQ/Test/{s}{r}.fastq.gz" for s in ("S1", "S2") for r in reads] + ["g.fa.gz", "g.gtf.gz"]:
@@ -57,7 +57,7 @@ def _commands(root, engine, steps, qc, dedup, sequencing, trimming="cutadapt"):
         "SETTINGS": {"Test": {"SAMPLES": ["S1", "S2"], "GROUPS": ["a", "b"], "SEQUENCING": sequencing,
                               "REFERENCE": "g.fa.gz", "INDEX": "", "PREFIX": "",
                               "ANNOTATION": {"GTF": "g.gtf.gz", "GFF": "g.gtf.gz"}}},
-        "TRIMMING": _step(trimming, TRIM=""), "MAPPING": _step("bowtie2", INDEX="", MAP="", EXTENSION=""),
+        "TRIMMING": _step(trimming, TRIM=trim), "MAPPING": _step("bowtie2", INDEX="", MAP="", EXTENSION=""),
         "DEDUP": _step(dedup, EXTRACT="", DEDUP=""),
         "QC": {"TOOLS": {x: x for x in qc.split("+")},
                "Test": {x: {"OPTIONS": {"QC": f"--of_{x}", "MULTI": f"--title {x}"}} for x in qc.split("+")}},
@@ -124,8 +124,25 @@ def test_nextflow_compiles_the_workflow(root, case):
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
 
 
+@pytest.mark.parametrize("sequencing,reads", [("paired", "--in1 {}_R1.fastq.gz --in2 {}_R2.fastq.gz "), ("single", "-i {}.fastq.gz ")])
+def test_snakemake_gives_fastp_its_options_and_keeps_its_reports(root, sequencing, reads):
+    [command] = _commands(root, "smk", "QC,TRIMMING", "rastqc", "", sequencing, "fastp", "--length_required 40")
+    done = subprocess.run(re.sub(r" --(conda-frontend|software-deployment-method) conda", "", command) + " -n",
+                          shell=True, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(REPO)})
+    calls = re.findall(r"^Shell command: (fastp .*)$", done.stdout, re.M)
+    assert len(calls) == 2, done.stdout[-3000:] + done.stderr[-3000:]
+    for sample, call in zip(("S1", "S2"), sorted(calls, key=lambda x: "/S2" in x)):
+        assert reads.replace("{}", f"FASTQ/Test/{sample}") in call
+        out = f"TRIMMED_FASTQ/rastqc-fastp/Test/{sample}_fastp"
+        log = f"LOGS/rastqc-fastp/Test/{sample}/TRIMMING/fastp/trim.log"
+        assert call.endswith(f" --json {out}.json --html {out}.html --length_required 40 &> {log}")
+
+
 STUB_TRIMMING = {
     "cutadapt": """while [ $# -gt 0 ]; do case "$1" in -o|-p) touch "$2";; esac; shift; done; echo report""",
+    # stops at an option fastp does not have
+    "fastp": """while [ $# -gt 0 ]; do case "$1" in --in1|--in2|-i) [ -e "$2" ] || exit 1;; --thread|--length_required) ;;
+--out1|--out2|-o|--json|--html) touch "$2";; *) exit 255;; esac; shift 2; done; echo report""",
     "trimgalore": """n=0; for f in "$@"; do case "$f" in *.fastq.gz) n=$((n+1)); touch "${f%.fastq.gz}_val_$n.fq.gz"
 for x in txt json; do echo report > "${f}_trimming_report.$x"; done;; esac; done""",
     "rename": """e=$1; shift; for f in "$@"; do n=$(sed -E "$e" <<< "$f"); [ "$f" = "$n" ] || mv -f "$f" "$n"; done""",
@@ -133,14 +150,17 @@ for x in txt json; do echo report > "${f}_trimming_report.$x"; done;; esac; done
 
 
 @pytest.mark.engine
-@pytest.mark.parametrize("trimming,reports", [
-    ("cutadapt", []),
-    ("trimgalore", [f"{s}_{r}.fastq.gz_trimming_report.json" for s in ("S1", "S2") for r in ("R1", "R2")])])
-def test_nextflow_reads_both_mates_and_their_trimming_reports(root, trimming, reports):
+@pytest.mark.parametrize("trimming,sequencing,reports", [
+    ("cutadapt", "paired", []),
+    ("trimgalore", "paired", [f"{s}_{r}.fastq.gz_trimming_report.json" for s in ("S1", "S2") for r in ("R1", "R2")]),
+    ("fastp", "paired", ["S1_fastp.json", "S2_fastp.json"]),
+    ("fastp", "single", ["S1_fastp.json", "S2_fastp.json"])])
+def test_nextflow_reads_the_trimmed_reads_and_their_trimming_reports(root, trimming, sequencing, reports):
     """A QC process gets the trimmed mates of a sample together"""
     if not shutil.which("nextflow"):
         pytest.skip("nextflow not on PATH")
-    [command] = _commands(root, "nf", "QC,TRIMMING", "rastqc", "", "paired", trimming)
+    [command] = _commands(root, "nf", "QC,TRIMMING", "rastqc", "", sequencing, trimming,
+                          "--length_required 40" if trimming == "fastp" else "")
     (root / "bin").mkdir()
     stubs = {x: "#!/usr/bin/env bash\n" + text + "\n" for x, text in STUB_TRIMMING.items()}
     for name, text in {"rastqc": STUB_FASTQC, "multiqc": STUB_MULTIQC, **stubs}.items():
@@ -151,7 +171,8 @@ def test_nextflow_reads_both_mates_and_their_trimming_reports(root, trimming, re
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     combo = f"rastqc-{trimming}/Test"
     assert sorted(x.name for x in (root / "QC" / combo).glob("*.zip")) == sorted(
-        f"{s}_{r}{t}_fastqc.zip" for s in ("S1", "S2") for r in ("R1", "R2") for t in ("", "_trimmed"))
+        f"{s}{r}{t}_fastqc.zip" for s in ("S1", "S2") for r in (("_R1", "_R2") if sequencing == "paired" else ("",))
+        for t in ("", "_trimmed"))
     # the trimming reports are next to the trimmed reads
     assert sorted(x.name for x in (root / "TRIMMED_FASTQ" / combo).glob("*.json")) == reports
     assert [os.path.relpath(x, root) for x in (root / "argv").read_text().split() if x.startswith("/")][1:] == [

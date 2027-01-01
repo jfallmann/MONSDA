@@ -55,7 +55,7 @@ process download_sra{
     path "*fastq.gz", emit: fq
 
     script:
-    if (PAIRED == 'paired'){        
+    if (PAIRED in ['paired', 'singlecell']){        
         """
         export NCBI_SETTINGS=\"$FETCHPARAMS\"
         fasterq-dump -e ${task.cpus} $DOWNPARAMS --split-files $sras &> sra.log ; rename 's/(.sra)*_([1|2])/_R\$2/' *.fastq; for i in *.fastq;do pigz -p ${task.cpus} \$i;done

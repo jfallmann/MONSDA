@@ -28,7 +28,7 @@ process kingfisher_get{
     path "kingfisher.log", emit: log
 
     script:
-    if (PAIRED == 'paired'){
+    if (PAIRED in ['paired', 'singlecell']){
         """
         kingfisher get -r ${reads} $KFMETHODS -f fastq.gz -t ${task.cpus} --download-threads ${task.cpus} --hide-download-progress &> kingfisher.log && mv ${reads}_1.fastq.gz ${reads}_R1.fastq.gz && mv ${reads}_2.fastq.gz ${reads}_R2.fastq.gz
         """
