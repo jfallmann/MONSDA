@@ -225,6 +225,7 @@ def test_analysis_without_mapping_is_planned_with_snakemake(tmp_path, bindir, mo
 # DEXSEQ.R: script, samples, counts, annotation, flat annotation, directory, comparisons and combination
 FAKE_DEXSEQ = r"""
 while [[ "$1" == --* ]]; do shift; done
+if (( $# > 10 )); then echo "too many arguments: ${*:11}" >&2; exit 1; fi
 cd "$6"; IFS=, read -ra comps <<< "$7"; combi=${8#none}
 for comp in "${comps[@]%%:*}"; do
     name=${combi}_$comp; report=DEXSeqReport_$name; mkdir -p "$report/files"
