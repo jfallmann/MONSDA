@@ -582,11 +582,13 @@ def test_step_conditions_skips_only_conditions_without_the_tool(tmp_path, monkey
     assert mw.step_conditions(cfg, "PEAKS", conds) == ([("A",)], [("B",)])
     full = _skip_cfg(tmp_path / "full", monkeypatch, drop=None)
     assert mw.step_conditions(full, "PEAKS", conds) == (conds, [])
-    # other steps and other peak callers are not filtered
+    # the steps before the post-processing are not filtered
     assert mw.step_conditions(cfg, "MAPPING", conds) == (conds, [])
+    # another peak caller needs any entry of the condition, see test_post_conditions.py
     other = _skip_cfg(tmp_path / "other", monkeypatch, tool="piranha")
+    assert mw.step_conditions(other, "PEAKS", conds) == ([("A",)], [("B",)])
+    other["PEAKS"]["B"] = {"macs3": {"OPTIONS": {}}}
     assert mw.step_conditions(other, "PEAKS", conds) == (conds, [])
-    assert "PEAKS" in mw.SKIP_UNCONFIGURED and set(mw.SKIP_UNCONFIGURED) == {"PEAKS"}
 
 
 @pytest.mark.parametrize("engine", ["smk", "nf"])

@@ -346,6 +346,58 @@ def test_only_a_tool_that_the_generators_would_run_is_looked_at(rundir, tree_pat
         mw.check_tool_templates(config)
 
 
+# --- a comparison of a group without an entry in the step --------------------
+
+
+def _de_without(condition, comparable=True, more=None):
+    def mutate(config):
+        config.update(WORKFLOWS="MAPPING,DE")
+        config["DE"].pop("COUNTON")
+        del config["DE"]["Ecoli"][condition]
+        if not comparable:
+            del config["DE"]["COMPARABLE"]
+        if more:  # a third condition with an entry
+            for section in ("SETTINGS", "MAPPING", "DE"):
+                config[section]["Ecoli"][more] = json.loads(json.dumps(config[section]["Ecoli"]["WT"]))
+            leaf = config["SETTINGS"]["Ecoli"][more]
+            leaf.update(SAMPLES=[f"{more}_{x}" for x in leaf["SAMPLES"]], GROUPS=[more] * len(leaf["SAMPLES"]))
+    return mutate
+
+
+@pytest.mark.parametrize("args", [(), ("--save",), ("--nextflow", "--save")])
+def test_a_compared_group_without_entry_stops_a_run_and_a_save(rundir, monkeypatch, caplog, tree_paths, args):
+    with caplog.at_level("ERROR"):
+        message, reached = _start(rundir, monkeypatch, _config(_de_without("KO")), *args)
+    assert not reached
+    assert message.startswith(
+        "Config invalid: DE: the comparison WT-vs-KO of DE.COMPARABLE names the group KO. The "
+        "condition(s) Ecoli/KO have no entry in DE and are left out of it")
+    assert len(_records(caplog, "ERROR", "names the group KO")) == 1
+
+
+def test_a_condition_without_entry_that_is_not_compared_is_no_error(rundir, monkeypatch, tree_paths):
+    # all against all: one group is left, or two
+    config = _config(_de_without("KO", comparable=False))
+    for name, leaf in config["SETTINGS"]["Ecoli"].items():
+        leaf["GROUPS"] = [name] * len(leaf["SAMPLES"])
+    with pytest.raises(mu.ConfigError, match="DE has no COMPARABLE and less than two groups left to compare"):
+        mp.check_compared_groups(config)
+    config = _config(_de_without("KO", comparable=False, more="DKO"))
+    assert _start(rundir, monkeypatch, config) == (None, True)
+    config["DE"]["COMPARABLE"] = {"A": [["WT"], ["DKO"]]}
+    assert _start(rundir, monkeypatch, config, "--nextflow") == (None, True)
+    # every group of a side counts, also of names joined with a plus
+    config["DE"]["COMPARABLE"] = {"A": [["WT+KO"], ["DKO"]]}
+    with pytest.raises(mu.ConfigError, match="names the group KO"):
+        mp.check_compared_groups(config)
+    # DE on consensus peaks has its own check, a step that is not run has none
+    config["DE"]["COUNTON"] = "peaks"
+    mp.check_compared_groups(config)
+    config["DE"].pop("COUNTON")
+    config["WORKFLOWS"] = "MAPPING"
+    mp.check_compared_groups(config)
+
+
 # --- an IP sample without control --------------------------------------------
 
 

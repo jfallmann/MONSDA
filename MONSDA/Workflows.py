@@ -1793,8 +1793,10 @@ def make_sub(
     return jobs
 
 
-# Post-processing steps with the tools for which a condition without an entry
-# for the tool is skipped instead of failing. To add a step or tool its templates
+# Every post-processing step is left out for a condition without any entry in its
+# section (step_conditions). Here are the tools for which a condition with an entry
+# for another tool of the step only is skipped as well (tool_conditions), and whose
+# controls can come from a skipped condition. To add a step or tool its templates
 # have to take their samples from SAMPLES of the sub-config (see macs3.smk and
 # the PEAKS part of nf_fetch_params).
 SKIP_UNCONFIGURED = {"PEAKS": ("macs2", "macs3")}
@@ -1813,7 +1815,7 @@ def _has_tool_entry(config, subwork, condition, tool):
     return True
 
 
-def _warn_skipped(logid, subwork, condition, tools, warned=None):
+def _warn_skipped(logid, subwork, condition, tools=(), warned=None):
     """warned: set of the warnings already given, one step is generated once per analysis set"""
     if warned is not None:
         key = (subwork, tuple(condition), tuple(tools))
@@ -1822,18 +1824,22 @@ def _warn_skipped(logid, subwork, condition, tools, warned=None):
         warned.add(key)
     log.warning(
         logid
-        + f"Condition {os.sep.join(condition)} has no entry for {subwork} "
-        + f"with {','.join(tools)}, skipping {subwork} for its samples"
+        + f"Condition {os.sep.join(condition)} has no entry for {subwork}"
+        + (f" with {','.join(tools)}" if tools else "")
+        + f", skipping {subwork} for its samples"
     )
 
 
 def step_conditions(config, subwork, conditions, warned=None):
     """Conditions of a post-processing step without those that have no entry at all.
 
-    A condition without an entry for any tool of the step would stop the
-    generation of the sub-workflows. It is left out here if all tools of the
-    step are in SKIP_UNCONFIGURED, all conditions are kept otherwise. Conditions
-    that lack only some of the tools are handled per tool by tool_conditions.
+    A condition without an entry in the section of the step would stop the
+    generation of the sub-workflows, the step runs without it. If all tools of
+    the step are in SKIP_UNCONFIGURED it needs an entry for one of them;
+    conditions that lack only some of the tools are handled per tool by
+    tool_conditions. Nothing is left out here of other steps, and of DE on
+    consensus peaks: mp.de_peak_conditions decides there whether the condition
+    holds samples to count.
 
     Returns
     -------
@@ -1842,12 +1848,18 @@ def step_conditions(config, subwork, conditions, warned=None):
     """
     logid = scriptname + ".Workflows_step_conditions: "
     conditions = list(conditions)
-    tools = list((config.get(subwork) or {}).get("TOOLS") or [])
-    if not tools or any(x not in SKIP_UNCONFIGURED.get(subwork, ()) for x in tools):
+    if subwork not in mp.POST_STEPS or (subwork == "DE" and mp.de_counton(config) == "peaks"):
         return conditions, list()
+    tools = list((config.get(subwork) or {}).get("TOOLS") or [])
+    if any(x not in SKIP_UNCONFIGURED.get(subwork, ()) for x in tools):
+        tools = list()
     run, skipped = list(), list()
     for condition in conditions:
-        if any(_has_tool_entry(config, subwork, condition, x) for x in tools):
+        if (
+            any(_has_tool_entry(config, subwork, condition, x) for x in tools)
+            if tools
+            else mp._step_has_entry(config, subwork, condition)
+        ):
             run.append(condition)
         else:
             skipped.append(condition)
@@ -1860,7 +1872,7 @@ def tool_conditions(config, subwork, toolenv, conditions, warned=None):
 
     A condition without an entry for the tool is skipped, which can be intended:
     the tool then does not run for its samples. Only for the steps and tools in
-    SKIP_UNCONFIGURED, all conditions are kept otherwise.
+    SKIP_UNCONFIGURED, all conditions of the step are kept otherwise.
 
     Returns
     -------

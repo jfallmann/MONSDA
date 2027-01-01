@@ -1421,9 +1421,11 @@ def main():
         except mu.ConfigError as err:
             sys.exit("DE config invalid: " + str(err))
 
-        # a tool in TOOLS (or POSTENV) without a template for the chosen engine, the
-        # generator of the sub-workflows would stop at the missing file
+        # DE, DEU, DAS, DTU: a comparison of a group that only conditions without an
+        # entry in the step have. A tool in TOOLS (or POSTENV) without a template for
+        # the chosen engine, the generator would stop at the missing file
         try:
+            mp.check_compared_groups(config)
             mw.check_tool_templates(config, nextflow=bool(knownargs.nextflow))
         except mu.ConfigError as err:
             sys.exit("Config invalid: " + str(err))
