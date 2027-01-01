@@ -1,3 +1,4 @@
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -16,12 +17,26 @@ if str(ROOT) not in sys.path:
 ENGINE = "engine"
 
 
+def _part(text):
+    """(k, n) of the option --part"""
+    k, _, n = text.partition("/")
+    if not (k.isdecimal() and n.isdecimal() and 1 <= int(k) <= int(n)):
+        raise argparse.ArgumentTypeError(f"{text!r} is not K/N with 1 <= K <= N, e.g. 1/3")
+    return int(k), int(n)
+
+
 def pytest_addoption(parser):
     parser.addoption(
         "--engine",
         action="store_true",
         default=False,
         help="also run the tests marked 'engine' (they start Nextflow for real)",
+    )
+    parser.addoption(
+        "--part",
+        type=_part,
+        metavar="K/N",
+        help="run every N-th of the selected tests from the K-th on: 1/N to N/N run each of them once",
     )
 
 
@@ -33,14 +48,19 @@ def pytest_configure(config):
     )
 
 
+@pytest.hookimpl(trylast=True)  # after -m and -k, --part divides what they leave
 def pytest_collection_modifyitems(config, items):
-    if config.getoption("--engine") or ENGINE in (config.getoption("markexpr") or ""):
-        return
-    left_out = [item for item in items if item.get_closest_marker(ENGINE)]
-    if left_out:
-        items[:] = [item for item in items if not item.get_closest_marker(ENGINE)]
-        config.hook.pytest_deselected(items=left_out)
-    config._monsda_engine_left_out = len(left_out)
+    if not (config.getoption("--engine") or ENGINE in (config.getoption("markexpr") or "")):
+        left_out = [item for item in items if item.get_closest_marker(ENGINE)]
+        if left_out:
+            items[:] = [item for item in items if not item.get_closest_marker(ENGINE)]
+            config.hook.pytest_deselected(items=left_out)
+        config._monsda_engine_left_out = len(left_out)
+    if config.getoption("--part"):
+        k, n = config.getoption("--part")
+        others = [item for i, item in enumerate(items) if i % n != k - 1]
+        items[:] = items[k - 1 :: n]
+        config.hook.pytest_deselected(items=others)
 
 
 def pytest_report_collectionfinish(config):
