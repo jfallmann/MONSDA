@@ -48,3 +48,23 @@ def test_reads_get_the_strand_of_the_rna(tmp_path, tool, engine, layout, strande
         script = _nf_script(tool, "BamToBed", int(stranded != "rf"), bam="r.bam", fo="r.bed.gz", ol="log")
     _bash("bedtools(){ cat reads; }; " + script, tmp_path)
     assert {x.split("\t")[5] for x in _gz(tmp_path / "r.bed.gz").splitlines()} == {"+"}
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+def test_every_peak_of_piranha_is_kept(tmp_path, engine):
+    """Piranha prints no header, and a line without a p-value is no peak."""
+    (tmp_path / "TMP").mkdir()
+    with gzip.open(tmp_path / "pre.bed.gz", "wt") as handle:
+        handle.write("chr1\t1\t2\t1:1\t1\t+\t1\n")
+    peaks = "chr1\t100\t200\tX\t9\t+\t0.001\nchr1\t500\t600\tX\t7\t-\t0.002\n"
+    (tmp_path / "peaks").write_text(peaks + "chr1\t700\t800\tX\t1\t-\tnan\n")
+    if engine == "smk":
+        script = _smk_shell(
+            "piranha.smk", "FindPeaks", threads=1, log="log", input=SimpleNamespace(pre="pre.bed.gz"),
+            params=SimpleNamespace(peak="Piranha", ppara="", sortmem=1),
+            output=SimpleNamespace(peak="peak.bed.gz", srt="srt.tmp", found="found.tmp"))[-1]
+    else:
+        script = _nf_script("piranha", "FindPeaks", PEAKSBIN="Piranha", PEAKSPARAMS="", bed="pre.bed.gz",
+                            of="peak.bed.gz", ol="log")
+    _bash("Piranha(){ cat peaks; }; " + script, tmp_path)
+    assert _gz(tmp_path / "peak.bed.gz") == peaks
