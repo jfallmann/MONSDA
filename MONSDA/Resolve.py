@@ -148,8 +148,9 @@ TOOL_KEYS = {
         "simpleaf": _row(
             smk=_QUANT, unread=LAYOUT + ("rawstranded", "ip", "features"), index=("index",)
         ),
+        # counts the RAD file of the mapper
         "alevinfry": _row(
-            smk=_QUANT + ("options.PERMIT",), unread=RAWLAYOUT + ("ip", "features")
+            smk=_QUANT + ("options.PERMIT",), unread=LAYOUT + RAWLAYOUT + ("ip", "features")
         ),
         "oarfish": _row(smk=_QUANT, unread=LAYOUT + RAWLAYOUT + ("ip", "features")),
     },

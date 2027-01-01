@@ -570,10 +570,10 @@ ROWS = [(step, tool) for step, tools in mr.TOOL_KEYS.items() for tool in tools]
 # fr next to unstranded, IP, ANNOTATION and the option per sample: x refused, n refused under Nextflow only,
 # . resolved. Found with the commands of Snakemake dry runs and the parameters the Nextflow templates read.
 EVERY_TOOL = {
-    "xxx.xn": ["COUNTING countreads", "COUNTING salmon", "COUNTING kallisto", "COUNTING alevinfry", "DE deseq2", "DE edger",
-               "DEU dexseq", "DEU edger", "DAS diego", "DAS edger", "DTU dexseq", "DTU drimseq", "DTU spit"],
+    "xxx.xn": ["COUNTING countreads", "COUNTING salmon", "COUNTING kallisto", "DE deseq2", "DE edger", "DEU dexseq",
+               "DEU edger", "DAS diego", "DAS edger", "DTU dexseq", "DTU drimseq", "DTU spit"],
     "x...xn": ["COUNTING simpleaf"],
-    "....xn": ["COUNTING oarfish", "CIRCS ciri2", "FUSIONS starfusion"],
+    "....xn": ["COUNTING alevinfry", "COUNTING oarfish", "CIRCS ciri2", "FUSIONS starfusion"],
     ".x....": ["TRACKS ucsc"],
     ".x.xxn": ["PEAKS peaks", "PEAKS piranha", "PEAKS scyphy"],
     "....x.": ["PEAKS macs2", "PEAKS macs3"],
