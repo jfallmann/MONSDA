@@ -410,6 +410,8 @@ tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
   `Comment in did not have 4 segments`; set `OPTIONS.EXTRA` to
   `--header-format unmodified` (with an `M` segment add `--umi-in-name true`, or
   the UMI is lost). Not needed for a comment without `:` nor for multx.
+- fqtk and reads without bases (trimmed files): `had too few bases to demux`; set
+  `OPTIONS.EXTRA` to `--skip-reasons too-few-bases`, the reads are then left out.
 - multx takes only whole index reads (`<n>B`) or a leading inline R1 barcode
   (`<n>B+T`, two-pass rescue); BCL tools reject inline barcodes in non-index
   reads (not supported yet). Anything else needs fqtk. A hand-written BCL
