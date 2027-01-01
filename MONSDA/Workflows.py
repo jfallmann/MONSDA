@@ -851,7 +851,7 @@ except Exception:
         exc_value,
         exc_tb,
     )
-    sys.exit("".join(tbe.format()), file=sys.stderr)
+    sys.exit("".join(tbe.format()))
 
 
 # Code:All subs from here on

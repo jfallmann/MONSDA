@@ -414,6 +414,41 @@ def test_every_tool_of_the_preprocessing_needs_the_entry_of_a_condition(step, en
     assert problems(config, engine)[0].startswith(f"{step}: T/ko has no entry with OPTIONS for one.")
 
 
+def pre_steps(mapping=True, **tools):
+    """QC, TRIMMING and DEDUP with their tools ('a+b'), and MAPPING"""
+    config = cfg({"ko": "paired", "wt": "paired"})
+    for step, names in tools.items():
+        config[step] = {"TOOLS": {x: x for x in names.split("+")},
+                        ID: {x: {y: {"OPTIONS": {}} for y in names.split("+")} for x in ("ko", "wt")}}
+    config["WORKFLOWS"] = ",".join([*tools, *["MAPPING"] * mapping])
+    return config
+
+
+@BOTH
+def test_fastqc_and_rastqc_do_not_run_in_one_config(engine):
+    text = ("QC: the results of fastqc and rastqc have the same names, a config can use only one of them. Please take "
+            "the other one out of TOOLS of QC.")
+    for mapping in (True, False):
+        for tools in ("fastqc", "rastqc", "fastqc+rustqc", "rastqc+rustqc"):
+            assert problems(pre_steps(mapping, QC=tools), engine) == []
+        config = pre_steps(mapping, QC="fastqc+rustqc+rastqc")
+        assert problems(config, engine) == [text]
+        # one for each condition does not help, and is said once
+        del config["QC"][ID]["ko"]["fastqc"], config["QC"][ID]["wt"]["rastqc"]
+        assert problems(config, engine) == [text]
+
+
+@BOTH
+def test_picard_needs_the_bam_files_of_mapping(engine):
+    text = ("DEDUP: picard reads the BAM files of MAPPING, which is not in WORKFLOWS. Please add MAPPING, or take "
+            "picard out of TOOLS of DEDUP.")
+    for tools in ("picard", "picard+umitools"):
+        assert problems(pre_steps(QC="fastqc", DEDUP=tools), engine) == []
+        for others in ({}, {"QC": "fastqc"}, {"TRIMMING": "cutadapt"}):
+            assert problems(pre_steps(False, **others, DEDUP=tools), engine) == [text]
+    assert problems(pre_steps(False, QC="fastqc", DEDUP="umitools"), engine) == []
+
+
 @BOTH
 def test_an_entry_for_a_tool_that_is_not_in_tools_is_a_warning_in_every_step(caplog, engine):
     config = every_step()
@@ -488,6 +523,16 @@ def test_the_shipped_configs_start(engine):
     assert len(files) > 12
     assert {x.name: problems(without_comments(load_configfile(str(x))), engine) for x in files} == {x.name: [] for x in files}
     assert problems(every_step(), engine) == []
+
+
+def test_the_templates_read_the_options_of_salmon_in_the_shipped_configs():
+    def options(node):
+        for key, value in node.items() if isinstance(node, dict) else ():
+            yield from value.get("OPTIONS") or () if key == "salmon" and isinstance(value, dict) else options(value)
+
+    used = {y for x in (REPO / "configs").glob("*.json") for y in options(load_configfile(str(x)).get("COUNTING"))}
+    for name, pattern in (("salmon.smk", r"\['OPTIONS'\]\.get\('(\w+)'"), ("salmon.nf", r"salmon_params_(\w+)'")):
+        assert used == set(re.findall(pattern, (REPO / "workflows" / name).read_text()))
 
 
 def test_the_check_is_silent_about_the_legacy_count_key(caplog):

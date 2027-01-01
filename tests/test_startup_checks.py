@@ -1356,3 +1356,10 @@ def test_validator_reports_an_unknown_control_as_the_error_only(rundir):
 
     code, out = _validate(rundir, _config(other_caller))
     assert "PEAKS.COMPARABLE: 'KO_inputX' matches no sample in SETTINGS" in out, out
+
+
+def test_a_log_file_that_cannot_be_written_is_named(tmp_path):
+    (tmp_path / "LOGS" / "MONSDA.log").mkdir(parents=True)
+    run = subprocess.run([sys.executable, "-c", "import MONSDA.Workflows"], cwd=tmp_path, capture_output=True, text=True)
+    assert run.returncode == 1
+    assert run.stderr.rstrip().splitlines()[-1].startswith("IsADirectoryError: ") and "MONSDA.log" in run.stderr
