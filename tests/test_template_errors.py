@@ -193,7 +193,7 @@ def test_killed_mapper_stops_the_nextflow_run(tmp_path, run):
     ("ERROR: could not open file", True),
     ("", None),
 ])
-def test_piranha_with_a_few_reads_finds_no_peaks_and_any_other_error_stops(tmp_path, run, error, stops):
+def test_piranha_without_different_read_counts_finds_no_peaks_and_any_other_error_stops(tmp_path, run, error, stops):
     (tmp_path / "TMP").mkdir()
     with gzip.open(tmp_path / "s_prepeak.bed.gz", "wt") as handle:
         handle.write("chr1\t1\t2\tr1\t1\t+\n")
@@ -210,7 +210,7 @@ def test_piranha_with_a_few_reads_finds_no_peaks_and_any_other_error_stops(tmp_p
         assert result.returncode != 0 and error in result.stderr
         return
     assert result.returncode == 0, result.stderr
-    warning = "WARNING: too few reads in s_prepeak.bed.gz for Piranha, no peaks"
+    warning = "WARNING: no peaks in s_prepeak.bed.gz, Piranha found no difference between the read counts: too few reads, or no bin size (option -b)"
     assert (warning in (tmp_path / "log").read_text()) == (stops is False)
     assert bool(_gz(tmp_path / "peak.bed.gz")) == (stops is None)
 

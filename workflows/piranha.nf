@@ -180,7 +180,7 @@ process FindPeaks{
     def sortmem = get_sortmem(task.memory)
 
     """  
-    set -o pipefail; mkdir -p TMP; export LC_ALL=C; first=\$(zcat $bed | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]] ;then zcat $bed | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k3,3n -k2,2n -k6,6 > sorted.bed; if $PEAKSBIN $PEAKSPARAMS sorted.bed > found.bed 2> $ol; then :; elif grep -q 'Failed to split responses' $ol; then echo "WARNING: too few reads in $bed for Piranha, no peaks" | tee -a $ol >&2; : > found.bed; else cat $ol >&2; exit 1; fi; tail -n+2 found.bed | sed '/nan/d' | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $of 2>> $ol; else gzip < /dev/null > $of; echo \"File $bed empty\" >> $ol; fi
+    set -o pipefail; mkdir -p TMP; export LC_ALL=C; first=\$(zcat $bed | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]] ;then zcat $bed | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k3,3n -k2,2n -k6,6 > sorted.bed; if $PEAKSBIN $PEAKSPARAMS sorted.bed > found.bed 2> $ol; then :; elif grep -q 'Failed to split responses' $ol; then echo "WARNING: no peaks in $bed, Piranha found no difference between the read counts: too few reads, or no bin size (option -b)" | tee -a $ol >&2; : > found.bed; else cat $ol >&2; exit 1; fi; tail -n+2 found.bed | sed '/nan/d' | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $of 2>> $ol; else gzip < /dev/null > $of; echo \"File $bed empty\" >> $ol; fi
     """    
 }
 
