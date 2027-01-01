@@ -182,6 +182,38 @@ def parseargs():
     return parser.parse_known_args()
 
 
+# the scripts of MONSDA inside its container images
+CONTAINER_BINS = "/opt/MONSDA/scripts"
+
+
+def _engine_options(optionalargs) -> dict:
+    """{option: its values} of what is handed on to the engine, as '-option value' or '-option=value'"""
+    ret, option = dict(), None
+    for arg in [str(x) for x in optionalargs or []]:
+        if arg.startswith("-"):
+            option, given, value = arg.partition("=")
+            ret.setdefault(option, list()).extend([value] if given else [])
+        elif option:
+            ret[option].append(arg)
+    return ret
+
+
+def _runs_in_container(options) -> bool:
+    """True if the jobs run in an apptainer/singularity container: BINS is the path in there
+
+    options from _engine_options, of Snakemake or of Nextflow. A profile counts by its name, as
+    the apptainer one of profile_nextflow; what another profile or nextflow.config enables is not seen.
+    """
+    profiles = {y for x in options.get("-profile", []) for y in x.split(",")}
+    methods = ("--sdm", "--software-deployment-method", "--deployment-method", "--deployment")
+    given = {"--use-apptainer", "--use-singularity", "-with-apptainer", "-with-singularity"}
+    return bool(
+        given & set(options)
+        or profiles & {"apptainer", "singularity"}
+        or any("apptainer" in options.get(x, []) for x in methods)
+    )
+
+
 def _snakemake_job_command(smko, confo, threads, workdir, rest, pull_apptainer_only, extra_opts=""):
     """Build the shell command for one generated (sub-)Snakefile.
 
@@ -416,9 +448,8 @@ def run_snakemake(
         mp.create_skeleton(subdir, skeleton)
 
         argslist = list()
-        if optionalargs and "--conda-create-envs-only" in optionalargs and any(
-            [x in optionalargs for x in ["--use-apptainer", "--use-singularity"]]
-        ):
+        container = _runs_in_container(_engine_options(optionalargs))
+        if container and "--conda-create-envs-only" in optionalargs:
             log.error(
                 logid
                 + "--conda-create-envs-only cannot be combined with --use-apptainer/--use-singularity. "
@@ -435,9 +466,7 @@ def run_snakemake(
             optionalargs and "--apptainer-create-envs-only" in optionalargs
         )
         if pull_apptainer_only:
-            if not any(
-                [x in optionalargs for x in ["--use-apptainer", "--use-singularity"]]
-            ):
+            if not container:
                 log.error(
                     logid
                     + "--apptainer-create-envs-only requires --use-apptainer or --use-singularity to also be set."
@@ -446,20 +475,15 @@ def run_snakemake(
             optionalargs = [
                 x for x in optionalargs if x != "--apptainer-create-envs-only"
             ]
-        if useconda and not any(
-            [x in optionalargs for x in ["--use-apptainer", "--use-singularity"]]
-        ):
+        if container:
+            config["BINS"] = CONTAINER_BINS
+        elif useconda:
             argslist.append("--conda-frontend conda --software-deployment-method conda")
         else:
-            if not any(
-                [x in optionalargs for x in ["--use-apptainer", "--use-singularity"]]
-            ):
-                log.warning(
-                    logid
-                    + "You are not making use of conda or singularity/apptainer, be aware that this will most likely not work for the workflows provided here! To change append the --use-conda option to your commandline call or enable singularity/apptainer. You can also speed up conda with the --conda-frontend mamba argument and preinstall all conda environments appending the --software-deployment-method conda and the --create-envs-only arguments and share conda environment locations across runs with the --conda-prefix argument."
-                )
-            else:
-                config["BINS"] = "/opt/MONSDA/scripts"
+            log.warning(
+                logid
+                + "You are not making use of conda or singularity/apptainer, be aware that this will most likely not work for the workflows provided here! To change append the --use-conda option to your commandline call or enable singularity/apptainer. You can also speed up conda with the --conda-frontend mamba argument and preinstall all conda environments appending the --software-deployment-method conda and the --create-envs-only arguments and share conda environment locations across runs with the --conda-prefix argument."
+            )
         if optionalargs and len(optionalargs) > 0:
             log.debug(logid + "OPTIONALARGS: " + str(optionalargs))
             argslist.extend(optionalargs)
@@ -806,42 +830,24 @@ def run_nextflow(
     try:
         logid = scriptname + ".run_nextflow: "
         argslist = list()
-        writeout = True
         config = mu.link_bgz_to_gz(load_configfile(configfile))
-        if useconda and not any(
-            [
-                x in optionalargs
-                for x in [
-                    "-without-conda",
-                    "apptainer",
-                    "singularity",
-                ]
-            ]
-        ):
+        options = _engine_options(optionalargs)
+        if _runs_in_container(options):
+            config["BINS"] = CONTAINER_BINS
+        elif useconda and not any(x in options for x in ("-with-conda", "-without-conda")):
             argslist.append("-with-conda")
-        else:
-            if not any(
-                [
-                    x in optionalargs
-                    for x in [
-                        "with-conda",
-                        "apptainer",
-                        "singularity",
-                    ]
-                ]
-            ):
-                log.warning(
-                    logid
-                    + "You are not making use of conda or singularity/apptainer, be aware that this will most likely not work for the workflows provided here! To change append the -with-conda option to your commandline call or enable singularity/apptainer in your nextflow.config, an example config file is shipped with MONSDA/profile_nextflow. You can also speed up conda with mamba (experimental) and store conda environment locations across runs with the conda.cachedir parameter."
-                )
-            else:
-                config["BINS"] = "/opt/MONSDA/scripts"
+        elif "-with-conda" not in options:
+            log.warning(
+                logid
+                + "You are not making use of conda or singularity/apptainer, be aware that this will most likely not work for the workflows provided here! To change append the -with-conda option to your commandline call or enable singularity/apptainer in your nextflow.config, an example config file is shipped with MONSDA/profile_nextflow. You can also speed up conda with mamba (experimental) and store conda environment locations across runs with the conda.cachedir parameter."
+            )
         if optionalargs and len(optionalargs) > 0:
             log.debug(logid + "OPTIONALARGS: " + str(optionalargs))
             argslist.extend(optionalargs)
-            if "resume" in optionalargs:
-                log.info(logid + "Resuming workflow")
-                writeout = False
+        if "-resume" in options:
+            # the workflows are written again all the same: Nextflow finds out itself
+            # what is done, and a changed config must not run an old workflow
+            log.info(logid + "Resuming workflow")
 
         if clean:
             log.info(logid + "Cleaning working directory")
@@ -858,7 +864,7 @@ def run_nextflow(
 
         if not os.path.exists(
             os.path.abspath(subdir + os.sep + "bin")
-        ) and "/opt/MONSDA/scripts" not in config.get("BINS", ""):
+        ) and CONTAINER_BINS not in config.get("BINS", ""):
             os.symlink(
                 os.path.abspath(config.get("BINS", "")),
                 os.path.abspath(subdir + os.sep + "bin"),
@@ -946,7 +952,6 @@ def run_nextflow(
                         loglevel,
                         "Pre",
                         combinations=combinations,
-                        writeout=writeout,
                     )
 
                 jobstorun = list()
@@ -1009,7 +1014,6 @@ def run_nextflow(
                     subdir,
                     loglevel,
                     combinations=combinations,
-                    writeout=writeout,
                 )
 
                 jobstorun = list()
@@ -1055,7 +1059,6 @@ def run_nextflow(
                 subdir,
                 loglevel,
                 combinations=combinations,
-                writeout=writeout,
             )
 
             jobstorun = list()
@@ -1094,7 +1097,7 @@ def run_nextflow(
             for subwork in postprocess:
                 if subwork in mp.TABLE_STEPS:
                     log.info(logid + f"POSTPROCESSING {subwork} from quantified tables")
-                    jobs = mw.nf_make_dap(config, subdir, loglevel, writeout=writeout)
+                    jobs = mw.nf_make_dap(config, subdir, loglevel)
                     if jobs is None:
                         sys.exit(f"Generating the {subwork} workflows failed, see LOGS/MONSDA.log")
                 else:
@@ -1115,7 +1118,6 @@ def run_nextflow(
                         subdir,
                         loglevel,
                         combinations=combinations,
-                        writeout=writeout,
                     )
                 jobstorun = list()
 

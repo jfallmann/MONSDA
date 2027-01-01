@@ -1917,6 +1917,13 @@ Startup checks (see :ref:`config-startup-checks`):
 * ``POSTDE`` at the top level of the config stops MONSDA and points to ``DE.POSTDE``. Until now
   the block was ignored and PostDE did not run.
 
+* The options for conda and containers are recognised, see :ref:`run-conda-container`. Nextflow:
+  ``-with-conda`` is not added a second time, Nextflow refused such a run with ``Can only
+  specify option -with-conda once``; with ``-with-apptainer`` or ``-with-singularity``
+  MONSDA adds no ``-with-conda`` and calls its scripts inside the container, as before with
+  ``-profile apptainer``, also if it is one of several profiles. Snakemake: ``--sdm
+  apptainer`` and ``--software-deployment-method apptainer`` do what ``--use-apptainer`` does.
+
 .. Nextflow paths:
 
 CIRCS
