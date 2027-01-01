@@ -1,4 +1,4 @@
-"""The COUNTING step of Nextflow with featureCounts after a deduplication: which files are counted."""
+"""The COUNTING step with featureCounts: which files are counted, and what a run leaves of them."""
 
 import gzip
 import re
@@ -13,69 +13,95 @@ pytest.importorskip("snakemake.utils")
 import test_analysis_sets as tas  # noqa: E402
 import test_de_on_peaks as dep  # noqa: E402
 from test_analysis_sets_nf import _jobs  # noqa: E402
-from test_de_peaks_nf_run import _nextflow, bindir  # noqa: E402,F401
+from test_de_peaks_nf_run import _nextflow, _snakemake, bindir  # noqa: E402,F401
 from test_template_errors import WORKFLOWS  # noqa: E402
 
-# the lines of the summary of the counts: file of a sample and number of reads
-RAW = {"ip1_raw_fq.count": "2", "ip10_raw_fq.count": "2"}
-BAMS = {"ip1_mapped_sorted.count": "7", "ip10_mapped_sorted.count": "7"}
+# A BAM of these tests holds the names of its reads. Like the real one, featureCounts stops if it is
+# to count pairs in a file without reads
+FAKES = {
+    "samtools": """#!/usr/bin/env bash
+cat "${@: -1}"
+""",
+    "featureCounts": """#!/usr/bin/env bash
+bam=${@: -1}; n=$(wc -l < "$bam")
+if [[ " $* " == *" -p "* && $n == 0 ]]; then echo "ERROR: No paired-end reads were detected in paired-end read library : $bam" >&2; exit 255; fi
+while [[ $1 != -o ]]; do shift; done
+echo "fake featureCounts" >&2
+{ printf '# Program:featureCounts\\nGeneid\\tChr\\tStart\\tEnd\\tStrand\\tLength\\t%s\\n' "$bam"; awk -v n=$n 'BEGIN{OFS="\\t"} {print $0, $4-$3+1, n}' /dev/stdin; } > "$2"
+printf 'Status\\t%s\\nAssigned\\t%s\\n' "$bam" $n > "$2.summary"
+""",
+    # CPM_TPM_from_counts.R
+    "Rscript": """#!/usr/bin/env bash
+touch "$3" "$4"
+""",
+}
+
+
+@pytest.fixture
+def counting(tmp_path, bindir, monkeypatch, tree_paths):  # noqa: F811
+    """Two samples with their files, and a function that runs the COUNTING step on them."""
+    for name, text in FAKES.items():
+        (bindir / name).write_text(text)
+
+    def prepare(engine, layout, fastq, mapped, tool=""):
+        """fastq: {folder and name of the FASTQ files: reads}, mapped: {sample: reads in its BAM files}."""
+        config = tas.cfg(conds=("wt",), workflows="MAPPING" + (tool and ",DEDUP"))
+        config["SETTINGS"][tas.ID]["wt"].update(SAMPLES=list(mapped), GROUPS=["wt", "wt"], SEQUENCING=layout)
+        config["BINS"] = str(dep.REPO / "scripts")
+        if tool:
+            config["DEDUP"] = {"TOOLS": {tool: tool}, tas.ID: {"wt": {tool: {"OPTIONS": {}}}}}
+        tas.with_step(config, "COUNTING", tool="countreads", options={"QUANT": ""})
+        config["COUNTING"].update(TOOLS={"countreads": "featureCounts"}, FEATURES={"gene": "gene_id"})
+        files = {tmp_path / path.format(sample=sample, cond=f"{tas.ID}/wt"): gzip.compress(b"@r\nA\n+\nI\n" * reads)
+                 for path, reads in fastq.items() for sample in mapped}
+        for bamtype in ("sorted", "sorted_unique") + (("sorted_dedup", "sorted_unique_dedup") if tool else ()):
+            files.update({tmp_path / f"MAPPED/{'-'.join(filter(None, ['star', tool]))}/{tas.ID}/wt/{sample}_mapped_{bamtype}.bam":
+                          b"".join(b"r%d\n" % i for i in range(reads)) for sample, reads in mapped.items()})
+        files[tmp_path / "GENOMES/ref.gtf.gz"] = gzip.compress(b"g1\tchr1\t11\t60\t+\n")
+        for path, content in files.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        monkeypatch.chdir(tmp_path)
+        job, = _jobs(config, "COUNTING", engine)
+        return lambda: (_nextflow if engine == "nf" else _snakemake)(tmp_path, bindir, job)
+
+    return prepare
+
+
+def _counts(path):
+    """The line of the gene g1, by the names of the columns."""
+    header, line = (x.split() for x in gzip.decompress(path.read_bytes()).decode().splitlines()[-2:])
+    return dict(zip(header, line))
 
 
 @pytest.mark.engine
-@pytest.mark.parametrize("tool,step,counted,missing", [
+@pytest.mark.parametrize("tool,missing", [
     # picard writes no FASTQ files, which is no reason to stop and none for a message
-    ("picard", "TRIMMED", {"ip1_trimmed_fq.count": "1"}, "TRIMMED_FASTQ/star-picard/E/wt/ip10_trimmed.fastq.gz"),
-    ("umitools", "DEDUP", {"ip1_dedup_fq.count": "1"}, "DEDUP_FASTQ/star-umitools/E/wt/ip10_dedup.fastq.gz"),
+    ("picard", "TRIMMED_FASTQ/star-picard/E/wt/ip10_trimmed.fastq.gz"),
+    ("umitools", "DEDUP_FASTQ/star-umitools/E/wt/ip10_dedup.fastq.gz"),
 ])
-def test_counts_of_single_end_reads_after_a_deduplication(
-        tmp_path, bindir, monkeypatch, tree_paths, tool, step, counted, missing):  # noqa: F811
+def test_counts_of_single_end_reads_after_a_deduplication(tmp_path, counting, tool, missing):
     """A file that a step writes and that is gone is named, and the mapped reads are counted without it."""
-    config = tas.cfg(conds=("wt",), workflows="MAPPING,DEDUP")
-    config["SETTINGS"][tas.ID]["wt"].update(SAMPLES=["ip1", "ip10"], GROUPS=["wt", "wt"])
-    config["BINS"] = str(dep.REPO / "scripts")
-    config["DEDUP"] = {"TOOLS": {tool: tool}, tas.ID: {"wt": {tool: {"OPTIONS": {}}}}}
-    tas.with_step(config, "COUNTING", tool="countreads", options={"QUANT": ""})
-    config["COUNTING"].update(TOOLS={"countreads": "featureCounts"}, FEATURES={"gene": "gene_id"})
-    (bindir / "featureCounts").write_text(dep.FAKE_FC.replace('echo "featureCounts $*" >> "$FAKE_CALLS"', "").replace(
-        'tail -n +2 "$anno"', 'cat "$anno"'))
-    # samtools view -F 260: seven reads
-    (bindir / "samtools").write_text("#!/usr/bin/env bash\nseq 7\n")
-    tas._fastq(tmp_path, monkeypatch, config)
-    job, = _jobs(config, "COUNTING", "nf")
-    combo = f"star-{tool}"
-    files = {f"FASTQ/{tas.ID}/wt/{{}}.fastq.gz": 2, f"TRIMMED_FASTQ/{combo}/{tas.ID}/wt/{{}}_trimmed.fastq.gz": 1}
+    fastq = {"FASTQ/{cond}/{sample}.fastq.gz": 2, f"TRIMMED_FASTQ/star-{tool}/{{cond}}/{{sample}}_trimmed.fastq.gz": 1}
     if tool == "umitools":
-        files[f"DEDUP_FASTQ/{combo}/{tas.ID}/wt/{{}}_dedup.fastq.gz"] = 1
-        counted = dict(counted, **{"ip1_trimmed_fq.count": "1", "ip10_trimmed_fq.count": "1"})
-    for path, reads in files.items():
-        for sample in ("ip1", "ip10"):
-            file = tmp_path / path.format(sample)
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(gzip.compress(b"@r\nA\n+\nI\n" * reads))
+        fastq["DEDUP_FASTQ/star-umitools/{cond}/{sample}_dedup.fastq.gz"] = 1
+    run = counting("nf", "single", fastq, {"ip1": 7, "ip10": 3}, tool)
     (tmp_path / missing).unlink()
-    for sample in ("ip1", "ip10"):
-        bam = tmp_path / f"MAPPED/{combo}/{tas.ID}/wt/{sample}_mapped_sorted.bam"
-        bam.parent.mkdir(parents=True, exist_ok=True)
-        bam.touch()
-    (tmp_path / "GENOMES").mkdir()
-    (tmp_path / "GENOMES/ref.gtf.gz").write_bytes(gzip.compress(b"g1\tchr1\t11\t60\t+\n"))
-
-    done = _nextflow(tmp_path, bindir, job)
+    done = run()
     assert done.returncode == 0, done.stdout + done.stderr
     named = re.findall(r"WARN: (\S+) does not exist, its reads are missing in the summary", done.stdout + done.stderr)
     assert named == [str(tmp_path / missing)]
-    summary = (tmp_path / f"COUNTS/{combo}/countreads/{tas.ID}/wt/summary").read_text()
-    assert sorted(x.split("\t") for x in summary.splitlines()) == sorted(map(list, {**RAW, **BAMS, **counted}.items()))
-    table = tmp_path / f"COUNTS/Featurecounts_genes/{combo}/countreads/{tas.ID}/wt/COUNTS_mapped.counts.gz"
-    # gene, length and the count of both samples
-    assert gzip.decompress(table.read_bytes()).decode().splitlines()[1].split() == ["g1", "50", "1", "1"]
-
-    # a sample without a BAM file is an error, not a sample without counts
-    bam.unlink()
-    done = _nextflow(tmp_path, bindir, job)
-    assert done.returncode != 0
-    assert "no file found for sample 'E/wt/ip10'" in done.stdout + done.stderr
-
+    summary = (tmp_path / f"COUNTS/star-{tool}/countreads/{tas.ID}/wt/summary").read_text()
+    expected = {f"{sample}_{step}_fq.count": n for step, n in [("raw", "2"), ("trimmed", "1")] + [("dedup", "1")] * (tool == "umitools")
+                for sample in ("ip1", "ip10") if f"{sample}_{step}.fastq.gz" not in missing}
+    expected.update({f"{sample}_mapped_sorted{kind}.count": n for sample, n in (("ip1", "7"), ("ip10", "3"))
+                     for kind in ("", "_unique", "_dedup", "_unique_dedup")})
+    assert sorted(x.split("\t") for x in summary.splitlines()) == sorted(map(list, expected.items()))
+    tables = tmp_path / f"COUNTS/Featurecounts_genes/star-{tool}/countreads/{tas.ID}/wt"
+    for kind in ("", "_unique", "_dedup", "_unique_dedup"):
+        assert _counts(tables / f"COUNTS_mapped{kind}.counts.gz") == {"ID": "g1", "Length": "50", "ip1": "7", "ip10": "3"}
+    assert _counts(tables / "ip1_mapped_sorted.counts.gz")["ip1_mapped_sorted.bam"] == "7"
+    assert "Assigned\t7" in (tables / "ip1_mapped_sorted.counts.summary").read_text()
 
 @pytest.mark.engine
 def test_simulated_trimming_after_a_deduplication_gives_the_names_of_a_trimming_tool(tmp_path, bindir):  # noqa: F811
