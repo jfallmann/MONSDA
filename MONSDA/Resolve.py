@@ -442,6 +442,10 @@ def _effective(run: Run, engine: str, key: str, value):
     """
     if key in ("stranded", "rawstranded") and run.tool in _FLIPPING:
         return value in _FLIPPED
+    if key == "ip" and run.tool in _FLIPPING:
+        # the protocols with a rule of their own, scyphy has one for iCLIP and CLIP
+        value = "iCLIP" if (run.tool, value) == ("scyphy", "CLIP") else value
+        return value if value in ("iCLIP", "revCLIP") else None
     if not key.startswith("options.") or isinstance(value, (dict, list)):
         return json.dumps(value or None, sort_keys=True)
     key = key.split(".", 1)[1]
