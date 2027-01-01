@@ -11,7 +11,7 @@ if TRIMMING_PAIRED == 'paired':
         container: "oras://jfallmann/monsda:"+TRIMENV+""
         threads: MAXTHREAD
         params: odir = lambda wildcards, output:os.path.dirname(output.o1),
-                tpara = lambda wildcards: tool_params(wildcards.file, None, config, "TRIMMING", TRIMENV).get('TRIM', ""),
+                tpara = lambda wildcards: tool_params(wildcards.file, None, config, "TRIMMING", TRIMENV)['OPTIONS'].get('TRIM', ""),
                 trim=TRIMBIN
         shell:  "{params.trim} t={threads} in1={input.r1} in2={input.r2} out1={output.o1} out2={output.o2} {params.tpara}"
 
@@ -33,7 +33,7 @@ else:
         container: "oras://jfallmann/monsda:"+TRIMENV+""
         threads: MAXTHREAD
         params: odir = lambda wildcards, output: os.path.dirname(output.o1),
-                tpara = lambda wildcards: tool_params(wildcards.file, None, config, "TRIMMING", TRIMENV).get('TRIM',""),
+                tpara = lambda wildcards: tool_params(wildcards.file, None, config, "TRIMMING", TRIMENV)['OPTIONS'].get('TRIM',""),
                 trim = TRIMBIN,
         shell:  "{params.trim} t={threads} in={input.r1} out={output.o1} {params.tpara}"
 
