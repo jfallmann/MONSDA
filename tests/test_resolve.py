@@ -3,6 +3,7 @@
 Pure functions on the whole config: nothing is generated and no file is read.
 """
 
+import itertools
 import re
 from pathlib import Path
 
@@ -580,9 +581,11 @@ def test_every_tool_on_conditions_that_differ_in_one_setting(step, tool):
 
 
 def template(step, tool, engine):
-    """text of the template of a tool, <tool> or <tool>_<STEP>, DTU with the shared quantification"""
+    """text of the template of a tool, <tool> or <tool>_<STEP>, DTU with the shared quantification, the CLIP peak
+    callers of Nextflow with their shared processes"""
     names = [f"{tool}.{engine}", f"{tool}_{step}.{engine}"] + ([f"dtu_base.{engine}"] if step == "DTU" else [])
-    return "".join((REPO / "workflows" / x).read_text() for x in names if (REPO / "workflows" / x).is_file())
+    text = "".join((REPO / "workflows" / x).read_text() for x in names if (REPO / "workflows" / x).is_file())
+    return text + ((REPO / "workflows/clippeaks.nf").read_text() if 'from "clippeaks.nf"' in text else "")
 
 
 def test_the_tools_of_the_config_templates_are_the_rows_of_the_table():
@@ -625,8 +628,18 @@ def test_a_row_says_whether_the_template_reads_a_decoy(step, tool, engine):
 ])
 @pytest.mark.parametrize("engine", list(mr.ENGINES))
 def test_the_protocols_with_a_rule_of_their_own(tool, protocols, engine):
-    rules = re.findall(r"^.*if\b.*\bIP\b.*$", template("PEAKS", tool, engine), re.M)
-    assert set(re.findall(r"'(\w*CLIP)'", " ".join(rules))) == protocols
+    """and those that _effective takes as equal have the same one"""
+    text = template("PEAKS", tool, engine)
+    if engine == "nf":
+        rules = dict(re.findall(r"(\w+): ('_\w+')", re.search(r"^PEAKREADS = \[(.*)\]\[IP\] \?: ''$", text, re.M)[1]))
+    else:
+        tests = re.findall(r"^(?:el)?if (.*\bIP\b.*):$", text, re.M)
+        rules = {ip: n for ip in ("CLIP", "iCLIP", "revCLIP", "RIP") for n, x in enumerate(tests) if eval(x, {"IP": ip})}
+    assert set(rules) == protocols
+    run = mr.Run("PEAKS", tool, None, ())
+    for one, other in itertools.combinations(("", "RIP", "CLIP", "iCLIP", "revCLIP"), 2):
+        alike = mr._effective(run, engine, "ip", one) == mr._effective(run, engine, "ip", other)
+        assert alike == (rules.get(one) == rules.get(other)), (one, other)
 
 
 def test_the_defaults_of_options_are_those_of_the_nextflow_templates():

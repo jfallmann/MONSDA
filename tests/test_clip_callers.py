@@ -1,6 +1,7 @@
 """The CLIP peak callers peaks, piranha and scyphy: the shell text of their rules in both engines,
 and a run of both engines with the Perl and Python scripts of MONSDA and fakes for the other tools."""
 
+import ast
 import gzip
 import os
 import re
@@ -17,7 +18,10 @@ import test_analysis_sets as tas  # noqa: E402
 from test_analysis_sets_nf import _jobs  # noqa: E402
 from test_annotatebed_names import _perl  # noqa: E402
 from test_de_peaks_nf_run import _nextflow, _snakemake  # noqa: E402
+from test_resolve import template  # noqa: E402
 from test_template_errors import WORKFLOWS, _gz, _scripts, _smk_shell  # noqa: E402
+
+import MONSDA.Resolve as mr  # noqa: E402
 
 # What bedtools bamtobed prints for a fragment of an RNA of the plus strand: a mate has the suffix
 # /1 or /2, a single-end read has none
@@ -44,19 +48,28 @@ def _nf_script(template, process, **values):
     return script
 
 
-@pytest.mark.parametrize("layout,stranded", READS)
-@pytest.mark.parametrize("template", ["peaks.smk", "piranha.smk", "scyphy.smk", "clippeaks.nf"])
-def test_reads_get_the_strand_of_the_rna(tmp_path, template, layout, stranded):
+@pytest.mark.parametrize("layout", ["single", "paired"])
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("tool", ["peaks", "piranha", "scyphy"])
+def test_reads_get_the_strand_of_the_rna(tmp_path, tool, engine, layout):
+    """With every word for the strandedness the tool knows. Which of them mean the same, and that no
+    strandedness is fr, is what the check of the conditions of a run takes from Resolve.py."""
     (tmp_path / "TMP").mkdir()
-    (tmp_path / "reads").write_text(READS[layout, stranded])
-    if template == "clippeaks.nf":
-        mates = re.search(r"def mates = STRANDED in \['rf', 'ISR'\] \? '(.*?)' : '(.*?)'", (WORKFLOWS / template).read_text())
-        script = _nf_script(template, "BamToBed", bam="r.bam", oz="r.bed.gz", ol="log", mates=mates.group(1 if stranded == "rf" else 2))
-    else:
-        script = _smk_shell(template, "BamToBed", int(stranded == "rf"), input=["r.bam"], output=["r.bed.gz"],
-                            log="log", params=SimpleNamespace(sortmem=1))[-1]
-    _bash("bedtools(){ cat reads; }; " + script, tmp_path)
-    assert {x.split("\t")[5] for x in _gz(tmp_path / "r.bed.gz").splitlines()} == {"+"}
+    text = template("PEAKS", tool, engine)
+    for word in ("", "fr", "rf") + mr.strand_words("PEAKS", tool, engine, layout):
+        flipped = mr._effective(mr.Run("PEAKS", tool, None, ()), engine, "rawstranded", word)
+        (tmp_path / "reads").write_text(READS[layout, "rf" if flipped else "fr"])
+        if engine == "nf":
+            words, yes, no = re.search(r"def mates = STRANDED in (\[.*?\]) \? '(.*?)' : '(.*?)'", text).groups()
+            script = _nf_script("clippeaks.nf", "BamToBed", bam="r.bam", oz="r.bed.gz", ol="log",
+                                mates=yes if word in ast.literal_eval(words) else no)
+        else:
+            tests = re.findall(r"^ *(?:el)?if (.*\bstranded\b.*):$", text, re.M)
+            rule, = (n for n, x in enumerate(tests) if eval(x, {"stranded": word}))
+            script = _smk_shell(f"{tool}.smk", "BamToBed", rule, input=["r.bam"], output=["r.bed.gz"],
+                                log="log", params=SimpleNamespace(sortmem=1))[-1]
+        _bash("bedtools(){ cat reads; }; " + script, tmp_path)
+        assert {x.split("\t")[5] for x in _gz(tmp_path / "r.bed.gz").splitlines()} == {"+"}, word
 
 
 @pytest.mark.parametrize("engine", ["smk", "nf"])
