@@ -6,6 +6,11 @@ logdir = "LOGS/REPORTS/SUMMARY/SUMMARY/summary"
 snippets = sorted({x for combi in config.get('SUMMARYCOMBOS') or [''] for x in glob.glob(os.path.join(outdir, 'RmdSnippets', combi, '*.Rmd'))})
 # the figures they show are part of the report, a changed one is a new report
 figures = sorted({json.loads(x) for snippet in snippets for x in re.findall(r'(?m)^show_figure\((".+")\)$', open(snippet).read())})
+missing = [x for x in figures if not os.path.isfile(x)]
+if missing:
+    sys.exit('ERROR: figures of the summary report are missing: ' + ', '.join(missing))
+# { and < have a meaning in a file name of Snakemake: such a figure is shown, but it is no input
+figures = [x for x in figures if not re.search('[{<]', x)]
 
 rule themall:
     input:  os.path.join(outdir, 'SUMMARY.html')

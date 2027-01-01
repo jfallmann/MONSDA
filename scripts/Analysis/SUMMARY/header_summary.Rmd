@@ -21,7 +21,7 @@ knitr::opts_chunk$set(echo = TRUE)
 show_figure <- function(path) {
     # path: below the run directory. The link has a name that needs no quoting in HTML
     link <- tempfile(fileext = paste0(".", tools::file_ext(path)))
-    file.symlink(file.path(params$root, path), link)
+    file.symlink(normalizePath(file.path(params$root, path)), link)
     knitr::include_graphics(link, rel_path = FALSE)
 }
 ```

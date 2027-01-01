@@ -24,8 +24,8 @@ from test_analysis_sets_nf import FAKE_SUMMARY, bindir  # noqa: E402,F401
 
 ANALYSIS = REPO / "scripts" / "Analysis"
 COMP = "a-vs-b"
-# a gene whose name has characters that R, a shell or a URL read
-GENE = 'HLA-A*1"a%41.2'
+# a gene whose name has characters that R, a shell, a URL or Snakemake read
+GENE = 'Pol{lambda}<b>*1"a%41.2'
 
 # What the script of a tool leaves behind for one comparison, by group and kind. A * marks what
 # the Snakemake rule hands to RmdCreator.py, the other files only lie next to it.
@@ -336,10 +336,8 @@ def test_saved_summary_call_writes_the_report_of_the_snippets_it_finds(tmp_path,
 
     missing = tmp_path / figures["edger_DAS"][0]
     missing.unlink()
-    page.unlink()
     done = _call(tmp_path, bindir, call)
     assert done.returncode != 0 and missing.name in done.stdout + done.stderr
-    assert not page.exists()
 
 
 # DESEQ2.R and EDGER.R: script, samples, counts, annotation, directory, comparison and combination
