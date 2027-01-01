@@ -65,8 +65,8 @@ def test_every_step_is_named_once_with_all_its_tools():
     start = ": the conditions without SET (they are analysed together) differ in the strandedness"
     once = (" takes this value once for all its conditions. If the libraries are the same, please give them equal "
             "values. If not, give them a SET of their own in SETTINGS if they are not to be analysed together, or ")
-    one = "set one SEQUENCING for all of them in {0} ('paired,unstranded' takes all of them without strand), or "
-    out = "leave a condition out: take its entry out of {0}."
+    one = "give all of them the same SEQUENCING in {0} ('paired,unstranded' takes them without strand), or "
+    out = "analyse only those that are alike: take the entries of the others out of {0}."
     assert problems(config) == [
         f"COUNTING{start} (T/ko: rf; T/wt: unstranded). A run of countreads{once}{(one + out).format('COUNTING')}",
         f"COUNTING{start} of SETTINGS (T/ko: rf; T/wt: unstranded). A run of kallisto{once}{out.format('COUNTING')}",
@@ -155,7 +155,7 @@ def test_a_set_is_no_advice_if_it_splits_a_comparison(labels, comparable, advice
 @pytest.mark.parametrize("comparable", [None, {}])
 def test_no_condition_can_be_left_out_if_one_group_remains(comparable, engine):
     (text,) = problems(groups(two("paired,rf", "paired", "DE", "edger"), comparable=comparable), engine)
-    assert "If not, set one SEQUENCING for all of them in DE ('paired,unstranded' takes all of them without strand). A SET" in text
+    assert "If not, give all of them the same SEQUENCING in DE ('paired,unstranded' takes them without strand). A SET" in text
     config = groups(two("paired", "single", "DE", "edger"), comparable=comparable)
     (text,) = problems(config, engine)
     assert "please give them equal values. If not, DE cannot analyse them in one run. A SET of their own does not help" in text
@@ -175,24 +175,36 @@ def test_options_are_no_matter_of_the_library():
 
 @BOTH
 @pytest.mark.parametrize("step, tool, ko, wt, sequencing", [
-    ("COUNTING", "countreads", "paired,rf", "paired", "paired,unstranded"), ("TRACKS", "ucsc", "single,fr", "single,rf", "single,unstranded"),
+    ("COUNTING", "countreads", "paired,rf", "paired", "paired,unstranded"), ("TRACKS", "ucsc", "single,fr", "single,rf", None),
     ("DTU", "spit", "single,rf", "single", "single,unstranded"), ("DE", "edger", "paired,rf", "paired", "paired,unstranded"),
     ("COUNTING", "salmon", "paired,rf", "paired", None), ("PEAKS", "piranha", "single,rf", "single", None),
     ("DEU", "edger", "paired,rf", "single", None), ("PEAKS", "scyphy", {"IP": "iCLIP"}, "paired", None),
 ])
 def test_what_the_message_says_about_other_libraries_helps(step, tool, ko, wt, sequencing, engine):
-    """SEQUENCING of the step where the tool reads it and it is the strandedness alone, and to leave a condition out"""
+    """SEQUENCING of the step where the tool reads it, can count without strand and it is the strandedness alone, and
+    to leave conditions out. ucsc takes unstranded as fr: that would swap the strands of the library with rf"""
     config = two(ko, wt, step, tool)
     (text,) = problems(config, engine)
     assert "If the libraries are the same, please give them equal values. If not, give them a SET" in text
-    assert (f"set one SEQUENCING for all of them in {step} ('{sequencing}' takes" in text) == (sequencing is not None)
+    assert (f"give all of them the same SEQUENCING in {step} ('{sequencing}' takes" in text) == (sequencing is not None)
     assert ("SEQUENCING" in text) == (sequencing is not None)
     if sequencing:
         config[step]["SEQUENCING"] = sequencing
         assert problems(config, engine) == []
         del config[step]["SEQUENCING"]
-    assert text.endswith(f"or leave a condition out: take its entry out of {step}.")
+    assert text.endswith(f"or analyse only those that are alike: take the entries of the others out of {step}.")
     del config[step][ID]["ko"]
+    assert problems(config, engine) == []
+
+
+@BOTH
+def test_the_way_with_one_sequencing_names_what_else_differs(engine):
+    config = two("paired,rf", {"SEQUENCING": "paired"}, "DE", "edger", options={"ko": {"DE": "a"}, "wt": {"DE": "b"}})
+    (text,) = problems(config, engine)
+    assert ("or give all of them the same SEQUENCING in DE ('paired,unstranded' takes them without strand) and equal "
+            "values of the rest, or ") in text
+    config["DE"]["SEQUENCING"] = "paired,unstranded"
+    config["DE"][ID]["wt"]["edger"]["OPTIONS"]["DE"] = "a"
     assert problems(config, engine) == []
 
 
@@ -201,8 +213,8 @@ def test_a_condition_that_is_left_out_takes_its_groups_out_of_the_comparisons(en
     config = groups(add_step(cfg({"ko": "paired", "odd": "paired,rf", "wt": "paired"}), "DE", ["edger"]),
                     comparable={"ko-vs-wt": [["ko"], ["wt"]], "odd-vs-wt": [["odd"], ["wt"]]})
     (text,) = problems(config, engine)
-    assert ("or leave a condition out: take its entry out of DE, and out of COMPARABLE the groups that only it has. A SET "
-            "of their own does not help, every set needs the groups of every comparison of DE (") in text
+    assert ("or analyse only those that are alike: take the entries of the others out of DE, and out of COMPARABLE the "
+            "groups that only they have. A SET of their own does not help, every set needs the groups of every comparison of DE (") in text
     del config["DE"][ID]["odd"]
     with pytest.raises(ConfigError, match="odd-vs-wt"):
         mp.check_compared_groups(config)

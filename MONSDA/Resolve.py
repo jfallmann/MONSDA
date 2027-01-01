@@ -454,10 +454,12 @@ def _advice(config: dict, run: Run, mapper: str, engine: str, differing: dict) -
 
     Conditions in different sets are never analysed together, in no step. So
     SET is no way out if a set would lack a group that a comparison needs, and
-    to leave a condition out of the step is none if a single group remains.
+    to leave conditions out of the step is none if a single group remains.
     What SEQUENCING says about a library is only to be changed if it is wrong.
+    One SEQUENCING for all is no way out for the tools that always separate the
+    strands: they take unstranded as fr, which swaps the strands of rf.
     """
-    alike, lacks, out = dict(), list(), f"take its entry out of {run.step}"
+    alike, lacks, out = dict(), list(), f"take the entries of the others out of {run.step}"
     for condition in run.conditions:
         name = condition_name(condition)
         found = [_effective(run, engine, k, v[name]) for k, v in differing.items() if name in v]
@@ -479,22 +481,23 @@ def _advice(config: dict, run: Run, mapper: str, engine: str, differing: dict) -
         if step == run.step and max(map(len, parts)) == 1:
             out = None
         elif step == run.step and split:
-            out += ", and out of COMPARABLE the groups that only it has"
+            out += ", and out of COMPARABLE the groups that only they have"
     no_set = f" A SET of their own does not help, every set needs {lacks[0]}." if lacks else ""
     own_set = "a SET of their own in SETTINGS if they are not to be analysed together"
     library = set(differing).intersection(_FIELDS)
     if not library:
         return f"Please give them equal values{'' if lacks else ', or ' + own_set}.{no_set}"
     ways = [] if lacks else [f"give them {own_set}"]
-    if library == {"stranded"}:
+    if library == {"stranded"} and run.tool not in _FLIPPING:
         name = next(iter(differing["stranded"]))
         paired = resolve_conditions(config, run, mapper)[name]["paired"] or "single"
         ways.append(
-            f"set one SEQUENCING for all of them in {run.step} ('{paired},unstranded' takes all "
-            + "of them without strand)"
+            f"give all of them the same SEQUENCING in {run.step} ('{paired},unstranded' takes them "
+            + "without strand)"
+            + ("" if set(differing) == library else " and equal values of the rest")
         )
     if out:
-        ways.append(f"leave a condition out: {out}")
+        ways.append(f"analyse only those that are alike: {out}")
     return (
         "If the libraries are the same, please give them equal values. If not, "
         + (", or ".join(ways) or f"{run.step} cannot analyse them in one run")

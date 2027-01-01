@@ -357,8 +357,9 @@ analysed together (several ChIP targets, two genomes, two experiments).
   `SETTINGS` to get past the check. Equal values are right only if the libraries
   are the same: ask the user. Otherwise a `SET` per group of conditions (not if a
   comparison needs the groups of both sides), one `SEQUENCING` in the step for all
-  (`paired,unstranded` counts without strand, same read layout only), or the
-  entry of a condition taken out of the step.
+  (`paired,unstranded` counts without strand, same read layout only; never for
+  ucsc, peaks, piranha and scyphy, it swaps the strands of `rf` libraries), or
+  the entries of the conditions that are not alike taken out of the step.
 - **Entries a run cannot start with** stop MONSDA as well: a condition with an
   entry in a step but none with `OPTIONS` for one of its tools (not MACS; `{}`
   takes the defaults), and an empty `COUNTTOOL` (take the key out).
