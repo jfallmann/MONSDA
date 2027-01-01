@@ -4,7 +4,9 @@ channels:
   - bioconda
   - nodefaults
 dependencies:
-  - bamtools =2.5.3
+  # piranha has builds for 2.5.1 but none for a later version: conda then takes an old build
+  # that does not find its libbamtools.so and can not start
+  - bamtools =2.5.1
   - bc =1.07.1
   - perl =5.44.0
   - piranha =1.2.1
