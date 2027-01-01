@@ -32,18 +32,45 @@ then
     exit 1
 fi
 
+# a command that fails at the start of a pipe is a failure of the pipe
+set -o pipefail
+
 if [[ "$1" == *.gz* ]]
 then
-    samtools view -H <(zcat $in) | grep '^@HD' | pigz -p $threads -f > $out
-    samtools view -H <(zcat $in) | grep '^@SQ' | sort -t$'\t' -k1,1 -k2,2V | pigz -p $threads -f >> $out
-    samtools view -H <(zcat $in) | grep '^@RG' | pigz -p $threads -f >> $out
-    samtools view -H <(zcat $in) | grep '^@PG' | pigz -p $threads -f >> $out
+    reader=zcat
 else
-    samtools view -H <(cat $in)|grep '^@HD' | pigz -p $threads -f > $out
-    samtools view -H <(cat $in)|grep '^@SQ' | sort -t$'\t' -k1,1 -k2,2V |pigz -p $threads -f >> $out
-    samtools view -H <(cat $in)|grep '^@RG' | pigz -p $threads -f >> $out
-    samtools view -H <(cat $in)|grep '^@PG' | pigz -p $threads -f >> $out
+    reader=cat
 fi
+
+# stops the script when a command of a pipe failed: what could not be done, the names of the
+# commands of the pipe, then the exit status of each of them
+check_pipe() {
+    local what=$1 parts=$2 s
+    shift 2
+    for s in "$@"
+    do
+        if [[ "$s" -ne 0 ]]
+        then
+            echo "ERROR: UniqueSam_woPicard.sh: $what (exit status of $parts: $*)" >&2
+            exit 1
+        fi
+    done
+}
+
+# grep without a hit ends with 1, that is no error here
+hits() {
+    grep "$@" || [[ $? -eq 1 ]]
+}
+
+header=$(samtools view -H <($reader $in))
+check_pipe "could not read the header of $in" "samtools" $?
+{
+    hits '^@HD' <<< "$header" \
+        && hits '^@SQ' <<< "$header" | sort -t$'\t' -k1,1 -k2,2V \
+        && hits '^@RG' <<< "$header" \
+        && hits '^@PG' <<< "$header"
+} | pigz -p $threads -f > $out
+check_pipe "could not write the header of $in to $out" "sort, pigz" "${PIPESTATUS[@]}"
 
 # The mapper named by the caller decides. The path is only a guess: any directory, condition or
 # sample name with bwa or minimap in it would select the wrong filter.
@@ -61,18 +88,11 @@ then
     fi
 fi
 
-if [[ "$1" == *.gz* ]]
-then
-    reader=zcat
-else
-    reader=cat
-fi
-
 # alignments of uniquely mapped reads, read from stdin without header
 keep_unique() {
     if [[ "$mapper" == *bwa* ]]
     then
-        grep -v -e $'\t''XA:Z:' -e $'\t''SA:Z:'
+        hits -v -e $'\t''XA:Z:' -e $'\t''SA:Z:'
     elif [[ "$mapper" == *minimap* ]]
     then
         perl -wlane 'print if $F[4] >=60'
@@ -80,31 +100,15 @@ keep_unique() {
     then
         # bowtie2 writes no NH tag. A read is unique if it is aligned (AS:i) and
         # bowtie2 found no second alignment for it (no XS:i).
-        grep -e $'\t''AS:i:' | grep -v -e $'\t''XS:i:'
+        hits -e $'\t''AS:i:' | hits -v -e $'\t''XS:i:'
     else
-        grep -w -P "NH:i:1|tp:A:P"
+        hits -w -P "NH:i:1|tp:A:P"
     fi
 }
 
-# the same stream every time it is called; returns the exit status of the reader
+# the same stream every time it is called
 unique_alignments() {
-    $reader $in | grep -v "^@" | keep_unique
-    return ${PIPESTATUS[0]}
-}
-
-# stops the script when a command of a pipe failed: what could not be done, the names of the
-# commands of the pipe, then the exit status of each of them
-check_pipe() {
-    local what=$1 parts=$2 s
-    shift 2
-    for s in "$@"
-    do
-        if [[ "$s" -ne 0 ]]
-        then
-            echo "ERROR: UniqueSam_woPicard.sh: $what (exit status of $parts: $*)" >&2
-            exit 1
-        fi
-    done
+    $reader $in | hits -v "^@" | keep_unique
 }
 
 if [[ "$mode" == reads ]]
