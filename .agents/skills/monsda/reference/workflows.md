@@ -307,19 +307,6 @@ paths. A list is added with its first entry, at the comment line of its area.
   comparison of DE, DEU, DAS or DTU that names a group only such
   conditions have stops MONSDA at startup (`Config invalid: <STEP>: the
   comparison ...`).
-- Conditions of one post-processing run that differ in what its tool takes once
-  (strandedness, read layout, `OPTIONS`) stop MONSDA at startup, see "Values
-  that differ" in `reference/config-guide.md`. Before, in every version up to
-  v1.6.3, the run used the values of one condition, usually the first, for all
-  of them, mostly without an error (every post-processing step but MACS PEAKS;
-  with Nextflow also for `QUANT`, `FINDPEAKS`, `PREPROCESS`, `SOFTCLIP`,
-  `PERMIT`, `CIRC`, `FUSION`, which Snakemake uses per sample). To find such
-  results: `monsda --save` with the old config and the new `VERSION` in an empty
-  directory with links to the inputs names the steps to run again.
-- A strandedness in `SEQUENCING` the tool does not know (`paired,reverse`, or
-  `paired,ISR` for countreads with Snakemake) stops MONSDA at startup. Before,
-  such a library was counted as unstranded without a message: count it again
-  (not for `IU` and `U`, which mean unstranded).
 
 **Tracks and peaks.**
 
@@ -368,9 +355,6 @@ paths. A list is added with its first entry, at the comment line of its area.
 
 - A config without `SETTINGS`, started without `--samplesheet`, stops with
   `Config invalid: SETTINGS is missing. ...`. Before, it ended in a `KeyError`.
-- An empty `COUNTTOOL` in DE, DEU, DAS or DTU, and a condition with an entry in a
-  post-processing step but none with `OPTIONS` for one of its tools, stop MONSDA.
-  Before, the second ended in a `KeyError` after the config was read.
 - A name in `WORKFLOWS` that is no step (a typo, `UCSC` for `TRACKS`) stops
   MONSDA (`Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA.
   Known steps: ...`), also with `--save`. Before, it was left out of the run
