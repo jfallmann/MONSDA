@@ -1909,6 +1909,8 @@ Startup checks (see :ref:`config-startup-checks`):
   other way to give them. Until now it ended in a ``KeyError``.
 * A name in ``WORKFLOWS`` that is no step, a typo or ``UCSC`` for ``TRACKS``, stops MONSDA. Until
   now it was left out of the run without a message.
+* A tool without a template for the chosen engine, usually a typo in ``TOOLS``, stops MONSDA with
+  the tools the step can use. Until now the generation ended with a traceback.
 * ``POSTDE`` at the top level of the config stops MONSDA and points to ``DE.POSTDE``. Until now
   the block was ignored and PostDE did not run.
 

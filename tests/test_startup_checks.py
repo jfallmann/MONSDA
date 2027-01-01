@@ -236,6 +236,97 @@ def test_validator_of_the_skill_refuses_the_wrong_binary_of_bwa2(rundir):
     assert code == 0, out
 
 
+# --- a tool without a template for the engine --------------------------------
+
+
+def _peak_tool(tool):
+    def mutate(config):
+        config["WORKFLOWS"] = "MAPPING,PEAKS"
+        config["PEAKS"]["TOOLS"] = {tool: tool}
+        for condition in config["PEAKS"]["Ecoli"].values():
+            condition[tool] = condition.pop("macs3")
+    return mutate
+
+
+@pytest.mark.parametrize("args,engine,ending", [
+    ((), "Snakemake", "smk"), (("--save",), "Snakemake", "smk"), (("--nextflow", "--save"), "Nextflow", "nf"),
+])
+def test_a_tool_without_template_stops_a_run_and_a_save(rundir, monkeypatch, caplog, tree_paths, args, engine, ending):
+    with caplog.at_level("ERROR"):
+        message, reached = _start(rundir, monkeypatch, _config(_peak_tool("genrich")), *args)
+    assert not reached
+    assert message == (
+        f"Config invalid: PEAKS uses genrich (no template genrich.{ending}), which MONSDA cannot "
+        f"run with {engine}. Tools for PEAKS with {engine}: macs2, macs3, peaks, piranha, scyphy"
+    )
+    assert len(_records(caplog, "ERROR", "genrich")) == 1
+
+
+@pytest.mark.parametrize("nextflow", [False, True], ids=["snakemake", "nextflow"])
+def test_every_tool_with_a_template_passes_in_its_step(tree_paths, nextflow):
+    """the message lists them, the tools the commented template config shows among them"""
+    import MONSDA.Workflows as mw
+
+    shown = json.loads((REPO / "configs" / "template_base_commented.json").read_text())
+    for step in mp.PRE_STEPS + mp.SUB_STEPS + mp.POST_STEPS:
+        config = {"WORKFLOWS": "QC,MAPPING" if step == "QC" else step, "SETTINGS": {"E": {"SAMPLES": ["a"]}}}
+        tools = mw._tools_with_template(config, step, nextflow)
+        assert tools and set(shown.get(step, {}).get("TOOLS", {})) <= set(tools), step
+        config[step] = {"TOOLS": {x: x + ".R" for x in tools}, "E": {x: {"OPTIONS": {}} for x in tools},
+                        "POOLS": {x: {"TOOL": x} for x in tools}}
+        mw.check_tool_templates(config, nextflow)
+
+
+def test_qc_and_the_quantifiers_have_templates_per_list_of_steps():
+    import MONSDA.Workflows as mw
+
+    def names(workflows, dedup=("picard",), nextflow=False, step="QC", tool="fastqc"):
+        config = {"WORKFLOWS": workflows, "SETTINGS": {"E": {"SAMPLES": ["a"]}},
+                  "DEDUP": {"TOOLS": {x: x for x in dedup}, "E": {x: {"OPTIONS": {}} for x in dedup}}}
+        return sorted(mw.tool_templates(config, step, tool, tool, nextflow))
+
+    assert names("QC") == ["fastqc_raw.smk"] and names("QC", nextflow=True) == ["fastqc_raw.nf"]
+    assert names("QC,TRIMMING") == ["fastqc_trim.smk"]
+    assert names("QC,TRIMMING", nextflow=True) == ["fastqc.nf"]
+    assert names("QC,TRIMMING,DEDUP", ("picard", "umitools")) == ["fastqc_dedup_trim.smk", "fastqc_trim.smk"]
+    assert names("QC,DEDUP", ("fgumi",)) == ["fastqc_dedup.smk"]
+    assert names("QC,TRIMMING,MAPPING") == ["fastqc.smk"]
+    # left out by the generators without MAPPING, with a warning
+    assert names("QC,TRIMMING", tool="rustqc") == []
+    assert names("COUNTING", step="COUNTING", tool="salmon") == ["salmon_trim.smk"]
+    assert names("TRIMMING,COUNTING", step="COUNTING", tool="salmon") == ["salmon.smk"]
+    assert names("COUNTING", step="COUNTING", tool="salmon", nextflow=True) == ["salmon.nf"]
+
+
+def test_only_a_tool_that_the_generators_would_run_is_looked_at(rundir, tree_paths):
+    import MONSDA.Workflows as mw
+
+    config = _config(_peak_tool("genrich"))
+    config["WORKFLOWS"] = "MAPPING"  # the step is not run
+    mw.check_tool_templates(config)
+    config["WORKFLOWS"] = "MAPPING,PEAKS"
+    for condition in config["PEAKS"]["Ecoli"].values():  # overrules TOOLS
+        condition.update(POSTENV="macs3", POSTBIN="macs3")
+    mw.check_tool_templates(config)
+    condition["POSTENV"] = "macs4"
+    with pytest.raises(mu.ConfigError, match=r"PEAKS uses macs4 \(no template macs4.smk\)"):
+        mw.check_tool_templates(config)
+    # FETCH is skipped by Nextflow when the reads are there, never by Snakemake
+    config = _config()
+    config.update(WORKFLOWS="FETCH", FETCH={"TOOLS": {"ena": "ena"}, "Ecoli": {
+        x: {"ena": {"OPTIONS": {}}} for x in config["SETTINGS"]["Ecoli"]}})
+    with pytest.raises(mu.ConfigError, match="FETCH uses ena .* with Nextflow: kingfisher, sra"):
+        mw.check_tool_templates(config, nextflow=True)
+    for condition, leaf in config["SETTINGS"]["Ecoli"].items():
+        (rundir / "FASTQ" / "Ecoli" / condition).mkdir(parents=True)
+        for sample in leaf["SAMPLES"]:
+            for read in ("", "_R1", "_R2"):
+                (rundir / "FASTQ" / "Ecoli" / condition / f"{sample}{read}.fastq.gz").touch()
+    mw.check_tool_templates(config, nextflow=True)
+    with pytest.raises(mu.ConfigError, match="FETCH uses ena .* with Snakemake"):
+        mw.check_tool_templates(config)
+
+
 # --- an IP sample without control --------------------------------------------
 
 

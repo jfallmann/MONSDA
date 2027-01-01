@@ -1419,6 +1419,13 @@ def main():
         except mu.ConfigError as err:
             sys.exit("DE config invalid: " + str(err))
 
+        # a tool in TOOLS (or POSTENV) without a template for the chosen engine, the
+        # generator of the sub-workflows would stop at the missing file
+        try:
+            mw.check_tool_templates(config, nextflow=bool(knownargs.nextflow))
+        except mu.ConfigError as err:
+            sys.exit("Config invalid: " + str(err))
+
         # DE, DEU, DAS, DTU: a compared group with a single sample is a warning
         # that says what the scripts do without replicates, never an error
         mp.check_de_replicates(config)

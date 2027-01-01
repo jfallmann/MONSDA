@@ -396,6 +396,150 @@ def nf_paramize(content):
     return "\n".join(out_lines)
 
 
+# the step a template of a tool is for, in its first lines: DEENV = get_always('DEENV')
+_TEMPLATE_STEP = re.compile(r"""get_always\(['"]([A-Z]+)ENV['"]\)""")
+# templates that name a step but belong to no tool
+_SHARED_TEMPLATES = ("demux_common", "mapping", "multiqc", "multiqc_rustqc", "premultiqc")
+# DEDUP tools that run before the mapping, QC then has templates of its own
+_UMI_TOOLS = ("umitools", "fgumi", "umicollapse")
+
+
+def tool_templates(config, step, tool, binary="", nextflow=False):
+    """Names of the templates the generators of an engine read for a tool of a step.
+
+    The names make_pre, make_sub, make_post, make_demux and their Nextflow
+    counterparts build, for the steps WORKFLOWS lists.
+
+    Returns
+    -------
+    list
+        file names, empty where the generators leave the tool out (rustqc without
+        MAPPING)
+    """
+    steps = mp.workflow_steps(config)
+    names = [tool]
+    if step == "QC":
+        processed = [x for x in ("TRIMMING", "MAPPING", "DEDUP") if x in steps]
+        if tool == "rustqc":
+            names = [tool] if "MAPPING" in steps else []
+        elif not processed:
+            names = [tool + "_raw"]
+        elif not nextflow and "MAPPING" not in steps:
+            # per DEDUP tool, a combination holds one of them
+            dedup = {x in _UMI_TOOLS for x, _ in step_tools(config, "DEDUP")}
+            if "DEDUP" not in steps or not dedup:
+                dedup = {False}
+            trim = "TRIMMING" in steps
+            names = [tool + "_dedup" * x + ("_trim" if trim else "_raw" * (not x)) for x in dedup]
+    elif step == "MAPPING" and "segemehl" in tool:
+        names = [tool.replace("bisulfite", "_bisulfite")]
+    elif step == "DEDUP" and nextflow:
+        names = ([tool] if tool in _UMI_TOOLS else []) + [tool + "_dedup"]
+    elif step == "DEDUP" and tool == "picard":
+        names = [tool + "_dedup"]
+    elif step in ("DE", "DEU", "DAS", "DTU") and binary not in ("deseq", "diego"):
+        peaks = nextflow and step == "DE" and mp.de_counton(config) == "peaks"
+        names = [f"{tool}_{step}" + ("_peaks" if peaks else "")]
+    elif step in mp.POST_STEPS and binary in ("salmon", "kallisto"):
+        if not nextflow and "TRIMMING" not in steps:
+            names = [tool + "_trim"]
+    return [x + (".nf" if nextflow else ".smk") for x in names]
+
+
+def step_tools(config, step):
+    """(tool, binary) pairs the generators run for the conditions with an entry for a step.
+
+    Those of TOOLS, for a post-processing step also the POSTENV and POSTBIN of a
+    condition, which overrule TOOLS. For DEMUX the tools of the pools.
+    """
+    section = config.get(step)
+    tools = section.get("TOOLS") if mu.dict_inst(section) else None
+    tools = list(tools.items()) if mu.dict_inst(tools) else list()
+    if step == "DEMUX":
+        pools = ((section or {}).get("POOLS") or {}).values()
+        used = [(x or {}).get("TOOL") or (len(tools) == 1 and tools[0][0]) for x in pools]
+        return [(str(x), str(y)) for x, y in tools if x in used]
+    pairs = list()
+    for condition in mp.get_conditions(config):
+        entry = mu.get_from_dict(section, condition) if mu.dict_inst(section) else []
+        if not entry:
+            continue
+        own = (entry[0].get("POSTENV"), entry[0].get("POSTBIN")) if mu.dict_inst(entry[0]) else ()
+        pairs.extend([own] if step in mp.POST_STEPS and all(own) and own else tools)
+    return list(dict.fromkeys((str(x), str(y)) for x, y in pairs if x != "None"))
+
+
+def _missing_templates(config, step, tool, binary, nextflow):
+    """The templates of a tool that are not in the template directory"""
+    names = tool_templates(config, step, tool, binary, nextflow)
+    return [x for x in names if not os.path.isfile(os.path.join(workflowpath, x))]
+
+
+def _tools_with_template(config, step, nextflow):
+    """Tools a step can use with an engine, read from the templates"""
+    found = set()
+    for path in glob.glob(os.path.join(glob.escape(workflowpath), "*.nf")):
+        name = os.path.basename(path)[:-3]
+        with open(path, "r") as fh:
+            text = fh.read()
+        steps = [x.replace("PREQC", "QC").replace("POSTQC", "QC") for x in _TEMPLATE_STEP.findall(text)]
+        if '"demux_common.nf"' in text:
+            steps = ["DEMUX"]
+        if step in steps and name not in _SHARED_TEMPLATES:
+            name = re.sub(f"(_{step}(_peaks)?|_raw|_dedup|_trim|_dedup_trim)$", "", name)
+            found.add(name.replace("_bisulfite", "bisulfite"))
+    return sorted(x for x in found if not _missing_templates(config, step, x, "", nextflow))
+
+
+def _first_stage_done(config, step, nextflow):
+    """True if the generators skip FETCH or DEMUX because its FASTQ files are there"""
+    try:
+        if step == "DEMUX":
+            return mdx.demux_done(config)
+        return step == "FETCH" and nextflow and mp.check_samples(config)
+    except (OSError, ValueError):  # a mistake in the pools, reported when the step starts
+        return False
+
+
+def check_tool_templates(config, nextflow=False):
+    """a tool without a template for the chosen engine stops MONSDA at startup
+
+    Without this check the generator of the sub-workflows would stop at the
+    missing file, with a traceback that names neither the step nor the key. Only
+    tools the generators would read a template for are looked at: those of the
+    steps in WORKFLOWS that have an entry for a condition. DAP checks its tools
+    itself (dap_jobs). FETCH and DEMUX are left out when their files are there,
+    the generators then skip the step.
+
+    Raises
+    ------
+    ConfigError
+        names the step, the tool, the engine and the tools the step can use
+    """
+    logid = scriptname + ".Workflows_check_tool_templates: "
+    engine = "Nextflow" if nextflow else "Snakemake"
+    problems = list()
+    for step in mp.workflow_steps(config):
+        if step in mp.TABLE_STEPS:
+            continue
+        missing = list()
+        for tool, binary in step_tools(config, step):
+            files = _missing_templates(config, step, tool, binary, nextflow)
+            if files:
+                missing.append(f"{tool} (no template {', '.join(files)})")
+        if not missing or _first_stage_done(config, step, nextflow):
+            continue
+        problems.append(
+            f"{step} uses {', '.join(missing)}, which MONSDA cannot run with {engine}. "
+            f"Tools for {step} with {engine}: "
+            + ", ".join(_tools_with_template(config, step, nextflow))
+        )
+    if problems:
+        msg = "; ".join(problems)
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+
+
 def _write_workflow(filepath, content):
     """Write workflow file with ORAS registry fix applied."""
     if str(filepath).endswith(".nf"):
