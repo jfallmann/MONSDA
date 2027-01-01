@@ -100,6 +100,17 @@ def test_what_a_tool_does_not_read_may_differ_inside_a_set():
     assert text.startswith("TRACKS: the analysis set 'a' mixes conditions that differ in the read layout (T/ko: paired")
 
 
+@pytest.mark.parametrize("step, tool, key, mapper", [("CIRCS", "ciri2", "CIRC", "bwa"), ("FUSIONS", "starfusion", "FUSION", "star")])
+def test_a_step_that_is_not_generated_is_not_compared(step, tool, key, mapper):
+    """ciri2 and starfusion run on the files of their mapper only, and without MAPPING in WORKFLOWS on those that are there"""
+    config = two("paired", "paired", step, tool, options={"ko": {key: "a"}, "wt": {key: "b"}})
+    for tools, steps, refused in (((mapper,), "MAPPING", 1), (("hisat2",), "MAPPING", 0), (("hisat2", mapper), "MAPPING", 1),
+                                  (("hisat2",), "", 1)):
+        config["MAPPING"]["TOOLS"] = dict.fromkeys(tools, "x")
+        config["WORKFLOWS"] = f"{steps},{step}".strip(",")
+        assert len(problems(config, "nf")) == refused
+
+
 @BOTH
 def test_a_narrow_next_to_a_broad_mark_starts(engine):
     assert problems(chipseq(), engine) == problems(chipseq(sets=True), engine) == problems(chip(), engine) == []
@@ -202,6 +213,26 @@ def test_a_word_a_tool_does_not_know_stops_also_if_all_agree(step, tool, value, 
             assert " Known are fr, rf" in found[0]
 
 
+@BOTH
+def test_a_word_is_refused_only_where_the_tool_runs(engine):
+    config = cfg({"ko": "single,rf", "wt": "single,SR"})
+    config["MAPPING"]["TOOLS"] = {"hisat2": "hisat2"}
+    config.update(WORKFLOWS="QC,MAPPING", QC={"TOOLS": {"rustqc": "rustqc"}, ID: {x: {"rustqc": {"OPTIONS": {}}} for x in ("ko", "wt")}})
+    assert [x.split(":")[0] for x in problems(config, engine)] == ["QC", "MAPPING"]
+    del config["QC"][ID]["wt"]
+    assert [x.split(":")[0] for x in problems(config, engine)] == ["MAPPING"]
+    del config["MAPPING"][ID]["wt"]
+    assert problems(config, engine) == []
+
+
+def test_a_word_of_a_condition_without_a_counted_sample():
+    """DE.EXCLUDE: nothing of the condition is counted, but Snakemake takes the strandedness of the first one for the others"""
+    config = two("paired,rf", "paired,ISR", "DE", "edger", EXCLUDE=["wt1", "wt2"])
+    assert problems(config) == []
+    config = two("paired,ISR", "paired,rf", "DE", "edger", EXCLUDE=["ko1", "ko2"])
+    assert "strandedness ISR in SEQUENCING of T/ko is not known to edger under Snakemake." in problems(config)[0]
+
+
 def test_the_message_says_which_word_means_the_same():
     (text,) = problems(two("paired,rf", "paired,ISR", "COUNTING", "countreads"))
     assert text == ("COUNTING: the strandedness ISR in SEQUENCING of T/wt is not known to countreads under Snakemake. "
@@ -219,7 +250,7 @@ def test_the_mapper_and_rustqc_know_their_words(engine):
     assert text.startswith("MAPPING: the strandedness ISF in SEQUENCING of T/wt is not known to hisat2. Known are fr, rf, ff")
     config["MAPPING"]["SEQUENCING"] = "paired"
     assert problems(config, engine) == []
-    config.update(WORKFLOWS="QC,MAPPING", QC={"TOOLS": {"fastqc": "fastqc", "rustqc": "rustqc"}})
+    config.update(WORKFLOWS="QC,MAPPING", QC={"TOOLS": {"fastqc": "fastqc", "rustqc": "rustqc"}, ID: {x: {"rustqc": {}} for x in ("ko", "wt")}})
     assert [x.split(" Known")[0] for x in problems(config, engine)] == [
         f"QC: the strandedness {x} in SEQUENCING of T/{y} is not known to rustqc." for x, y in (("ff", "ko"), ("ISF", "wt"))]
     config = cfg({"wt": "singlecell,ISF"})
@@ -306,7 +337,7 @@ def test_monsda_stops_before_anything_is_generated(tmp_path, monkeypatch, tree_p
 @BOTH
 def test_the_shipped_configs_start(engine):
     files = [*(REPO / "configs").glob("tutorial_*.json"), *(REPO / "tests" / "data").glob("*.json"),
-             REPO / "configs" / "template_umicollapse.json"]
+             REPO / "configs" / "template_umicollapse.json", REPO / "configs" / "template_base_commented.json"]
     assert len(files) > 12
     assert {x.name: problems(load_configfile(str(x)), engine) for x in files} == {x.name: [] for x in files}
     assert problems(every_step(), engine) == []
@@ -318,6 +349,22 @@ def test_the_check_is_silent_about_the_legacy_count_key(caplog):
     with caplog.at_level(logging.WARNING):
         assert mr.check_runs(config, "nf") == []
     assert caplog.records == []
+
+
+@BOTH
+def test_a_comment_is_no_value(engine):
+    """the explanations of template_base_commented.json, at every level a user can leave them"""
+    said = load_configfile(str(REPO / "configs" / "template_base_commented.json"))
+    config = two("paired,rf", "paired,rf", "COUNTING", "countreads", options={x: {"comment": x} for x in ("ko", "wt")})
+    config["SETTINGS"]["comment"] = said["SETTINGS"]["comment"]
+    config["MAPPING"]["comment"] = config["COUNTING"]["comment"] = said["MAPPING"]["bowtie2"]["comment"]
+    for cond in ("ko", "wt"):
+        config["SETTINGS"][ID][cond]["comment"] = {"SEQUENCING": ["text"]}
+        config["COUNTING"][ID][cond]["countreads"]["comment"] = {"SEQUENCING": "single, or paired"}
+    assert problems(config, engine) == []
+    (run,) = mr.post_runs(add_step(cfg({"ko": "paired", "wt": "paired"}), "TRACKS", ["ucsc"],
+                                   options={x: {"comment": x} for x in ("ko", "wt")}), "TRACKS")
+    assert mr.resolve_run(config | {"TRACKS": config["COUNTING"]}, run._replace(tool="countreads"), "star", engine)["run"]["options"] == {}
 
 
 def test_a_config_without_postprocessing_is_not_compared():
