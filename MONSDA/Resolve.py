@@ -296,6 +296,32 @@ def resolve_conditions(config: dict, run: Run, mapper: str = None) -> dict:
     return {condition_name(x): _condition(config, run, x, mapper) for x in run.conditions}
 
 
+def _compared(config: dict, run: Run) -> tuple:
+    """the conditions whose values a run uses: for DE on peaks those with a DE sample
+
+    The controls of the peak calling and the samples in DE.EXCLUDE are not
+    counted. The samples are those of SETTINGS, no FASTQ file is looked for.
+    """
+    if not _on_peaks(config, run):
+        return run.conditions
+    names = mp.check_set_names(config) if run.setname else {}
+    called = mp._de_peak_called(
+        config,
+        mp.resolve_peak_env(config),
+        mp._settings_samples,
+        [list(x) for x, name in names.items() if name == run.setname] or None,
+    )
+    pool = mp._settings_samples(config, mp.sequencing_keysets(config), "PEAKS")
+    try:
+        controls = {mp.resolve_peak_control(x, config, pool, quiet=True) for x in called}
+    except mu.ConfigError:
+        controls = set()  # reported by the checks of PEAKS
+    counted = [
+        x for x in run.conditions if set(mp._settings_samples(config, [x], "DE")) - controls
+    ]
+    return tuple(counted) or run.conditions
+
+
 def _features(config: dict, condition):
     """FEATURES of COUNTING: the level of the step, without it that of the condition"""
     return (
@@ -306,11 +332,11 @@ def _features(config: dict, condition):
 
 
 def _once(config: dict, run: Run, cond: dict, engine: str) -> dict:
-    """{key: {condition: value}} of what the run takes once for all its conditions"""
+    """{key: {condition: value}} of what the run takes once, for the conditions it compares"""
     per_sample, unread = tool_keys(config, run, engine, cond)
     values = dict()
-    for condition in run.conditions:
-        name = condition_name(condition)
+    compared = {condition_name(x): x for x in _compared(config, run)}
+    for name, condition in compared.items():
         ref, anno = mp.step_reference(config, run.step, condition, run.tool)
         got = {"reference": ref, "annotation": anno}
         if run.step == "COUNTING":
@@ -322,7 +348,7 @@ def _once(config: dict, run: Run, cond: dict, engine: str) -> dict:
             if key not in per_sample and key not in unread:
                 values.setdefault(key, dict())[name] = value
     # a key of OPTIONS that only some conditions set: the others have no value
-    return {k: {x: v.get(x) for x in cond} for k, v in values.items()}
+    return {k: {x: v.get(x) for x in compared} for k, v in values.items()}
 
 
 _KEY_NAMES = {
@@ -417,7 +443,8 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
     ------
     ConfigError
         if the conditions of the run differ in a key that the tool takes once
-        (tool_keys), naming step, tool, keys, conditions and values
+        (tool_keys), naming step, tool, keys, conditions and values. For DE on
+        consensus peaks a condition without a DE sample is not compared
     """
     cond = resolve_conditions(config, run, mapper)
     once = _once(config, run, cond, engine)
