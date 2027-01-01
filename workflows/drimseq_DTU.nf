@@ -54,7 +54,7 @@ process salmon_idx{
 
     script:    
     gen =  genome.getName()
-    if (DTUDECOY){
+    if (DTUDECOY && DTUDECOY != 'None'){
         decoy = "-d "+"${DTUDECOY}" 
     }else{
         decoy = ''
@@ -160,7 +160,7 @@ workflow DTU{
                 element -> return "${workflow.workDir}/../TRIMMED_FASTQ/${COMBO}/"+element+"_{R1,R2}*.fastq.gz"
             }
         trimsamples_ch =  Channel.fromPath(TRIMSAMPLES.sort())
-        checkidx = file(DTUIDX)
+        checkidx = file(DTUUIDX)
 
         if (checkidx.exists()){
             idxfile = Channel.fromPath(DTUUIDX)

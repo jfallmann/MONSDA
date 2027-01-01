@@ -28,8 +28,8 @@ if paired == 'paired' or paired == 'singlecell':
     rule counting:
         input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R1_trimmed.fastq.gz", scombo=scombo),
                 r2 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R2_trimmed.fastq.gz", scombo=scombo),
-                idx = rules.generate_index.output.idx,
-                dummy = rules.generate_index.output.idxfile
+                idx = FINISHED_INDEX or rules.generate_index.output.idx[0],
+                dummy = [] if FINISHED_INDEX else rules.generate_index.output.idxfile
         output: cnts = report("COUNTS/{combo}/{file}/af_quant/alevin/quants_mat.mtx.gz", category="COUNTING"),
                 ctsdir = report(directory("COUNTS/{combo}/{file}"), category="COUNTING")
         log:    "LOGS/{combo}/{file}/COUNTING/simpleaf/simpleafquant.log"
@@ -38,6 +38,7 @@ if paired == 'paired' or paired == 'singlecell':
         threads: MAXTHREAD
         params: cpara = lambda wildcards: tool_params(wildcards.file, None, config, 'COUNTING', COUNTENV)['OPTIONS'].get('QUANT', "--chemistry 10xv3 --resolution cr-like --expected-ori fw --unfiltered-pl"),
                 mapp = COUNTBIN,
-                afhome = lambda wildcards, input: os.path.join(os.path.dirname(str(input.idx)), "af_home"),
+                # a finished index comes without the home that generate_index sets up
+                afhome = os.path.join(REFDIR, "INDICES", "af_home"),
                 quantdir = lambda wildcards, output: os.path.join(str(output.ctsdir), "af_quant")
-        shell: "export ALEVIN_FRY_HOME={params.afhome}; mkdir -p {output.ctsdir}; {params.mapp} quant --index {input.idx}/index --reads1 {input.r1} --reads2 {input.r2} -t {threads} {params.cpara} -o {params.quantdir} &> {log} && gzip -c {params.quantdir}/alevin/quants_mat.mtx > {output.cnts} 2>> {log}"
+        shell: "export ALEVIN_FRY_HOME={params.afhome}; mkdir -p {output.ctsdir} {params.afhome}; [[ -f {params.afhome}/simpleaf_info.json ]] || {params.mapp} set-paths &> {log}; {params.mapp} quant --index {input.idx}/index --reads1 {input.r1} --reads2 {input.r2} -t {threads} {params.cpara} -o {params.quantdir} &>> {log} && gzip -c {params.quantdir}/alevin/quants_mat.mtx > {output.cnts} 2>> {log}"

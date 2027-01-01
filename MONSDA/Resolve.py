@@ -158,7 +158,6 @@ TOOL_KEYS = {
         "countreads": _row(smk=_QUANT, unread=("rawstranded", "ip")),
         "salmon": _row(smk=_QUANT, unread=LAYOUT + ("ip", "features"), index=_INDEX),
         "kallisto": _row(smk=_QUANT, unread=LAYOUT + ("ip", "features"), index=_INDEX),
-        # the header of Snakemake looks for no INDEX for simpleaf, see _index
         "simpleaf": _row(
             smk=_QUANT, unread=LAYOUT + ("rawstranded", "ip", "features"), index=("index",)
         ),
@@ -351,21 +350,6 @@ def _decoy(config: dict, run: Run, condition):
     return _node(config, "SETTINGS", list(condition) + ["DECOY"]).get(run.tool)
 
 
-def _index(config: dict, run: Run, condition, engine: str):
-    """INDEX, a finished index: that of the condition in the step, else of SETTINGS
-
-    As the generators look it up: for COUNTING Nextflow leaves the one of
-    SETTINGS to the mapper, and Snakemake reads none for simpleaf.
-    """
-    sections = [run.step, "SETTINGS"]
-    if run.step == "COUNTING" and engine == "nf":
-        sections = [run.step]
-    elif run.tool == "simpleaf":
-        sections = []
-    values = [_node(config, x, condition).get("INDEX") for x in sections]
-    return next((x for x in values if x), None)
-
-
 def _once(config: dict, run: Run, cond: dict, engine: str, compared: list) -> dict:
     """{key: {condition: value}} of what the run takes once, for the conditions of _compared"""
     compared = {condition_name(x): x for x in compared}
@@ -375,7 +359,7 @@ def _once(config: dict, run: Run, cond: dict, engine: str, compared: list) -> di
         ref, anno = mp.step_reference(config, run.step, condition, run.tool)
         got = {"reference": ref, "annotation": anno}
         got["decoy"] = _decoy(config, run, condition)
-        got["index"] = _index(config, run, condition, engine)
+        got["index"] = mp.step_index(config, run.step, condition, run.tool)[0]
         if run.step == "COUNTING":
             got["features"] = _features(config, condition)
         if ALL not in per_sample:

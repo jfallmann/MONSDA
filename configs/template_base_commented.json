@@ -17,7 +17,7 @@
       "SEQUENCING": "single or paired or singlecell and stranded info [rf,fr,ff,unstranded (or empty)] comma separated",
       "REFERENCE": "set path to reference, '.fa', '.fa.gz' or '.fa.bgz' ending expected",
       "DECOY": "set path to decoy file if tool for mapping/counting needs decoys, like e.g. salmon",
-      "INDEX": "set path to index, default index to use for mapping with this settings",
+      "INDEX": "set path to index, default index to use for mapping with this settings. In a config without MAPPING the finished index of salmon, kallisto or simpleaf (COUNTING, DTU)",
       "PREFIX": "if needed, prefix for mapping software can be set here",
       "GTF": "set path to gtf, '.gtf', '.gtf.gz' or '.gtf.bgz' ending expected, THIS WILL BE USED WHENEVER POSSIBLE OR NOT DEFINED OTHERWISE",
       "GFF": "set path to gff, '.gff', '.gff.gz' or '.gff.bgz' ending expected. THIS WILL BE USED WHEN GTF IS NOT AVAILABLE BUT ANNOTATION IS REQUIRED OR IF TOOL REQUIRES GFF FORMAT",
@@ -422,7 +422,7 @@
     },
     "kallisto": {
       "comment": {
-        "INDEX": "Index building options, only used when no prebuilt kallisto index is set",
+        "INDEX": "Index building options, only used without a finished index. The path of one is the key INDEX next to OPTIONS",
         "QUANT": "Quantification options, runs kallisto quant on the FASTQ files"
       },
       "OPTIONS": {

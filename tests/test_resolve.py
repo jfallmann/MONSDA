@@ -445,16 +445,19 @@ def test_a_decoy_of_the_condition_comes_before_settings(value, decoy):
     assert resolve(config, "COUNTING")["run"]["decoy"] == decoy
 
 
-@pytest.mark.parametrize("step, tool, section, refused", [
-    ("COUNTING", "salmon", "COUNTING", ("smk", "nf")), ("COUNTING", "salmon", "SETTINGS", ("smk",)),
-    ("COUNTING", "simpleaf", "COUNTING", ("nf",)), ("COUNTING", "simpleaf", "SETTINGS", ()),
-    ("DTU", "drimseq", "DTU", ("smk", "nf")), ("DTU", "drimseq", "SETTINGS", ("smk", "nf")),
-    ("COUNTING", "countreads", "COUNTING", ()),
+@pytest.mark.parametrize("step, tool, section, mapping, refused", [
+    ("COUNTING", "salmon", "COUNTING", True, True), ("COUNTING", "simpleaf", "COUNTING", True, True),
+    ("DTU", "drimseq", "DTU", True, True), ("COUNTING", "countreads", "COUNTING", True, False),
+    # the one of SETTINGS is the index of the mapper if there is a section for it
+    ("COUNTING", "kallisto", "SETTINGS", True, False), ("COUNTING", "kallisto", "SETTINGS", False, True),
+    ("DTU", "drimseq", "SETTINGS", True, False), ("DTU", "drimseq", "SETTINGS", False, True),
 ])
 @pytest.mark.parametrize("engine", list(mr.ENGINES))
-def test_indices_are_compared_where_the_header_looks_for_one(step, tool, section, refused, engine):
+def test_finished_indices_have_to_be_the_same(step, tool, section, mapping, refused, engine):
     config = changed(two("paired", "paired", step, tool), section, ID, "ko", "INDEX", value="one.idx")
-    if engine in refused:
+    if not mapping:
+        del config["MAPPING"]
+    if refused:
         with pytest.raises(ConfigError, match=r"INDEX \(T/ko: one.idx; T/wt: not set\)"):
             resolve(config, step, engine)
     else:

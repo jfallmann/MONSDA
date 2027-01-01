@@ -45,7 +45,7 @@ if paired == 'paired':
     rule mapping:
         input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R1_trimmed.fastq.gz", scombo=scombo),
                 r2 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R2_trimmed.fastq.gz", scombo=scombo),
-                uidx = rules.salmon_index.output.uidx[0]
+                uidx = FINISHED_INDEX or rules.salmon_index.output.uidx[0]
         output: cnts = report("COUNTS/{combo}/{file}_counts.gz", category="COUNTING"),
                 ctsdir = report(directory("COUNTS/{combo}/{file}"), category="COUNTING")
         log:    "LOGS/{combo}/{file}/COUNTING/salmon/salmonquant.log"
@@ -61,8 +61,7 @@ if paired == 'paired':
 else:
     rule mapping:
         input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_trimmed.fastq.gz", scombo=scombo),
-                index = rules.salmon_index.output.idx,
-                uidx = rules.salmon_index.output.uidx[0]
+                uidx = FINISHED_INDEX or rules.salmon_index.output.uidx[0]
         output: cnts = report("COUNTS/{combo}/{file}_counts.gz", category="COUNTING"),
                 ctsdir = report(directory("COUNTS/{combo}/{file}"), category="COUNTING")
         log:    "LOGS/{combo}/{file}/COUNTING/salmon/salmonquant.log"
