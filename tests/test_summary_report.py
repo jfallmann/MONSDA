@@ -176,6 +176,13 @@ def test_snippet_shows_the_figures_of_ten_features_of_a_list(tmp_path):
         assert "no figure of a single feature" in _snippet(tmp_path, "dexseq_DEU", declared)
 
 
+def test_tab_of_an_analysis_without_mapping_has_a_name(tmp_path):
+    """DTU quantifies the reads itself: without MAPPING the combination is empty."""
+    table = Path("DTU/dexseq_DTU/Tables/DTU_DEXSEQ__a-vs-b_table_results.tsv.gz")
+    snippet = _snippet(tmp_path, "dexseq_DTU", [table], directory="DTU/dexseq_DTU")
+    assert re.findall(r"(?m)^##+ (.*?) ?\{", snippet) == ["DEXSEQ", "no MAPPING", COMP]
+
+
 def test_figure_with_two_files_is_shown_once_as_png(tmp_path):
     _files, declared = _write_results(tmp_path, "diego_DAS")
     assert SHOWN.findall(_snippet(tmp_path, "diego_DAS", declared)) == [f"DAS/star/diego_DAS/Figures/DAS_DIEGO_star_{COMP}_figure_dendrogram.png"]
