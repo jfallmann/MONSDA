@@ -1902,6 +1902,8 @@ Tracks and peaks:
 
 Startup checks (see :ref:`config-startup-checks`):
 
+* A config without ``SETTINGS`` stops MONSDA with a message that names ``--samplesheet`` as the
+  other way to give them. Until now it ended in a ``KeyError``.
 * A name in ``WORKFLOWS`` that is no step, a typo or ``UCSC`` for ``TRACKS``, stops MONSDA. Until
   now it was left out of the run without a message.
 * ``POSTDE`` at the top level of the config stops MONSDA and points to ``DE.POSTDE``. Until now

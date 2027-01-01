@@ -1318,7 +1318,11 @@ def main():
 
     for required in ("WORKFLOWS", "VERSION", "SETTINGS"):
         if required not in config:
-            fail(f"Missing top-level key: {required}", errors)
+            hint = ", or fill it from a table with monsda --samplesheet FILE"
+            fail(
+                f"Missing top-level key: {required}{hint if required == 'SETTINGS' else ''}",
+                errors,
+            )
 
     workflows_raw = config.get("WORKFLOWS", "")
     steps = [s.strip() for s in str(workflows_raw).split(",") if s.strip()]

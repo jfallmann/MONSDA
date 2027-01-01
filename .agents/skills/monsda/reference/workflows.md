@@ -302,6 +302,8 @@ paths. A list is added with its first entry, at the comment line of its area.
 
 **Startup checks.**
 
+- A config without `SETTINGS`, started without `--samplesheet`, stops with
+  `Config invalid: SETTINGS is missing. ...`. Before, it ended in a `KeyError`.
 - A name in `WORKFLOWS` that is no step (a typo, `UCSC` for `TRACKS`) stops
   MONSDA (`Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA.
   Known steps: ...`), also with `--save`. Before, it was left out of the run
