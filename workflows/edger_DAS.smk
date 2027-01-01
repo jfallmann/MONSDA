@@ -44,9 +44,9 @@ rule featurecount_unique:
 
 rule prepare_count_table:
     input:   cnd  = expand(rules.featurecount_unique.output.cts, combo=combo, file=samplecond(SAMPLES, config))
-    output:  tbl  = "DAS/{combo}/Tables/{scombo}_COUNTS.gz",
-             anno = "DAS/{combo}/Tables/{scombo}_ANNOTATION.gz"
-    log:     "LOGS/{combo}/DAS/edger/{scombo}_prepare_count_table.log"
+    output:  tbl  = "DAS/{combo}/Tables/"+scombo+"_COUNTS.gz",
+             anno = "DAS/{combo}/Tables/"+scombo+"_ANNOTATION.gz"
+    log:     "LOGS/{combo}/DAS/edger/"+scombo+"_prepare_count_table.log"
     conda:   ""+DASENV+".yaml"
     container: "oras://jfallmann/monsda:"+DASENV+""
     threads: 1

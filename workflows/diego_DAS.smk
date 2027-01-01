@@ -38,9 +38,9 @@ rule featurecount_unique:
 
 rule create_samplemaps:
     input:  cnd  = expand(rules.featurecount_unique.output.cts, combo=combo, file=samplecond(SAMPLES, config))
-    output: smap = "DAS/{combo}/Tables/{scombo}_samplemap.txt",
-            cmap = "DAS/{combo}/Tables/{scombo}_groupings.txt"
-    log:    "LOGS/{combo}/DAS/diego/{scombo}_create_samplemaps.log"
+    output: smap = "DAS/{combo}/Tables/"+scombo+"_samplemap.txt",
+            cmap = "DAS/{combo}/Tables/"+scombo+"_groupings.txt"
+    log:    "LOGS/{combo}/DAS/diego/"+scombo+"_create_samplemaps.log"
     conda:  ""+DASENV+".yaml"
     container: "oras://jfallmann/monsda:"+DASENV+""
     threads: 1
@@ -53,9 +53,9 @@ rule create_samplemaps:
 rule prepare_junction_usage_matrix:
     input:  smap = rules.create_samplemaps.output.smap,
             cnd  = expand(rules.featurecount_unique.output.cts, combo=combo, file=samplecond(SAMPLES, config))
-    output: tbl = "DAS/{combo}/Tables/{scombo}_junction_table_dexdas.txt.gz",
-            anno = "DAS/{combo}/Tables/{scombo}_ANNOTATION.gz"
-    log:    "LOGS/{combo}/DAS/diego/prepare_{scombo}_junction_usage_matrix.log"
+    output: tbl = "DAS/{combo}/Tables/"+scombo+"_junction_table_dexdas.txt.gz",
+            anno = "DAS/{combo}/Tables/"+scombo+"_ANNOTATION.gz"
+    log:    "LOGS/{combo}/DAS/diego/prepare_"+scombo+"_junction_usage_matrix.log"
     conda:  ""+DASENV+".yaml"
     container: "oras://jfallmann/monsda:"+DASENV+""
     threads: 1

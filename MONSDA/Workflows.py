@@ -3584,8 +3584,7 @@ def nf_fetch_params(
                 )["OPTIONS"].get("COUNTTOOL", "featureCounts")
                 if x == "DAS" and XBIN == "DIEGO.py":
                     cnd = [
-                        os.path.join(os.sep.join(["Just", "A", "Placeholder", "Here"]), x)
-                        + "_mapped_sorted_unique.counts.gz"
+                        f"Featurecounts/{x}_mapped_sorted_unique.counts.gz"
                         for x in LONGSAMPLES
                     ]
                     retconf[x + "SAMPLES"] = (

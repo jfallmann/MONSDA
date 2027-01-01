@@ -120,9 +120,9 @@ else:
 
 rule prepare_count_table:
     input:   cnd  = expand(rules.featurecount_unique.output.cts, combo=combo, file=DESAMPLES)
-    output:  tbl  = "DE/{combo}/Tables/{scombo}_COUNTS.gz",
-             anno = "DE/{combo}/Tables/{scombo}_ANNOTATION.gz"
-    log:     "LOGS/{combo}/DE/deseq2/{scombo}_prepare_count_table.log"
+    output:  tbl  = "DE/{combo}/Tables/"+scombo+"_COUNTS.gz",
+             anno = "DE/{combo}/Tables/"+scombo+"_ANNOTATION.gz"
+    log:     "LOGS/{combo}/DE/deseq2/"+scombo+"_prepare_count_table.log"
     conda:   ""+DEENV+".yaml"
     container: "oras://jfallmann/monsda:"+DEENV+""
     threads: 1

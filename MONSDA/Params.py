@@ -1853,6 +1853,13 @@ def _diego_sample(countfile: str) -> str:
     return sample
 
 
+def _diego_condition(countfile: str) -> list:
+    """condition of a count file: the directories below Featurecounts, the ones above it depend
+    on the steps before DAS"""
+    dirs = countfile.split(os.sep)[:-1]
+    return dirs[dirs.index("Featurecounts") + 1 :]
+
+
 def get_diego_samples(samples: list, config: dict, analysis: str) -> str:
     """samples for diego analysis
 
@@ -1884,7 +1891,7 @@ def get_diego_samples(samples: list, config: dict, analysis: str) -> str:
     log.debug(logid + "Samples: " + str(samples))
     ret = defaultdict(list)
     for sample in samples:
-        scond = sample.split(os.sep)[4:-1]
+        scond = _diego_condition(sample)
         log.debug(logid + "WORKING ON: " + str(sample) + " CONDITION: " + str(scond))
         wcfile = str.join("-", sample.split(os.sep)[-4:-1] + [_diego_sample(sample)])
         ret[wcfile].append(sample)
@@ -1932,7 +1939,7 @@ def get_diego_groups(samples: list, config: dict, analysis: str) -> str:
     log.debug(logid + "Samples: " + str(samples))
     ret = defaultdict(list)
     for sample in samples:
-        scond = sample.split(os.sep)[4:-1]
+        scond = _diego_condition(sample)
         log.debug(logid + "WORKING ON: " + str(sample) + " CONDITION: " + str(scond))
         partconf = mu.sub_dict(config["SETTINGS"], scond)
         log.debug(logid + "CONF: " + str(partconf))

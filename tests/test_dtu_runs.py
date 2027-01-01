@@ -189,3 +189,28 @@ def test_long_reads_are_quantified_from_the_mapped_reads_with_both_engines(tmp_p
     (root / "MAPPED/star/E/b/b2_mapped_sorted.bam").unlink()
     done, _ = _run(config, root, bindir, monkeypatch, "nf")
     assert done.returncode != 0 and "no file found for sample 'E/b/b2'" in done.stdout + done.stderr
+
+
+# --------------------------------------------------------------------------- #
+# DE, DEU and DAS on BAM files that are there
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("step,tool", [("DE", "deseq2"), ("DE", "edger"), ("DEU", "dexseq"), ("DEU", "edger"), ("DAS", "edger"), ("DAS", "diego")])
+def test_analysis_without_mapping_is_planned_with_snakemake(tmp_path, bindir, monkeypatch, tree_paths, step, tool):
+    """Every file lies below the directory of the tool, the names have no combination."""
+    entry = {tool: {"OPTIONS": {}}}
+    config = {
+        "WORKFLOWS": step, "MAXTHREADS": "2", "BINS": "",
+        "SETTINGS": {"E": {x: {"SAMPLES": [f"{x}1"], "GROUPS": [x], "SEQUENCING": "single", "ANNOTATION": {"GTF": "anno.gtf.gz", "GFF": ""}} for x in "ab"}},
+        step: {"TOOLS": {tool: f"Analysis/{step}/{tool.upper()}"}, "COMPARABLE": {COMP: [["a"], ["b"]]}, "CUTOFFS": {"padj": "0.05", "lfc": "1"}, "E": {"a": entry, "b": entry}},
+    }
+    (tmp_path / "anno.gtf.gz").touch()
+    for group in "ab":
+        bam = tmp_path / f"MAPPED/E/{group}/{group}1_mapped_sorted_unique.bam"
+        bam.parent.mkdir(parents=True)
+        bam.touch()
+    done = tsr._call(tmp_path, bindir, tsr._save(config, tmp_path, monkeypatch, "smk")[0] + " -n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    table = "_junction_table_dexdas.txt.gz" if tool == "diego" else "_COUNTS.gz"
+    assert re.search(rf"output: .*\b{step}/{tool}_{step}/Tables/{table}", done.stdout), done.stdout
