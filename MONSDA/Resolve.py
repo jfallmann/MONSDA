@@ -331,9 +331,9 @@ def _features(config: dict, condition):
 
 
 def _decoy(config: dict, run: Run, condition):
-    """DECOY of the entry of the tool, else of the condition, else of SETTINGS for the tool"""
+    """DECOY of the entry of the tool, else of the condition, of the step or of SETTINGS for the tool"""
     value, _ = mp._step_level(
-        config, run.step, condition, run.tool, "DECOY", ("tool", "condition")
+        config, run.step, condition, run.tool, "DECOY", ("tool", "condition", "step")
     )
     if value and not mu.dict_inst(value):
         return value

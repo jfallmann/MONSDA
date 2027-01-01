@@ -2258,10 +2258,13 @@ def _carry_index(config, sconf, subwork, toolenv, condition):
 
     mp.step_index on the whole config: the sub-config does not show whether the
     INDEX of SETTINGS is the one of the mapper. The conditions of a run agree in
-    it (Resolve.check_runs), that of one is taken.
+    it (Resolve.check_runs), that of one is taken. A DECOY at the level of the
+    step goes along, the sub-config holds the entries of the conditions only.
     """
     if subwork in ("COUNTING", "DTU"):
         sconf["FINISHED_INDEX"] = mp.step_index(config, subwork, condition, toolenv)[0] or ""
+        if config[subwork].get("DECOY"):
+            sconf[subwork]["DECOY"] = config[subwork]["DECOY"]
 
 
 @check_run

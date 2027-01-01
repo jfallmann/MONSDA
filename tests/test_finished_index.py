@@ -191,6 +191,24 @@ def test_an_index_is_named_by_what_it_is_made_of(rundir, monkeypatch, step, tool
         assert f"/INDICES/{name}" in built, built
 
 
+@pytest.mark.parametrize("step, tool, trimming", [
+    ("COUNTING", "salmon", False), ("COUNTING", "salmon", True), ("COUNTING", "kallisto", False), ("DTU", "dexseq", True)])
+def test_decoys_directly_below_the_step_are_those_of_all_its_conditions(rundir, step, tool, trimming):
+    """DECOY of SETTINGS comes after the step, and there the tool before the condition before the step"""
+    trimmed_files()
+    conf = config(step, tool, trimming=trimming)
+    conf[step]["DECOY"] = "GENOMES/step.txt"
+    entries = conf[step]["T"].values()
+    for place, nodes in (("step", ()), ("condition", entries), ("tool", [x[tool] for x in entries])):
+        for leaf in conf["SETTINGS"]["T"].values():
+            leaf["DECOY"] = {tool: "GENOMES/settings.txt"}
+        for node in nodes:
+            node["DECOY"] = f"GENOMES/{place}.txt"
+        *_, para = generate(conf, step, "nf")
+        assert para[step + "DECOY"] == f"{rundir}/GENOMES/{place}.txt"
+        assert f" index  -d {rundir}/GENOMES/{place}.txt " in dry_run(generate(conf, step, "smk"))
+
+
 @pytest.mark.parametrize("step, tool", TOOLS)
 def test_nextflow_gets_the_finished_index_as_the_one_to_read(rundir, step, tool):
     *_, para = generate(config(step, tool, "condition"), step, "nf")

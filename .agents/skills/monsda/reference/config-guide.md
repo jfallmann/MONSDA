@@ -108,7 +108,9 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
   `paired,unstranded`); salmon, kallisto, peaks, piranha and scyphy read the
   strandedness of `SETTINGS`, for them set `ff` in `MAPPING` only.
 - `REFERENCE` / `ANNOTATION.GTF` / `ANNOTATION.GFF` / `INDEX` / `PREFIX` /
-  `DECOY`: per-condition defaults, can be overridden per workflow step.
+  `DECOY`: per-condition defaults, can be overridden per workflow step. `DECOY`
+  has one path for each tool in `SETTINGS` (`{"salmon": "<file>"}`), and is a path
+  in COUNTING and DTU: at the tool, the condition or directly below the step.
 - `INDEX` with the path of a finished index for salmon, kallisto, simpleaf
   (COUNTING) or the salmon of DTU: next to `OPTIONS` in the entry of the tool, or
   at the condition in the step. In `SETTINGS` it is the index of the mapper, only a
