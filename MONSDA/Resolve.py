@@ -377,9 +377,9 @@ def _differing(run: Run, engine: str, once: dict) -> dict:
 
 def _once(config: dict, run: Run, cond: dict, engine: str) -> dict:
     """{key: {condition: value}} of what the run takes once, for the conditions it compares"""
-    per_sample, unread = tool_keys(config, run, engine, cond)
-    values = dict()
     compared = {condition_name(x): x for x in _compared(config, run)}
+    per_sample, unread = tool_keys(config, run, engine, {k: cond[k] for k in compared})
+    values = dict()
     for name, condition in compared.items():
         ref, anno = mp.step_reference(config, run.step, condition, run.tool)
         got = {"reference": ref, "annotation": anno}
