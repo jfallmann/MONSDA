@@ -300,7 +300,12 @@ paths. A list is added with its first entry, at the comment line of its area.
 
 <!-- DEMUX: -->
 
-<!-- Startup checks: -->
+**Startup checks.**
+
+- A name in `WORKFLOWS` that is no step (a typo, `UCSC` for `TRACKS`) stops
+  MONSDA (`Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA.
+  Known steps: ...`), also with `--save`. Before, it was left out of the run
+  without a message.
 
 <!-- Nextflow paths: -->
 

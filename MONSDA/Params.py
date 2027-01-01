@@ -74,9 +74,50 @@ _FASTQ_SUFFIX = (
 # Workflow steps that analyse a quantified table instead of reads. Their
 # SETTINGS leaves carry no FASTQ files, so every FASTQ based step skips them.
 TABLE_STEPS = ("DAP",)
+# The steps WORKFLOWS can list, by the part of a run they belong to (get_processes of
+# Workflows.py): before the samples are collected (QC also without one of the others),
+# per condition, and across the conditions. The only list of the step names.
+PRE_STEPS = ("FETCH", "BASECALL", "DEMUX", "QC")
+SUB_STEPS = ("QC", "TRIMMING", "MAPPING", "DEDUP")
+POST_STEPS = ("COUNTING", "TRACKS", "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS")
+KNOWN_STEPS = tuple(dict.fromkeys(PRE_STEPS + SUB_STEPS + POST_STEPS + TABLE_STEPS))
 # Quantification chemistries a SETTINGS leaf may declare under MASSSPEC.
 MASSSPEC_SUPPORTED = ("TMT",)
 MASSSPEC_DEFAULT = "TMT"
+
+
+def workflow_steps(config: dict) -> list:
+    """the steps WORKFLOWS lists, in its order, without blanks and empty entries"""
+    names = ["".join(x.split()) for x in str(config.get("WORKFLOWS") or "").split(",")]
+    return [x for x in names if x]
+
+
+def check_workflow_steps(config: dict) -> None:
+    """a name in WORKFLOWS that is no step stops MONSDA at startup
+
+    The generators only look for the steps they know, a name that is none of them
+    would be left out of the run.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+
+    Raises
+    ------
+    ConfigError
+        for every name that is not in KNOWN_STEPS. Empty entries, e.g. of a comma
+        at the end, are no names
+    """
+    unknown = [x for x in dict.fromkeys(workflow_steps(config)) if x not in KNOWN_STEPS]
+    if unknown:
+        several = len(unknown) > 1
+        msg = (
+            f"WORKFLOWS lists {', '.join(unknown)}, which {'are no steps' if several else 'is no step'} "
+            + f"of MONSDA. Known steps: {', '.join(KNOWN_STEPS)}"
+        )
+        log.error(scriptname + ".Params_check_workflow_steps: " + msg)
+        raise mu.ConfigError(msg)
 
 
 def table_conditions(config: dict) -> list:
@@ -2525,7 +2566,7 @@ SHARED_CONFIG_KEY = "SHAREDCONDITIONS"
 # letters, digits and '-': '_' separates the fields of sub-workflow and result file names
 SET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 # post-processing steps that are generated across conditions, one sub-workflow per set
-SET_STEPS = ("COUNTING", "TRACKS", "PEAKS", "DE", "DEU", "DAS", "DTU", "CIRCS", "FUSIONS")
+SET_STEPS = POST_STEPS
 # steps that are adapted to analysis sets and were run with them. DE only on
 # consensus peaks, see _set_step_verified
 SET_VERIFIED_STEPS = ("PEAKS", "TRACKS")

@@ -82,6 +82,47 @@ def _records(caplog, level, text):
     ]
 
 
+# --- a name in WORKFLOWS that is no step --------------------------------------
+
+
+@pytest.mark.parametrize("args", [(), ("--save",), ("--nextflow", "--save")])
+def test_an_unknown_step_name_stops_a_run_and_a_save(rundir, monkeypatch, caplog, args):
+    config = _config(lambda c: c.__setitem__("WORKFLOWS", "MAPING,DEDUP,PEAKS,UCSC"))
+    with caplog.at_level("ERROR"):
+        message, reached = _start(rundir, monkeypatch, config, *args)
+    assert not reached
+    assert message.startswith(
+        "Config invalid: WORKFLOWS lists MAPING, UCSC, which are no steps of MONSDA. Known steps: FETCH, "
+    )
+    # every step the generators sort into the parts of a run is named, TABLE_STEPS included
+    assert set(message.split("Known steps: ")[1].split(", ")) == set(
+        ("FETCH BASECALL DEMUX QC TRIMMING MAPPING DEDUP COUNTING TRACKS PEAKS DE DEU DAS DTU CIRCS FUSIONS DAP").split()
+    )
+    assert len(_records(caplog, "ERROR", "MAPING")) == 1
+
+
+def test_blanks_and_empty_entries_of_workflows_are_no_step_names(rundir, monkeypatch):
+    import MONSDA.Workflows as mw
+
+    config = _config(lambda c: c.__setitem__("WORKFLOWS", " MAPPING ,, DEDUP,PEAKS,\tDE , "))
+    message, reached = _start(rundir, monkeypatch, config, "--save")
+    assert message is None and reached
+    assert mw.get_processes(config) == [None, ["MAPPING", "DEDUP"], ["PEAKS", "DE"]]
+    # every known step is one the generators take, none is known to the check only
+    for step in mp.KNOWN_STEPS:
+        config["WORKFLOWS"] = step
+        found = [x for part in mw.get_processes(config) for x in part or []]
+        assert found == [step]
+
+
+@pytest.mark.skipif(not VALIDATOR.is_file(), reason="skill script not part of this tree")
+def test_validator_of_the_skill_knows_the_steps_of_monsda(rundir):
+    code, out = _validate(rundir, _config(lambda c: c.__setitem__("WORKFLOWS", "MAPPING,UCSC")))
+    assert code == 1 and "WORKFLOWS lists UCSC, which is no step of MONSDA" in out, out
+    code, out = _validate(rundir, _config(lambda c: c.__setitem__("WORKFLOWS", ",".join(mp.KNOWN_STEPS))))
+    assert "is no step of MONSDA" not in out, out
+
+
 # --- a binary name that is known to be wrong ---------------------------------
 
 
