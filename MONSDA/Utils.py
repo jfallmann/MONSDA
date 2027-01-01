@@ -1139,6 +1139,17 @@ def check_ref(reference:str) -> str:
         return reference + ".bgz"
 
 
+def without_comments(config):
+    """a config that was loaded, without its keys ``comment``
+
+    They hold text for the user, as in template_base_commented.json. Nothing that
+    checks the config or generates a workflow from it has to know them.
+    """
+    if not dict_inst(config):
+        return config
+    return {k: without_comments(v) for k, v in config.items() if k != "comment"}
+
+
 @check_run
 def link_bgz_to_gz(config: dict) -> dict:
     """Replace .bgz file paths in config with .gz symlinks

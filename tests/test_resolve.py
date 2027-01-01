@@ -597,8 +597,7 @@ def template(step, tool, engine):
 
 
 def test_the_tools_of_the_config_templates_are_the_rows_of_the_table():
-    # template.json is annotated with comments that no parser reads
-    configs = [load_configfile(str(x)) for x in sorted((REPO / "configs").glob("*.json")) if x.name != "template.json"]
+    configs = [load_configfile(str(x)) for x in sorted((REPO / "configs").glob("*.json"))]
     tools = {(s, t) for c in configs for s in mp.SET_STEPS for t in (c.get(s) or {}).get("TOOLS") or {}}
     assert tools == set(ROWS)
 

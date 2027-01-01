@@ -722,14 +722,15 @@ Valid JSON, safe to copy/parse directly:
 - `configs/template_umicollapse.json` — UMI-aware dedup example.
 
 - `configs/template_base_commented.json` — the input of the Configurator, with
-  the explanations in `comment` keys: to read, not to copy.
+  the explanations in `comment` keys (MONSDA leaves out a key `comment` at
+  any level of a config): to read, not to copy.
 
 **NOT valid JSON** — these have trailing `#comment` annotations and fail
-`json.load`: `configs/tutorial_toolmix.json`, `configs/tutorial_exhaustive.json`,
+`json.load`: `configs/template.json`, `configs/tutorial_toolmix.json`, `configs/tutorial_exhaustive.json`,
 `configs/tutorial_postprocess.json`. MONSDA reads a file that is no valid JSON
 as YAML, in which `# comments` (with a blank before the `#`) are allowed, and
 `scripts/validate_config.py` does the same and says so in a note; it needs
 PyYAML for that and stops with a message without it (the Python of the MONSDA
 environment has it). Everything else that reads JSON fails on them, so strip the
-comments before using one as a base. `configs/template.json` is for reading
-only, it is no valid YAML either and MONSDA cannot load it.
+comments before using one as a base. `configs/template.json` explains the keys
+of every step, start from `configs/template_clean.json` instead.
