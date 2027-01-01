@@ -10,6 +10,7 @@ import os
 import csv
 import re
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 
 from natsort import natsorted
 
@@ -25,6 +26,15 @@ _SEGMENT = re.compile(r"^(\d+|\+)([TBMSC])$")
 _POOL_NAME = re.compile(r"[A-Za-z0-9._-]+")
 # tools that read an Illumina run folder, the others read FASTQ or an unaligned BAM
 BCL_TOOLS = ("bclconvert", "bcl2fastq")
+
+
+@contextmanager
+def pool_errors(name: str):
+    """Put `Pool <name>: ` in front of a ValueError, the checks do not know the name of the pool."""
+    try:
+        yield
+    except ValueError as err:
+        raise ValueError(f"Pool {name}: {err}") from None
 
 
 def parse_read_structure(rs: str) -> list:
@@ -156,7 +166,7 @@ def _as_list(x) -> list:
     return [str(x)]
 
 
-def _input_type(pool: str, inputs: list) -> str:
+def _input_type(inputs: list) -> str:
     if len(inputs) == 1 and os.path.isdir(inputs[0]):
         return "runfolder"
     if len(inputs) == 1 and inputs[0].endswith(".bam"):
@@ -164,7 +174,7 @@ def _input_type(pool: str, inputs: list) -> str:
     if all(re.search(r"\.(fastq|fq)(\.gz)?$", i) for i in inputs):
         return "fastq"
     raise ValueError(
-        f"Pool {pool}: INPUT must be a run folder, a .bam file or FASTQ files, got {inputs}"
+        f"INPUT must be a run folder, a .bam file or FASTQ files, got {inputs}"
     )
 
 
@@ -277,7 +287,7 @@ def bases_mask(structures: list, reads: list) -> str:
     return _mask(structures, reads, {"T": "Y", "B": "I", "M": "Y", "S": "N"}, ",")
 
 
-def _lane_list(lanes, pool: str = "") -> list:
+def _lane_list(lanes) -> list:
     """Lane numbers from a string (comma/space separated), int or list; each a positive integer."""
     if isinstance(lanes, (list, tuple)):
         tokens = [str(x) for x in lanes]
@@ -286,7 +296,7 @@ def _lane_list(lanes, pool: str = "") -> list:
     tokens = [t for t in tokens if t]
     for t in tokens:
         if not re.fullmatch(r"[1-9]\d*", t):
-            raise ValueError(f"Pool {pool}: LANES entry '{t}' is not a positive integer")
+            raise ValueError(f"LANES entry '{t}' is not a positive integer")
     return tokens
 
 
@@ -307,7 +317,7 @@ def write_bclconvert_samplesheet(pool: dict, path: str) -> None:
     lanes = _lane_list(pool.get("lanes"))
     mm = pool["mismatches"]
     with open(path, "w", newline="") as fh:
-        w = csv.writer(fh)
+        w = csv.writer(fh, lineterminator="\n")
         w.writerow(["[Header]"])
         w.writerow(["FileFormatVersion", 2])
         w.writerow([])
@@ -330,7 +340,7 @@ def write_bcl2fastq_samplesheet(pool: dict, path: str) -> None:
     n, idx = _sheet_indexes(pool)
     lanes = _lane_list(pool.get("lanes"))
     with open(path, "w", newline="") as fh:
-        w = csv.writer(fh)
+        w = csv.writer(fh, lineterminator="\n")
         w.writerow(["[Data]"])
         w.writerow(
             (["Lane"] if lanes else [])
@@ -342,7 +352,7 @@ def write_bcl2fastq_samplesheet(pool: dict, path: str) -> None:
                 w.writerow(([lane] if lane else []) + [tid, tid] + segs)
 
 
-def _check_bcl_structures(name: str, structures: list, reads: list) -> None:
+def _check_bcl_structures(structures: list, reads: list) -> None:
     """Read structures of a run folder pool must fit the BCL sample sheets.
 
     The sheets take the barcode segments in order as Index (i7) and Index2 (i5), so
@@ -356,24 +366,24 @@ def _check_bcl_structures(name: str, structures: list, reads: list) -> None:
         if not read["index"]:
             if nb:
                 raise ValueError(
-                    f"Pool {name}: inline barcodes from BCL are not supported yet "
+                    "inline barcodes from BCL are not supported yet "
                     f"(barcode segment in read {read['number']}, '{rs}')"
                 )
             continue
         if "T" in ops:
             raise ValueError(
-                f"Pool {name}: template (T) segment in index read {read['number']} ('{rs}') "
+                f"template (T) segment in index read {read['number']} ('{rs}') "
                 "is not supported for BCL input, use B and S in index reads"
             )
         if nb > 1:
             raise ValueError(
-                f"Pool {name}: {nb} barcode segments in index read {read['number']} ('{rs}'), "
+                f"{nb} barcode segments in index read {read['number']} ('{rs}'), "
                 "the BCL sample sheets take at most one per index read"
             )
         without = [n for n, has in with_barcode if not has]
         if nb and without:
             raise ValueError(
-                f"Pool {name}: barcode segment in index read {read['number']} ('{rs}') but none "
+                f"barcode segment in index read {read['number']} ('{rs}') but none "
                 f"in index read {without[0]}; the first barcode segment must be in the "
                 "first index read (i7), a barcode in the second index read only is not supported"
             )
@@ -393,21 +403,21 @@ def _warn_once(msg: str) -> None:
 def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
     inputs = _as_list(pool.get("INPUT"))
     if not inputs:
-        raise ValueError(f"Pool {name}: INPUT is missing")
+        raise ValueError("INPUT is missing")
     for i in inputs:
         if not os.path.exists(i):
-            raise ValueError(f"Pool {name}: input {i} does not exist")
-    input_type = _input_type(name, inputs)
+            raise ValueError(f"input {i} does not exist")
+    input_type = _input_type(inputs)
     if tool in BCL_TOOLS and input_type != "runfolder":
-        raise ValueError(f"Pool {name}: TOOL {tool} needs a run folder as INPUT, got {inputs}")
+        raise ValueError(f"TOOL {tool} needs a run folder as INPUT, got {inputs}")
     if tool not in BCL_TOOLS and input_type == "runfolder":
         raise ValueError(
-            f"Pool {name}: TOOL {tool} reads FASTQ or BAM input, use "
+            f"TOOL {tool} reads FASTQ or BAM input, use "
             f"{' or '.join(BCL_TOOLS)} for the run folder {inputs[0]}"
         )
     barcodes = load_barcodes(pool.get("BARCODES", {}))
     if not barcodes:
-        raise ValueError(f"Pool {name}: BARCODES is empty")
+        raise ValueError("BARCODES is empty")
 
     rs = pool.get("READ_STRUCTURE")
     structures = rs.split() if isinstance(rs, str) else _as_list(rs)
@@ -417,42 +427,39 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
         if structures:
             if len(structures) != len(reads):
                 raise ValueError(
-                    f"Pool {name}: READ_STRUCTURE needs one read structure per read, "
+                    "READ_STRUCTURE needs one read structure per read, "
                     f"RunInfo.xml has {len(reads)} reads but {len(structures)} were given"
                 )
         else:
             seglens = {tuple(len(x) for x in bc.split("-")) for bc in barcodes.values()}
             if len(seglens) != 1:
                 raise ValueError(
-                    f"Pool {name}: all barcodes of a run folder pool need the same segment lengths"
+                    "all barcodes of a run folder pool need the same segment lengths"
                 )
             structures = default_bcl_structures(reads, list(seglens.pop()))
-        _check_bcl_structures(name, structures, reads)
+        _check_bcl_structures(structures, reads)
         override_cycles(structures, reads)  # validates the cycles
     elif pool.get("LANES"):
         _warn_once(
             f"Pool {name}: LANES is only used for run folder input, ignored for {input_type} input"
         )
     if not structures:
-        raise ValueError(f"Pool {name}: READ_STRUCTURE is missing")
+        raise ValueError("READ_STRUCTURE is missing")
     if input_type == "fastq" and len(structures) != len(inputs):
         raise ValueError(
-            f"Pool {name}: {len(structures)} read structures for {len(inputs)} input files"
+            f"{len(structures)} read structures for {len(inputs)} input files"
         )
     lengths = barcode_lengths(structures)
     if not lengths:
-        raise ValueError(f"Pool {name}: READ_STRUCTURE {structures} has no barcode (B) segment")
+        raise ValueError(f"READ_STRUCTURE {structures} has no barcode (B) segment")
     nt = _t_count(structures)
     if nt not in (1, 2):
         raise ValueError(
-            f"Pool {name}: READ_STRUCTURE {structures} must have one or two template (T) reads"
+            f"READ_STRUCTURE {structures} must have one or two template (T) reads"
         )
     paired = nt == 2
     if tool == "multx":
-        try:
-            multx_layout(structures)
-        except ValueError as err:
-            raise ValueError(f"Pool {name}: {err}")
+        multx_layout(structures)
 
     opts = pool.get("OPTIONS") or {}
     mm = opts.get("MISMATCHES", "auto")
@@ -465,11 +472,11 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
             mismatches = -1
         if mismatches < 0:
             raise ValueError(
-                f"Pool {name}: OPTIONS MISMATCHES must be 'auto' or a non-negative integer, got '{mm}'"
+                f"OPTIONS MISMATCHES must be 'auto' or a non-negative integer, got '{mm}'"
             )
         if tool in BCL_TOOLS and mismatches > 2:
             raise ValueError(
-                f"Pool {name}: {tool} allows 0, 1 or 2 barcode mismatches, got {mismatches}"
+                f"{tool} allows 0, 1 or 2 barcode mismatches, got {mismatches}"
             )
 
     resolved = {}
@@ -477,25 +484,25 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
         sample = resolve_sample(key, config)
         if not re.fullmatch(r"[ACGTN-]+", bc):
             raise ValueError(
-                f"Pool {name}: barcode '{bc}' of sample {key} contains characters other than "
+                f"barcode '{bc}' of sample {key} contains characters other than "
                 "A, C, G, T, N (segments are separated by '-')"
             )
         seg = [len(x) for x in bc.split("-")]
         if seg != lengths:
             raise ValueError(
-                f"Pool {name}: barcode '{bc}' of sample {key} does not match "
+                f"barcode '{bc}' of sample {key} does not match "
                 f"the barcode lengths {lengths} of READ_STRUCTURE {structures}"
             )
         cond = sample.rsplit("/", 1)[0]
         if _sequencing_paired(config, cond) != paired:
             raise ValueError(
-                f"Pool {name}: READ_STRUCTURE {structures} gives "
+                f"READ_STRUCTURE {structures} gives "
                 f"{'paired' if paired else 'single'}-end reads but condition {cond} "
                 f"is configured as {'single' if paired else 'paired'}"
             )
         if sample in resolved:
             raise ValueError(
-                f"Pool {name}: sample {sample} has more than one barcode entry "
+                f"sample {sample} has more than one barcode entry "
                 f"(key '{key}' resolves to a sample that is already listed)"
             )
         resolved[sample] = bc
@@ -503,7 +510,7 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
     for sample, bc in resolved.items():
         if bc in seen:
             raise ValueError(
-                f"Pool {name}: barcode {bc} is used by both {seen[bc]} and {sample}"
+                f"barcode {bc} is used by both {seen[bc]} and {sample}"
             )
         seen[bc] = sample
 
@@ -521,7 +528,7 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
         "read_structures": structures,
         "paired": paired,
         "mismatches": mismatches,
-        "lanes": ",".join(_lane_list(pool.get("LANES"), name)),
+        "lanes": ",".join(_lane_list(pool.get("LANES"))),
         "extra": str(opts.get("EXTRA", "") or ""),
         "samples": samples,
     }
@@ -551,22 +558,19 @@ def demux_manifest(config: dict, tool: str = None) -> dict:
                 "and must not start with '.' or '-'"
             )
         pool = section["POOLS"][name]
-        ptool = pool.get("TOOL")
-        if not ptool:
-            if len(tool_names) != 1:
-                raise ValueError(
-                    f"Pool {name}: TOOL is required when TOOLS has {len(tool_names)} entries"
-                )
-            ptool = tool_names[0]
-        if ptool not in tool_names:
-            raise ValueError(
-                f"Pool {name}: TOOL {ptool} is not listed in DEMUX TOOLS {tool_names}"
-            )
-        built = _build_pool(name, pool, ptool, config)
-        for s in built["samples"]:
-            if s in owner:
-                raise ValueError(f"Sample {s} is in pools {owner[s]} and {name}")
-            owner[s] = name
+        with pool_errors(name):
+            ptool = pool.get("TOOL")
+            if not ptool:
+                if len(tool_names) != 1:
+                    raise ValueError(f"TOOL is required when TOOLS has {len(tool_names)} entries")
+                ptool = tool_names[0]
+            if ptool not in tool_names:
+                raise ValueError(f"TOOL {ptool} is not listed in DEMUX TOOLS {tool_names}")
+            built = _build_pool(name, pool, ptool, config)
+            for s in built["samples"]:
+                if s in owner:
+                    raise ValueError(f"sample {s} is also in pool {owner[s]}")
+                owner[s] = name
         if tool is None or tool == ptool:
             manifest[name] = built
     log.debug(scriptname + ".demux_manifest: " + str(list(manifest)))
@@ -585,9 +589,10 @@ def expected_outputs(config: dict) -> dict:
     ret = {}
     for name in natsorted(section.get("POOLS") or {}):
         pool = section["POOLS"][name] or {}
-        for key in load_barcodes(pool.get("BARCODES", {})):
-            sample = resolve_sample(key, config)
-            ret[sample] = _outputs(sample, _sequencing_paired(config, sample.rsplit("/", 1)[0]))
+        with pool_errors(name):
+            for key in load_barcodes(pool.get("BARCODES", {})):
+                sample = resolve_sample(key, config)
+                ret[sample] = _outputs(sample, _sequencing_paired(config, sample.rsplit("/", 1)[0]))
     return ret
 
 
@@ -971,7 +976,8 @@ def demux_job_manifest(config: dict, tool: str) -> dict:
     manifest = demux_manifest(config, tool)
     for name, pool in manifest.items():
         if pool["input_type"] == "bam":
-            pool["bam_fastqs"] = bam_fastq_files(pool)
+            with pool_errors(name):
+                pool["bam_fastqs"] = bam_fastq_files(pool)
             pool["bam2fastq"] = bam_to_fastq_cmd(pool, name)
         if pool["tool"] == "fqtk":
             pool["input_check"] = input_check(pool, name)

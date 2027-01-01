@@ -157,6 +157,52 @@ def test_manifest_errors(raw):
         md.demux_manifest(cfg)
 
 
+@pytest.mark.parametrize(
+    "pool, message",
+    [
+        ({"BARCODES": "missing.tsv"}, "Barcode file missing.tsv does not exist"),
+        ({"BARCODES": "twice.tsv"}, "Sample WT_1 appears twice in twice.tsv"),
+        ({"BARCODES": "space.tsv"}, "Line 1 of space.tsv needs sample and barcode separated by a tab"),
+        ({"BARCODES": ["ACGTACGT"]}, "BARCODES must be a dict or a path to a TSV file"),
+        ({"BARCODES": {"GHOST": "ACGTACGT"}}, "Sample 'GHOST' is not defined in SETTINGS"),
+        ({"READ_STRUCTURE": "+T +T 8X"}, "Unknown operator 'X' in read structure '8X'"),
+        ({"READ_STRUCTURE": "+T +T +B"}, "Barcode segment of '+B' needs a fixed length"),
+        ({"INPUT": "RAW/norun", "TOOL": "bclconvert"}, "No RunInfo.xml found in run folder RAW/norun"),
+        ({"INPUT": "RAW/broken", "TOOL": "bclconvert"}, "Cannot parse RAW/broken/RunInfo.xml"),
+        ({"BARCODES": {"WT_1": "A-C-G", "WT_2": "C-G-T"}}, "3 barcode segments but the run has only 2 index reads"),
+        ({"READ_STRUCTURE": "+T 6B 8B +T"}, "Read structure '6B' covers 6 cycles but read 2 has 8 cycles"),
+        ({"LANES": "1,x"}, "LANES entry 'x' is not a positive integer"),
+    ],
+)
+def test_errors_name_the_pool(raw, pool, message):
+    (raw / "twice.tsv").write_text("WT_1\tAAAAAAAA\nWT_1\tCCCCCCCC\n")
+    (raw / "space.tsv").write_text("WT_1 AAAAAAAA\n")
+    (raw / "RAW" / "norun").mkdir()
+    (raw / "RAW" / "broken").mkdir()
+    (raw / "RAW" / "broken" / "RunInfo.xml").write_text("<RunInfo>")
+    _runfolder(raw)
+    bcl = "cycles" in message or "index reads" in message or "LANES" in message
+    cfg = _demux_config(
+        {"lane1": _bcl_pool(**pool) if bcl else _fq_pool(**pool)},
+        PAIRED,
+        {"fqtk": "fqtk", "bclconvert": "bclconvert"},
+    )
+    with pytest.raises(ValueError) as err:
+        md.demux_manifest(cfg)
+    assert str(err.value).startswith(f"Pool lane1: {message}")
+    # the barcodes are read before the pool is validated, see expected_outputs
+    if "BARCODES" in pool and not bcl:
+        with pytest.raises(ValueError) as err:
+            md.demux_done(cfg)
+        assert str(err.value).startswith(f"Pool lane1: {message}")
+
+
+def test_sample_in_two_pools_names_both(raw):
+    cfg = _demux_config({"a": _fq_pool(), "b": _fq_pool(BARCODES={"WT_2": "GGGGGGGG"})}, PAIRED)
+    with pytest.raises(ValueError, match="^Pool b: sample Test/WT/WT_2 is also in pool a$"):
+        md.demux_manifest(cfg)
+
+
 def test_tool_omitted_single_tool(raw):
     pool = _fq_pool()
     pool.pop("TOOL")
@@ -306,6 +352,14 @@ def test_bclconvert_samplesheet(raw):
     md.write_bclconvert_samplesheet(pool, str(path))
     assert "Lane,Sample_ID,Index,Index2" in path.read_text()
     assert "1,S1,ACGTACGT,TTGACCAA" in path.read_text()
+
+
+@pytest.mark.parametrize("write", [md.write_bclconvert_samplesheet, md.write_bcl2fastq_samplesheet])
+def test_samplesheets_have_lf_line_ends(raw, write):
+    write(_sheet_pool(raw), str(raw / "ss.csv"))
+    text = (raw / "ss.csv").read_bytes()
+    assert b"\r" not in text
+    assert text.endswith(b"S2,TTGACCAA,ACGTACGT\n")
 
 
 def test_bclconvert_samplesheet_single_index(raw):
@@ -533,6 +587,15 @@ def test_inject_barcode_conflict(tmp_path):
     sheet = _sheet(tmp_path, ["Test/WT,WT_1,paired,lane1,CCCCCCCC"])
     with pytest.raises(ValueError, match="AAAAAAAA.*CCCCCCCC|CCCCCCCC.*AAAAAAAA"):
         mp.inject_samplesheet_settings(path, sheet)
+
+
+def test_inject_barcode_errors_name_the_pool(tmp_path):
+    import MONSDA.Params as mp
+
+    cfg = _demux_config({"lane1": _fq_pool(BARCODES={"GHOST": "AAAAAAAA"})}, PAIRED)
+    sheet = _sheet(tmp_path, ["Test/WT,WT_1,paired,lane1,CCCCCCCC"])
+    with pytest.raises(ValueError, match="^Pool lane1: Sample 'GHOST' is not defined in SETTINGS"):
+        mp.inject_samplesheet_settings(_write_cfg(tmp_path, cfg), sheet)
 
 
 def test_samplesheet_template_still_parses():

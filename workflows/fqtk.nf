@@ -24,6 +24,7 @@ process demux_fqtk{
     def sheet = 'sample_id\tbarcode\n' + p.samples.values().collect{ s -> s.tool_id + '\t' + s.barcode.replace('-', '') }.join('\n') + '\n'
     def conv = p.bam2fastq ?: ''
     def bam = p.input_type == 'bam' ? inputs.toString() : ''
+    // fqtk refuses to run with fewer than 5 threads, also if the task has fewer cpus
     def fqthreads = Math.max(5, task.cpus as int)
     """
     out=${pool}
