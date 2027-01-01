@@ -15,6 +15,7 @@ process trim{
     saveAs: {filename ->
         if (filename.indexOf("_trimmed.fastq.gz") > 0)     "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName().replaceAll(/_val_\d{1}|_trimmed|_dedup/,"")}_trimmed.fastq.gz"
         else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName().replaceAll(/.fastq.gz/,"")}_trimming_report.txt"
+        else if (filename.indexOf("report.json") >0)       "TRIMMED_FASTQ/${COMBO}/${CONDITION}/$filename"
         else if (filename.indexOf(".log") >0)              "LOGS/${COMBO}/${CONDITION}/TRIMMING/trimgalore/${file(filename).getSimpleName()}.log"
         else null
     }
@@ -24,7 +25,7 @@ process trim{
 
     output:
     path "*_trimmed.fastq.gz", emit: trim
-    path "*trimming_report.txt", emit: rep
+    path "*trimming_report.{txt,json}", emit: rep
 
     script:
     if (TRIMMINGPAIRED == 'paired'){
