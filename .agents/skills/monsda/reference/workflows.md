@@ -9,7 +9,7 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 | `FETCH` | Download from SRA/ENA | `sra: fasterq-dump` (prefetch + fasterq-dump, `OPTIONS.PREFETCH`/`DOWNLOAD`), `kingfisher: kingfisher` (ENA/AWS FASTQ mirrors, falls back to prefetch, roughly 10x faster in one test; `OPTIONS.DOWNLOAD` = extra `kingfisher get` flags, default `-m ena-ftp aws-http prefetch`) |
 | `BASECALL` | FAST5/POD5 -> FASTQ | `guppy: $PATH_TO_LOCAL_BIN` (no conda pkg), `dorado: $PATH_TO_LOCAL_BIN` (no conda pkg) |
 | `DEMUX` | Demultiplex pooled Illumina data (BCL run folder, FASTQ + index reads or unaligned BAM) into per-sample FASTQ; runs first, not combinable with `FETCH`/`BASECALL` | `fqtk: fqtk`, `multx: fastq-multx`, `bclconvert: $PATH_TO_LOCAL_BIN` (no conda pkg), `bcl2fastq: $PATH_TO_LOCAL_BIN` (no conda pkg); tool chosen per pool |
-| `QC` | QC of FASTQ/BAM (runs standalone pre-processing, or again post-processing for any later step) | `fastqc: fastqc` (FASTQ/BAM, includes MultiQC), `rastqc: rastqc` (drop-in for fastqc, use one of the two), `rustqc: rustqc` (BAM only, includes MultiQC, has a strandedness guard — aborts the run if inferred strandedness conflicts with `SEQUENCING`) |
+| `QC` | QC of FASTQ/BAM (runs standalone pre-processing, or again post-processing for any later step) | `fastqc: fastqc` (FASTQ/BAM, includes MultiQC), `rastqc: rastqc` (drop-in for fastqc; one of the two per config, a run with both stops), `rustqc: rustqc` (BAM only, includes MultiQC, has a strandedness guard — aborts the run if inferred strandedness conflicts with `SEQUENCING`) |
 | `TRIMMING` | Adapter/quality trimming | `trimgalore: trim_galore`, `cutadapt: cutadapt`, `bbduk: bbduk`, `fastp: fastp` |
 | `MAPPING` | Align to reference | `hisat2: hisat2`, `star: STAR` (also used for `STARsolo` single-cell mode), `rustar: rustar` (Rust STAR reimplementation), `segemehl2`/`segemehl3`/`segemehl2bisulfite`/`segemehl3bisulfite: segemehl.x`, `bwa: bwa mem`, `bwa2: bwa-mem2`, `bwameth: bwameth.py`, `bowtie2: bowtie2` (no native stranded-protocol flag, so the strandedness part of `SEQUENCING` is not forwarded to it), `minimap: minimap2` (long-read, use `-x map-ont`/`-x map-pb` in OPTIONS), `salmonalign: salmon` (alignment mode), `rammap: rammap` (long-read, not on bioconda), `piscem: piscem` (single-cell only, emits RAD for `alevinfry`) |
 | `DEDUP` | Remove/mark duplicates | `umitools: umi_tools`, `fgumi: fgumi` (UMI extraction + dedup), `picard: picard` (position-based) |
@@ -271,7 +271,9 @@ its area.
   rule`, `Rule qc_trimmed is not defined in this workflow`).
 - Snakemake, `fastqc` and `rustqc` together with MAPPING: FastQC runs as well.
   In v1.4.0 to v1.6.3 it had no job (no `*_fastqc.zip` below `QC/`, a report of
-  RustQC only); a new run in the same directory adds it. Nextflow: not affected.
+  RustQC only); a new run in the same directory adds it. Nextflow had the job.
+- Nextflow, QC with TRIMMING and without MAPPING or DEDUP runs. In v1.5.0 to
+  v1.6.3 it stopped in MultiQC (`LOGS/<combination>/<condition>` did not exist).
 - Nextflow, QC with `rastqc` runs. Since v1.5.0, its first version, it ended
   with `Unexpected character: '$'`.
 - Nextflow, DEDUP with `umitools`, `umicollapse` or `fgumi`: QC of the FASTQ
@@ -281,9 +283,13 @@ its area.
 - QC with TRIMMING: raw and trimmed reads have rows of their own in the MultiQC
   report (`<sample>_R1`, `<sample>_R1_trimmed`). Since v1.5.0 they had one name
   and only one of the two was shown; the FastQC files are right, run MultiQC
-  again. With Nextflow the report also has the results of the trimming tool.
-- `rustqc` alone and without MAPPING: QC is left out with a warning, the other
-  steps run. Before, both engines stopped with an error.
+  again.
+- TRIMMING with `trimgalore`: section `Trim Galore` with all samples in the
+  MultiQC report. Missing in v1.5.1 to v1.6.3 (Trim Galore 2). With Nextflow the
+  results of `cutadapt` are in the report as well, as with Snakemake.
+- `rustqc` as the only QC tool, with TRIMMING or DEDUP and without MAPPING: QC is
+  left out with a warning, TRIMMING and the UMI extraction of DEDUP run. Before,
+  both engines stopped with an error. DEDUP with `picard` needs MAPPING.
 - QC as the only step: same MultiQC report with both engines (tools of the run
   only, sample names without the file ending, `versions.txt` next to it).
   Nextflow reads `MULTI` of `rastqc`.
@@ -336,9 +342,9 @@ its area.
   conditions have stops MONSDA at startup (`Config invalid: <STEP>: the
   comparison ...`).
 - Nextflow writes `REPORTS/SUMMARY/SUMMARY.html` after every run of DE, DEU, DAS
-  or DTU, with its figures and `SUMMARY_files`, the same report as Snakemake.
-  Before, it was not written if there was no figure or no `.tsv.gz` table (DIEGO
-  alone), without an error, and a written report had no figures and no tabs.
+  or DTU, with its figures, tabs and `SUMMARY_files`. Before, it was not written
+  if there was no figure or no `.tsv.gz` table, without an error, and a written
+  report had no figures and no tabs.
 
 **Tracks and peaks.**
 
