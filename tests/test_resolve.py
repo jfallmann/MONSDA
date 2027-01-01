@@ -284,9 +284,23 @@ def test_a_key_that_one_engine_resolves_per_sample_stops_the_other():
         resolve(config, "COUNTING", "nf")
     assert str(err.value) == (
         "COUNTING: the conditions without SET (they are analysed together) differ in "
-        "OPTIONS.QUANT (T/ko: -Q 10; T/wt: -O) with the mapper star. countreads takes this "
-        "value once for all conditions of a run under Nextflow."
+        "OPTIONS.QUANT (T/ko: -Q 10; T/wt: -O). countreads takes this value once for all "
+        "conditions of a run under Nextflow."
     )
+
+
+def test_the_mapper_is_named_where_it_makes_the_difference():
+    config = two("paired", "single", "COUNTING", "countreads")
+    config["MAPPING"]["TOOLS"]["hisat2"] = "hisat2"
+    texts = set()
+    for mapper in ("star", "hisat2"):
+        with pytest.raises(ConfigError) as err:
+            resolve(config, "COUNTING", mapper=mapper)
+        texts.add(str(err.value))
+    assert len(texts) == 1 and "mapper" not in texts.pop()
+    config["MAPPING"][ID]["wt"]["hisat2"] = {"SEQUENCING": "paired,rf"}
+    with pytest.raises(ConfigError, match=r"wt: rf\) .* with the mapper hisat2\. "):
+        resolve(config, "COUNTING", mapper="hisat2")
 
 
 def test_a_tool_without_a_row_takes_every_key_once():
