@@ -487,6 +487,22 @@ def test_values_that_give_the_same_commands_do_not_differ(step, tool, ko, wt, ha
     assert resolve(config, step, engine)["run"]["options"] == handed_on
 
 
+@pytest.mark.parametrize("step, tool, ko, wt, same", [
+    ("COUNTING", "salmon", "paired,fr", "paired,ISF", True), ("COUNTING", "kallisto", "paired,ISR", "paired,rf", True),
+    ("DTU", "spit", "paired,rf", "paired,ISR", True), ("COUNTING", "salmon", "paired,fr", "paired,ISR", False),
+    ("COUNTING", "salmon", "single,fr", "single,ISF", False),  # salmon writes SF for single-end reads
+    ("COUNTING", "countreads", "paired,fr", "paired,ISF", False),  # featureCounts of Snakemake knows fr and rf only
+])
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+def test_the_strandedness_can_be_spelled_as_salmon_does(step, tool, ko, wt, same, engine):
+    config = two(ko, wt, step, tool)
+    if same:
+        assert resolve(config, step, engine)["run"]["reference"] == "GENOMES/ref.fa"
+    else:
+        with pytest.raises(ConfigError, match="the strandedness"):
+            resolve(config, step, engine)
+
+
 @pytest.mark.parametrize("step, tool, reads", [
     ("COUNTING", "salmon", True), ("COUNTING", "kallisto", True), ("COUNTING", "simpleaf", False),
     ("DTU", "spit", True), ("COUNTING", "oarfish", False), ("DE", "edger", False),

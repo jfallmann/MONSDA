@@ -421,10 +421,12 @@ def _index(config: dict, run: Run, condition, engine: str):
 
 def _differing(run: Run, engine: str, once: dict) -> dict:
     """the keys of _once in which the conditions differ"""
+    layouts = [x for k in ("paired", "rawpaired") for x in once.get(k, {}).values()]
+    paired = all(x == "paired" for x in layouts)
     return {
         k: v
         for k, v in once.items()
-        if len({_effective(run, engine, k, x) for x in v.values()}) > 1
+        if len({_effective(run, engine, k, x, paired) for x in v.values()}) > 1
     }
 
 
@@ -450,7 +452,7 @@ def _once(config: dict, run: Run, cond: dict, engine: str) -> dict:
     return {k: {x: v.get(x) for x in compared} for k, v in values.items()}
 
 
-def _effective(run: Run, engine: str, key: str, value):
+def _effective(run: Run, engine: str, key: str, value, paired: bool = False):
     """a value as the tool sees it, for the comparison only: what gives the same commands is equal
 
     An option without a value is the default of the tool, whether the key is
@@ -458,8 +460,13 @@ def _effective(run: Run, engine: str, key: str, value):
     tells missing from empty in two options: INDEX of simpleaf (empty: not the
     default) and TERMINUS (empty: terminus runs).
     """
-    if key in ("stranded", "rawstranded") and run.tool in _FLIPPING:
-        return value in _FLIPPED
+    if key in ("stranded", "rawstranded"):
+        if run.tool in _FLIPPING:
+            return value in _FLIPPED
+        # ISF is fr and ISR is rf for salmon and kallisto, not for featureCounts under Snakemake
+        if paired and (run.tool in ("salmon", "kallisto") or run.step == "DTU"):
+            return {"ISF": "fr", "ISR": "rf"}.get(value, value)
+        return value
     if key == "ip" and run.tool in _FLIPPING:
         # the protocols with a rule of their own, scyphy has one for iCLIP and CLIP
         value = "iCLIP" if (run.tool, value) == ("scyphy", "CLIP") else value
