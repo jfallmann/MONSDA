@@ -2967,17 +2967,22 @@ def sm_check_version(v):
         return shutil.which("snakemake")
 
 
-def _nf_index(config, step, tool, sample, reference, decoy, ending):
+def _nf_index(config, step, tool, sample, reference, annotation, decoy, ending):
     """the parameters of the index of COUNTING or DTU for the Nextflow templates
 
     <step>UIDX is the index the run reads: FINISHED_INDEX of the sub-config, which
     has to be there (<step>FINISHED), or the one the template builds if it is not
-    there, named by what it is made of.
+    there, named by what it is made of, as in the .smk file of the tool.
     <step>IDX is the link to the latest index that was built for the tool.
     """
     refdir = os.path.dirname(reference) if reference else ""
     keydict = mu.sub_dict(mp.tool_params(sample, None, config, step, tool)["OPTIONS"], ["INDEX"])
     keydict.update({"REF": reference, "DECOY": decoy, "ENV": tool})
+    if tool == "salmon" and decoy:
+        # not the name of an index that was built without its decoys
+        keydict["DECOY"] = f"-d {decoy}"
+    if tool == "simpleaf":
+        keydict["ANNOTATION"] = os.path.abspath(annotation) if annotation else annotation
     name = f"{tool}_{mu.get_dict_hash(keydict)}"
     finished = config.get("FINISHED_INDEX")
     return {
@@ -3430,7 +3435,8 @@ def nf_fetch_params(
             if XENV in ["salmon", "kallisto", "simpleaf"]:
                 # the index of kallisto is a file, of the others a directory
                 retconf.update(
-                    _nf_index(config, x, XENV, SAMPLES[0], REFERENCE, DECOY, ".idx" if XENV == "kallisto" else "")
+                    _nf_index(config, x, XENV, SAMPLES[0], REFERENCE, ANNOTATION, DECOY,
+                              ".idx" if XENV == "kallisto" else "")
                 )
             elif XBIN == "featureCounts":
                 fdict = config[x].get("FEATURES")
@@ -3546,7 +3552,7 @@ def nf_fetch_params(
                 ].get("COUNTTOOL", "salmon")
                 retconf[x + "COUNTTOOL"] = COUNTTOOL
                 if COUNTTOOL == "salmon":
-                    retconf.update(_nf_index(config, x, XENV, SAMPLES[0], REFERENCE, DECOY, ".idx"))
+                    retconf.update(_nf_index(config, x, XENV, SAMPLES[0], REFERENCE, ANNOTATION, DECOY, ".idx"))
                 else:
                     # Long-read quantifiers (e.g. oarfish) quantify directly
                     # from the genome-mapped BAM, no transcript index needed.
