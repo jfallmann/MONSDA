@@ -732,7 +732,7 @@ def calculate_pairwise_dist_matrix():
     """
     amount_of_genes = len(geneH)
     samplePairL = list(itertools.combinations(sampleList, 2))
-    cond_dist_matrix = np.zeros((len(samplePairL),), dtype=np.float)
+    cond_dist_matrix = np.zeros((len(samplePairL),), dtype=float)
     for idx, samplePair in enumerate(samplePairL):
         substractCounter = 0
         samplePairDist = 0
