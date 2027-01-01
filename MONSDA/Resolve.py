@@ -252,13 +252,14 @@ def featurecounts_args(paired: str, stranded: str, saf: bool = False) -> dict:
     """arguments of featureCounts for a library, the text both engines insert
 
     ``fc_paired`` counts the fragments of a paired-end library, ``fc_stranded``
-    says on which strand of a feature its reads lie. ``saf``: the features are
-    consensus peaks, a SAF file without strand.
+    says on which strand of a feature its reads lie (fr and rf, or as salmon
+    spells them ISF and ISR). ``saf``: the features are consensus peaks, a SAF
+    file without strand.
     """
-    strand = "-s 0 -F SAF" if saf else {"fr": "-s 1", "rf": "-s 2"}.get(stranded, "")
+    strands = {"fr": "-s 1", "ISF": "-s 1", "rf": "-s 2", "ISR": "-s 2"}
     return {
         "fc_paired": "-p --countReadPairs" if paired == "paired" else "",
-        "fc_stranded": strand,
+        "fc_stranded": "-s 0 -F SAF" if saf else strands.get(stranded, ""),
     }
 
 
