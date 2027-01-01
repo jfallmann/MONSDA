@@ -20,6 +20,54 @@ import pytest
 from MONSDA.Workflows import nf_paramize
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
+# the templates of the run summary and of MultiQC are changed on their own
+LATER = re.compile(r"(premultiqc|multiqc|multiqc_rustqc|summary)\.(nf|smk)|(fastqc|rastqc)_\w*\.smk")
+# no step of MONSDA uses it
+UNUSED = {"annotatebed.smk"}
+
+
+def _templates(ext):
+    return [x for x in sorted(WORKFLOWS.glob(f"*.{ext}")) if not LATER.fullmatch(x.name) and x.name not in UNUSED]
+
+
+def _scripts(path):
+    """(process, script as bash gets it) of each script block of a Nextflow template."""
+    for process, body in re.findall(r"^process\s+(\w+)\s*\{(.*?)^\}", path.read_text(), flags=re.S | re.M):
+        for script in re.findall(r'"""(.*?)"""', body, flags=re.S):
+            yield process, re.sub(r"\\([\\$\"'])", r"\1", script).strip()
+
+
+def _without_strings(script):
+    """A '|' in the pattern of a command is no pipe."""
+    script = re.sub(r"'[^']*'", "''", script)
+    return re.sub(r'"[^"$]*"', '""', script)
+
+
+def test_every_nextflow_script_with_a_pipe_stops_at_an_error_in_it():
+    found = set()
+    for path in _templates("nf"):
+        for process, script in _scripts(path):
+            commands = _without_strings(script)
+            if re.search(r"(?<!\|)\|(?!\|)", commands):
+                found.add(process)
+                assert commands.startswith("set -o pipefail"), (path.name, process)
+            assert "set +" not in commands, (path.name, process)
+    assert {"star_mapping", "sortsam", "featurecount", "FindPeaks", "NormalizeBedg", "sam2bam"} <= found
+
+
+def test_no_snakemake_rule_switches_the_error_handling_off():
+    for path in _templates("smk"):
+        rules = "\n".join(x for x in path.read_text().splitlines() if not x.lstrip().startswith("#"))
+        assert "set +" not in rules, path.name
+
+
+@pytest.mark.parametrize("ext", ["nf", "smk"])
+def test_no_command_runs_in_a_process_substitution(ext):
+    """The shell does not wait for >(...) and does not see an error in it, nor one in <(...):
+    the next rule could read an incomplete file. printf of a variable cannot fail."""
+    for path in _templates(ext):
+        rules = "\n".join(x for x in path.read_text().splitlines() if not x.lstrip().startswith("#"))
+        assert not re.search(r"\s>\((?!\?)|\s<\((?!printf )", rules), path.name
 
 
 SAM = "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:1000\n"

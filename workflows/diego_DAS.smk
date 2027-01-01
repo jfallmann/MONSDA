@@ -33,7 +33,7 @@ rule featurecount_unique:
             paired   = lambda x: '-p --countReadPairs' if DAS_PAIRED == 'paired' else '',
             stranded = lambda x: '-s 1' if DAS_STRANDED == 'fr' else '-s 2' if DAS_STRANDED == 'rf' else '',
             sortmem = get_sortmem
-    shell:  "{params.countb} -T {threads} {params.cpara} {params.paired} {params.stranded} -a <(zcat {params.anno}) -o {output.tmp} {input.reads} 2> {log} && head -n2 {output.tmp} |gzip > {output.tmph} && export LC_ALL=C; tail -n+3 {output.tmp}|sort --parallel={threads} -S {params.sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> {output.tmpc} && zcat {output.tmph} {output.tmpc} |gzip > {output.cts} && mv {output.tmp}.summary {output.cts}.summary"
+    shell:  "zcat {params.anno} | {params.countb} -T {threads} {params.cpara} {params.paired} {params.stranded} -a /dev/stdin -o {output.tmp} {input.reads} 2> {log} && head -n2 {output.tmp} |gzip > {output.tmph} && export LC_ALL=C && tail -n+3 {output.tmp}|sort --parallel={threads} -S {params.sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> {output.tmpc} && zcat {output.tmph} {output.tmpc} |gzip > {output.cts} && mv {output.tmp}.summary {output.cts}.summary"
 
 
 rule create_samplemaps:
@@ -75,7 +75,7 @@ rule create_contrast_files:
             compare=comparison,
             outdir = 'DAS/'+combo+'/Tables',
             pcombo = scombo if scombo != '' else 'none'
-    shell:  "python3 {params.bins}/Analysis/DAS/diego_contrast_files.py -a <(zcat {input.anno}) -b {params.pcombo} -c {params.compare} -o {params.outdir} 2> {log}"
+    shell:  "zcat {input.anno} | python3 {params.bins}/Analysis/DAS/diego_contrast_files.py -a /dev/stdin -b {params.pcombo} -c {params.compare} -o {params.outdir} 2> {log}"
 
 
 rule run_diego:
@@ -91,7 +91,7 @@ rule run_diego:
             dpara = lambda x: tool_params(samplecond(SAMPLES, config)[0], None, config, "DAS", DASENV.split('_')[0])['OPTIONS'].get('DAS', ""),
             compare = compstr,
             outfile = [i.replace(".pdf","") for i in expand("DAS/{combo}/Figures/DAS_DIEGO_{scombo}_{comparison}_figure_dendrogram.pdf", combo=combo, scombo=scombo, comparison=compstr)]
-    shell:  "set +euo pipefail; arr=({input.contrast}); orr=({params.outfile}); orrt=({log}); for i in ${{!arr[@]}}; do basecond=$(head -n 1 ${{arr[$i]}} | awk \'{{print $1}}\'); {params.bins} -a <(zcat {input.tbl}) -b ${{arr[$i]}} -x $basecond -e -f ${{orr[$i]}} &> ${{orrt[$i]}};done && arr=({input.contrast}); orr=({output.csv}); orrt=({log}); for i in ${{!arr[@]}}; do basecond=$(head -n 1 ${{arr[$i]}} | awk \'{{print $1}}\'); {params.bins} -a <(zcat {input.tbl}) -b ${{arr[$i]}} -x $basecond {params.dpara} 1> ${{orr[$i]}} 2>> ${{orrt[$i]}};done"
+    shell:  "arr=({input.contrast}); orr=({params.outfile}); orrt=({log}); for i in ${{!arr[@]}}; do basecond=$(head -n 1 ${{arr[$i]}} | awk \'{{print $1}}\'); zcat {input.tbl} | {params.bins} -a /dev/stdin -b ${{arr[$i]}} -x $basecond -e -f ${{orr[$i]}} &> ${{orrt[$i]}};done; arr=({input.contrast}); orr=({output.csv}); orrt=({log}); for i in ${{!arr[@]}}; do basecond=$(head -n 1 ${{arr[$i]}} | awk \'{{print $1}}\'); zcat {input.tbl} | {params.bins} -a /dev/stdin -b ${{arr[$i]}} -x $basecond {params.dpara} 1> ${{orr[$i]}} 2>> ${{orrt[$i]}};done"
 
 
 rule filter_significant:
@@ -104,7 +104,7 @@ rule filter_significant:
     params: pv_cut = get_cutoff_as_string(config, 'DAS', 'padj'),
             lfc_cut = get_cutoff_as_string(config, 'DAS', 'lfc'),
             bins = BINS
-    shell: "set +o pipefail; arr=({input.csv}); orr=({output.sig}); for i in \"${{!arr[@]}}\"; do a=\"${{arr[$i]}}\"; if [[ -s \"$a\" ]];then python3 {params.bins}/Analysis/filter_significant.py --flag-column significant --flag-value yes --input \"$a\" --output-sig \"${{orr[$i]}}\"; else touch \"${{orr[$i]}}\"; fi; done 2> {log}"
+    shell: "arr=({input.csv}); orr=({output.sig}); for i in \"${{!arr[@]}}\"; do a=\"${{arr[$i]}}\"; if [[ -s \"$a\" ]];then python3 {params.bins}/Analysis/filter_significant.py --flag-column significant --flag-value yes --input \"$a\" --output-sig \"${{orr[$i]}}\"; else touch \"${{orr[$i]}}\"; fi; done 2> {log}"
 
 
 rule convertPDF:
