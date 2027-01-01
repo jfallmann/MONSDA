@@ -357,7 +357,11 @@ def _compared(config: dict, run: Run) -> tuple:
 
 
 def _features(config: dict, condition):
-    """FEATURES of COUNTING: the level of the step, without it that of the condition"""
+    """FEATURES of COUNTING: the level of the step, without it that of the condition
+
+    The generators do not find the one of a condition yet, create_subworkflow
+    looks for it in a nested dict: such a run gets no FEATURES today.
+    """
     return (
         _node(config, "COUNTING", ()).get("FEATURES")
         or _node(config, "COUNTING", condition).get("FEATURES")
@@ -511,11 +515,16 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
         ``run``: what holds for the whole run, written after all its
         conditions agree. ``reference`` and ``annotation`` (mp.step_reference,
         the values of the config, not made absolute; no ``annotation`` where
-        the step reads none), ``features`` (COUNTING), ``decoy`` and
-        ``index`` (salmon, kallisto, simpleaf, DTU), each where the tool reads
-        it, and ``options``, the keys of OPTIONS the tool takes once, as
-        the first condition that sets a key writes it: an option without a
-        value or with other white space is no difference.
+        the step reads none), ``features`` (COUNTING), ``decoy`` and ``index``
+        (salmon, kallisto, simpleaf, DTU), each where the tool reads it, and
+        ``options``, the keys of OPTIONS the tool takes once, as the first
+        condition that sets a key writes it: an option without a value or with
+        other white space is no difference.
+
+        The values are those of Snakemake. Nextflow (nf_fetch_params) still
+        takes another one in two cases: for CIRCS and FUSIONS it ignores
+        REFERENCE in the entry of the tool, and with an empty GTF next to a
+        GFF in SETTINGS a step other than PEAKS gets no annotation.
 
         ``cond``: per condition (condition_name)
 
