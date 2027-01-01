@@ -589,19 +589,15 @@ def _condition_tools(config, step, condition):
 
 
 def _step_input(config, step, condition, nextflow=False):
-    """name patterns of what a step reads of the steps before it, per sample
+    """name patterns of what a post-processing step reads of the steps before it, per sample
 
     One of the files is enough, a message names the first. Empty if it reads
     nothing that a step of WORKFLOWS writes.
     """
     steps = mp.workflow_steps(config)
-    if step in ("QC", "TRIMMING"):
-        return ()
     trimmed = _TRIMMED_FILES
     if mp._settings_layout(config, condition)[0] in ("paired", "singlecell"):
         trimmed = trimmed[1:] + trimmed[:1]
-    if step == "MAPPING":
-        return trimmed + _MAPPED_FILES if "TRIMMING" in steps else ()
     tools = _condition_tools(config, step, condition)
     if tools == ["starfusion"]:
         entry = mu.get_from_dict(config[step], list(condition) + ["starfusion", "OPTIONS", "FASTQ"])
@@ -627,9 +623,11 @@ def check_preprocessing_entries(config, run=True, workdir=None, nextflow=False):
     The sub-workflows of QC, TRIMMING, MAPPING and DEDUP are generated per
     condition and combination of their tools. A condition without an entry in
     one of them has no combination, so none of these steps is generated for
-    it, while the later steps still expect its files. They can be there from
-    elsewhere: only files that are missing below workdir stop a run. QC next
-    to other steps counts, its tool is part of the combination.
+    it. With an entry in another of them this is a mistake. A condition
+    without an entry in any is left out on purpose, but later steps still
+    expect its files. They can be there from elsewhere: only files that are
+    missing below workdir stop a run. QC next to other steps counts, its tool
+    is part of the combination.
 
     Parameters
     ----------
@@ -651,7 +649,8 @@ def check_preprocessing_entries(config, run=True, workdir=None, nextflow=False):
     Raises
     ------
     ConfigError
-        with run, if a later step needs a file that is not there
+        for an entry in some of the steps only, and with run, if a later step
+        needs a file that is not there
     """
     logid = scriptname + ".Workflows_check_preprocessing_entries: "
     steps = mp.workflow_steps(config)
@@ -665,6 +664,19 @@ def check_preprocessing_entries(config, run=True, workdir=None, nextflow=False):
     lacking = {x: y for x, y in without.items() if y}
     if not lacking:
         return dict()
+    problems = list()
+    for condition, lacks in lacking.items():
+        has = ", ".join(x for x in subs if x not in lacks)
+        if has:
+            problems.append(
+                f"The condition {os.sep.join(condition)} has an entry in {has}, but none in "
+                + f"{', '.join(lacks)}: none of these steps would be generated for it. Please give "
+                + f"it an entry in {', '.join(lacks)}, or take it out of {has}."
+            )
+    if problems:
+        msg = " ".join(problems)
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
     # every condition with all entries has the same combinations (create_subworkflow)
     complete = next((x for x in conditions if x not in lacking), None)
     combos = ["*"]
@@ -714,32 +726,27 @@ def check_preprocessing_entries(config, run=True, workdir=None, nextflow=False):
             (patterns[0].format(combo=x, sample=y) for x, y in zip(read, absent) if y), None
         )
 
-    ret, problems = dict(), list()
-    for condition, lacks in lacking.items():
+    ret = dict()
+    for condition in lacking:
         name = os.sep.join(condition)
-        later = subs[subs.index(lacks[0]) + 1 :] + [x for x in steps if x in mp.POST_STEPS]
-        files = {x: missing(x, condition) for x in later}
+        files = {x: missing(x, condition) for x in steps if x in mp.POST_STEPS}
         ret[name] = {x: y for x, y in files.items() if y}
         msg = (
-            f"The condition {name} has no entry in {', '.join(lacks)}: none of the steps "
-            + f"{', '.join(subs)} is generated for it."
+            f"The condition {name} has no entry in {', '.join(subs)}: none of these steps is "
+            + "generated for it."
         )
         if not ret[name]:
             log.warning(logid + msg)
             continue
-        # file -> the steps that read it, of the post-processing if it misses any: what
-        # the pre-processing reads does not help, it is not generated for the condition
-        post = any(x in mp.POST_STEPS for x in ret[name])
-        read = dict()
+        read = dict()  # file -> the steps that read it
         for step, path in ret[name].items():
-            if step in mp.POST_STEPS or not post:
-                read.setdefault(path, list()).append(step)
+            read.setdefault(path, list()).append(step)
         problems.append(
             msg
             + " Later steps read files of it that are not there: "
             + "; ".join(f"{x} (read by {', '.join(y)})" for x, y in read.items())
-            + f". Please give it an entry in {', '.join(lacks)}"
-            + (", or put the files in place (relative to the working directory)." if post else ".")
+            + f". Please give it an entry in {', '.join(subs)}, or put the files in place "
+            + "(relative to the working directory)."
         )
     if problems and run:
         msg = " ".join(problems)

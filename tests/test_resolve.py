@@ -42,6 +42,14 @@ def cfg(conds):
     }
 
 
+def mappers(config, *tools):
+    """the tools of MAPPING, each with an entry for every condition"""
+    config["MAPPING"]["TOOLS"] = {x: x for x in tools}
+    for entry in config["MAPPING"][ID].values():
+        for tool in tools:
+            entry.setdefault(tool, {}).setdefault("OPTIONS", {})
+
+
 def add_step(config, step, tools, conds=None, options=None, **keys):
     """a post-processing step: an entry per tool for the given (default: all) conditions
 

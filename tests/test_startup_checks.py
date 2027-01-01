@@ -450,18 +450,48 @@ def _ko_without(*steps):
     return mutate
 
 
-@pytest.mark.parametrize("step", ["MAPPING", "DEDUP"])
+@pytest.mark.parametrize("step,other", [("MAPPING", "DEDUP"), ("DEDUP", "MAPPING")])
+@pytest.mark.parametrize("args", [(), ("--nextflow",), ("--save",), ("--nextflow", "--save")])
+def test_a_condition_with_an_entry_in_some_of_the_steps_stops(
+    rundir, monkeypatch, tree_paths, args, step, other
+):
+    """nothing would be generated for it, whether its files are there or not"""
+    config = _config(_ko_without(step))
+    _touch(rundir, *_ko_mapped(config))
+    assert _start(rundir, monkeypatch, config, *args) == (
+        f"Config invalid: The condition Ecoli/KO has an entry in {other}, but none in {step}: none of "
+        f"these steps would be generated for it. Please give it an entry in {step}, or take it out "
+        f"of {other}.", False)
+    config["WORKFLOWS"] = "MAPPING,DEDUP"  # no later step misses anything
+    message, reached = _start(rundir, monkeypatch, config, *args)
+    assert not reached and f"none in {step}:" in message
+
+
+@pytest.mark.parametrize("step", ["QC", "TRIMMING"])
+def test_an_entry_in_qc_or_trimming_only_stops_as_well(rundir, monkeypatch, tree_paths, step):
+    config = _config(_ko_without("MAPPING", "DEDUP"))
+    tool = {"QC": "fastqc", "TRIMMING": "trimgalore"}[step]
+    entry = {tool: {"OPTIONS": {}}}
+    config[step] = {"TOOLS": {tool: tool}, "Ecoli": {"WT": entry, "KO": entry}}
+    config["WORKFLOWS"] = f"{step},MAPPING,DEDUP"
+    message, reached = _start(rundir, monkeypatch, config)
+    assert not reached and f"has an entry in {step}, but none in MAPPING, DEDUP:" in message
+    # the samples the others are mapped for, KO is left out
+    del config[step]["Ecoli"]["KO"]
+    assert _start(rundir, monkeypatch, config) == (None, True)
+
+
 @pytest.mark.parametrize("args", [(), ("--nextflow",), ("--save",), ("--nextflow", "--save")])
 def test_a_condition_that_is_not_mapped_stops_a_run_and_is_a_warning_with_save(
-    rundir, monkeypatch, caplog, tree_paths, args, step
+    rundir, monkeypatch, caplog, tree_paths, args
 ):
     with caplog.at_level("WARNING"):
-        message, reached = _start(rundir, monkeypatch, _config(_ko_without(step)), *args)
+        message, reached = _start(rundir, monkeypatch, _config(_ko_without("MAPPING", "DEDUP")), *args)
     text = (
-        f"The condition Ecoli/KO has no entry in {step}: none of the steps MAPPING, DEDUP is "
+        "The condition Ecoli/KO has no entry in MAPPING, DEDUP: none of these steps is "
         "generated for it. Later steps read files of it that are not there: "
-        "MAPPED/bwa-picard/Ecoli/KO/KO_ip1_mapped_*dedup.bam (read by PEAKS, DE). "
-        f"Please give it an entry in {step}")
+        "MAPPED/bwa-picard/Ecoli/KO/KO_ip1_mapped_*dedup.bam (read by PEAKS, DE). Please give it an "
+        "entry in MAPPING, DEDUP, or put the files in place (relative to the working directory).")
     save = "--save" in args
     assert reached == save
     assert message is None if save else message.startswith("Config invalid: " + text)
@@ -483,7 +513,7 @@ def test_mapped_files_in_the_directory_of_the_run_are_enough(
     caplog.clear()
     with caplog.at_level("WARNING"):
         assert _start(rundir, monkeypatch, config) == (None, True)
-    assert len(_records(caplog, "WARNING", "none of the steps MAPPING, DEDUP is generated for it")) == 1
+    assert len(_records(caplog, "WARNING", "none of these steps is generated for it")) == 1
 
 
 def test_only_files_that_a_later_step_reads_are_needed(rundir, tree_paths):
@@ -493,27 +523,23 @@ def test_only_files_that_a_later_step_reads_are_needed(rundir, tree_paths):
         return mw.check_preprocessing_entries(config, run=False)
 
     bam = "MAPPED/bwa-picard/Ecoli/KO/KO_ip1_mapped_*"
-    # no later step has an entry for the condition, only the step before has one
+    # no step has an entry for the condition
     assert missing(_config(_ko_without("MAPPING", "DEDUP", "PEAKS", "DE"))) == {"Ecoli/KO": {}}
-    assert missing(_config(_ko_without("MAPPING", "PEAKS", "DE"))) == {"Ecoli/KO": {"DEDUP": bam}}
-    assert missing(_config(_ko_without("DEDUP", "PEAKS", "DE"))) == {"Ecoli/KO": {}}
     # no peaks are called for it, but one of its samples is the control of another condition
     config = _config(_ko_without("MAPPING", "DEDUP", "PEAKS", "DE"))
     config["PEAKS"]["COMPARABLE"]["WT_ip1"] = "KO_input1"
     assert missing(config) == {"Ecoli/KO": {"PEAKS": bam.replace("ip1", "input1") + "dedup.bam"}}
 
-    # a mapper reads the trimmed reads, a quantifier too if TRIMMING is part of the run
+    # a quantifier reads the trimmed reads if TRIMMING is part of the run
     config = _config(_ko_without("PEAKS", "DE"))
     entry = {"trimgalore": {"OPTIONS": {"TRIM": ""}}}
     config.update(
-        WORKFLOWS="TRIMMING,MAPPING",
+        WORKFLOWS="TRIMMING,COUNTING",
         TRIMMING={"TOOLS": {"trimgalore": "trim_galore"}, "Ecoli": {"WT": entry}})
-    trimmed = "TRIMMED_FASTQ/trimgalore-bwa/Ecoli/KO/KO_ip1_trimmed.fastq.gz"
-    assert missing(config) == {"Ecoli/KO": {"MAPPING": trimmed}}
     config["COUNTING"] = {
         "TOOLS": {"salmon": "salmon"}, "Ecoli": {x: {"salmon": {"OPTIONS": {}}} for x in ("WT", "KO")}}
-    config["WORKFLOWS"] = "TRIMMING,COUNTING"
-    assert missing(config) == {"Ecoli/KO": {"COUNTING": trimmed.replace("-bwa", "")}}
+    assert missing(config) == {
+        "Ecoli/KO": {"COUNTING": "TRIMMED_FASTQ/trimgalore/Ecoli/KO/KO_ip1_trimmed.fastq.gz"}}
     for sample in config["SETTINGS"]["Ecoli"]["KO"]["SAMPLES"]:
         _touch(rundir, f"TRIMMED_FASTQ/trimgalore/Ecoli/KO/{sample}_R1_trimmed.fastq.gz")
     assert missing(config) == {"Ecoli/KO": {}}
@@ -587,7 +613,7 @@ def test_starfusion_reads_the_junctions_of_star_or_the_reads(rundir, tree_paths,
     config["FUSIONS"] = {
         "TOOLS": {"starfusion": "STAR-Fusion"}, "Ecoli": {x: {"starfusion": options} for x in ("WT", "KO")}}
     entry = {"trimgalore": {"OPTIONS": {"TRIM": ""}}}
-    config["TRIMMING"] = {"TOOLS": {"trimgalore": "trim_galore"}, "Ecoli": {"WT": entry, "KO": entry}}
+    config["TRIMMING"] = {"TOOLS": {"trimgalore": "trim_galore"}, "Ecoli": {"WT": entry}}
     config["WORKFLOWS"] = steps
     combo = "trimgalore-star" if "TRIMMING" in steps else "star"
     reads = [f"TRIMMED_FASTQ/{combo}/Ecoli/KO/{x}_trimmed.fastq.gz"
@@ -643,23 +669,6 @@ def test_a_condition_without_a_macs_tool_of_the_run_is_not_called(rundir, tree_p
     entry = config["PEAKS"]["Ecoli"]["KO"]
     entry["macs2" if tool == "macs3" else "macs3"] = entry.pop(tool)
     assert mw.check_preprocessing_entries(config, run=False) == {"Ecoli/KO": {}}
-
-
-@pytest.mark.parametrize("steps,advice", [
-    ("TRIMMING,MAPPING", "Please give it an entry in TRIMMING."),
-    ("TRIMMING,MAPPING,PEAKS", "Please give it an entry in TRIMMING, or put the files in place "
-                               "(relative to the working directory)."),
-])
-def test_files_in_place_are_only_advised_if_the_post_processing_reads_them(
-    rundir, monkeypatch, tree_paths, steps, advice
-):
-    """the steps before it are not generated for the condition, with or without its files"""
-    config = _config()
-    config.update(WORKFLOWS=steps, TRIMMING={
-        "TOOLS": {"trimgalore": "trim_galore"},
-        "Ecoli": {"WT": {"trimgalore": {"OPTIONS": {"TRIM": ""}}}}})
-    message, reached = _start(rundir, monkeypatch, config)
-    assert not reached and message.endswith(advice)
 
 
 def test_the_files_of_every_combination_of_tools_are_needed(rundir, tree_paths):

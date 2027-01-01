@@ -368,11 +368,13 @@ paths. A list is added with its first entry, at the comment line of its area.
   <STEP> with <engine>: ...`). Before, the generation ended with a traceback.
 - `POSTDE` at the top level of the config stops MONSDA (`DE.POSTDE config
   invalid: ...`), it belongs to `DE.POSTDE`. Before, the block was ignored.
-- A condition without an entry in `QC`, `TRIMMING`, `MAPPING` or `DEDUP` gets
-  none of these steps. A run stops if a later step reads files of it that are
-  not on disk (`Config invalid: The condition <condition> has no entry in
-  <step>: ...`), `--save` logs a warning. Before, the post-processing waited for
-  files no step writes, or was not generated for any condition.
+- A condition needs an entry in each of `QC`, `TRIMMING`, `MAPPING` and `DEDUP`
+  that `WORKFLOWS` lists, with `OPTIONS` for every tool in `TOOLS` of the step.
+  With an entry in some of them only MONSDA stops, also with `--save` (`Config
+  invalid: The condition <condition> has an entry in <steps>, but none in
+  <steps>: ...`, `Config invalid: <STEP>: <conditions> have no entry with OPTIONS
+  for <tool>. ...`). Without any entry the condition is left out: a run stops if
+  a later step reads files of it that are not on disk, `--save` logs a warning.
 - DEMUX: the same file twice in `INPUT` of a pool is an error. Before, R1 in the
   place of R2 gave samples with the same read as both mates.
 - `DEMUX` in `WORKFLOWS` without an entry in `DEMUX.POOLS` (as in
