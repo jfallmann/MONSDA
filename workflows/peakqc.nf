@@ -130,7 +130,7 @@ process PeakQC_crosscorr{
     def ol = "LOGS/${SCOMBO}/${sample}/PEAKS/${PEAKSENV}/peakqc_crosscorr.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${os}) \$(dirname ${ol}); ${links}set +o pipefail; if [[ -n "\$(samtools view ${ib} | head -c 1 | tr '\\0\\n' __)" ]]; then if run_spp.R -c=${ib} -savp=${op} -out=${os} -tmpdir=TMP ${opts} > ${ol} 2>&1; then :; elif grep -q -F -e 'crosscorr\$rel.phantom.coeff' -e 'no lines available in input' ${ol}; then echo "run_spp.R failed for ${ib}, writing empty files" >> ${ol}; : > ${os}; : > ${op}; else echo "ERROR: run_spp.R failed for ${ib}, see its message above. Arguments of run_spp.R are set with the tool option CROSSCORR" | tee -a ${ol} >&2; exit 1; fi; else echo "File ${ib} empty" > ${ol}; : > ${os}; : > ${op}; fi
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${os}) \$(dirname ${ol}); ${links}first=\$(samtools view ${ib} | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]]; then if run_spp.R -c=${ib} -savp=${op} -out=${os} -tmpdir=TMP ${opts} > ${ol} 2>&1; then :; elif grep -q -F -e 'crosscorr\$rel.phantom.coeff' -e 'no lines available in input' ${ol}; then echo "run_spp.R failed for ${ib}, writing empty files" >> ${ol}; : > ${os}; : > ${op}; else echo "ERROR: run_spp.R failed for ${ib}, see its message above. Arguments of run_spp.R are set with the tool option CROSSCORR" | tee -a ${ol} >&2; exit 1; fi; else echo "File ${ib} empty" > ${ol}; : > ${os}; : > ${op}; fi
     """
 }
 
@@ -162,7 +162,7 @@ process PeakQC_bigwig{
     def ol = "LOGS/${SCOMBO}/${sample}/PEAKS/${PEAKSENV}/peakqc_bigwig.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${ow}) \$(dirname ${ol}); ${links}set +o pipefail; if [[ -n "\$(samtools view ${ib} | head -c 1 | tr '\\0\\n' __)" ]]; then bamCoverage -b ${ib} -o ${ow} --normalizeUsing CPM ${extend} -p ${task.cpus} > ${ol} 2>&1; else echo "File ${ib} empty" > ${ol}; : > ${ow}; fi
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${ow}) \$(dirname ${ol}); ${links}first=\$(samtools view ${ib} | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]]; then bamCoverage -b ${ib} -o ${ow} --normalizeUsing CPM ${extend} -p ${task.cpus} > ${ol} 2>&1; else echo "File ${ib} empty" > ${ol}; : > ${ow}; fi
     """
 }
 
@@ -200,7 +200,7 @@ process PeakQC_fingerprint{
     def ol = "LOGS/${SCOMBO}/PEAKS/${PEAKSENV}/peakqc_fingerprint.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${ow}) \$(dirname ${ol}); ${links}set +o pipefail; : > ${ol}; all=(${labels}); bams=(); labels=(); i=0; for f in ${fl}; do if [[ -n "\$(samtools view \$f | head -c 1 | tr '\\0\\n' __)" ]]; then bams+=(\$f); labels+=(\${all[\$i]}); else echo "File \$f empty, left out" >> ${ol}; fi; i=\$((i+1)); done; if [[ \${#bams[@]} -gt 0 ]]; then plotFingerprint -b \${bams[@]} --labels \${labels[@]} --outRawCounts ${ow} --outQualityMetrics ${om} --plotFile ${op} ${extend} -p ${task.cpus} ${opts} >> ${ol} 2>&1; else echo "no BAM with reads, nothing to plot" >> ${ol}; : > ${ow}; : > ${om}; : > ${op}; fi
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${ow}) \$(dirname ${ol}); ${links}: > ${ol}; all=(${labels}); bams=(); labels=(); i=0; for f in ${fl}; do first=\$(samtools view \$f | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]]; then bams+=(\$f); labels+=(\${all[\$i]}); else echo "File \$f empty, left out" >> ${ol}; fi; i=\$((i+1)); done; if [[ \${#bams[@]} -gt 0 ]]; then plotFingerprint -b \${bams[@]} --labels \${labels[@]} --outRawCounts ${ow} --outQualityMetrics ${om} --plotFile ${op} ${extend} -p ${task.cpus} ${opts} >> ${ol} 2>&1; else echo "no BAM with reads, nothing to plot" >> ${ol}; : > ${ow}; : > ${om}; : > ${op}; fi
     """
 }
 
@@ -238,7 +238,7 @@ process PeakQC_correlation{
     def ol = "LOGS/${SCOMBO}/PEAKS/${PEAKSENV}/peakqc_correlation.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${on}) \$(dirname ${ol}); ${links}set +o pipefail; : > ${ol}; all=(${labels}); bams=(); labels=(); i=0; for f in ${fl}; do if [[ -n "\$(samtools view \$f | head -c 1 | tr '\\0\\n' __)" ]]; then bams+=(\$f); labels+=(\${all[\$i]}); else echo "File \$f empty, left out" >> ${ol}; fi; i=\$((i+1)); done; if [[ \${#bams[@]} -gt 1 ]]; then multiBamSummary bins --bamfiles \${bams[@]} --labels \${labels[@]} --outFileName ${on} -p ${task.cpus} ${opts} >> ${ol} 2>&1; if plotCorrelation --corData ${on} --corMethod spearman --whatToPlot heatmap --plotNumbers --skipZeros --plotFile ${op} --outFileCorMatrix ${ot} ${plot} >> ${ol} 2>&1; then awk 'NR == 1 && \$0 != "#plotCorrelation --outFileCorMatrix" {print "#plotCorrelation --outFileCorMatrix"} {print}' ${ot} > ${ot}.tmp && mv ${ot}.tmp ${ot}; elif grep -q 'must contain only finite values' ${ol}; then echo "correlation is not defined for these BAMs (too few reads), no heatmap" >> ${ol}; : > ${ot}; : > ${op}; else exit 1; fi; else echo "fewer than two BAMs with reads, no correlation" >> ${ol}; : > ${on}; : > ${ot}; : > ${op}; fi
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${on}) \$(dirname ${ol}); ${links}: > ${ol}; all=(${labels}); bams=(); labels=(); i=0; for f in ${fl}; do first=\$(samtools view \$f | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]]; then bams+=(\$f); labels+=(\${all[\$i]}); else echo "File \$f empty, left out" >> ${ol}; fi; i=\$((i+1)); done; if [[ \${#bams[@]} -gt 1 ]]; then multiBamSummary bins --bamfiles \${bams[@]} --labels \${labels[@]} --outFileName ${on} -p ${task.cpus} ${opts} >> ${ol} 2>&1; if plotCorrelation --corData ${on} --corMethod spearman --whatToPlot heatmap --plotNumbers --skipZeros --plotFile ${op} --outFileCorMatrix ${ot} ${plot} >> ${ol} 2>&1; then awk 'NR == 1 && \$0 != "#plotCorrelation --outFileCorMatrix" {print "#plotCorrelation --outFileCorMatrix"} {print}' ${ot} > ${ot}.tmp; mv ${ot}.tmp ${ot}; elif grep -q 'must contain only finite values' ${ol}; then echo "correlation is not defined for these BAMs (too few reads), no heatmap" >> ${ol}; : > ${ot}; : > ${op}; else exit 1; fi; else echo "fewer than two BAMs with reads, no correlation" >> ${ol}; : > ${on}; : > ${ot}; : > ${op}; fi
     """
 }
 
@@ -316,7 +316,7 @@ process PeakQC_annotate{
     def ol = "LOGS/${SCOMBO}/${sample}/PEAKS/${PEAKSENV}/peakqc_annotate.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${oa}) \$(dirname ${ol}); ${links}genome="\$PWD/${fa}"; set +o pipefail; export LC_ALL=C; if [[ -n "\$(zcat ${pk} | head -c 1 | tr '\\0\\n' __)" ]]; then tmpd=\$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rc=\$?; rm -rf "\$tmpd"; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; zcat ${pk} > "\$tmpd/peaks.bed" 2> ${ol}; gzip -cdf ${af} > "\$tmpd/annotation" 2>> ${ol}; (cd "\$tmpd" && annotatePeaks.pl peaks.bed "\$genome" ${fmt} annotation ${opts}) > ${oa} 2>> ${ol}; if [[ ! -s ${oa} ]]; then echo "ERROR: annotatePeaks.pl wrote no annotation for ${pk}, see its messages above" | tee -a ${ol} >&2; exit 1; fi; else echo "File ${pk} empty" > ${ol}; : > ${oa}; fi
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${oa}) \$(dirname ${ol}); ${links}genome="\$PWD/${fa}"; export LC_ALL=C; first=\$(zcat ${pk} | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]]; then tmpd=\$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rc=\$?; rm -rf "\$tmpd"; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; zcat ${pk} > "\$tmpd/peaks.bed" 2> ${ol}; gzip -cdf ${af} > "\$tmpd/annotation" 2>> ${ol}; (cd "\$tmpd" && annotatePeaks.pl peaks.bed "\$genome" ${fmt} annotation ${opts}) > ${oa} 2>> ${ol}; if [[ ! -s ${oa} ]]; then echo "ERROR: annotatePeaks.pl wrote no annotation for ${pk}, see its messages above" | tee -a ${ol} >&2; exit 1; fi; else echo "File ${pk} empty" > ${ol}; : > ${oa}; fi
     """
 }
 
@@ -352,7 +352,7 @@ process PeakQC_annotate_consensus{
     def ol = "LOGS/${SCOMBO}/PEAKS/${PEAKSENV}/peakqc_annotate_consensus_${type}.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${oa}) \$(dirname ${ol}); ${links}genome="\$PWD/${fa}"; set +o pipefail; export LC_ALL=C; if [[ -n "\$(zcat ${pk} | head -c 1 | tr '\\0\\n' __)" ]]; then tmpd=\$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rc=\$?; rm -rf "\$tmpd"; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; zcat ${pk} > "\$tmpd/peaks.bed" 2> ${ol}; gzip -cdf ${af} > "\$tmpd/annotation" 2>> ${ol}; (cd "\$tmpd" && annotatePeaks.pl peaks.bed "\$genome" ${fmt} annotation ${opts}) > ${oa} 2>> ${ol}; if [[ ! -s ${oa} ]]; then echo "ERROR: annotatePeaks.pl wrote no annotation for ${pk}, see its messages above" | tee -a ${ol} >&2; exit 1; fi; else echo "File ${pk} empty" > ${ol}; : > ${oa}; fi
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${oa}) \$(dirname ${ol}); ${links}genome="\$PWD/${fa}"; export LC_ALL=C; first=\$(zcat ${pk} | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]]; then tmpd=\$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rc=\$?; rm -rf "\$tmpd"; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; zcat ${pk} > "\$tmpd/peaks.bed" 2> ${ol}; gzip -cdf ${af} > "\$tmpd/annotation" 2>> ${ol}; (cd "\$tmpd" && annotatePeaks.pl peaks.bed "\$genome" ${fmt} annotation ${opts}) > ${oa} 2>> ${ol}; if [[ ! -s ${oa} ]]; then echo "ERROR: annotatePeaks.pl wrote no annotation for ${pk}, see its messages above" | tee -a ${ol} >&2; exit 1; fi; else echo "File ${pk} empty" > ${ol}; : > ${oa}; fi
     """
 }
 
