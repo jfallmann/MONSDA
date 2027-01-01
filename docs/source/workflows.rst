@@ -1964,6 +1964,10 @@ Startup checks (see :ref:`config-startup-checks`):
 * A condition without an entry in ``QC``, ``TRIMMING``, ``MAPPING`` or ``DEDUP`` stops a run if a
   later step reads files of it that are not there, with ``--save`` it is a ``WARNING``. Until now
   the post-processing waited for files no step writes, or was not generated for any condition.
+* ``DEMUX`` in ``WORKFLOWS`` without an entry in ``DEMUX.POOLS``, as in
+  ``configs/template_clean.json``, stops MONSDA with an error that says what is missing. The same
+  holds for a pool without ``BARCODES``. Until now MONSDA logged that all outputs of DEMUX are
+  already available and ran no demultiplexing.
 
 * The options for conda and containers are recognised, see :ref:`run-conda-container`. Nextflow:
   ``-with-conda`` is not added a second time, Nextflow refused such a run with ``Can only

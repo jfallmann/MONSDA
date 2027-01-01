@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from natsort import natsorted
 
 from MONSDA.Params import get_conditions
+from MONSDA.Utils import ConfigError
 
 log = logging.getLogger(__name__)
 
@@ -577,6 +578,16 @@ def demux_manifest(config: dict, tool: str = None) -> dict:
     return manifest
 
 
+def check_pools(config: dict) -> None:
+    """Startup check: DEMUX in WORKFLOWS needs at least one pool, without one nothing would run."""
+    steps = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
+    if "DEMUX" in steps and not (config.get("DEMUX") or {}).get("POOLS"):
+        raise ConfigError(
+            "DEMUX is in WORKFLOWS but DEMUX.POOLS is missing or empty. It needs one entry per pool: "
+            "its name with TOOL, INPUT, READ_STRUCTURE and BARCODES"
+        )
+
+
 def expected_outputs(config: dict) -> dict:
     """`cond/sample` -> final FASTQ paths for every sample of every pool.
 
@@ -590,7 +601,10 @@ def expected_outputs(config: dict) -> dict:
     for name in natsorted(section.get("POOLS") or {}):
         pool = section["POOLS"][name] or {}
         with pool_errors(name):
-            for key in load_barcodes(pool.get("BARCODES", {})):
+            barcodes = load_barcodes(pool.get("BARCODES", {}))
+            if not barcodes:
+                raise ValueError("BARCODES is empty")
+            for key in barcodes:
                 sample = resolve_sample(key, config)
                 ret[sample] = _outputs(sample, _sequencing_paired(config, sample.rsplit("/", 1)[0]))
     return ret

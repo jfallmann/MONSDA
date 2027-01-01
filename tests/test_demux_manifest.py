@@ -197,6 +197,21 @@ def test_errors_name_the_pool(raw, pool, message):
         assert str(err.value).startswith(f"Pool lane1: {message}")
 
 
+@pytest.mark.parametrize("barcodes", [None, {}, "empty.tsv"])
+def test_pool_without_barcodes_is_not_finished(raw, barcodes):
+    # the outputs of the other pool exist, those of this pool are not known
+    (raw / "empty.tsv").write_text("sample\tbarcode\n")
+    cfg = _demux_config({"a": _fq_pool(), "b": _fq_pool(BARCODES=barcodes)}, PAIRED)
+    if barcodes is None:
+        del cfg["DEMUX"]["POOLS"]["b"]["BARCODES"]
+    (raw / "FASTQ" / "Test" / "WT").mkdir(parents=True)
+    for sample in ("WT_1", "WT_2"):
+        for read in "12":
+            (raw / "FASTQ" / "Test" / "WT" / f"{sample}_R{read}.fastq.gz").write_bytes(b"x")
+    with pytest.raises(ValueError, match="^Pool b: BARCODES is empty$"):
+        md.demux_done(cfg)
+
+
 def test_sample_in_two_pools_names_both(raw):
     cfg = _demux_config({"a": _fq_pool(), "b": _fq_pool(BARCODES={"WT_2": "GGGGGGGG"})}, PAIRED)
     with pytest.raises(ValueError, match="^Pool b: sample Test/WT/WT_2 is also in pool a$"):
