@@ -316,7 +316,17 @@ paths. A list is added with its first entry, at the comment line of its area.
   after MAPPING take from `MAPPING`. Before, a Snakemake run of TRACKS with
   such a value ended with a `MissingInputException` for the BED files.
 
-<!-- DEMUX: -->
+**DEMUX.**
+
+- fastq-multx: a pool fails if an input is missing, cut off or damaged or if the
+  inputs differ in their number of reads; the `ERROR` line names pool and file.
+  Before, a barcode file (first index read, or R1 with an inline barcode) that
+  was cut off or shorter than the others gave a part of the reads and no error.
+  Such FASTQs count as finished. To check an older run: the (first) `total` in
+  `LOGS/DEMUX/<pool>/multx.log` has to be the number of reads in R1.
+- fqtk and fastq-multx: a pool fails at once if its unaligned BAM is cut off.
+  Before, `samtools fastq` wrote the reads up to the cut without an error, or
+  did not end.
 
 **Startup checks.**
 

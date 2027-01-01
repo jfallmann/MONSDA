@@ -5,6 +5,7 @@ scripts on PATH that check their arguments and write the files the real tools wo
 """
 import gzip
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -52,11 +53,16 @@ with open(os.path.join(out, "demux-metrics.txt"), "w") as f:
 print("stub fqtk done")
 '''
 
+BAM_EOF = "1f8b08040000000000ff0600424302001b0003000000000000000000"
+
 STUB_SAMTOOLS = r'''#!/usr/bin/env python3
 import gzip, os, sys
 args = sys.argv[1:]
 with open(os.environ["STUB_LOG"], "a") as fh:
     fh.write("samtools " + " ".join(args) + "\n")
+if args[0] == "quickcheck":
+    # the real one looks for the empty block at the end of a complete BAM
+    sys.exit(0 if open(args[-1], "rb").read().endswith(bytes.fromhex(os.environ["STUB_BAM_EOF"])) else 16)
 assert args[0] == "fastq", args
 seqs = {"-0": "AAAA", "-1": "AAAA", "-2": "CCCC", "--i1": "ACGTACGT", "--i2": "TTGACCAA"}
 i, files = 1, {}
@@ -76,9 +82,12 @@ for flag, path in files.items():
 
 
 # fastq-multx: writes one record per sample and output (`%` -> barcode id, plus
-# `unmatched`), named <id>:<first read file>, so the tests can tell the passes apart
+# `unmatched`), named <id>:<first read file>, so the tests can tell the passes apart.
+# The end is that of the real tool (1.4.2): the first input decides how many reads there are,
+# another one with fewer reads is an error, a first one that is cut off is not, and a damaged
+# record of an only input is left out; the summary on stdout has the number of reads as `total`
 STUB_MULTX = r'''#!/usr/bin/env python3
-import gzip, os, sys
+import gzip, os, subprocess, sys
 args = sys.argv[1:]
 with open(os.environ["STUB_LOG"], "a") as fh:
     fh.write("fastq-multx " + " ".join(args) + "\n")
@@ -101,22 +110,31 @@ assert inputs and len(outs) == len(inputs), args
 na = [o == "n/a" for o in outs]
 assert na == sorted(na, reverse=True), "index reads (n/a outputs) come first"
 for f, o in zip(inputs, outs):
-    assert os.path.isfile(f), f
     assert (o == "n/a") == ("_I" in os.path.basename(f)), (f, o)
     assert o == "n/a" or "%" in o, o
 tag = os.path.basename(inputs[sum(na)])
 skip = set(os.environ.get("STUB_MULTX_SKIP", "").split(","))
 rows = [line.split() for line in open(opts["-B"]) if line.strip()]
-for sid, bc in rows + [["unmatched", "NNNNNN"]]:
+print("Id\tCount\tFile(s)")
+for sid, bc in rows + [["unmatched", os.environ.get("STUB_MULTX_UNMATCHED", "NNNNNN")]]:
+    print(f"{sid}\t{int(sid not in skip)}\t{outs[-1]}")
     if sid in skip:
         continue
     for o in outs:
         if o != "n/a":
             with gzip.open(o.replace("%", sid), "wt") as f:
                 f.write(f"@{sid}:{tag}\n{bc}\n+\n{'I' * len(bc)}\n")
-print("stub fastq-multx done")
+def reads(path):
+    lines = subprocess.run(["gzip", "-cd", path], stdout=subprocess.PIPE).stdout.decode().split("\n")
+    return sum(len(lines[i + 1]) == len(lines[i + 3]) for i in range(0, len(lines) - 4, 4))
+total = reads(inputs[0])
+for f in inputs[1:]:
+    if reads(f) < total:
+        sys.exit(f"# of rows in mate file '{f}' doesn't match primary file, quitting!")
+print(f"total\t{total}")
 '''
 
+# a read without bases is dropped, as by the real fastp with all filters off
 STUB_FASTP = r'''#!/usr/bin/env python3
 import gzip, os, sys
 args = sys.argv[1:]
@@ -129,8 +147,10 @@ assert args[args.index("--trim_front1") + 1] == "1" and "--in2" not in args, arg
 src, dst = args[args.index("--in1") + 1], args[args.index("--out1") + 1]
 lines = gzip.open(src, "rt").read().splitlines()
 with gzip.open(dst, "wt") as f:
-    for n, line in enumerate(lines):
-        f.write((line[1:] if n % 4 in (1, 3) else line) + "\n")
+    for n in range(0, len(lines), 4):
+        head, seq, plus, qual = lines[n:n + 4]
+        if seq[1:]:
+            f.write(f"{head}\n{seq[1:]}\n{plus}\n{qual[1:]}\n")
 for key in ("--json", "--html"):
     if key in args:
         open(args[args.index(key) + 1], "w").write("{}")
@@ -187,7 +207,7 @@ def demux_dir(tmp_path, monkeypatch):
     for name in ("p_R1.fastq.gz", "p_R2.fastq.gz", "p_I1.fastq.gz", "s_R1.fastq.gz"):
         with gzip.open(raw / name, "wt") as fh:
             fh.write("@r\nACGT\n+\nIIII\n")
-    (raw / "pool.bam").write_bytes(b"BAM\x01")
+    (raw / "pool.bam").write_bytes(b"BAM\x01" + bytes.fromhex(BAM_EOF))
     _runfolder(tmp_path)
     stubs = tmp_path / "stubs"
     stubs.mkdir()
@@ -199,6 +219,7 @@ def demux_dir(tmp_path, monkeypatch):
         (stubs / name).chmod(0o755)
     monkeypatch.setenv("PATH", str(stubs) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("STUB_LOG", str(tmp_path / "stub.log"))
+    monkeypatch.setenv("STUB_BAM_EOF", BAM_EOF)
     monkeypatch.chdir(tmp_path)
     yield tmp_path
 
@@ -292,7 +313,8 @@ def test_fqtk_bam_input(demux_dir, mw):
     out = result.stdout + result.stderr
     assert "samtools fastq" in out and "--i1" in out and '--index-format "i8"' in out, out
     calls = (demux_dir / "stub.log").read_text().splitlines()
-    assert calls[0].startswith("samtools fastq") and "--index-format i8" in calls[0], calls
+    assert calls[0] == "samtools quickcheck -u RAW/pool.bam", calls
+    assert calls[1].startswith("samtools fastq") and "--index-format i8" in calls[1], calls
     fqtk = [c for c in calls if c.startswith("fqtk")]
     assert len(fqtk) == 1 and "R1.fq.gz" in fqtk[0] and "I1.fq.gz" in fqtk[0], fqtk
     for sample in ("WT_1", "WT.2"):
@@ -388,6 +410,116 @@ def test_multx_workflow(demux_dir, mw, engine, layout):
     if not inline:
         # the index read goes first and its output is discarded
         assert multx[0].index("p_I1") < multx[0].index("p_R1") and " -o n/a " in multx[0], multx
+
+
+def _reads(path, n, seq="ACGTACGT"):
+    with gzip.open(path, "wt") as fh:
+        fh.write("".join(f"@r{i}\n{seq}\n+\n{'I' * len(seq)}\n" for i in range(n)))
+
+
+def _cut_off(path):
+    data = Path(path).read_bytes()
+    Path(path).write_bytes(data[: len(data) // 2])
+
+
+def _damaged_record(path):
+    text = gzip.open(path, "rt").read().splitlines()
+    text[3] = text[3][1:]
+    with gzip.open(path, "wt") as fh:
+        fh.write("\n".join(text) + "\n")
+
+
+INDEX2 = ["RAW/p_R1.fastq.gz", "RAW/p_R2.fastq.gz", "RAW/p_I1.fastq.gz", "RAW/p_I2.fastq.gz"]
+# what is wrong with which input of a multx pool: read structure, number of inputs, damage, message
+MULTX_LOSSES = {
+    "barcode file cut off": ("+T +T 8B", 2, _cut_off, "input missing, cut off or damaged: RAW/p_I1.fastq.gz"),
+    "barcode file missing": ("+T +T 8B", 2, os.remove, "input missing, cut off or damaged: RAW/p_I1.fastq.gz"),
+    "barcode file shorter": ("+T +T 8B", 2, lambda p: _reads(p, 2), "RAW/p_R2.fastq.gz: 3 RAW/p_I1.fastq.gz: 2"),
+    "barcode file longer": ("+T +T 8B", 2, lambda p: _reads(p, 4), "RAW/p_R2.fastq.gz: 3 RAW/p_I1.fastq.gz: 4"),
+    "second index cut off": ("+T +T 8B 8B", 3, _cut_off, "input missing, cut off or damaged: RAW/p_I2.fastq.gz"),
+    "mate cut off": ("+T +T 8B", 1, _cut_off, "input missing, cut off or damaged: RAW/p_R2.fastq.gz"),
+    "inline barcode cut off": ("8B+T +T", 0, _cut_off, "input missing, cut off or damaged: RAW/p_R1.fastq.gz"),
+    "mate longer": ("8B+T +T", 1, lambda p: _reads(p, 4), "RAW/p_R1.fastq.gz: 3 RAW/p_R2.fastq.gz: 4"),
+    "damaged record": ("8B+T", 0, _damaged_record, "fastq-multx took 2 of 3 reads, damaged record"),
+}
+
+
+def _multx_shell(structure, out="DEMUX/lane1"):
+    """Run the multx call of MONSDA.Demux.multx_cmd in bash, as the templates do."""
+    n = len(structure.split())
+    inputs = INDEX2[:n]
+    for path in inputs:
+        if not os.path.exists(path):
+            _reads(path, 3)
+    second = "-TTGACCAA" if structure.endswith("8B 8B") else ""
+    cfg = _engine_config(
+        settings={("Test", "WT"): (["WT_1", "WT.2"], "paired" if "+T +T" in structure else "single")},
+        tools={"multx": "fastq-multx"}, TOOL="multx", INPUT=inputs, READ_STRUCTURE=structure,
+        BARCODES={"WT_1": "ACGTACGT" + second, "WT.2": "TTGACCAA" + second},
+    )
+    pool = md.demux_job_manifest(cfg, "multx")["lane1"]
+    os.makedirs(out)
+    Path(out, "barcodes.txt").write_text(pool["multx_barcodes"])
+    return lambda: subprocess.run(
+        ["bash", "-ue", "-c", pool["multx_cmd"], "multx", *inputs], capture_output=True, text=True,
+        env={**os.environ, "multx": "fastq-multx", "out": out, "log": f"{out}/multx.log", "threads": "2"},
+    )
+
+
+@pytest.mark.parametrize("loss", sorted(MULTX_LOSSES))
+def test_multx_fails_if_reads_would_be_lost(demux_dir, loss):
+    """fastq-multx itself ends with status 0 for most of these pools."""
+    structure, which, damage, message = MULTX_LOSSES[loss]
+    for path in INDEX2:
+        _reads(path, 3)
+    run = _multx_shell(structure)
+    damage(INDEX2[which])
+    result = run()
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    line = [x for x in result.stderr.splitlines() if x.startswith("ERROR: pool lane1: ")]
+    assert len(line) == 1 and message in line[0], result.stderr
+    assert line[0] in Path("DEMUX/lane1/multx.log").read_text()
+    assert sorted(os.listdir("DEMUX/lane1")) == ["barcodes.txt", "multx.log"]
+
+
+@pytest.mark.parametrize("structure", ["+T +T 8B", "+T +T 8B 8B", "8B+T +T", "8B+T"])
+def test_multx_complete_inputs_pass(demux_dir, structure):
+    """An empty line at the end of one input is no difference."""
+    for path in INDEX2:
+        _reads(path, 3)
+    run = _multx_shell(structure)
+    with gzip.open(INDEX2[0], "at") as fh:
+        fh.write("\n")
+    result = run()
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == "" and not list(Path("DEMUX/lane1").glob("reads.*"))
+
+
+def test_multx_second_pass_keeps_pairs_in_step(demux_dir, monkeypatch):
+    """fastp drops an unmatched R1 read of one base, all pairs after it would be mixed up."""
+    monkeypatch.setenv("STUB_MULTX_UNMATCHED", "N")
+    for structure, rc in (("8B+T", 0), ("8B+T +T", 1)):
+        result = _multx_shell(structure, out=f"out{rc}")()
+        assert result.returncode == rc, (structure, result.stdout, result.stderr)
+    assert "ERROR: pool lane1: RAW/p_R1.fastq.gz has reads of less than 2 bases" in result.stderr
+    assert sorted(os.listdir("out1")) == ["barcodes.txt", "fastp_pass2.html", "fastp_pass2.json", "multx.log"]
+
+
+@pytest.mark.parametrize("tool", ["multx", "fqtk"])
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
+def test_cut_off_input_fails_the_workflow(demux_dir, mw, engine, tool):
+    """multx: the barcode file of a FASTQ pool, fqtk: the BAM of a BAM pool."""
+    _require_engine(engine)
+    path = "RAW/p_I1.fastq.gz" if tool == "multx" else "RAW/pool.bam"
+    kw = {} if tool == "multx" else {"INPUT": path}
+    cfg = _engine_config(tools={tool: "fastq-multx" if tool == "multx" else tool}, TOOL=tool, **kw)
+    _cut_off(path)
+    result = _run_demux(mw, engine, cfg, demux_dir, ok=False)
+    out = result.stdout + result.stderr
+    # Nextflow names the staged file
+    assert re.search(rf"ERROR: pool lane1: input missing, cut off or damaged: \S*{os.path.basename(path)}", out), out
+    assert not list(demux_dir.glob("FASTQ/**/*.fastq.gz")) and not md.demux_done(cfg)
+    assert not list(demux_dir.glob("DEMUX/lane1/*.fq.gz"))
 
 
 def _bcl_workflow(root, mw, monkeypatch, engine, tool, binary):
