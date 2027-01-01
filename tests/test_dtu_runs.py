@@ -1,6 +1,7 @@
 """DTU, and DE, DEU and DAS without a mapping step: what a user's config runs, in both engines."""
 
 import gzip
+import json
 import re
 import shutil
 import sys
@@ -275,3 +276,48 @@ def test_results_of_every_comparison_are_the_same_with_both_engines(tmp_path, bi
     combo = "umitools" * dedup
     names = {f"{tool}_{step}/{x}" for comp in comps for x in RESULTS[tool].format(f"{combo}_{comp}").split()}
     assert {str(Path(combo) / x) for x in names} <= set(left[1])
+
+
+# --------------------------------------------------------------------------- #
+# Calls saved before the reads are there
+# --------------------------------------------------------------------------- #
+
+# steps that write the files in FASTQ
+FIRST = {
+    "FETCH": {"TOOLS": {"sra": "sra"}, "E": {x: {"sra": {"OPTIONS": {}}} for x in "ab"}},
+    "BASECALL": {"TOOLS": {"dorado": "dorado"}, "E": {x: {"dorado": {"OPTIONS": {"MODEL": "hac"}}} for x in "ab"}},
+    "DEMUX": {"TOOLS": {"fqtk": "fqtk"}, "POOLS": {"lane": {
+        "TOOL": "fqtk", "INPUT": ["RAW/lane_R1.fastq.gz"], "READ_STRUCTURE": "8B+T", "BARCODES": {"a1": "A" * 8, "a2": "C" * 8, "b1": "G" * 8, "b2": "T" * 8}, "OPTIONS": {}}}},
+}
+
+
+@pytest.mark.parametrize("engine", ["smk", "nf"])
+@pytest.mark.parametrize("first,step,tool,layout", [
+    ("FETCH", "DE", "deseq2", "paired"), ("FETCH", "DEU", "dexseq", "single"), ("BASECALL", "DAS", "diego", "single"), ("DEMUX", "DTU", "spit", "single")])
+def test_calls_saved_before_the_reads_are_there_are_those_saved_after(tmp_path, bindir, monkeypatch, tree_paths, first, step, tool, layout, engine):
+    config = _analysis(tmp_path, step, tool)
+    config.update({"WORKFLOWS": f"{first},MAPPING,{step}", first: FIRST[first], "MAPPING": {"TOOLS": {"star": "STAR"}, "E": {x: {"star": {"OPTIONS": {}}} for x in "ab"}}})
+    reads = []
+    for group in "ab":
+        config["SETTINGS"]["E"][group].update(SAMPLES=[f"{group}1", f"{group}2"], GROUPS=[group] * 2, SEQUENCING=layout, REFERENCE="tx.fa.gz")
+        reads += [tmp_path / f"FASTQ/E/{group}/{group}{n}{end}.fastq.gz" for n in (1, 2) for end in (("_R1", "_R2") if layout == "paired" else ("",))]
+        for path in (tmp_path / f"RAW/E/{group}/{group}{n}.pod5" for n in (1, 2)):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("signal\n")
+    (tmp_path / "RAW/lane_R1.fastq.gz").write_bytes(gzip.compress(b"reads\n"))
+    monkeypatch.setattr(tsr.tas, "_fastq", lambda *_: None)
+    saved = []
+    for _ in range(2):
+        calls = tsr._save(config, tmp_path, monkeypatch, engine)
+        for path in tmp_path.glob("Sub*/*_subconfig.json"):
+            content = json.loads(path.read_text())
+            content.pop("SAMPLES_PENDING", None)
+            path.write_text(json.dumps(content, indent=1, sort_keys=True))
+        saved.append(([x for x in calls if f"Pre{first}" not in x and f"pre_{first}" not in x], {x.name: x.read_text() for x in tmp_path.glob("Sub*/*_sub*") if first not in x.name}))
+        shutil.rmtree(next(tmp_path.glob("Sub*")))
+        (tmp_path / "JOBS/MONSDA.commands").unlink()
+        for path in reads:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(gzip.compress(b"read\n"))
+    assert any(f"_{step}_{tool}_" in x for x in saved[0][0]), saved[0][0]
+    assert saved[0] == saved[1]

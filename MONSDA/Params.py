@@ -405,19 +405,32 @@ def _match_configured_samples(files: list, samples: list) -> dict:
 def _discover_condition(
     search: str, config: dict, nocheck: str = None, cache: dict = None
 ) -> tuple:
-    """Return configured samples and matched FASTQ paths of one condition."""
+    """Return configured samples and matched FASTQ paths of one condition.
+
+    A sample of SAMPLES_PENDING, which an earlier step of the run has not written yet, has
+    the paths it is going to have.
+    """
     if cache is None:
         cache = {}
     samples = _configured_samples(search, config)
     if nocheck is not None:
         return samples, [os.sep.join([os.sep.join(search), s]) for s in samples]
+    layout = str(mu.sub_dict(config["SETTINGS"], search).get("SEQUENCING") or "").split(",")[0]
+    ends = ("_R1", "_R2") if layout in ("paired", "singlecell") else ("",)
+    pending = {
+        os.sep.join(["FASTQ"] + list(search) + [f"{sample}{end}.fastq.gz"]): sample
+        for sample in samples
+        for end in ends
+        if os.sep.join(list(search) + [sample]) in (config.get("SAMPLES_PENDING") or ())
+    }
     for depth in range(len(search), len(search) - 2, -1):
         directory = os.sep.join(["FASTQ"] + list(search[0:depth]))
         files = _fastq_dir_files(directory, cache)
         matched = _match_configured_samples(files, samples)
         if matched:
-            return samples, matched
-        if files:
+            written = set(matched.values())
+            return samples, {**matched, **{k: v for k, v in pending.items() if v not in written}}
+        if files and not pending:
             error_msg = (
                 f"No sample files found for condition {os.sep.join(search)}. "
                 f"Expected to find files matching samples {samples} "
@@ -425,7 +438,7 @@ def _discover_condition(
             )
             log.error(scriptname + ".Params_get_samples_from_dir: " + error_msg)
             raise ValueError(error_msg)
-    return samples, {}
+    return samples, pending
 
 
 def _samplesheet_delimiter(samplesheet_path: str) -> str:
@@ -1371,7 +1384,7 @@ def get_samples_from_dir(search: str, config: dict, nocheck: str = None) -> list
     samples, matched = _discover_condition(search, config, nocheck, {})
     log.debug(logid + f"Samples: {samples}, Search: {search}, Check: {nocheck}")
     if nocheck is not None:
-        return list(set(matched))
+        return list(dict.fromkeys(matched))
     if matched:
         sequencing = str(
             mu.sub_dict(config["SETTINGS"], search).get("SEQUENCING") or ""

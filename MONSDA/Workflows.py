@@ -1066,6 +1066,8 @@ def create_subworkflow(
             exe = ""
 
         tempconf = mu.NestedDefaultDict()
+        if config.get("SAMPLES_PENDING"):
+            tempconf["SAMPLES_PENDING"] = config["SAMPLES_PENDING"]
         if env != "" and exe != "":
             toollist.append([env, exe])
             tempconf[subwork + "ENV"] = env
@@ -2708,6 +2710,8 @@ def _summary_subconf(config, combinations):
     subconf = mu.NestedDefaultDict()
     for key in ["MAXTHREADS", "SETTINGS"]:
         subconf[key] = config[key]
+    if config.get("SAMPLES_PENDING"):
+        subconf["SAMPLES_PENDING"] = config["SAMPLES_PENDING"]
     subconf["BINS"] = binpath
     combname = mp.get_combo_name(combinations) if combinations else {}
     subconf["SUMMARYCOMBOS"] = sorted({str(x) for cond in combname for x in combname[cond]["envs"]})
@@ -3031,12 +3035,7 @@ def nf_fetch_params(
     elif config.get("FETCH", False):
         SAMPLES = [os.path.join(x) for x in mp.download_samples(config)]
     else:
-        # a pending DEMUX/BASECALL/FETCH (--save) has not written the FASTQ yet,
-        # take the names from the config
-        SAMPLES = [
-            os.path.join(x)
-            for x in mp.sampleslong(config, nocheck=config.get("SAMPLES_PENDING") or None)
-        ]
+        SAMPLES = [os.path.join(x) for x in mp.sampleslong(config)]
     if len(SAMPLES) < 1:
         log.error(logid + "No samples found, please check config file")
         sys.exit(logid + "ERROR: No samples found, please check config file")
@@ -4277,7 +4276,7 @@ def nf_get_processes(config):
     return get_processes(config)
 
 
-def _pending_first_stage_samples(config):
+def pending_samples(config):
     """Samples a first stage step that has not run yet will write, [] if none is pending.
 
     DEMUX is pending until all its outputs exist, BASECALL and FETCH until every
@@ -4293,22 +4292,6 @@ def _pending_first_stage_samples(config):
         if config.get(step) and step in steps:
             return [] if mp.check_samples(config) else samples(config)
     return []
-
-
-def _nf_condition_samples(config, sconf, subconf, condition):
-    """Samples of one condition for nf_tool_params, collected from disk.
-
-    While a DEMUX, BASECALL or FETCH is pending (--save before it ran) its FASTQ do
-    not exist yet: the samples it will write for this condition are returned instead
-    and the subconfig gets SAMPLES_PENDING, so nf_fetch_params takes the names from
-    the config. Conditions without pending samples are collected from disk as usual.
-    """
-    prefix = os.sep.join(condition) + os.sep
-    pending = [s for s in _pending_first_stage_samples(config) if s.startswith(prefix)]
-    if pending:
-        subconf["SAMPLES_PENDING"] = True
-        return pending
-    return mp.get_samples(sconf)
 
 
 @check_run
@@ -4381,7 +4364,7 @@ def nf_make_pre(
                         if toolenv != envs[j] or toolbin is None:
                             continue
 
-                        subsamples = _nf_condition_samples(config, sconf, subconf, condition)
+                        subsamples = mp.get_samples(sconf)
                         if works[j] == "QC":
                             _qc_prefix = "POSTQC" if toolenv == "rustqc" else "PREQC"
                             sconf[_qc_prefix + "ENV"] = toolenv
@@ -4523,7 +4506,7 @@ def nf_make_pre(
 
             sconf = listofconfigs[0]
             if subwork == "QC":
-                subsamples = _nf_condition_samples(config, sconf, subconf, condition)
+                subsamples = mp.get_samples(sconf)
             elif subwork == "FETCH":
                 subsamples = mp.download_samples(sconf)
             elif subwork == "BASECALL":
@@ -4773,7 +4756,7 @@ def nf_make_sub(
                             "segemehl" in toolenv and "bisulfite" in toolenv
                         ):  # Here we can add tool specific extra cases, like e.g segehmehl bisulfite mode
                             subname = toolenv.replace("bisulfite", "_bisulfite") + ".nf"
-                        subsamples = _nf_condition_samples(config, sconf, subconf, condition)
+                        subsamples = mp.get_samples(sconf)
                         if works[j] == "QC":
                             _qc_prefix = "POSTQC" if toolenv == "rustqc" else "PREQC"
                             sconf[_qc_prefix + "ENV"] = toolenv
@@ -5053,7 +5036,7 @@ def nf_make_sub(
                     return None
 
                 sconf = listofconfigs[0]
-                subsamples = _nf_condition_samples(config, sconf, subconf, condition)
+                subsamples = mp.get_samples(sconf)
                 for i in range(0, len(listoftools)):
                     toolenv, toolbin = map(str, listoftools[i])
                     if toolenv is None or toolbin is None:
