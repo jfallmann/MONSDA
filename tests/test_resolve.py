@@ -320,6 +320,14 @@ def chip(**keys):
     return add_step(config, "DE", ["edger"], COUNTON="peaks")
 
 
+def de_on_peaks(options):
+    """chip with OPTIONS of the DE tool per condition"""
+    config = chip()
+    for cond, value in options.items():
+        config["DE"][ID][cond]["edger"]["OPTIONS"] = value
+    return config
+
+
 def changed(config, *path, value):
     node = config
     for key in path[:-1]:
@@ -361,6 +369,9 @@ MIXES = {
     "macs, two genomes": (lambda: changed(chip(), "SETTINGS", ID, "ko", "REFERENCE", value="GENOMES/mm.fa"),
                           "PEAKS", "REFERENCE (T/ko: GENOMES/mm.fa; T/wt: GENOMES/ref.fa)"),
     "DE on peaks, layout of the PEAKS run": (chip, "DE", None),
+    "DE on peaks, QUANT": (lambda: de_on_peaks({"ko": {"QUANT": "-Q 10"}, "wt": {"QUANT": "-Q 30"}}), "DE", None),
+    "DE on peaks, R options": (lambda: de_on_peaks({"ko": {"DE": "a"}}), "DE", "OPTIONS.DE (T/ko: a; T/wt: not set)"),
+    "DE on peaks, annotation": (lambda: changed(chip(), "DE", ID, "wt", "ANNOTATION", value="other.gtf"), "DE", None),
     "DE, single and paired": (lambda: de("paired", "single"), "DE", "the read layout (T/ko: paired; T/wt: single)"),
     "DE, sequencing of one condition": (
         lambda: changed(de("paired,rf", "paired,rf"), "DE", ID, "wt", "SEQUENCING", value="paired,fr"), "DE",
@@ -422,6 +433,17 @@ def test_a_row_names_the_options_the_snakemake_template_reads_per_sample(step, t
         read |= {"UCSC", "TRACKS"}
     row = mr.TOOL_KEYS[step][tool]["smk"]
     assert text and (mr.ALL in row or {x.split(".")[1] for x in row} == read)
+
+
+@pytest.mark.parametrize("tool", list(mr.TOOL_KEYS["DE"]))
+def test_the_nextflow_template_for_de_on_peaks_reads_layout_and_quant_per_sample(tool):
+    text = (REPO / "workflows" / f"{tool}_DE_peaks.nf").read_text()
+    read = set(re.findall(r"\bknown\.(\w+) \?", text.split("def de_count_meta(")[1].split("\n}")[0]))
+    config = chip()
+    config["DE"]["TOOLS"] = {tool: tool}
+    (run,) = mr.post_runs(config, "DE")
+    per_sample, _ = mr.tool_keys(config, run, "nf", {"T/ko": {"options": {}}})
+    assert {{"quant": "options.QUANT"}.get(x, x) for x in read} == per_sample - {"stranded"} == {"paired", "options.QUANT"}
 
 
 @pytest.mark.parametrize("step, tool", ROWS)
