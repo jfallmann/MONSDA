@@ -165,7 +165,7 @@ process run_diego{
     saveAs: {filename ->
         if (filename.indexOf("csv") > 0)      "DAS/${SCOMBO}/Tables/${file(filename).getName()}"                
         else if (filename.indexOf("dendrogram") > 0)      "DAS/${SCOMBO}/Figures/${file(filename).getName()}"                
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}_${COMBO}_${DASCOMPS}/DAS/diego/run_diego.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DAS/diego/run_diego.log"
     }
 
     input:
@@ -195,7 +195,7 @@ process filter_significant{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf("_table") > 0)      "DAS/${SCOMBO}/Tables/${file(filename).getName()}"                                
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DAS/diego/filter_diegoDAS.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DAS/diego/filter_diegoDAS.log"
     }
 
     input:
@@ -247,7 +247,7 @@ process create_summary_snippet{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf(".Rmd") > 0)         "REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd"                               
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DAS/diego/create_summary_snippet.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DAS/diego/create_summary_snippet.log"
     }
 
     input:

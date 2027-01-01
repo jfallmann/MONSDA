@@ -151,7 +151,7 @@ process run_dexseq{
         else if (filename.indexOf("_table") > 0)      "DEU/${SCOMBO}/Tables/${file(filename).getName()}"                
         else if (filename.indexOf("_figure") > 0 || filename.indexOf("_list_") > 0)      "DEU/${SCOMBO}/Figures/${file(filename).getName()}" 
         else if (filename.indexOf("SESSION") > 0)      "DEU/${SCOMBO}/${file(filename).getName()}"                     
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DEU/dexseq/run_dexseq.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DEU/dexseq/run_dexseq.log"
     }
 
     input:
@@ -189,7 +189,7 @@ process filter_significant{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf("_table") > 0)      "DEU/${SCOMBO}/Tables/${file(filename).getName()}"                                
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DEU/dexseq/filter_dexseq.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DEU/dexseq/filter_dexseq.log"
     }
 
     input:
@@ -215,7 +215,7 @@ process create_summary_snippet{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf(".Rmd") > 0)         "REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd"                               
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DEU/dexseq/create_summary_snippet.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DEU/dexseq/create_summary_snippet.log"
     }
 
     input:

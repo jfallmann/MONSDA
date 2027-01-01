@@ -102,7 +102,7 @@ process run_spit{
         if (filename.indexOf("_table") > 0)      "DTU/${SCOMBO}/Tables/${file(filename).getName()}"                
         else if (filename.indexOf("_figure") > 0)      "DTU/${SCOMBO}/Figures/${file(filename).getName()}" 
         else if (filename.indexOf("SESSION") > 0)      "DTU/${SCOMBO}/${file(filename).getName()}"                     
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DTU/spit/run_spit.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DTU/spit/run_spit.log"
     }
 
     input:

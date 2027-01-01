@@ -270,7 +270,9 @@ def test_results_of_every_comparison_are_the_same_with_both_engines(tmp_path, bi
         (root / "bins/Analysis/DAS/DIEGO.py").write_text(FAKE_DIEGO)
         done, found = _run(config, root, bindir, monkeypatch, engine, step)
         assert done.returncode == 0, done.stdout + done.stderr
-        left.append({path: text for path, text in found.items() if "/Featurecounts/" not in path})
+        logs = {str(x.relative_to(root)): "" for x in (root / "LOGS").rglob("*.log") if x.name.startswith(("filter_", "create_summary"))}
+        assert len(logs) == 2
+        left.append(logs | {path: text for path, text in found.items() if "/Featurecounts/" not in path})
     assert sorted(left[1]) == sorted(left[0])
     assert left[1] == left[0]
     combo = "umitools" * dedup

@@ -274,6 +274,13 @@ def test_log_has_the_same_name_with_both_engines(name, task):
     assert nf.replace("${SCOMBO}", "{combo}") == smk
 
 
+def test_the_file_log_of_a_process_is_published():
+    """indexOf("log") of this name is 0, not more"""
+    lost = [(path.name, task.split("{")[0]) for path in sorted(WORKFLOWS.glob("*.nf")) for task in path.read_text().split("\nprocess ")[1:]
+            if 'path "log"' in task and re.search(r"""indexOf\("log"\) *> *0""", task)]
+    assert lost == []
+
+
 def test_diego_nextflow_shell_has_valid_quoting():
     text = (WORKFLOWS / "diego_DAS.nf").read_text()
     assert "awk \\'" not in text

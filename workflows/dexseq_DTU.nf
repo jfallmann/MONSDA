@@ -104,7 +104,7 @@ process run_dexseq{
         else if (filename.indexOf("_figure") > 0)      "DTU/${SCOMBO}/Figures/${file(filename).getName()}" 
         else if (filename.indexOf(".html") > 0)      "DTU/${SCOMBO}/DEXSeqReport_${COMBO}_${DTUCOMP}/${file(filename).getName()}"
         else if (filename.indexOf("SESSION") > 0)      "DTU/${SCOMBO}/${file(filename).getName()}"                     
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DTU/dexseq/run_dexseq.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DTU/dexseq/run_dexseq.log"
     }
 
     input:path counts

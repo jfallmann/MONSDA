@@ -104,7 +104,7 @@ process run_drimseq{
         else if (filename.indexOf("_figure") > 0 || filename.indexOf("_list_") > 0)      "DTU/${SCOMBO}/Figures/${file(filename).getName()}" 
         else if (filename.indexOf(".html") > 0)      "DTU/${SCOMBO}/drimseqReport_${COMBO}_${DTUCOMP}/${file(filename).getName()}"
         else if (filename.indexOf("SESSION") > 0)      "DTU/${SCOMBO}/${file(filename).getName()}"                     
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DTU/drimseq/run_drimseq.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DTU/drimseq/run_drimseq.log"
     }
 
     input:

@@ -82,7 +82,7 @@ process decompress_annotation_dtu{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DTU/"+"${COUNTENV}"+"/decompress_annotation.log"
+        if (filename == "log")        "LOGS/${SCOMBO}/DTU/"+"${COUNTENV}"+"/decompress_annotation.log"
     }
 
     input:
@@ -187,7 +187,7 @@ process create_summary_snippet{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf(".Rmd") > 0)         "REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd"                               
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DTU/"+"$DTUENV".split('_')[0]+"/create_summary_snippet.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DTU/"+"$DTUENV".split('_')[0]+"/create_summary_snippet.log"
     }
 
     input:
