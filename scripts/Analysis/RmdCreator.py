@@ -114,8 +114,11 @@ STEPS = {
 # <comparison>_DataSet (the samples of a comparison) or <comparison>_<feature>.
 RESULT = re.compile(
     r"(?:(?P<sig>Sig|SigUP|SigDOWN)_)?(?P<step>DE|DEU|DAS|DTU)_(?P<tool>[^_]+)_(?P<combi>[^_]*)"
-    r"_(?P<group>.+?)_(?P<kind>table|figure|list)_(?P<name>[^.]+)\..+"
+    r"_(?P<group>.+)_(?P<kind>table|figure|list)_(?P<name>[^.]+)\..+"
 )
+# The names of the figures of single features. Their group (<comparison>_<feature>) can be the
+# name of another comparison (KO-vs-WT_2), so they are only taken from the list of their own.
+FEATURE_FIGURE = re.compile("transcripts|(plotProportions|lineplot|ribbonplot)(_.*)?")
 SESSION = re.compile(r"(?P<step>DE|DEU|DAS|DTU)_(?P<tool>[^_]+)_(?P<combi>[^_]*)_SESSION\.gz")
 
 # what a Sig table is, in the order in which they follow the full table
@@ -141,6 +144,13 @@ FIXED_BCV_STATEMENT = (
     "and the FDR are not valid statistics: they depend on the BCV that was chosen. "
     "Use them for ranking and exploration only, a real test needs replicates."
 )
+
+
+def literal(text):
+    """Text for a heading or a title that markdown shows as it is: what has a meaning there is an
+    HTML entity. A single dot or dash and an underscore inside a word have none."""
+    special = r"[^\w\s.,:+-]|[.-]{2,}|(?<![^\W_])_|_(?![^\W_])"
+    return re.sub(special, lambda x: "".join(f"&#{ord(c)};" for c in x[0]), text)
 
 
 def comparison_of(result):
@@ -185,7 +195,7 @@ def read_list(file):
     with open(file, "r") as listfile:
         for line in listfile.read().splitlines()[1:]:
             ident, name, figure = line.split("\t")[:3]
-            features.setdefault(f"{ident} : {name}", []).append(os.path.basename(figure))
+            features.setdefault(f"{literal(ident)} : {literal(name)}", []).append(os.path.basename(figure))
     return features
 
 
@@ -214,11 +224,12 @@ def named(title, paths, note=""):
 
 
 def shown(path):
-    """The chunk that shows a figure. params$root of the report is the run directory."""
+    """The chunk that shows a figure, show_figure is in the header of the report. The summary
+    workflows of both engines read the path from this line: the figures are their input."""
     height = ", out.height='600px'" if path.endswith(".pdf") else ""
     return (
         f"\n```{{r, echo=FALSE, out.width='100%'{height}, fig.align='center'}}\n"
-        f"knitr::include_graphics(file.path(params$root, {json.dumps(path, ensure_ascii=False)}), rel_path=FALSE)\n"
+        f"show_figure({json.dumps(path, ensure_ascii=False)})\n"
         "```\n\n***\n"
     )
 
@@ -226,10 +237,9 @@ def shown(path):
 def figure_section(results, published):
     """Figures of a comparison or of the data set, and a tab per list of features"""
     lists = {x["name"]: (file, read_list(x["path"])) for file, x in sorted(results.items()) if x["kind"] == "list"}
-    listed = {figure for _file, features in lists.values() for figures in features.values() for figure in figures}
     figures = dict()
     for file, result in sorted(results.items(), key=lambda x: (x[1]["name"].lower(), x[0])):
-        if result["kind"] == "figure" and file not in listed:
+        if result["kind"] == "figure":
             figures.setdefault((result["name"], file.rsplit(".", 1)[0]), []).append(published(file))
     lines = list()
     if figures:
@@ -298,16 +308,12 @@ def create_Rmd(files, directory, output, env):
         # DTU quantifies the reads itself, without MAPPING the combination is empty
         lines.append(f"\n## {tool}{' ' + aset if aset else ''} {{.tabset}}\n\n### {combi or 'no MAPPING'} {{.tabset}}\n")
         own = {file: x for file, x in results.items() if (x["tool"], x["combi"]) == (tool, combi)}
-        # every comparison has a table, a figure of a single feature goes to its comparison
-        tested = {comparison_of(x) for x in own.values() if x["kind"] == "table"}
         tabs = dict()
         for file, x in own.items():
-            tab = comparison_of(x)
-            if tab not in tested:
-                tab = max([y for y in tested if tab.startswith(y + "_")], key=len, default=tab)
-            tabs.setdefault(tab, dict())[file] = x
+            if not (x["kind"] == "figure" and FEATURE_FIGURE.fullmatch(x["name"])):
+                tabs.setdefault(comparison_of(x), dict())[file] = x
         for comparison, part in sorted(tabs.items(), key=lambda x: (x[0] == "DataSet", x[0])):
-            lines.append(f"\n#### {comparison} {{.tabset}}\n")
+            lines.append(f"\n#### {literal(comparison)} {{.tabset}}\n")
             # tested with a fixed BCV: said before anything of it is shown
             for marker in [x for x in part if part[x]["name"] == FIXED_BCV_MARKER]:
                 lines.append("\n" + fixed_bcv_note(published(marker)))
