@@ -437,6 +437,45 @@ def test_values_that_give_the_same_commands_do_not_differ(step, tool, ko, wt, ha
     assert resolve(config, step, engine)["run"]["options"] == handed_on
 
 
+@pytest.mark.parametrize("step, tool, reads", [
+    ("COUNTING", "salmon", True), ("COUNTING", "kallisto", True), ("COUNTING", "simpleaf", False),
+    ("DTU", "spit", True), ("COUNTING", "oarfish", False), ("DE", "edger", False),
+])
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+def test_decoys_are_compared_where_the_tool_reads_one(step, tool, reads, engine):
+    config = two({"DECOY": {tool: "one"}}, {"DECOY": {tool: "two"}}, step, tool)
+    if reads:
+        with pytest.raises(ConfigError, match=r"DECOY \(T/ko: one; T/wt: two\)"):
+            resolve(config, step, engine)
+        config[step][ID]["ko"][tool]["DECOY"] = "two"
+        assert resolve(config, step, engine)["run"]["decoy"] == "two"
+    else:
+        assert "decoy" not in resolve(config, step, engine)["run"]
+
+
+@pytest.mark.parametrize("step, tool, section, refused", [
+    ("COUNTING", "salmon", "COUNTING", ("smk", "nf")), ("COUNTING", "salmon", "SETTINGS", ("smk",)),
+    ("COUNTING", "simpleaf", "COUNTING", ("nf",)), ("COUNTING", "simpleaf", "SETTINGS", ()),
+    ("DTU", "drimseq", "DTU", ("smk", "nf")), ("DTU", "drimseq", "SETTINGS", ("smk", "nf")),
+    ("COUNTING", "countreads", "COUNTING", ()),
+])
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+def test_indices_are_compared_where_the_header_looks_for_one(step, tool, section, refused, engine):
+    config = changed(two("paired", "paired", step, tool), section, ID, "ko", "INDEX", value="one.idx")
+    if engine in refused:
+        with pytest.raises(ConfigError, match=r"INDEX \(T/ko: one.idx; T/wt: not set\)"):
+            resolve(config, step, engine)
+    else:
+        assert resolve(config, step, engine)["run"].get("index") is None
+
+
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+def test_dtu_without_salmon_reads_no_decoy(engine):
+    config = two({"DECOY": {"spit": "one"}}, "paired", "DTU", "spit",
+                 options={x: {"COUNTTOOL": "oarfish"} for x in ("ko", "wt")})
+    assert "decoy" not in resolve(config, "DTU", engine)["run"]
+
+
 @pytest.mark.parametrize("engine", list(mr.ENGINES))
 def test_de_on_peaks_compares_the_conditions_with_a_de_sample(engine):
     config = with_inputs()
@@ -489,6 +528,13 @@ def test_the_nextflow_template_for_de_on_peaks_reads_layout_and_quant_per_sample
     (run,) = mr.post_runs(config, "DE")
     per_sample, _ = mr.tool_keys(config, run, "nf", {"T/ko": {"options": {}}})
     assert {{"quant": "options.QUANT"}.get(x, x) for x in read} == per_sample - {"stranded"} == {"paired", "options.QUANT"}
+
+
+@pytest.mark.parametrize("step, tool", ROWS)
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+def test_a_row_says_whether_the_template_reads_a_decoy(step, tool, engine):
+    reads = bool(re.search(r"\$decoy|params\.decoy", template(step, tool, engine)))
+    assert reads == ("decoy" not in mr.TOOL_KEYS[step][tool]["unread"])
 
 
 def test_the_defaults_of_options_are_those_of_the_nextflow_templates():
