@@ -103,6 +103,12 @@ def test_counts_of_single_end_reads_after_a_deduplication(tmp_path, counting, to
     assert _counts(tables / "ip1_mapped_sorted.counts.gz")["ip1_mapped_sorted.bam"] == "7"
     assert "Assigned\t7" in (tables / "ip1_mapped_sorted.counts.summary").read_text()
 
+    # a sample without one of its BAM files is an error, not a sample without these counts
+    (tmp_path / f"MAPPED/star-{tool}/{tas.ID}/wt/ip10_mapped_sorted_unique.bam").unlink()
+    done = run()
+    assert done.returncode != 0
+    assert re.search("no file found for sample 'E/wt/ip10' with '.*_mapped_sorted_unique.bam'", done.stdout + done.stderr)
+
 @pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
 @pytest.mark.parametrize("layout", ["paired", "singlecell"])
 def test_both_reads_of_a_sample_are_counted(tmp_path, counting, layout, engine):
