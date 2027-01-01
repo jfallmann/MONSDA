@@ -392,6 +392,12 @@ MIXES = {
     "salmon reads SETTINGS, not the step": (
         lambda: two("paired", "single", "COUNTING", "salmon", SEQUENCING="paired"), "COUNTING",
         "the read layout of SETTINGS (T/ko: paired; T/wt: single)"),
+    "salmon on BAM files reads no layout and no index": (
+        lambda: two({"SEQUENCING": "paired,rf", "DECOY": {"salmon": "one"}}, "single", "COUNTING", "salmon", options={
+            "ko": {"BAM": "genome", "INDEX": "-k 25"}, "wt": {"BAM": "genome"}}), "COUNTING", None),
+    "salmon, BAM next to FASTQ files": (
+        lambda: two("paired", "single", "COUNTING", "salmon", options={"ko": {"BAM": "genome"}}), "COUNTING",
+        "the read layout of SETTINGS (T/ko: paired; T/wt: single) and in OPTIONS.BAM (T/ko: genome; T/wt: not set)"),
     "oarfish reads no layout": (lambda: two("paired,rf", "single", "COUNTING", "oarfish"), "COUNTING", None),
     "ucsc, strandedness": (lambda: two("paired,rf", "paired,fr", "TRACKS", "ucsc"), "TRACKS",
                            "the strandedness (T/ko: rf; T/wt: fr)"),

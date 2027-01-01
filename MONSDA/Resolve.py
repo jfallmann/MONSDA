@@ -184,13 +184,15 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
 
     The row of the tool in TOOL_KEYS and what depends on the options of the run:
 
-    - DE on consensus peaks takes the read layout per sample from the PEAKS
-      run, in both engines also QUANT, and reads no annotation.
     - DE, DEU and DAS read no layout when no condition counts with
       featureCounts, DTU no DECOY and INDEX when none counts with salmon.
+    - salmon of COUNTING reads no layout and no index when it quantifies from
+      the BAM files of the mapper (BAM in OPTIONS).
     - STAR-Fusion reads the layout of the FASTQ files in FASTQ mode only.
     - ucsc reads the read layout only for an rf library, to flip the reads by
       mate.
+    - DE on consensus peaks takes the read layout per sample from the PEAKS
+      run, in both engines also QUANT, and reads no annotation.
 
     Parameters
     ----------
@@ -215,6 +217,10 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
         x.get("COUNTTOOL") not in (None, "", _COUNTTOOL[run.step]) for x in options
     ):
         unread.update(_INDEX if run.step == "DTU" else LAYOUT)
+    if (run.step, run.tool) == ("COUNTING", "salmon") and all(
+        str(x.get("BAM") or "").lower() in ("transcriptome", "genome") for x in options
+    ):
+        unread.update(RAWLAYOUT + _INDEX + ("options.INDEX",))
     if (run.step, run.tool) == ("FUSIONS", "starfusion") and not any(
         _effective(run, engine, "options.FASTQ", x.get("FASTQ")) for x in options
     ):
@@ -549,9 +555,9 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
     ------
     ConfigError
         if the conditions of the run differ in a key that the tool takes once
-        (tool_keys), naming step, tool, keys, conditions and values. For DE on
-        consensus peaks a condition without a DE sample is not compared.
-        Also for a SEQUENCING that is no text
+        (tool_keys), naming step, tool, keys, conditions and values, and for a
+        SEQUENCING that is no text. For DE on consensus peaks a condition
+        without a DE sample is not compared
     """
     cond = resolve_conditions(config, run, mapper)
     once = _once(config, run, cond, engine)
