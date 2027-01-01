@@ -93,8 +93,9 @@ def test_bam_to_fastq_layout(raw):
     pool = _bam_pool(raw, "8B +T", single)
     assert pool["bam_fastqs"] == ["I1.fq.gz", "R1.fq.gz"]
 
-    # FASTQ pools carry no BAM fields
+    # FASTQ pools carry no BAM fields, only the check of the inputs is added
     fq = md.demux_job_manifest(_demux_config({"lane1": _fq_pool()}, PAIRED), "fqtk")
+    assert "finish_check" in fq["lane1"].pop("input_check")
     assert fq == md.demux_manifest(_demux_config({"lane1": _fq_pool()}, PAIRED), "fqtk")
 
 
@@ -241,7 +242,7 @@ def test_make_demux_one_job_per_tool(raw, mw):
     assert conf["SETTINGS"] == cfg["SETTINGS"] and conf["DEMUX"] == cfg["DEMUX"]
     man = json.loads(mfile.read_text())
     assert sorted(man) == ["lane1", "lane2"]
-    assert man == md.demux_manifest(cfg, "fqtk")
+    assert man == md.demux_job_manifest(cfg, "fqtk")
     text = Path(smko).read_text()
     assert "rule themall:" in text and "rule demux_fqtk:" in text and "rule demux_link:" in text
     assert text.index("rule themall:") < text.index("rule demux_link:")

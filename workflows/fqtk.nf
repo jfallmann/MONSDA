@@ -33,7 +33,11 @@ process demux_fqtk{
     printf '%s' '${sheet}' > \$out/samples.tsv
     bam='${bam}'; fqdir=bam2fastq; threads=${task.cpus}
     ${conv}
-    $DEMUXBIN demux --inputs ${demux_inputs(pool, inputs)} --read-structures ${p.read_structures.join(' ')} --sample-metadata \$out/samples.tsv --output \$out --max-mismatches ${p.mismatches} --threads ${fqthreads} ${p.extra} >> \$log 2>&1
+    ${p.input_check}
+    start_check ${demux_inputs(pool, inputs)}
+    rc=0
+    $DEMUXBIN demux --inputs ${demux_inputs(pool, inputs)} --read-structures ${p.read_structures.join(' ')} --sample-metadata \$out/samples.tsv --output \$out --max-mismatches ${p.mismatches} --threads ${fqthreads} ${p.extra} >> \$log 2>&1 || rc=\$?
+    finish_check fqtk ${demux_inputs(pool, inputs)}
     ${demux_finish(pool, '{id}.R{read}.fq.gz')}
     rm -rf \$fqdir
     """
