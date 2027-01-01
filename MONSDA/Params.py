@@ -821,8 +821,11 @@ def prepare_lane_split_fastqs(config: dict, max_workers: Optional[int] = None) -
                     continue
                 targets.add(target)
                 if os.path.exists(target):
-                    # a merged file is as large as its parts together
-                    if os.path.getsize(target) != sum(map(os.path.getsize, candidates)):
+                    # a merged file is as large as its parts together: all files, or those left
+                    # of the lanes an earlier paired-end run merged
+                    candidates = list(filter(os.path.exists, candidates))
+                    parts = (candidates, _filter_lane_files_when_merged_exists(candidates))
+                    if candidates and os.path.getsize(target) not in [sum(map(os.path.getsize, x)) for x in parts]:
                         log.warning(
                             logid
                             + f"{target} exists and is used as it is, these files are ignored: "
@@ -1097,7 +1100,9 @@ def get_condition_samples(config: dict, conditions: list, subwork: str = None) -
 
 @check_run
 def check_samples(config: dict) -> bool:
-    """Check if all samples are available in FASTQ folder
+    """Check if all samples are available in FASTQ folder, with both reads if they have two
+
+    An empty file counts as missing.
 
     Parameters
     ----------
@@ -1118,9 +1123,10 @@ def check_samples(config: dict) -> bool:
         log.debug(logid + "SAMPLECHECK: " + str(matched))
         found = defaultdict(set)
         for path, sample in matched.items():
-            found[sample].add(_parse_fastq_name(path, sample).read)
+            if os.path.exists(path) and os.path.getsize(path):
+                found[sample].add(_parse_fastq_name(path, sample).read)
         sequencing = str(mu.sub_dict(config["SETTINGS"], search).get("SEQUENCING") or "")
-        mates = {1, 2} if "paired" in sequencing.split(",")[0] else set()
+        mates = {1, 2} if sequencing.split(",")[0] in ("paired", "singlecell") else set()
         if any(not found[sample] or not mates <= found[sample] for sample in samples):
             return False
     return True

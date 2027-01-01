@@ -371,7 +371,7 @@ def test_only_a_tool_that_the_generators_would_run_is_looked_at(rundir, tree_pat
         (rundir / "FASTQ" / "Ecoli" / condition).mkdir(parents=True)
         for sample in leaf["SAMPLES"]:
             for read in ("", "_R1", "_R2"):
-                (rundir / "FASTQ" / "Ecoli" / condition / f"{sample}{read}.fastq.gz").touch()
+                (rundir / "FASTQ" / "Ecoli" / condition / f"{sample}{read}.fastq.gz").write_text("x")
     mw.check_tool_templates(config, nextflow=True)
     mw.check_tool_templates(config)
 

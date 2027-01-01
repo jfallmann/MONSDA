@@ -413,10 +413,12 @@ def _fetch_first_stage(config, logid) -> list | None:
     """Samples the FETCH stage will download, or None if their FASTQ files are all there.
 
     A Snakemake run that was killed leaves half written files, its markers are the only sign
-    of that: their names are the paths in base64, and RkFTVFEv is FASTQ/. Snakemake then
-    stops at the FETCH workflow and names the files.
+    of that: their names are the paths in base64, and RkFTVFEv is FASTQ/. A name that is too
+    long for a file is split into directories with an @. Snakemake then stops at the FETCH
+    workflow and names the files.
     """
-    if mp.check_samples(config) and not glob.glob(".snakemake/incomplete/RkFTVFEv*"):
+    incomplete = any(glob.glob(".snakemake/incomplete/" + x) for x in ("RkFTVFEv*", "@RkFTVFEv*/*"))
+    if mp.check_samples(config) and not incomplete:
         log.info(logid + "All SAMPLES already available, skipping FETCH process")
         return None
     return mp.download_samples(config)
