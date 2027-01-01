@@ -447,6 +447,8 @@ def test_groups_of_another_library_are_the_warning_of_monsda(tmp_path, rundir):
 def test_without_monsda_the_validator_says_what_it_leaves_out(tmp_path, rundir):
     (tmp_path / "MONSDA").mkdir()
     (tmp_path / "MONSDA" / "__init__.py").write_text(f"__version__ = {_base()['VERSION']!r}\n")
+    # a module of its own: of an editable install python finds the real one behind this package
+    (tmp_path / "MONSDA" / "Resolve.py").write_text("raise ModuleNotFoundError(__name__)\n")
     code, out = _validate_text(tmp_path, rundir, json.dumps(_base()), PYTHONPATH=str(tmp_path))
     assert code == 0 and "Could not ask MONSDA" in out, out
 
