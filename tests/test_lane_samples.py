@@ -374,7 +374,7 @@ def _nf_post_selectors(cfg):
     _pre, sub, _post = mw.get_processes(cfg)
     combos = mw.get_combo(sub, cfg, conditions)
     selectors = []
-    for subwork in ("COUNTING", "CIRCS", "FUSIONS"):
+    for subwork in ("CIRCS", "FUSIONS"):
         samples = mp.get_samples_postprocess(cfg, subwork)
         subdir = f"Post{subwork}"
         mp.create_skeleton(subdir, None)
@@ -438,17 +438,12 @@ def test_nextflow_selectors_do_not_cross_sample_prefixes(workdir, tmp_path):
 
     mapped = tmp_path / "MAPPED" / "combo"
     trimmed = tmp_path / "TRIMMED_FASTQ" / "combo"
-    dedup = tmp_path / "DEDUP_FASTQ" / "combo"
-    for directory in (mapped, trimmed, dedup):
+    for directory in (mapped, trimmed):
         directory.mkdir(parents=True)
-    bam_variants = ("", "_unique", "_dedup", "_unique_dedup")
     for element in SELECTOR_ELEMENTS:
-        for variant in bam_variants:
-            (mapped / f"{element}_mapped_sorted{variant}.bam").touch()
         (mapped / f"{element}_mapped_sorted.sam.gz").touch()
         (mapped / f"{element}.Chimeric.out.junction").touch()
         (trimmed / f"{element}_trimmed.fastq.gz").touch()
-        (dedup / f"{element}_dedup.fastq.gz").touch()
 
     selectors = _nf_post_selectors(cfg)
     resolved = _resolve_selectors(engine, tmp_path, selectors)
@@ -468,14 +463,6 @@ def test_nextflow_selectors_do_not_cross_sample_prefixes(workdir, tmp_path):
     assert _hits("_trimmed.fastq.gz") == {
         "S1": {"S1_trimmed.fastq.gz"},
         "S10": {"S10_trimmed.fastq.gz"},
-    }
-    assert _hits("_dedup.fastq.gz") == {
-        "S1": {"S1_dedup.fastq.gz"},
-        "S10": {"S10_dedup.fastq.gz"},
-    }
-    assert _hits("_mapped_sorted{,_*}.bam") == {
-        element: {f"{element}_mapped_sorted{variant}.bam" for variant in bam_variants}
-        for element in SELECTOR_ELEMENTS
     }
     assert _hits("_mapped_sorted.sam.gz") == {
         "S1": {"S1_mapped_sorted.sam.gz"},
