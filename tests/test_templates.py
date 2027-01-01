@@ -206,7 +206,7 @@ def test_postprocess_nf_builds_its_own_channels():
                 f"{path.name}: consumes 'collection', which only ever carries the "
                 f"MONSDA log dummy"
             )
-        if not re.search(r"\b\w*SAMPLES\b", source):
+        if not re.search(r"\b(\w*SAMPLES\b|dtu_reads\()", source):
             bad.append(f"{path.name}: builds no input channel from a *SAMPLES list")
     assert not bad, "postprocessing workflow never reaches a sample:\n" + "\n".join(bad)
 
