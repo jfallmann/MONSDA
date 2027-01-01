@@ -1925,6 +1925,11 @@ Counting and differential analyses:
   Until now this was so for PEAKS with ``macs2`` or ``macs3`` only, no workflow was
   generated for any other step. A comparison of DE, DEU, DAS or DTU that loses a group this
   way stops MONSDA at startup, see :ref:`config-startup-checks`.
+* Nextflow, summary report: ``REPORTS/SUMMARY/SUMMARY.html`` is written after every run of DE, DEU,
+  DAS or DTU, and it shows its figures. Until now the run ended without an error and without a
+  report if there was no figure or no ``.tsv.gz`` table, as after a run of DIEGO alone. A report that
+  was written named its figures without their directory and came without its style sheets and
+  scripts (``SUMMARY_files``): a browser shows it without figures and tabs.
 
 Tracks and peaks:
 

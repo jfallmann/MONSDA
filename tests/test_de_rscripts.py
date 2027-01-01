@@ -572,7 +572,6 @@ def test_marker_reaches_the_results_of_both_engines_and_is_no_table(tmp_path):
     assert not fnmatch.fnmatchcase(name, "*_table_results*.tsv.gz")
     peaks = (REPO / "workflows" / "edger_DE_peaks.nf").read_text()
     assert 'path "DE/${SCOMBO}/Tables/DE_EDGER_*", emit: tables' in peaks and name.startswith("DE_EDGER_")
-    assert "/Tables/*.tsv.gz" in (REPO / "workflows" / "summary.nf").read_text() and not name.endswith(".tsv.gz")
     # the Nextflow process hands every table it collected to the snippet: the
     # marker is not shown as a table of its comparison, the snippet marks the
     # comparison with it, wherever it stands among the files

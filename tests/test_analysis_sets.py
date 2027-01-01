@@ -1080,6 +1080,10 @@ def test_summary_collects_the_snippets_in_a_fixed_order(tmp_path, monkeypatch):
             snippet = tmp_path / "REPORTS/SUMMARY/RmdSnippets" / combo / f"{name}.Rmd"
             snippet.parent.mkdir(parents=True, exist_ok=True)
             snippet.write_text(f"# {step} {{.tabset}} \n\n## {name} {combo}\n\ntext of {name}\n")
+    # the Nextflow templates name their files without the directory, the rules with it
+    with open(tmp_path / "REPORTS/SUMMARY/RmdSnippets/star/dexseq_DEU.Rmd", "a") as snippet:
+        snippet.write("DEU_X_star_a-vs-b_table_results.tsv.gz\nfig.1 <- 'DEU_X_star_a-vs-b_figure_MA.png'\n"
+                      "fig.1 <- '/run/DEU/star/dexseq_DEU/Figures/DEU_X_star_a-vs-b_figure_MA.png'\n")
     lines = "".join(mw._summary_snippets(["header\n"], ["star", "hisat2", "star"]))
     assert lines.startswith("header\n")
     headings = [x[2:].strip() for x in lines.splitlines() if x.startswith("# ") or x.startswith("## ")]
@@ -1089,6 +1093,12 @@ def test_summary_collects_the_snippets_in_a_fixed_order(tmp_path, monkeypatch):
         "Differential Exon Usage {.tabset}", "dexseq_DEU star",
     ]
     assert lines.count("text of ") == 6
+    results = tmp_path / "DEU/star/dexseq_DEU"
+    assert lines.splitlines()[-3:] == [
+        f"{results}/Tables/DEU_X_star_a-vs-b_table_results.tsv.gz",
+        f"fig.1 <- '{results}/Figures/DEU_X_star_a-vs-b_figure_MA.png'",
+        "fig.1 <- '/run/DEU/star/dexseq_DEU/Figures/DEU_X_star_a-vs-b_figure_MA.png'",
+    ]
 
 
 def test_summary_snippet_of_every_template_lies_below_the_directory_of_the_set():

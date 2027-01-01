@@ -469,6 +469,7 @@ def test_track_hub_of_the_template_comes_from_the_parameters():
 
 SETS = {"sigma": ("wt", "ko"), "b": ("fnr", "inp")}
 BAMTYPE = "sorted_unique"
+FIGURE = re.compile(r"(?m)^fig\.\d+ <- '([^']+)'")
 # the rendering of the summary: every figure the report includes has to be a file where it
 # is rendered, as for knitr; the report lists what was staged for it
 FAKE_SUMMARY = r"""#!/usr/bin/env bash
@@ -478,6 +479,7 @@ if [[ "$1" == --vanilla && "$2" == -e ]]; then
         [[ -s "$fig" ]] || { echo "fake rmarkdown: cannot find the file $fig" >&2; exit 1; }
     done < <(grep -oE "^fig\.[0-9]+ <- '[^']+'" summary.Rmd | sed -E "s/^fig\.[0-9]+ <- '//; s/'$//")
     { grep -E "^#+ " summary.Rmd; find -L . -type f \( -name '*.png' -o -name '*.pdf' -o -name '*.tsv.gz' \) | sort; } > SUMMARY.html
+    mkdir SUMMARY_files; echo style > SUMMARY_files/report.css
     exit 0
 fi
 """
@@ -598,52 +600,46 @@ def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypat
     assert "## DESEQ2 sigma  {.tabset} " in report and "## DESEQ2 b  {.tabset} " in report
     # the log of the rendering is published where the rule make_rmd of Snakemake writes it
     assert (nf / "LOGS/REPORTS/SUMMARY/SUMMARY/summary/make_rmd.log").is_file()
-    # the figures and tables of both sets were staged, none replaced the one of the other set
-    onfile = [x for x in published if re.search(r"/(Figures/.*\.(png|pdf)|Tables/.*\.tsv\.gz)$", x)]
-    staged = [x for x in report if x.startswith("./figs/") or x.startswith("./tables/")]
-    assert len(staged) == len(onfile) and len(onfile) == 2 * len([x for x in onfile if "deseq2_DE-sigma" in x])
-    ma = [x for x in staged if x.endswith("/DE_DESEQ2_star_wt-vs-ko_figure_MA.png")]
-    assert len(ma) == 2 and ma[0] != ma[1]
-    # a name that two sets share is not staged under the name alone
-    assert "./DE_DESEQ2_star_wt-vs-ko_figure_MA.png" not in report
+    # the figures the report names are staged and no other file, none replaces the one of the other set
+    named = [os.path.basename(x) for x in FIGURE.findall(rmd)]
+    assert sorted(os.path.basename(x) for x in report if x.startswith("./")) == sorted(named)
+    assert named.count("DE_DESEQ2_star_wt-vs-ko_figure_MA.png") == 2
 
 
 @pytest.mark.engine
-def test_summary_keeps_the_plain_names_of_gene_mode(tmp_path, bindir, monkeypatch, tree_paths):
-    """The snippets of the gene mode templates name the staged files by their names alone
-    (rendered in the directory of the task): such a name stays where only one file has it."""
+def test_summary_is_rendered_from_the_results_of_its_snippets(tmp_path, bindir, monkeypatch, tree_paths):
+    """A snippet of the Nextflow templates names its files without their directory. The report
+    shows those of its own analysis, whatever else is there, and is rendered without a figure
+    as well. A figure that is missing stops the run with its name."""
     monkeypatch.chdir(tmp_path)
     config = tas.with_de(tas.cfg(), counton=None)
     tas._fastq(tmp_path, monkeypatch, config)
     mp.create_skeleton("SubFlows", None)
-    for tool in ("deseq2_DE", "edger_DE"):
-        figs = tmp_path / "DE" / "star" / tool / "Figures"
-        figs.mkdir(parents=True)
-        (figs / f"DE_{tool}_star_wt-vs-ko_figure_MA.png").write_text("picture\n")
-        tabs = tmp_path / "DE" / "star" / tool / "Tables"
-        tabs.mkdir(parents=True)
-        (tabs / f"DE_{tool}_star_wt-vs-ko_table_results.tsv.gz").write_bytes(gzip.compress(b"x\n"))
-        snippet = tmp_path / "REPORTS/SUMMARY/RmdSnippets/star" / f"{tool}.Rmd"
-        snippet.parent.mkdir(parents=True, exist_ok=True)
-        snippet.write_text(f"# Differential Gene Expression {{.tabset}} \n\n## {tool}  {{.tabset}} \n\n"
-                           f"fig.1 <- 'DE_{tool}_star_wt-vs-ko_figure_MA.png'\n")
     combos = mw.get_combo(mw.get_processes(config)[1], config, mp.get_conditions(config))
-    jobs = mw.nf_make_summary(config, "SubFlows", "INFO", combinations=combos)
-    done = dnr._nextflow(tmp_path, bindir, jobs[0])
+    snippet = tmp_path / "REPORTS/SUMMARY/RmdSnippets/star/deseq2_DE.Rmd"
+    snippet.parent.mkdir(parents=True)
+    figure, html = "DE_DESEQ2_star_wt-vs-ko_figure_MA.png", tmp_path / "REPORTS/SUMMARY/SUMMARY.html"
+
+    def report(*lines):
+        html.unlink(missing_ok=True)
+        snippet.write_text("\n".join(["# Differential Gene Expression", *lines, ""]))
+        jobs = mw.nf_make_summary(config, "SubFlows", "INFO", combinations=combos)
+        return dnr._nextflow(tmp_path, bindir, jobs[0])
+
+    done = report("DE_DESEQ2_star_wt-vs-ko_table_results.tsv.gz")
     assert done.returncode == 0, done.stdout + done.stderr
-    report = (tmp_path / "REPORTS/SUMMARY/SUMMARY.html").read_text().splitlines()
-    for tool in ("deseq2_DE", "edger_DE"):
-        assert f"./DE_{tool}_star_wt-vs-ko_figure_MA.png" in report
-        assert f"./DE_{tool}_star_wt-vs-ko_table_results.tsv.gz" in report
-    # two sets with a file of the same name: neither is staged under the name alone, a
-    # snippet that names it that way stops the rendering instead of showing the other set
-    for setname in ("a", "b"):
-        figs = tmp_path / "DE" / "star" / f"deseq2_DE-{setname}" / "Figures"
-        figs.mkdir(parents=True)
-        (figs / "DE_deseq2_DE_star_wt-vs-ko_figure_MA.png").write_text(f"picture of {setname}\n")
-    jobs = mw.nf_make_summary(config, "SubFlows", "INFO", combinations=combos)
-    done = dnr._nextflow(tmp_path, bindir, jobs[0])
-    assert done.returncode != 0
-    # the template sends what the rendering says to the log of the task
-    said = "".join(path.read_text() for path in (tmp_path / "work").glob("*/*/log"))
-    assert "cannot find the file DE_deseq2_DE_star_wt-vs-ko_figure_MA.png" in said
+    assert html.read_text().splitlines() == ["# Differential Gene Expression"]
+    assert (tmp_path / "REPORTS/SUMMARY/SUMMARY_files/report.css").is_file()
+
+    done = report(f"fig.1 <- '{figure}'")
+    assert done.returncode != 0 and figure in done.stdout + done.stderr
+
+    for directory in ("star/deseq2_DE", "star/deseq2_DE-old", "star-picard/deseq2_DE"):
+        path = tmp_path / "DE" / directory / "Figures" / figure
+        path.parent.mkdir(parents=True)
+        path.write_text("picture\n")
+    done = report(f"fig.1 <- '{figure}'")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert [x for x in html.read_text().splitlines() if x.startswith("./")] == [f"./figs/1/{figure}"]
+    [named] = FIGURE.findall((tmp_path / "REPORTS/SUMMARY/summary.Rmd").read_text())
+    assert named == str(tmp_path / "DE/star/deseq2_DE/Figures" / figure)

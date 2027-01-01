@@ -2661,6 +2661,10 @@ def _make_post_set(
     return jobs
 
 
+# a line of a snippet that names a figure or table without its directory
+_RESULT_NAME = re.compile(r"(fig\.\d+ <- ')?([^/'\s]+_(figure|table)_[^/'\s]+)('?\s*)")
+
+
 def _summary_snippets(lines, envlist):
     """lines of the summary report with the snippets of all combinations
 
@@ -2669,6 +2673,11 @@ def _summary_snippets(lines, envlist):
     (tool and analysis set) and then by the combination: the tabs of the
     report are grouped and the same for every run of a config. The steps come
     in the order of their first snippet.
+
+    The snippets of the Nextflow templates name their files as they are called
+    in the directory of a task. They get the path where the files are published,
+    which the snippets of Snakemake have: <step>/<path of the snippet>/Figures or
+    Tables.
 
     Parameters
     ----------
@@ -2695,8 +2704,16 @@ def _summary_snippets(lines, envlist):
     sections = dict()
     for snippet in snippets:
         body = lines
+        run = os.path.splitext(os.path.relpath(snippet, "REPORTS/SUMMARY/RmdSnippets"))[0]
+        step = re.search(r"_(DE|DEU|DAS|DTU)(-[^/]*)?$", run)
         with open(snippet, "r") as read_file:
             for line in read_file.readlines():
+                named = _RESULT_NAME.fullmatch(line) if step else None
+                if named:
+                    path = os.path.abspath(
+                        os.path.join(step.group(1), run, named.group(3).capitalize() + "s", named.group(2))
+                    )
+                    line = (named.group(1) or "") + path + named.group(4)
                 if line.startswith("# "):
                     body = sections.setdefault(line, list())
                 else:
