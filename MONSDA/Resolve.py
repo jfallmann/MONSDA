@@ -189,7 +189,9 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
       featureCounts, DTU no layout, DECOY and INDEX when none counts with
       salmon.
     - salmon of COUNTING reads no layout and no index when it quantifies from
-      the BAM files of the mapper (BAM in OPTIONS).
+      the BAM files of the mapper (BAM in OPTIONS). Without TRIMMING in
+      WORKFLOWS Snakemake takes salmon_trim.smk, which counts the FASTQ files
+      whatever BAM says.
     - STAR-Fusion reads the layout of the FASTQ files in FASTQ mode only.
     - ucsc reads the read layout only for an rf library, to flip the reads by
       mate.
@@ -219,7 +221,8 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
         x.get("COUNTTOOL") not in (None, "", _COUNTTOOL[run.step]) for x in options
     ):
         unread.update(LAYOUT + _INDEX)
-    if (run.step, run.tool) == ("COUNTING", "salmon") and all(
+    on_bam = engine == "nf" or "TRIMMING" in str(config.get("WORKFLOWS"))
+    if (run.step, run.tool, on_bam) == ("COUNTING", "salmon", True) and all(
         str(x.get("BAM") or "").lower() in ("transcriptome", "genome") for x in options
     ):
         unread.update(RAWLAYOUT + _INDEX + ("options.INDEX",))
