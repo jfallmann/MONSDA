@@ -376,6 +376,15 @@ def _index(config: dict, run: Run, condition, engine: str):
     return next((x for x in values if x), None)
 
 
+def _differing(run: Run, engine: str, once: dict) -> dict:
+    """the keys of _once in which the conditions differ"""
+    return {
+        k: v
+        for k, v in once.items()
+        if len({_effective(run, engine, k, x) for x in v.values()}) > 1
+    }
+
+
 def _once(config: dict, run: Run, cond: dict, engine: str) -> dict:
     """{key: {condition: value}} of what the run takes once, for the conditions it compares"""
     per_sample, unread = tool_keys(config, run, engine, cond)
@@ -522,12 +531,12 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
     """
     cond = resolve_conditions(config, run, mapper)
     once = _once(config, run, cond, engine)
-    differing = {
-        k: v
-        for k, v in once.items()
-        if len({_effective(run, engine, k, x) for x in v.values()}) > 1
-    }
+    differing = _differing(run, engine, once)
     if differing:
+        # the mapper is named only if the runs of the mappers do not all differ in the same
+        others = [resolve_conditions(config, run, x) for x in post_mappers(config, run.step)]
+        others = [_differing(run, engine, _once(config, run, x, engine)) for x in others]
+        mapper = None if all(x == differing for x in others) else mapper
         raise mu.ConfigError(_differences(run, mapper, engine, differing))
     # as written by the first condition that sets the key
     once = {k: max(v.values(), key=lambda x: (x is not None, bool(x))) for k, v in once.items()}
