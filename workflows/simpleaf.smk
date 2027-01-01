@@ -12,7 +12,7 @@ rule generate_index:
     input:  fa = REFERENCE,
             anno = ANNOTATION
     output: idx = directory(expand("{refd}/INDICES/{cenv}_{unikey}", refd=REFDIR, cenv=COUNTENV, unikey=unik)),
-            idxfile = expand("{refd}/INDICES/{cenv}_{unikey}/index/info.json", refd=REFDIR, cenv=COUNTENV, unikey=unik),
+            idxfile = expand("{refd}/INDICES/{cenv}_{unikey}/index/simpleaf_index.json", refd=REFDIR, cenv=COUNTENV, unikey=unik),
             tmpfa = temp(expand("TMP/{cenv}/ref.fa", cenv=COUNTENV)),
             tmpanno = temp(expand("TMP/{cenv}/ref.gtf", cenv=COUNTENV))
     log:    expand("LOGS/{sets}/COUNTING/{cenv}/idx.log", sets=SETS, cenv=COUNTENV)
@@ -40,5 +40,6 @@ if paired == 'paired' or paired == 'singlecell':
                 mapp = COUNTBIN,
                 # a finished index comes without the home that generate_index sets up
                 afhome = os.path.join(REFDIR, "INDICES", "af_home"),
-                quantdir = lambda wildcards, output: os.path.join(str(output.ctsdir), "af_quant")
-        shell: "export ALEVIN_FRY_HOME={params.afhome}; mkdir -p {output.ctsdir} {params.afhome}; [[ -f {params.afhome}/simpleaf_info.json ]] || {params.mapp} set-paths &> {log}; {params.mapp} quant --index {input.idx}/index --reads1 {input.r1} --reads2 {input.r2} -t {threads} {params.cpara} -o {params.quantdir} &>> {log} && gzip -c {params.quantdir}/alevin/quants_mat.mtx > {output.cnts} 2>> {log}"
+                # simpleaf writes to af_quant below the directory it is given
+                quantdir = lambda wildcards, output: str(output.ctsdir)
+        shell: "export ALEVIN_FRY_HOME={params.afhome}; mkdir -p {output.ctsdir} {params.afhome}; [[ -f {params.afhome}/simpleaf_info.json ]] || {params.mapp} set-paths &> {log}; {params.mapp} quant --index {input.idx}/index --reads1 {input.r1} --reads2 {input.r2} -t {threads} {params.cpara} -o {params.quantdir} &>> {log} && gzip -c {params.quantdir}/af_quant/alevin/quants_mat.mtx > {output.cnts} 2>> {log}"
