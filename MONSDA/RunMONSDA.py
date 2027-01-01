@@ -1349,8 +1349,10 @@ def main():
         else:
             log.info("Running MONSDA version " + __version__ + " as configured")
 
-        # a name in WORKFLOWS that is no step would be left out of the run
+        # first of all that there are SETTINGS, the checks below read them, and that
+        # WORKFLOWS lists steps only, another name would be left out of the run
         try:
+            mp.check_settings(config)
             mp.check_workflow_steps(config)
         except mu.ConfigError as err:
             sys.exit("Config invalid: " + str(err))

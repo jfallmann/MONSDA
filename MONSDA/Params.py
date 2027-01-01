@@ -120,6 +120,27 @@ def check_workflow_steps(config: dict) -> None:
         raise mu.ConfigError(msg)
 
 
+def check_settings(config: dict) -> None:
+    """a config without SETTINGS stops MONSDA at startup, before anything reads them
+
+    Raises
+    ------
+    ConfigError
+        if SETTINGS is missing, empty or no object. With --samplesheet the section
+        was filled from the table before
+    """
+    settings = config.get("SETTINGS")
+    if mu.dict_inst(settings) and settings:
+        return
+    msg = (
+        f"SETTINGS is {'empty or no object' if 'SETTINGS' in config else 'missing'}. It lists the "
+        + "samples of every condition and what belongs to them. Please add it to the config, or "
+        + "fill it from a table with --samplesheet FILE"
+    )
+    log.error(scriptname + ".Params_check_settings: " + msg)
+    raise mu.ConfigError(msg)
+
+
 def table_conditions(config: dict) -> list:
     """SETTINGS leaves analysed from a quantified table (e.g. proteomics).
 

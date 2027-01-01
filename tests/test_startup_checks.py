@@ -82,6 +82,41 @@ def _records(caplog, level, text):
     ]
 
 
+# --- a config without SETTINGS -----------------------------------------------
+
+
+@pytest.mark.parametrize("args", [(), ("--save",), ("--nextflow", "--save")])
+@pytest.mark.parametrize("settings,what", [(None, "missing"), ({}, "empty or no object")])
+def test_a_config_without_settings_stops_and_names_samplesheet(
+    rundir, monkeypatch, caplog, args, settings, what
+):
+    config = _config(lambda c: c.pop("SETTINGS"))
+    if settings is not None:
+        config["SETTINGS"] = settings
+    with caplog.at_level("ERROR"):
+        message, reached = _start(rundir, monkeypatch, config, *args)
+    assert not reached
+    assert message.startswith(f"Config invalid: SETTINGS is {what}.") and "--samplesheet" in message
+    # one record, no traceback of a check that reads SETTINGS
+    [error] = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert error.endswith(message.split(": ", 1)[1])
+
+
+def test_settings_of_a_samplesheet_are_settings(rundir, monkeypatch):
+    sheet = rundir / "samples.csv"
+    lines = ["CONDITION,SAMPLE,GROUP,SEQUENCING,REFERENCE,GTF"]
+    for condition in ("WT", "KO"):
+        for name in ("ip1", "ip2", "input1", "input2"):
+            group = condition + ("_input" if name.startswith("input") else "")
+            lines.append(
+                f"Ecoli/{condition},{condition}_{name},{group},single,{REFERENCE},{ANNOTATION}"
+            )
+    sheet.write_text("\n".join(lines) + "\n")
+    config = _config(lambda c: c.pop("SETTINGS"))
+    message, reached = _start(rundir, monkeypatch, config, "--samplesheet", str(sheet), "--save")
+    assert message is None and reached
+
+
 # --- a name in WORKFLOWS that is no step --------------------------------------
 
 

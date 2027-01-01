@@ -94,6 +94,8 @@ The next key-level is the *OPTIONS* key which is where you can define additional
 The checks of single steps are described with the step (:ref:`config-sets`, :ref:`chipseq-peaks`,
 :ref:`de-on-peaks`), these hold for every config:
 
+* A config without 'SETTINGS' stops MONSDA, in a run and with ``--save``, with ``Config invalid:
+  SETTINGS is missing. ...``. They can also come from a table given with ``--samplesheet``.
 * A name in 'WORKFLOWS' that is no step of MONSDA stops MONSDA, in a run and with ``--save``,
   with ``Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA. Known steps: ...``.
   Blanks and empty entries, for example of a comma at the end, are no names.
