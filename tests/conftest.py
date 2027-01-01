@@ -108,6 +108,7 @@ def raw(tmp_path, monkeypatch):
 def mw(monkeypatch):
     """MONSDA.Workflows reading the templates and envs of this tree."""
     pytest.importorskip("snakemake")
+    os.makedirs("LOGS", exist_ok=True)  # the import opens LOGS/MONSDA.log
     import MONSDA.Workflows as workflows
 
     monkeypatch.setattr(workflows, "workflowpath", str(ROOT / "workflows"))

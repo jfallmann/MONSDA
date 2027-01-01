@@ -210,6 +210,7 @@ Inputs
 * **FASTQ**: all tools; list the read files and index files in the order of the read structures.
 * **Unaligned BAM** (facility BAM): fqtk and multx convert it with ``samtools fastq`` inside the same job, the index read is taken from the ``BC`` tag. Reading the index from the BC tag is still to be confirmed on a real facility BAM.
 * **Run folder**: bcl-convert and bcl2fastq read the BCL files directly. MONSDA writes the sample sheet for the pool (``SubSnakes/`` or ``SubFlows/``, ``PreDEMUX_<pool>_SampleSheet.csv``) and names the samples ``S1`` to ``Sn`` for the tool, so sample names never reach the tool. Barcodes inline in a non-index read are not supported yet for BCL tools. In a hand-written ``READ_STRUCTURE`` each index read holds at most one ``B`` segment and no ``T`` segment, and the first barcode segment has to be in the first index read (i7): the sheet takes the segments in order as ``Index`` and ``Index2``, a barcode in index read 2 only is rejected.
+* All inputs of a pool have to be complete and to have the same number of reads, else the job fails with an ``ERROR`` line that names the pool and, for multx and a BAM, the file. fqtk checks this itself. fastq-multx does not, so MONSDA reads the inputs a second time next to it and compares the number of reads.
 * multx accepts only whole index reads (``<n>B`` reads) or a leading inline barcode of R1 (``<n>B+T``); inline barcodes are demultiplexed in two passes, the second one retries the unmatched reads after trimming their first base, which rescues barcodes shifted by one base. Everything else needs fqtk.
 
 Outputs
@@ -1919,7 +1920,17 @@ Tracks and peaks:
   MAPPING take from ``MAPPING``. Until now a Snakemake run of TRACKS with such a value ended
   with a ``MissingInputException`` for the BED files.
 
-.. DEMUX:
+DEMUX:
+
+* fastq-multx: a pool fails if one of its input files is missing, cut off or damaged, or if the
+  files do not have the same number of reads. The ``ERROR`` line names the pool and the file.
+  Until now a pool whose barcode file (the first index read, or R1 with an inline barcode) was cut
+  off or shorter than the others ended without an error and with a part of its reads. The FASTQ
+  files of such a pool count as finished and are not made again. An older run can be checked with
+  its log: the ``total`` in ``LOGS/DEMUX/<pool>/multx.log`` has to be the number of reads in R1
+  (with an inline barcode the first ``total``).
+* fqtk and fastq-multx: a pool fails at once if its unaligned BAM is cut off. Until now
+  ``samtools fastq`` either wrote the reads up to the cut without an error or did not end.
 
 Startup checks (see :ref:`config-startup-checks`):
 
