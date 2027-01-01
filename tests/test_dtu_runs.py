@@ -132,7 +132,7 @@ RUNS = {
 }
 
 
-@pytest.mark.parametrize("engine", ["smk"])
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
 @pytest.mark.parametrize("run", RUNS)
 def test_every_sample_is_quantified_from_its_reads(tmp_path, bindir, monkeypatch, tree_paths, run, engine):
     tool, layout, before, reads, entry, ends = RUNS[run]
@@ -156,3 +156,36 @@ def test_samples_of_two_conditions_can_have_the_same_name_with_snakemake(tmp_pat
     done, found = _run(config, tmp_path, bindir, monkeypatch, "smk")
     assert done.returncode == 0, done.stdout + done.stderr
     assert [found[f"dexseq_DTU/salmon/E/{x}/quant.sf.gz"] for x in ("a/s1", "b/s1")] == ["a/s1 of FASTQ\n", "b/s1 of FASTQ\n"]
+
+
+@pytest.mark.engine
+@pytest.mark.parametrize("before,reads,gone", [
+    (None, "FASTQ", "FASTQ/E/b/b1_R2.fastq.gz"), ({"TRIMMING": "cutadapt"}, "FASTQ", "TRIMMED_FASTQ/cutadapt/E/a/a1_R1_trimmed.fastq.gz")])
+def test_missing_reads_stop_nextflow_with_their_names(tmp_path, bindir, monkeypatch, tree_paths, before, reads, gone):
+    config = _dtu(tmp_path, bindir, "dexseq", before=before, reads=reads)
+    save = tsr._save
+    def unlink_after_save(*args):  # the names of the samples come from the files in FASTQ
+        calls = save(*args)
+        (tmp_path / gone).unlink(missing_ok=True)
+        return calls
+    monkeypatch.setattr(tsr, "_save", unlink_after_save)
+    done, found = _run(config, tmp_path, bindir, monkeypatch, "nf")
+    assert done.returncode != 0 and gone in done.stdout + done.stderr, done.stdout + done.stderr
+    assert not [x for x in found if "_table_" in x]
+
+
+@pytest.mark.engine
+def test_long_reads_are_quantified_from_the_mapped_reads_with_both_engines(tmp_path, bindir, monkeypatch, tree_paths):
+    left = []
+    for engine in ("smk", "nf"):
+        root = tmp_path / engine
+        root.mkdir()
+        config = _dtu(root, bindir, "drimseq", "single", {"MAPPING": "star"}, "MAPPED/star", OPTIONS={"COUNTTOOL": "oarfish"})
+        done, found = _run(config, root, bindir, monkeypatch, engine)
+        assert done.returncode == 0, done.stdout + done.stderr
+        left.append({path: text for path, text in found.items() if not re.search(r"ANNOTATION|\.snakemake", path)})
+    assert left[0] == left[1]
+    assert "b/b2 of MAPPED/star" in left[1]["star/drimseq_DTU/oarfish/E/b/b2_counts.sf.gz"]
+    (root / "MAPPED/star/E/b/b2_mapped_sorted.bam").unlink()
+    done, _ = _run(config, root, bindir, monkeypatch, "nf")
+    assert done.returncode != 0 and "no file found for sample 'E/b/b2'" in done.stdout + done.stderr

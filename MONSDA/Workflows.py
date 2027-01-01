@@ -3561,6 +3561,7 @@ def nf_fetch_params(
             retconf[x + "PVAL"] = pval
             retconf[x + "LFC"] = lfc
             if x == "DTU":
+                retconf["DTUREADS"] = config.get("DTUREADS")
                 COUNTTOOL = mp.tool_params(SAMPLES[0], None, config, x, XENV)[
                     "OPTIONS"
                 ].get("COUNTTOOL", "salmon")

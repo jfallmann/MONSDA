@@ -1,6 +1,7 @@
 BINS = get_always('BINS')
 DTUENV = get_always('DTUENV')
 DTUBIN = get_always('DTUBIN')
+DTUREADS = get_always('DTUREADS')
 DTUREF = get_always('DTUREF')
 DTUREFDIR = "${workflow.workDir}/../"+get_always('DTUREFDIR')
 DTUANNO = get_always('DTUANNO')
@@ -156,40 +157,24 @@ workflow DTU{
     annofile = Channel.fromPath(DTUANNO)
 
     if (COUNTTOOL == 'salmon'){
-        TRIMSAMPLES = LONGSAMPLES.collect{
-                element -> return "${workflow.workDir}/../TRIMMED_FASTQ/${COMBO}/"+element+"_{R1,R2}*.fastq.gz"
-            }
-        trimsamples_ch =  Channel.fromPath(TRIMSAMPLES.sort())
         checkidx = file(DTUUIDX, checkIfExists: get_always('DTUFINISHED') as boolean)
 
         if (checkidx.exists()){
             idxfile = Channel.fromPath(DTUUIDX)
-            if (DTUPAIRED == 'paired'){
-                salmon_quant(idxfile.combine(trimsamples_ch.collate(2)))
-            } else{
-                salmon_quant(idxfile.combine(trimsamples_ch.collate(1)))
-            }        
+            salmon_quant(idxfile.combine(dtu_reads()))
         }
         else{
             genomefile = Channel.fromPath(DTUREF)
             salmon_idx(genomefile)
-            if (DTUPAIRED == 'paired'){
-                salmon_quant(salmon_idx.out.idx.combine(trimsamples_ch.collate(2)))
-            } else{
-                salmon_quant(salmon_idx.out.idx.combine(trimsamples_ch.collate(1)))
-            }
+            salmon_quant(salmon_idx.out.idx.combine(dtu_reads()))
         }
         quantcounts = salmon_quant.out.counts
     }
     else{
-        MAPPEDSAMPLES = LONGSAMPLES.collect{
-                element -> return "${workflow.workDir}/../MAPPED/${COMBO}/"+element+"_mapped_sorted.bam"
-            }
-        mapsamples_ch = Channel.fromPath(MAPPEDSAMPLES.sort())
         decompress_annotation_dtu(annofile)
         annogtf_dtu = decompress_annotation_dtu.out.anno_plain
         decompress_genome_dtu(Channel.fromPath(DTUREF))
-        oarfish_dtu_quant(annogtf_dtu.combine(decompress_genome_dtu.out.genome_plain).combine(mapsamples_ch.collate(1)))
+        oarfish_dtu_quant(annogtf_dtu.combine(decompress_genome_dtu.out.genome_plain).combine(sample_inputs("MAPPED/${COMBO}", "_mapped_sorted.bam")))
         quantcounts = oarfish_dtu_quant.out.counts
     }
 

@@ -1,5 +1,18 @@
 //DTU shared processes
 
+// (sample key, its reads) of all samples, from the directory of the last step before DTU that
+// writes reads
+def dtu_reads(){
+    def ends = DTUPAIRED == 'paired' ? ['_R1', '_R2'] : [PAIRED == 'paired' ? '_R1' : '']
+    def (folder, step, names) = DTUREADS == 'FASTQ' ? ['FASTQ', '', SAMPLES] : ["${DTUREADS}/${COMBO}", DTUREADS == 'DEDUP_FASTQ' ? '_dedup' : '_trimmed', LONGSAMPLES]
+    def reads = names.collect{ name -> ends.collect{ end -> file("${workflow.workDir}/../${folder}/${name}${end}${step}.fastq.gz") } }
+    def missing = reads.flatten().findAll{ read -> !read.exists() }
+    if (missing){
+        throw new Exception("DTU: these reads do not exist: "+missing.collect{ read -> read.normalize() }.join(', '))
+    }
+    return Channel.fromList([LONGSAMPLES as List, reads].transpose())
+}
+
 process salmon_quant{
     conda "$COUNTENV"+".yaml"
     container "oras://jfallmann/monsda:"+"$COUNTENV"
@@ -10,19 +23,21 @@ process salmon_quant{
     publishDir "${workflow.workDir}/../" , mode: 'copyNoFollow',
     saveAs: {filename ->
         if (filename.indexOf(".log") >0)        "LOGS/${SCOMBO}/${CONDITION}/DTU/salmon/${file(filename).getName()}"
-        else                                    "DTU/${SCOMBO}/salmon/${CONDITION}/"+"${filename.replaceAll(/trimmed./,"")}"
+        else if (filename.endsWith("_counts.gz"))   "DTU/${SCOMBO}/salmon/${sample}_counts.sf.gz"
+        else                                    "DTU/${SCOMBO}/salmon/${sample}"
     }
 
     input:
-    path reads
+    tuple path(idx), val(sample), path(reads)
 
     output:
-    path "*.gz", emit: counts
+    path "*_counts.gz", emit: counts
+    path "${name_of(sample)}", type: 'dir', emit: quant
     path "*.log", emit: logs
 
     script:
 
-    idx = reads[0]
+    fn = name_of(sample)
     if (DTUPAIRED == 'paired'){
         if (DTUSTRANDED == 'fr' || DTUSTRANDED == 'ISF'){
             stranded = '-l ISF'
@@ -31,10 +46,9 @@ process salmon_quant{
         }else{
             stranded = '-l IU'
         }
-        rs = reads[1..2].sort { a,b -> a[0] <=> b[0] == 0 ? (a[1..-1] as int) <=> (b[1..-1] as int) : a[0] <=> b[0] }
+        rs = sort_reads(reads)
         r1 = rs[0]
         r2 = rs[1]
-        fn = file(r1).getSimpleName().replaceAll(/\Q_R1_trimmed\E/,"")
         lf = "salmon_"+fn+".log"
         of = fn+"/quant.sf"
         oz = fn+"/quant.sf.gz"
@@ -50,14 +64,12 @@ process salmon_quant{
         }else{
             stranded = '-l U'
         }
-        read = reads[1]
-        fn = file(reads[1]).getSimpleName().replaceAll(/\Q_trimmed\E/,"")
         lf = "salmon_"+fn+".log"
         of = fn+"/quant.sf"
         oz = fn+"/quant.sf.gz"
         ol = fn+"_counts.gz"
         """
-        $COUNTBIN quant -p ${task.cpus} -i $idx $stranded -o $fn $COUNTPARAMS -r $read &>> $lf && gzip $of && ln -fs $oz $ol
+        $COUNTBIN quant -p ${task.cpus} -i $idx $stranded -o $fn $COUNTPARAMS -r $reads &>> $lf && gzip $of && ln -fs $oz $ol
         """
     }
 }
@@ -113,21 +125,20 @@ process oarfish_dtu_quant{
     publishDir "${workflow.workDir}/../" , mode: 'copyNoFollow',
     saveAs: {filename ->
         if (filename.indexOf(".log") >0)        "LOGS/${SCOMBO}/${CONDITION}/DTU/"+"${COUNTENV}"+"/${file(filename).getName()}"
-        else                                    "DTU/${SCOMBO}/"+"${COUNTENV}"+"/${CONDITION}/${file(filename).getName()}"
+        else if (filename.endsWith("_counts.gz"))   "DTU/${SCOMBO}/"+"${COUNTENV}"+"/${sample}_counts.sf.gz"
+        else                                    "DTU/${SCOMBO}/"+"${COUNTENV}"+"/${sample}"
     }
 
     input:
-    path fls
+    tuple path(anno), path(genomefa), val(sample), path(bam)
 
     output:
-    path "*.gz", includeInputs:false, emit: counts
+    path "*_counts.gz", emit: counts
+    path "${name_of(sample)}", type: 'dir', emit: quant
     path "*.log", emit: logs
 
     script:
-    anno = fls[0]
-    genomefa = fls[1]
-    bam = fls[2]
-    fn = file(bam).getSimpleName().replaceAll(/\Q_mapped_sorted\E/,"")
+    fn = name_of(sample)
     lf = "${COUNTENV}_"+fn+".log"
     prefix = fn+"/"+COUNTENV
     oz = fn+"/quant.sf.gz"
