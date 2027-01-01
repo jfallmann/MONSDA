@@ -35,8 +35,11 @@ def _config(mutate=None, example=EXAMPLE):
 
 
 @pytest.fixture()
-def rundir(tmp_path, monkeypatch):
-    """working directory with the genome files the example config names"""
+def rundir(tmp_path, monkeypatch, tree_paths):
+    """working directory with the genome files the example config names
+
+    With the templates of the tree: a start looks for the template of every tool.
+    """
     genomes = tmp_path / "GENOMES" / "Ecoli"
     genomes.mkdir(parents=True)
     for name in GENOME_FILES:
