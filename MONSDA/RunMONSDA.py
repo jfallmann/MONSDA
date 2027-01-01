@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -408,6 +409,19 @@ def _peak_warning_block(logid) -> None:
         log.warning(logid + line)
 
 
+def _fetch_first_stage(config, logid) -> list | None:
+    """Samples the FETCH stage will download, or None if their FASTQ files are all there.
+
+    A Snakemake run that was killed leaves half written files, its markers are the only sign
+    of that: their names are the paths in base64, and RkFTVFEv is FASTQ/. Snakemake then
+    stops at the FETCH workflow and names the files.
+    """
+    if mp.check_samples(config) and not glob.glob(".snakemake/incomplete/RkFTVFEv*"):
+        log.info(logid + "All SAMPLES already available, skipping FETCH process")
+        return None
+    return mp.download_samples(config)
+
+
 def _demux_first_stage(config, logid) -> list | None:
     """Samples the DEMUX stage will write, or None if the demux is already finished.
 
@@ -561,18 +575,18 @@ def run_snakemake(
                 mu.makeoutdir("TMP")
 
                 if proc == "FETCH":
-                    SAMPLES = mp.download_samples(config)
                     preprocess.remove(proc)
+                    SAMPLES = _fetch_first_stage(config, logid)
                 elif proc == "BASECALL":
                     SAMPLES = mp.basecall_samples(config)
                     preprocess.remove(proc)
                 elif proc == "DEMUX":
                     preprocess.remove(proc)
                     SAMPLES = _demux_first_stage(config, logid)
-                    if SAMPLES is None:
-                        continue
                 else:
                     continue  # We only want download/basecall/demux here
+                if SAMPLES is None:
+                    continue
 
                 log.debug(logid + "PRESAMPLES: " + str(SAMPLES))
                 combinations = (
@@ -909,26 +923,17 @@ def run_nextflow(
                 mu.makeoutdir("TMP")
 
                 if proc == "FETCH":
-                    if mp.check_samples(config) is True:
-                        preprocess.remove(proc)
-                        SAMPLES = None
-                    else:
-                        SAMPLES = mp.download_samples(config)
-                        preprocess.remove(proc)
+                    preprocess.remove(proc)
+                    SAMPLES = _fetch_first_stage(config, logid)
                 elif proc == "BASECALL":
                     SAMPLES = mp.basecall_samples(config)
                     preprocess.remove(proc)
                 elif proc == "DEMUX":
                     preprocess.remove(proc)
                     SAMPLES = _demux_first_stage(config, logid)
-                    if SAMPLES is None:
-                        continue
                 else:
                     continue
                 if SAMPLES is None:
-                    log.info(
-                        logid + "All SAMPLES already available, skipping FETCH process"
-                    )
                     continue
 
                 log.debug(logid + "PRESAMPLES: " + str(SAMPLES))

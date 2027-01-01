@@ -2003,6 +2003,10 @@ Startup checks (see :ref:`config-startup-checks`):
   of it, a lane that came later for example, are named in a ``WARNING``: MONSDA reads only the
   existing file. Until now an ``INFO`` line, ``Found split files for <sample> R1, but target already
   exists``, came for every paired-end or single-cell sample, with and without lane files.
+* Snakemake skips ``FETCH``, as Nextflow does, if the FASTQ files of all samples are there, and says
+  so (``All SAMPLES already available, skipping FETCH process``). Until now it wrote and started a
+  FETCH workflow that had nothing to do. With both engines a paired-end sample is there if both
+  files are: until now Nextflow skipped the download if one of them was missing.
 
 * The options for conda and containers are recognised, see :ref:`run-conda-container`. Nextflow:
   ``-with-conda`` is not added a second time, Nextflow refused such a run with ``Can only

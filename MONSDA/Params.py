@@ -1116,8 +1116,12 @@ def check_samples(config: dict) -> bool:
         log.debug(logid + "SEARCHING: " + directory)
         matched = _match_configured_samples(_fastq_dir_files(directory, cache), samples)
         log.debug(logid + "SAMPLECHECK: " + str(matched))
-        found = set(matched.values())
-        if any(sample not in found for sample in samples):
+        found = defaultdict(set)
+        for path, sample in matched.items():
+            found[sample].add(_parse_fastq_name(path, sample).read)
+        sequencing = str(mu.sub_dict(config["SETTINGS"], search).get("SEQUENCING") or "")
+        mates = {1, 2} if "paired" in sequencing.split(",")[0] else set()
+        if any(not found[sample] or not mates <= found[sample] for sample in samples):
             return False
     return True
 

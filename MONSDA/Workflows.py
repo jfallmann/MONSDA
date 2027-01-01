@@ -491,12 +491,12 @@ def _tools_with_template(config, step, nextflow):
     return sorted(x for x in found if not _missing_templates(config, step, x, "", nextflow))
 
 
-def _first_stage_done(config, step, nextflow):
+def _first_stage_done(config, step):
     """True if the generators skip FETCH or DEMUX because its FASTQ files are there"""
     try:
         if step == "DEMUX":
             return mdx.demux_done(config)
-        return step == "FETCH" and nextflow and mp.check_samples(config)
+        return step == "FETCH" and mp.check_samples(config)
     except (OSError, ValueError):  # a mistake in the pools, reported when the step starts
         return False
 
@@ -527,7 +527,7 @@ def check_tool_templates(config, nextflow=False):
             files = _missing_templates(config, step, tool, binary, nextflow)
             if files:
                 missing.append(f"{tool} (no template {', '.join(files)})")
-        if not missing or _first_stage_done(config, step, nextflow):
+        if not missing or _first_stage_done(config, step):
             continue
         problems.append(
             f"{step} uses {', '.join(missing)}, which MONSDA cannot run with {engine}. "
@@ -4328,8 +4328,7 @@ def _pending_first_stage_samples(config):
     """Samples a first stage step that has not run yet will write, [] if none is pending.
 
     DEMUX is pending until all its outputs exist, BASECALL and FETCH until every
-    configured sample has its FASTQ (the test the nextflow FETCH stage uses to skip
-    the download).
+    configured sample has its FASTQ (the test the FETCH stage uses to skip the download).
     """
     steps = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
     if config.get("DEMUX") and "DEMUX" in steps:
