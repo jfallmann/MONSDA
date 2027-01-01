@@ -453,6 +453,15 @@ def test_a_decoy_of_the_condition_comes_before_settings(value, decoy):
     assert resolve(config, "COUNTING")["run"]["decoy"] == decoy
 
 
+def test_a_decoy_of_the_step_is_that_of_the_conditions_without_one():
+    config = two(*[{"DECOY": {"salmon": "settings"}}] * 2, "COUNTING", "salmon")
+    config["COUNTING"]["DECOY"] = "step"
+    assert resolve(config, "COUNTING")["run"]["decoy"] == "step"
+    config["COUNTING"][ID]["ko"]["DECOY"] = "one"
+    with pytest.raises(ConfigError, match=r"DECOY \(T/ko: one; T/wt: step\)"):
+        resolve(config, "COUNTING")
+
+
 @pytest.mark.parametrize("step, tool, section, mapping, refused", [
     ("COUNTING", "salmon", "COUNTING", True, True), ("COUNTING", "simpleaf", "COUNTING", True, True),
     ("DTU", "drimseq", "DTU", True, True), ("COUNTING", "countreads", "COUNTING", True, False),
