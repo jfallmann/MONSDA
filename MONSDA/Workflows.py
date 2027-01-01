@@ -3023,18 +3023,12 @@ def nf_fetch_params(
     retconf["SHORTSAMPLES"] = str.join(",", SHORTSAMPLES)
     retconf["CONDITION"] = os.sep.join(condition) if condition else SETS
     if combi:
-        retconf["COMBO"] = (
-            combi[0] if combi[0] != "" else None
-        )  # + os.sep if combi[0] != "" else None
-        retconf["SCOMBO"] = (
-            combi[0] + os.sep + combi[1] if combi[0] and combi[1] else None
-        )
-        if config.get(mp.SET_CONFIG_KEY) and combi[1] and not combi[0]:
-            # the run of an analysis set without an upstream combination: its
-            # results still lie below <tool>-<set>, {combo} of the Snakemake
-            # sub-workflow. There is no combination to name
-            retconf["SCOMBO"] = combi[1]
-            del retconf["COMBO"]
+        # {scombo} and {combo} of the Snakemake sub-workflow: without an upstream combination
+        # there is none to name, the results lie below the directory of the tool
+        if combi[0]:
+            retconf["COMBO"] = combi[0]
+        if combi[1]:
+            retconf["SCOMBO"] = os.path.join(*combi)
 
     sample = SAMPLES[0]
     lsample = LONGSAMPLES[0]
@@ -5729,10 +5723,7 @@ def _nf_make_post_set(
                 dump_if_different(confo, subconf)
 
             tpl = " ".join(tp)
-            # there is no combination; a named set still has its directory (SCOMBO)
-            para = nf_fetch_params(
-                confo, toolconds[0], ["", combo] if setname else None
-            )
+            para = nf_fetch_params(confo, toolconds[0], ["", combo])
             log.debug(logid + f"PARAMS: {para}")
             jobs.extend(_nf_feature_calls(nfo, confo, tpl, para))
 
