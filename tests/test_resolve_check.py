@@ -412,12 +412,15 @@ def test_an_entry_for_a_tool_that_is_not_in_tools_is_a_warning_in_every_step(cap
     names = {x: [y for y in config["SETTINGS"][ID] if y in config[x][ID]] for x in steps}
     for step in steps:
         config[step][ID][names[step][0]]["other"] = {"OPTIONS": {}}
-    text = "an entry for other, which is not in TOOLS of {0} and does not run."
+    text = "{0}: entries for tools that are not in TOOLS of {0} and do not run: "
     got = [x for x in warned(config, caplog, engine) if x not in before]
-    assert got == [f"{x}: T/{names[x][0]} has " + text.format(x) for x in steps]
-    config["COUNTING"][ID][names["COUNTING"][1]]["other"] = {"OPTIONS": {}}
-    both = ", ".join(f"T/{x}" for x in names["COUNTING"][:2])
-    assert f"COUNTING: {both} have " + text.format("COUNTING") in warned(config, caplog, engine)
+    assert got == [text.format(x) + f"other (T/{names[x][0]})." for x in steps]
+    # one line for a step, however many tools there are
+    config["COUNTING"][ID][names["COUNTING"][1]].update({x: {"OPTIONS": {}} for x in ("other", "more")})
+    first, second = [f"T/{x}" for x in names["COUNTING"][:2]]
+    got = [x for x in warned(config, caplog, engine) if x.startswith("COUNTING: entries")]
+    assert got == [text.format("COUNTING") + f"other ({first}, {second}); more ({second})."]
+    del config["COUNTING"][ID][names["COUNTING"][1]]["more"]
     for name in names["COUNTING"]:  # a tool of the condition itself
         config["COUNTING"][ID][name]["POSTENV"] = "other"
     assert not [x for x in warned(config, caplog, engine) if x.startswith("COUNTING: ") and "other" in x]
