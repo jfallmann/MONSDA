@@ -62,7 +62,8 @@
                 "LANES": "", # run folder pools only, comma separated lane numbers
                 "OPTIONS": {
                     "MISMATCHES": "auto", # auto or an integer
-                    "EXTRA": "" # appended to the tool call
+                    "EXTRA": "", # appended to the tool call
+                    "IGNORE_NAMES": "" # fqtk and multx, True if the files of the pool have different names for the same read
                 }
             }
         }

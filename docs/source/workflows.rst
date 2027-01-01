@@ -175,7 +175,7 @@ Pool keys
 * ``READ_STRUCTURE``: space separated, one entry per input FASTQ. For a run folder, one entry per read of ``RunInfo.xml`` in that order; it may then be left out and is derived from the barcode lengths.
 * ``BARCODES``: ``{"sample": "barcode"}`` or the path of a TSV file with ``sample<TAB>barcode`` per line (a header starting with ``sample`` is skipped). Barcodes may also come from the samplesheet, see below.
 * ``LANES``: run folder pools only, lane numbers separated by commas, empty for all lanes. On a FASTQ or BAM pool it is ignored with a warning.
-* ``OPTIONS``: ``MISMATCHES`` (``"auto"`` or a non-negative integer, at most 2 for bcl-convert and bcl2fastq) and ``EXTRA`` (string appended to the tool call).
+* ``OPTIONS``: ``MISMATCHES`` (``"auto"`` or a non-negative integer, at most 2 for bcl-convert and bcl2fastq), ``EXTRA`` (string appended to the tool call) and, for fqtk and multx, ``IGNORE_NAMES`` (``"True"`` leaves out the comparison of the read names, see `Check of the inputs`_).
 
 Pool names may only contain letters, digits, ``.``, ``_`` and ``-`` and must not start with ``.`` or ``-``. A sample belongs to exactly one pool. Samples of ``SETTINGS`` that are in no pool and have no FASTQ file yet are listed in a warning before the demux starts, usually they lack a barcode.
 
@@ -221,6 +221,8 @@ With fqtk and multx, MONSDA checks the FASTQ files of a pool (also those made fr
 * a file is missing, empty, cut off or damaged (gzip or BAM),
 * a record is malformed: it does not start with ``@``, has no ``+`` line, ends before its fourth line, or its sequence and quality differ in length,
 * the files do not have the same number of reads, or not the same reads in the same order. The read names are compared, without the comment and the mate number (``/1`` or ``.1``) at their end.
+
+The files that sequencers, bcl-convert, bcl2fastq, SRA and ENA give pass the comparison of the names. A pool fails although its files fit together if they were renamed or processed and have different names for the same read, for example ``read7_1`` and ``read7_2``, or a UMI in the names of R1 and R2 but not in that of the index read. Set ``"IGNORE_NAMES": "True"`` in the ``OPTIONS`` of such a pool. The records and the numbers of reads are still checked, but another order of the reads is not seen any more: the mates would be mixed up without an error.
 
 The ``ERROR`` line in the output of Snakemake or Nextflow and in ``LOGS/DEMUX/<pool>/<tool>.log`` (with Nextflow in the work directory of the task) names the pool, the file and the record, and no FASTQ file of the pool is left. Both tools accept a part of these inputs without an error and then lose reads or pair the wrong mates. The check can not see changed bases in a file that is not compressed, or reads that are missing in all files alike. It reads every input a second time: on four busy cores a pool of 2 million read pairs took 12.5 instead of 9.5 seconds with multx and 8.3 instead of 5.3 with fqtk. fastq-multx also needs a line end after the last line of a file.
 
@@ -1935,11 +1937,12 @@ DEMUX:
 
 * fqtk and fastq-multx: a pool fails if one of its input files is missing, cut off or damaged, has
   a malformed record, or does not have the same reads in the same order as the others. The
-  ``ERROR`` line names the pool, the file and the record. Until now such a pool could end without
-  an error and with a part of its reads (fastq-multx: a barcode file that is cut off or shorter
-  than the others; both tools: a malformed record in a pool with one input file) or with wrong
-  mates (both tools: another order of the reads). Its FASTQ files count as finished and are not
-  made again. An older run of fastq-multx can be checked with its log: the ``total`` in
+  ``ERROR`` line names the pool, the file and the record. A pool whose files have different names
+  for the same read needs ``"IGNORE_NAMES": "True"`` in its ``OPTIONS``. Until now a damaged pool
+  could end without an error and with a part of its reads (fastq-multx: a barcode file that is cut
+  off or shorter than the others; both tools: a malformed record in a pool with one input file) or
+  with wrong mates (both tools: another order of the reads). Its FASTQ files count as finished and
+  are not made again. An older run of fastq-multx can be checked with its log: the ``total`` in
   ``LOGS/DEMUX/<pool>/multx.log`` (with an inline barcode the first one) has to be the number of
   reads in R1. For fqtk this is the sum of ``templates`` in ``DEMUX/<pool>/demux-metrics.txt``.
 * fqtk and fastq-multx: a pool fails with an ``ERROR`` line if its unaligned BAM is cut off or
