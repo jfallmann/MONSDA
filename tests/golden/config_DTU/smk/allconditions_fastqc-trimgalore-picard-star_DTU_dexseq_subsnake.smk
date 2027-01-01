@@ -597,9 +597,8 @@ rule create_summary_snippet:
     conda:  "<REPO>/envs/"+DTUENV+".yaml"
     container: "oras://ghcr.io/jfallmann/monsda:"+DTUENV+""+"-VERSION"
     threads: int(MAXTHREAD-1) if int(MAXTHREAD-1) >= 1 else 1
-    params: bins = BINS,
-            abspathfiles = lambda w, input: [os.path.abspath(x) for x in input]
-    shell:  "python3 {params.bins}/Analysis/RmdCreator.py --files {params.abspathfiles} --output {output} --env {DTUENV} --loglevel DEBUG 2>> {log}"
+    params: bins = BINS
+    shell:  "python3 {params.bins}/Analysis/RmdCreator.py --files {input} --dir DTU/{combo} --output {output} --env {DTUENV} --loglevel DEBUG 2>> {log}"
 
 
 ## Queue-agnostic fallback resources for all rules.
