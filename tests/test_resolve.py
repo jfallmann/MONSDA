@@ -523,6 +523,21 @@ def test_de_on_peaks_compares_the_conditions_with_a_de_sample(engine):
     assert resolve(config, "DE", engine)["run"]["options"] == {"DE": "a"}
 
 
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+@pytest.mark.parametrize("step, rf, exclude, refused", [
+    ("DE", "wt", ["wt1", "T/wt/wt2"], False), ("DE", "wt", ["wt1"], True),
+    ("DE", "ko", ["ko1", "ko2"], True),  # the layout of the run is that of its first condition
+    ("DEU", "wt", ["wt1", "wt2"], True),  # the other steps count the samples in EXCLUDE
+])
+def test_de_takes_nothing_from_an_excluded_condition_but_the_first(step, rf, exclude, refused, engine):
+    config = changed(two("paired", "paired", step, "edger", EXCLUDE=exclude), "SETTINGS", ID, rf, "SEQUENCING", value="paired,rf")
+    if refused:
+        with pytest.raises(ConfigError, match="the strandedness"):
+            resolve(config, step, engine)
+    else:
+        assert resolve(config, step, engine)["run"]["annotation"] == "GENOMES/ref.gtf"
+
+
 def test_a_control_of_another_set_is_compared_in_its_own():
     config = cfg({"a": {"SET": "one"}, "b": {"SET": "two"}, "c": {"SET": "two"}})
     add_step(config, "PEAKS", ["macs3"], COMPARABLE={"a1": "b1", "a2": "b2"})
