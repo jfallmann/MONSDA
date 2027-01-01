@@ -155,13 +155,18 @@ TOOL_KEYS = {
 }
 
 
+def _on_peaks(config: dict, run: Run) -> bool:
+    """True for DE that counts on the consensus peaks of a PEAKS run"""
+    return run.step == "DE" and mp.de_counton(config) == "peaks"
+
+
 def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     """the keys a run resolves per sample and those it does not read
 
     The row of the tool in TOOL_KEYS and what depends on the options of the run:
 
     - DE on consensus peaks takes the read layout per sample from the PEAKS
-      run and reads no annotation.
+      run, in both engines also QUANT, and reads no annotation.
     - DE, DEU and DAS read no layout when no condition counts with
       featureCounts.
     - STAR-Fusion reads the layout of the FASTQ files in FASTQ mode only.
@@ -183,8 +188,9 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     row = TOOL_KEYS.get(run.step, {}).get(run.tool) or _row()
     per_sample, unread = set(row[engine]), set(row["unread"])
     options = [x["options"] for x in cond.values()]
-    if run.step == "DE" and mp.de_counton(config) == "peaks":
-        per_sample.update(LAYOUT)
+    if _on_peaks(config, run):
+        # DEPEAKS of Nextflow (nf_de_peaks) holds both per sample
+        per_sample.update(LAYOUT + _QUANT)
         unread.add("annotation")
     elif run.step in ("DE", "DEU", "DAS") and all(
         x.get("COUNTTOOL") and x["COUNTTOOL"] != "featureCounts" for x in options
@@ -258,7 +264,7 @@ def _counts_with_featurecounts(run: Run, options: dict) -> bool:
 def _condition(config: dict, run: Run, condition, mapper) -> dict:
     """what a run takes for one of its conditions, see resolve_run for the keys"""
     step, tool = run.step, run.tool
-    onpeaks = step == "DE" and mp.de_counton(config) == "peaks"
+    onpeaks = _on_peaks(config, run)
     if onpeaks:
         # the BAM files of the PEAKS run are counted: single-end or paired-end
         # is what PEAKS resolves for the condition, not what DE says
