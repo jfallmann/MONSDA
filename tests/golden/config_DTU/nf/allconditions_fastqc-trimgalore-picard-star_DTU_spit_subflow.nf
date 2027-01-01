@@ -296,6 +296,27 @@ process oarfish_dtu_quant{
     mkdir -p $fn; : > $lf; if [ ! -s $anno ]; then echo "ERROR: decompressed annotation $anno is empty, check source file and filesystem" >> $lf; exit 1; fi; samtools collate -@ ${task.cpus} -o namecollated.bam $bam &>> $lf; ${params.gCOUNTBIN} --threads ${task.cpus} --genome-alignments namecollated.bam --annotation $anno --genome-fasta $genomefa ${params.gCOUNTPARAMS} --output $prefix &>> $lf && rm -f namecollated.bam && python3 ${params.gBINS}/Analysis/oarfish_to_salmon.py -i ${prefix}.quant -o $oz &>> $lf && ln -fs $oz $ol
     """
 }
+process filter_significant_dtu{
+    conda "<REPO>/envs/${params.gDTUENV}"+".yaml"
+    container "oras://ghcr.io/jfallmann/monsda:"+"${params.gDTUENV}"+"-VERSION"
+    cpus 1
+	cache 'lenient'
+    publishDir "${workflow.workDir}/../" , mode: 'link',
+    saveAs: {filename ->
+        if (filename == "log")        "LOGS/${params.gSCOMBO}/DTU/"+"${params.gDTUENV}".split('_')[0]+"/filter_significant.log"
+        else                          "DTU/${params.gSCOMBO}/Tables/${filename}"
+    }
+    input:
+    path tabs
+    val pcolumn
+    output:
+    path "Sig*_table_*", emit: sigtbls
+    path "log", emit: log
+    script:
+    """
+    shopt -s nullglob; for i in *_table_genes.tsv.gz *_table_transcripts.tsv.gz; do if [[ -s \"\${i}\" ]];then python3 ${params.gBINS}/Analysis/filter_significant.py --effect-column lfc --adjusted-p-column $pcolumn --p-cutoff ${params.gPVAL} --lfc-cutoff ${params.gLFC} --input \"\${i}\" --output-sig Sig_\${i} --output-up SigUP_\${i} --output-down SigDOWN_\${i}; else touch Sig_\${i} SigUP_\${i} SigDOWN_\${i}; fi;done 2> log
+    """
+}
 process create_summary_snippet{
     conda "<REPO>/envs/${params.gDTUENV}"+".yaml"
     container "oras://ghcr.io/jfallmann/monsda:"+"${params.gDTUENV}"+"-VERSION"
@@ -314,7 +335,7 @@ process create_summary_snippet{
     script:
     inlist = de.toString()
     """
-    touch log; python3 ${params.gBINS}/Analysis/RmdCreator.py --files $inlist --output out.Rmd --env ${params.gDTUENV} --loglevel DEBUG 2>> log
+    touch log; python3 ${params.gBINS}/Analysis/RmdCreator.py --files $inlist --dir DTU/${params.gSCOMBO} --output out.Rmd --env ${params.gDTUENV} --loglevel DEBUG 2>> log
     """
 }
 process terminus_collapse{
@@ -478,10 +499,12 @@ workflow DTU{
         dtucounts = quantcounts
     }
     run_spit(dtucounts.collect(), prepare_dtu_annotation.out.anno, annofile)
-    create_summary_snippet(run_spit.out.tbls.concat(run_spit.out.figs.concat(run_spit.out.session)).collect())
+    filter_significant_dtu(run_spit.out.tbls, 'pvalue')
+    create_summary_snippet(run_spit.out.tbls.concat(filter_significant_dtu.out.sigtbls, run_spit.out.figs, run_spit.out.session).collect())
     collect_spit(run_spit.out.tbls.collect().concat(create_summary_snippet.out.snps.collect()))
     emit:
     tbls = run_spit.out.tbls
+    sigtbls = filter_significant_dtu.out.sigtbls
     figs = run_spit.out.figs
     snps = create_summary_snippet.out.snps
 }
