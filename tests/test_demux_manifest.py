@@ -173,6 +173,14 @@ def test_manifest_errors(raw):
         ({"READ_STRUCTURE": "+T 6B 8B +T"}, "Read structure '6B' covers 6 cycles but read 2 has 8 cycles"),
         ({"LANES": "1,x"}, "LANES entry 'x' is not a positive integer"),
         ({"INPUT": "RAW/nonumber", "TOOL": "bclconvert"}, "<Read> without a number in Number or NumCycles in RAW/nonumber/RunInfo.xml"),
+        (
+            {"INPUT": ["RAW/p_R1.fastq.gz", "RAW/p_R1.fastq.gz", "RAW/p_I1.fastq.gz"]},
+            "INPUT has the same file twice: RAW/p_R1.fastq.gz, RAW/p_R1.fastq.gz",
+        ),
+        (
+            {"INPUT": ["RAW/p_R1.fastq.gz", "./RAW/p_I1.fastq.gz", "RAW/link_I1.fastq.gz"]},
+            "INPUT has the same file twice: ./RAW/p_I1.fastq.gz, RAW/link_I1.fastq.gz",
+        ),
         ({"OPTIONS": "--x"}, "OPTIONS must be a dict, got '--x'"),
         ({"OPTIONS": ["--x"]}, "OPTIONS must be a dict, got ['--x']"),
     ],
@@ -183,6 +191,7 @@ def test_errors_name_the_pool(raw, pool, message):
     (raw / "RAW" / "norun").mkdir()
     (raw / "RAW" / "broken").mkdir()
     (raw / "RAW" / "broken" / "RunInfo.xml").write_text("<RunInfo>")
+    (raw / "RAW" / "link_I1.fastq.gz").symlink_to("p_I1.fastq.gz")
     (raw / "RAW" / "nonumber").mkdir()
     (raw / "RAW" / "nonumber" / "RunInfo.xml").write_text('<RunInfo><Read NumCycles="8"/></RunInfo>')
     _runfolder(raw)
