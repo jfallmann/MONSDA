@@ -560,7 +560,7 @@ rule dedupbam:
     params: jpara = lambda wildcards: tool_params(wildcards.file, None, config, "DEDUP", DEDUPENV)['OPTIONS'].get('JAVA', ""),
             dpara = lambda wildcards: tool_params(wildcards.file, None, config, "DEDUP", DEDUPENV)['OPTIONS'].get('DEDUP', ""),
             dedup = DEDUPBIN
-    shell: "mkdir -p {output.td}; SM=$(basename {wildcards.file}); RG={output.td}/${{SM}}_rg.bam; : > {log}; if samtools view -H {input.bam} | grep '^@RG' >/dev/null; then ln -sf $(realpath {input.bam}) $RG; else {params.dedup} {params.jpara} AddOrReplaceReadGroups --INPUT {input.bam} --OUTPUT $RG --RGID $SM --RGLB MONSDA --RGPL UNKNOWN --RGPU $SM --RGSM $SM >> {log} 2>&1; fi && {params.dedup} {params.jpara} MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR {output.td} --INPUT $RG --OUTPUT {output.bam} --METRICS_FILE {output.met} {params.dpara} 2>> {log} && rm -f $RG && samtools index {output.bam} 2>> {log} && cp -f {output.met} $(dirname {log})/"
+    shell: "mkdir -p {output.td}; SM=$(basename {wildcards.file}); RG={output.td}/${{SM}}_rg.bam; : > {log}; if samtools view -H {input.bam} | grep -c '^@RG' >/dev/null; then ln -sf $(realpath {input.bam}) $RG; else {params.dedup} {params.jpara} AddOrReplaceReadGroups --INPUT {input.bam} --OUTPUT $RG --RGID $SM --RGLB MONSDA --RGPL UNKNOWN --RGPU $SM --RGSM $SM >> {log} 2>&1; fi && {params.dedup} {params.jpara} MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR {output.td} --INPUT $RG --OUTPUT {output.bam} --METRICS_FILE {output.met} {params.dpara} 2>> {log} && rm -f $RG && samtools index {output.bam} 2>> {log} && cp -f {output.met} $(dirname {log})/"
 
 MAPPERBIN, MAPPERENV = env_bin_from_config(config,'MAPPING')
 keydict = sub_dict(tool_params(SAMPLES[0], None, config, "MAPPING", MAPPERENV)["OPTIONS"],["INDEX"],)
@@ -590,6 +590,7 @@ if bwaalg == 'mem':
                     index = rules.generate_index.output.uidx,
                     ref = REFERENCE
             output: mapped = temp(report("MAPPED/{combo}/{file}_mapped.sam.gz", category="MAPPING")),
+                    unmapbam = temp("UNMAPPED/{combo}/{file}_unmapped.bam"),
                     unmapped1 = "UNMAPPED/{combo}/{file}_R1_unmapped.fastq.gz",
                     unmapped2 = "UNMAPPED/{combo}/{file}_R2_unmapped.fastq.gz"
             log:    "LOGS/{combo}/{file}/MAPPING/bwa/mapping.log"
@@ -599,13 +600,14 @@ if bwaalg == 'mem':
             params: mpara = lambda wildcards: tool_params(wildcards.file, None, config, 'MAPPING', MAPPERENV)['OPTIONS'].get("MAP", ""),
                     mapp = MAPPERBIN
                     #idx = lambda wildcards, input: str.join(os.sep,[str(input.index), PREFIX]) if PREFIX != '' else input.index
-            shell: "{params.mapp} {params.mpara} -t {threads} {input.index} {input.r1} {input.r2}  2> {log}| tee >(samtools view -h -F 4 |gzip > {output.mapped}) >(samtools view -h -f 4 |samtools collate -u -O -|samtools fastq -n -c 6 -1 {output.unmapped1} -2 {output.unmapped2} ) 2>> {log} >/dev/null && touch {output.unmapped1} {output.unmapped2}"
+            shell: "{params.mapp} {params.mpara} -t {threads} {input.index} {input.r1} {input.r2}  2> {log}| samtools view -h -F 4 -U {output.unmapbam} - | gzip > {output.mapped} && samtools collate -u -O {output.unmapbam} | samtools fastq -n -c 6 -1 {output.unmapped1} -2 {output.unmapped2} -"
     else:
         rule mapping:
             input:  query = ("TRIMMED_FASTQ/{combo}/{file}_R1_trimmed.fastq.gz" if (MAPPING_PAIRED != 'paired' and paired == 'paired') else "TRIMMED_FASTQ/{combo}/{file}_trimmed.fastq.gz"),
                     uidx = rules.generate_index.output.uidx[0],
                     ref = REFERENCE
             output: mapped = temp(report("MAPPED/{combo}/{file}_mapped.sam.gz", category="MAPPING")),
+                    unmapbam = temp("UNMAPPED/{combo}/{file}_unmapped.bam"),
                     unmapped = "UNMAPPED/{combo}/{file}_unmapped.fastq.gz"
             log:    "LOGS/{combo}/{file}/MAPPING/bwa/mapping.log"
             conda: "<REPO>/envs/"+MAPPERENV+".yaml"
@@ -614,7 +616,7 @@ if bwaalg == 'mem':
             params: mpara = lambda wildcards: tool_params(wildcards.file, None, config, 'MAPPING', MAPPERENV)['OPTIONS'].get('MAP', ""),
                     mapp = MAPPERBIN
                     #idx = lambda wildcards, input: str.join(os.sep,[str(input.index), PREFIX]) if PREFIX != '' else input.index
-            shell:  "{params.mapp} {params.mpara} -t {threads} {input.uidx} {input.query} 2> {log}| tee >(samtools view -h -F 4 |gzip > {output.mapped}) >(samtools view -h -f 4 |samtools fastq -n - | pigz > {output.unmapped}) 2>> {log} >/dev/null && touch {output.unmapped}"
+            shell:  "{params.mapp} {params.mpara} -t {threads} {input.uidx} {input.query} 2> {log}| samtools view -h -F 4 -U {output.unmapbam} - | gzip > {output.mapped} && samtools fastq -n {output.unmapbam} | pigz > {output.unmapped}"
 elif bwaalg == 'aln': # not supported as stand alone as we need mappign files to continue the workflow
     if MAPPING_PAIRED == 'paired': # handled like sampe
         rule mapping:
@@ -622,6 +624,7 @@ elif bwaalg == 'aln': # not supported as stand alone as we need mappign files to
                     r2 = "TRIMMED_FASTQ/{combo}/{file}_R2_trimmed.fastq.gz",
                     ref = REFERENCE
             output: sai1 = report("MAPPED/{combo}/{file}_mapped.R1.sai", category="MAPPING"),
+                    unmapbam = temp("UNMAPPED/{combo}/{file}_unmapped.bam"),
                     sai2 = report("MAPPED/{combo}/{file}_mapped.R2.sai", category="MAPPING"),
                     mapped = temp(report("MAPPED/{combo}/{file}_mapped.sam.gz", category="MAPPING")),
                     unmapped1 = "UNMAPPED/{combo}/{file}_R1_unmapped.fastq.gz",
@@ -633,7 +636,7 @@ elif bwaalg == 'aln': # not supported as stand alone as we need mappign files to
             params: mpara = lambda wildcards: tool_params(wildcards.file, None, config, 'MAPPING', MAPPERENV)['OPTIONS'].get('MAP', ""),
                     mapp = MAPPERBIN,
                     mapp1 = MAPPERBIN.split(' ')[0]
-            shell:  "{params.mapp} {params.mpara} {input.ref} {input.sai1} {input.sai2} {input.r1} {input.r2} 2> {log}| tee >(samtools view -h -F 4 |gzip > {output.mapped}) >(samtools view -h -f 4 |samtools collate -u -O -|samtools fastq -n -c 6 -1 {output.unmapped1} -2 {output.unmapped2} ) 2>> {log} >/dev/null && touch {output.unmapped1} {output.unmapped2}"
+            shell:  "{params.mapp} {params.mpara} {input.ref} {input.sai1} {input.sai2} {input.r1} {input.r2} 2> {log}| samtools view -h -F 4 -U {output.unmapbam} - | gzip > {output.mapped} && samtools collate -u -O {output.unmapbam} | samtools fastq -n -c 6 -1 {output.unmapped1} -2 {output.unmapped2} -"
 ### FOR LATER IF WE EVER NEED aln MODE
 #        rule mapping:
 #            input:  r1 = "TRIMMED_FASTQ/{combo}/{file}_R1_trimmed.fastq.gz",
@@ -655,6 +658,7 @@ elif bwaalg == 'aln': # not supported as stand alone as we need mappign files to
             input:  query = ("TRIMMED_FASTQ/{combo}/{file}_R1_trimmed.fastq.gz" if (MAPPING_PAIRED != 'paired' and paired == 'paired') else "TRIMMED_FASTQ/{combo}/{file}_trimmed.fastq.gz"),
                     ref = REFERENCE
             output: sai = report("MAPPED/{combo}/{file}_mapped.sai", category="MAPPING"),
+                    unmapbam = temp("UNMAPPED/{combo}/{file}_unmapped.bam"),
                     mapped = temp(report("MAPPED/{combo}/{file}_mapped.sam.gz", category="MAPPING")),
                     unmapped = "UNMAPPED/{combo}/{file}_unmapped.fastq.gz"
             log:    "LOGS/{combo}/{file}/MAPPING/bwa/mapping.log"
@@ -664,7 +668,7 @@ elif bwaalg == 'aln': # not supported as stand alone as we need mappign files to
             params: mpara = lambda wildcards: tool_params(wildcards.file, None, config, 'MAPPING', MAPPERENV)['OPTIONS'].get('MAP', ""),
                     mapp = MAPPERBIN,
                     mapp1 = MAPPERBIN.split(' ')[0]
-            shell:  "{params.mapp1} aln {params.mpara} -t {threads} {input.ref} {input.query} > {output.sai} && {params.mapp} {params.mpara} {input.ref} {output.sai} {input.query} 2> {log} | tee >(samtools view -h -F 4 |gzip > {output.mapped}) >(samtools view -h -f 4 |samtools fastq -n - | pigz > {output.unmapped}) 2>> {log} >/dev/null && touch {output.unmapped}"
+            shell:  "{params.mapp1} aln {params.mpara} -t {threads} {input.ref} {input.query} > {output.sai} && {params.mapp} {params.mpara} {input.ref} {output.sai} {input.query} 2> {log} | samtools view -h -F 4 -U {output.unmapbam} - | gzip > {output.mapped} && samtools fastq -n {output.unmapbam} | pigz > {output.unmapped}"
 ### FOR LATER IF WE EVER NEED aln MODE
 #        rule mapping:
 #            input:  query = ("TRIMMED_FASTQ/{combo}/{file}_R1_trimmed.fastq.gz" if (MAPPING_PAIRED != 'paired' and paired == 'paired') else "TRIMMED_FASTQ/{combo}/{file}_trimmed.fastq.gz"),
@@ -684,6 +688,7 @@ elif bwaalg == 'samse':
         input:  query = ("TRIMMED_FASTQ/{combo}/{file}_R1_trimmed.fastq.gz" if (MAPPING_PAIRED != 'paired' and paired == 'paired') else "TRIMMED_FASTQ/{combo}/{file}_trimmed.fastq.gz"),
                 ref = REFERENCE
         output: sai = report("MAPPED/{combo}/{file}_mapped.sai", category="MAPPING"),
+                unmapbam = temp("UNMAPPED/{combo}/{file}_unmapped.bam"),
                 mapped = temp(report("MAPPED/{combo}/{file}_mapped.sam.gz", category="MAPPING")),
                 unmapped = "UNMAPPED/{combo}/{file}_unmapped.fastq.gz"
         log:    "LOGS/{combo}/{file}/MAPPING/bwa/mapping.log"
@@ -693,13 +698,14 @@ elif bwaalg == 'samse':
         params: mpara = lambda wildcards: tool_params(wildcards.file, None, config, 'MAPPING', MAPPERENV)['OPTIONS'].get('MAP', ""),
                 mapp = MAPPERBIN,
                 mapp1 = MAPPERBIN.split(' ')[0]
-        shell:  "{params.mapp1} aln {params.mpara} -t {threads} {input.ref} {input.query} > {output.sai} && {params.mapp} {params.mpara} {input.ref} {output.sai} {input.query} 2> {log}| tee >(samtools view -h -F 4 |gzip > {output.mapped}) >(samtools view -h -f 4 |samtools fastq -n - | pigz > {output.unmapped}) 2>> {log} >/dev/null && touch {output.unmapped}"
+        shell:  "{params.mapp1} aln {params.mpara} -t {threads} {input.ref} {input.query} > {output.sai} && {params.mapp} {params.mpara} {input.ref} {output.sai} {input.query} 2> {log}| samtools view -h -F 4 -U {output.unmapbam} - | gzip > {output.mapped} && samtools fastq -n {output.unmapbam} | pigz > {output.unmapped}"
 elif bwaalg == 'sampe':
     rule mapping:
         input:  r1 = "TRIMMED_FASTQ/{combo}/{file}_R1_trimmed.fastq.gz",
                 r2 = "TRIMMED_FASTQ/{combo}/{file}_R2_trimmed.fastq.gz",
                 ref = REFERENCE
         output: sai1 = report("MAPPED/{combo}/{file}_mapped.R1.sai", category="MAPPING"),
+                unmapbam = temp("UNMAPPED/{combo}/{file}_unmapped.bam"),
                 sai2 = report("MAPPED/{combo}/{file}_mapped.R2.sai", category="MAPPING"),
                 mapped = temp(report("MAPPED/{combo}/{file}_mapped.sam.gz", category="MAPPING")),
                 unmapped1 = "UNMAPPED/{combo}/{file}_R1_unmapped.fastq.gz",
@@ -711,7 +717,7 @@ elif bwaalg == 'sampe':
         params: mpara = lambda wildcards: tool_params(wildcards.file, None, config, 'MAPPING', MAPPERENV)['OPTIONS'].get('MAP', ""),
                 mapp = MAPPERBIN,
                 mapp1 = MAPPERBIN.split(' ')[0]
-        shell:  "{params.mapp} {params.mpara} {input.ref} {input.sai1} {input.sai2} {input.r1} {input.r2} 2> {log}| tee >(samtools view -h -F 4 |gzip > {output.mapped}) >(samtools view -h -f 4 |samtools collate -u -O -|samtools fastq -n -c 6 -1 {output.unmapped1} -2 {output.unmapped2} ) 2>> {log} >/dev/null && touch {output.unmapped1} {output.unmapped2}"
+        shell:  "{params.mapp} {params.mpara} {input.ref} {input.sai1} {input.sai2} {input.r1} {input.r2} 2> {log}| samtools view -h -F 4 -U {output.unmapbam} - | gzip > {output.mapped} && samtools collate -u -O {output.unmapbam} | samtools fastq -n -c 6 -1 {output.unmapped1} -2 {output.unmapped2} -"
 elif bwaalg == 'bwasw':
     if MAPPING_PAIRED == 'paired':
         rule mapping:
@@ -719,6 +725,7 @@ elif bwaalg == 'bwasw':
                     r2 = "TRIMMED_FASTQ/{combo}/{file}_R2_trimmed.fastq.gz",
                     ref = REFERENCE
             output: mapped = temp(report("MAPPED/{combo}/{file}_mapped.sam.gz", category="MAPPING")),
+                    unmapbam = temp("UNMAPPED/{combo}/{file}_unmapped.bam"),
                     unmapped1 = "UNMAPPED/{combo}/{file}_R1_unmapped.fastq.gz",
                     unmapped2 = "UNMAPPED/{combo}/{file}_R2_unmapped.fastq.gz"
             log:    "LOGS/{combo}/{file}/MAPPING/bwa/mapping.log"
@@ -727,12 +734,13 @@ elif bwaalg == 'bwasw':
             threads: MAXTHREAD
             params: mpara = lambda wildcards: tool_params(wildcards.file, None, config, 'MAPPING', MAPPERENV)['OPTIONS'].get('MAP', ""),
                     mapp = MAPPERBIN
-            shell: "{params.mapp} {params.mpara} -t {threads} {input.ref} {input.r1} {input.r2} 2> {log}| tee >(samtools view -h -F 4 |gzip > {output.mapped}) >(samtools view -h -f 4 |samtools collate -u -O -|samtools fastq -n -c 6 -1 {output.unmapped1} -2 {output.unmapped2} - ) 2>> {log} >/dev/null && touch {output.unmapped1} {output.unmapped2}"
+            shell: "{params.mapp} {params.mpara} -t {threads} {input.ref} {input.r1} {input.r2} 2> {log}| samtools view -h -F 4 -U {output.unmapbam} - | gzip > {output.mapped} && samtools collate -u -O {output.unmapbam} | samtools fastq -n -c 6 -1 {output.unmapped1} -2 {output.unmapped2} -"
     else:
         rule mapping:
             input:  query = ("TRIMMED_FASTQ/{combo}/{file}_R1_trimmed.fastq.gz" if (MAPPING_PAIRED != 'paired' and paired == 'paired') else "TRIMMED_FASTQ/{combo}/{file}_trimmed.fastq.gz"),
                     ref = REFERENCE
             output: mapped = temp(report("MAPPED/{combo}/{file}_mapped.sam.gz", category="MAPPING")),
+                    unmapbam = temp("UNMAPPED/{combo}/{file}_unmapped.bam"),
                     unmapped = "UNMAPPED/{combo}/{file}_unmapped.fastq.gz"
             log:    "LOGS/{combo}/{file}/MAPPING/bwa/mapping.log"
             conda: "<REPO>/envs/"+MAPPERENV+".yaml"
@@ -740,7 +748,7 @@ elif bwaalg == 'bwasw':
             threads: MAXTHREAD
             params: mpara = lambda wildcards: tool_params(wildcards.file, None, config, 'MAPPING', MAPPERENV)['OPTIONS'].get('MAP', ""),
                     mapp = MAPPERBIN
-            shell:  "{params.mapp} {params.mpara} -t {threads} {input.ref} {input.query} 2> {log}| tee >(samtools view -h -F 4 |gzip > {output.mapped}) >(samtools view -h -f 4 |samtools fastq -n - | pigz > {output.unmapped}) 2>> {log} >/dev/null && touch {output.unmapped}"
+            shell:  "{params.mapp} {params.mpara} -t {threads} {input.ref} {input.query} 2> {log}| samtools view -h -F 4 -U {output.unmapbam} - | gzip > {output.mapped} && samtools fastq -n {output.unmapbam} | pigz > {output.unmapped}"
 
 
 from MONSDA.Params import mapping_uniquepairs
@@ -761,7 +769,7 @@ rule sortsam:
     priority: 100
     params: linkto = lambda wildcards, output: os.path.basename(output.sortedsam),
             sortmem = get_sortmem
-    shell: "set +o pipefail; export LC_ALL=C; samtools view -H {input.mapps}|grep '^@HD' |pigz -p 1 -f > {output.tmphead} 2> {log}; samtools view -H {input.mapps}|grep '^@SQ'|sort -t$'\t' -k1,1 -k2,2V |pigz -p 1 -f >> {output.tmphead} 2>> {log}; samtools view -H {input.mapps}|grep '^@RG'|pigz -p 1 -f >> {output.tmphead} 2>> {log}; samtools view -H {input.mapps}|grep -P '^@PG'|pigz -p {threads} -f >> {output.tmphead} 2>> {log}; samtools view -h {input.mapps} | grep -v \"^@\"|sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k3,3V -k4,4n - |pigz -p {threads} -f > {output.tmpfile} 2>> {log}; cat {output.tmphead} {output.tmpfile} > {output.sortedsam} 2>> {log}"
+    shell: "export LC_ALL=C; samtools view -H {input.mapps}|sed -n '/^@HD/p' |pigz -p 1 -f > {output.tmphead} 2> {log}; samtools view -H {input.mapps}|sed -n '/^@SQ/p'|sort -t$'\t' -k1,1 -k2,2V |pigz -p 1 -f >> {output.tmphead} 2>> {log}; samtools view -H {input.mapps}|sed -n '/^@RG/p'|pigz -p 1 -f >> {output.tmphead} 2>> {log}; samtools view -H {input.mapps}|sed -n '/^@PG/p'|pigz -p {threads} -f >> {output.tmphead} 2>> {log}; samtools view {input.mapps} |sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k3,3V -k4,4n - |pigz -p {threads} -f > {output.tmpfile} 2>> {log}; cat {output.tmphead} {output.tmpfile} > {output.sortedsam} 2>> {log}"
 rule sam2bam:
     input:  sortedsam = rules.sortsam.output.sortedsam
     output: bam = report("MAPPED/{combo}/{file}_mapped_sorted.bam", category="2BAM"),

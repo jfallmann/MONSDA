@@ -175,6 +175,10 @@ def sample_meta(name, sample){
 def shell_quote(text){
     return "'"+text.toString().replace("'", "'\"'\"'")+"'"
 }
+def get_sortmem(memory, sorts = 1){
+    def giga = memory ? Math.max((memory.toGiga() as int) - 2, 1) : 4
+    return Math.max(giga.intdiv(sorts), 1)
+}
 
 process salmon_quant{
     conda "<REPO>/envs/${params.gCOUNTENV}"+".yaml"
