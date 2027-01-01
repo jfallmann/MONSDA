@@ -455,6 +455,8 @@ def test_values_that_give_the_same_commands_do_not_differ(step, tool, ko, wt, ha
     ("COUNTING", "salmon", "single,fr", "single,ISF", ()),  # salmon writes SF for single-end reads
     ("COUNTING", "countreads", "paired,fr", "paired,ISF", ("nf",)),  # featureCounts of Snakemake knows fr and rf only
     ("DEU", "edger", "paired,rf", "paired,ISR", ("nf",)),
+    ("TRACKS", "ucsc", "single,fr", "single,ISF", ("smk", "nf")), ("TRACKS", "ucsc", "single,fr", "single,SR", ()),
+    ("PEAKS", "peaks", "single,", "single,SR", ()),  # no rule for the BED files of Snakemake if all are SR
 ])
 @pytest.mark.parametrize("engine", list(mr.ENGINES))
 def test_the_strandedness_can_be_spelled_as_salmon_does(step, tool, ko, wt, same, engine):

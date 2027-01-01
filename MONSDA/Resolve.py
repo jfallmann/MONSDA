@@ -86,9 +86,9 @@ LAYOUT = ("paired", "stranded")
 RAWLAYOUT = ("rawpaired", "rawstranded")
 _FIELDS = LAYOUT + RAWLAYOUT + ("ip",)
 _INDEX = ("decoy", "index")
-# tools that read of the strandedness only whether the reads are flipped, and the values that do
+# tools that read of the strandedness only whether the reads are flipped, and what they know
 _FLIPPING = ("ucsc", "peaks", "piranha", "scyphy")
-_FLIPPED = ("rf", "ISR")
+_FLIPPED = {"": False, "fr": False, "ISF": False, "rf": True, "ISR": True}
 # COUNTTOOL of a step without one in OPTIONS
 _COUNTTOOL = {"DE": "featureCounts", "DEU": "featureCounts", "DAS": "featureCounts", "DTU": "salmon"}
 # what the templates take for another option without a value, where that is not nothing
@@ -217,7 +217,7 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     ):
         unread.add("rawpaired")
     if (run.step, run.tool) == ("TRACKS", "ucsc") and not any(
-        x["stranded"] in _FLIPPED for x in cond.values()
+        _FLIPPED.get(x["stranded"]) for x in cond.values()
     ):
         unread.add("paired")  # read to flip the reads of an rf library by mate
     return per_sample, unread
@@ -409,7 +409,7 @@ def _effective(run: Run, engine: str, key: str, value, paired: bool = False):
     """
     if key in ("stranded", "rawstranded"):
         if run.tool in _FLIPPING:
-            return value in _FLIPPED
+            return _FLIPPED.get(value, value)
         # ISF is fr and ISR is rf, only featureCounts under Snakemake does not know them
         if paired and (engine == "nf" or run.tool in ("salmon", "kallisto") or run.step == "DTU"):
             return {"ISF": "fr", "ISR": "rf"}.get(value, value)
