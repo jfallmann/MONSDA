@@ -262,6 +262,18 @@ def test_the_scripts_hold_nothing_that_looks_like_a_comment():
             assert not line.strip() or comment_remover([line]) == [line], (path.name, line)
 
 
+@pytest.mark.parametrize("name,task", [
+    *((name, task) for name in ("deseq2_DE", "edger_DE", "dexseq_DEU", "edger_DEU", "edger_DAS", "diego_DAS") for task in ("filter_significant", "create_summary_snippet")),
+    *((name, "create_summary_snippet") for name in ("dexseq_DTU", "drimseq_DTU", "spit_DTU"))])
+def test_log_has_the_same_name_with_both_engines(name, task):
+    tool, step = name.split("_")
+    rule = re.split(rf"rule {task}\w*:", (WORKFLOWS / f"{name}.smk").read_text())[1]
+    process = (WORKFLOWS / f"{'dtu_base' if step == 'DTU' else name}.nf").read_text().split(f"process {task}{{")[1]
+    process = process.replace('"+"$DTUENV".split(\'_\')[0]+"', tool)
+    smk, nf = (re.search(r'"LOGS/([^"]+)"', x)[1] for x in (rule, process))
+    assert nf.replace("${SCOMBO}", "{combo}") == smk
+
+
 def test_diego_nextflow_shell_has_valid_quoting():
     text = (WORKFLOWS / "diego_DAS.nf").read_text()
     assert "awk \\'" not in text
