@@ -265,13 +265,7 @@ def test_checks_cover_all_templates():
 
 def test_multiqc_does_not_ignore_linked_inputs():
     """Nextflow publishes QC files as links, which MultiQC must scan."""
-    for name in (
-        "multiqc.nf",
-        "multiqc_rustqc.nf",
-        "premultiqc.nf",
-        "multiqc.smk",
-        "multiqc_rustqc.smk",
-    ):
+    for name in ("multiqc.nf", "multiqc.smk"):
         text = (WORKFLOWS / name).read_text()
         assert not re.search(r"\bmultiqc\b[^\n]*\s-s(?:\s|$)", text), name
 
@@ -279,11 +273,11 @@ def test_multiqc_does_not_ignore_linked_inputs():
 def test_rustqc_multiqc_includes_deduplicated_bams():
     """RustQC's FeatureCounts QC must also run on the deduplicated BAMs."""
     rustqc = (WORKFLOWS / "rustqc.smk").read_text()
-    multiqc = (WORKFLOWS / "multiqc_rustqc.smk").read_text()
+    multiqc = (WORKFLOWS / "multiqc.smk").read_text()
     generator = Path(MONSDA.Workflows.__file__).read_text()
 
     assert '"MAPPED/{combo}/{file}_mapped_{type}_dedup.bam"' in rustqc
-    assert "_bamqc('rustqc_dedupmapped', type=['sorted', 'sorted_unique'])" in multiqc
+    assert "'rustqc_dedupmapped'" in multiqc and "type=['sorted', 'sorted_unique']" in multiqc
     assert generator.count(
         'rustqc_mapping_channel += ".concat(DEDUPBAM.out.dedup)"'
     ) == 2
@@ -402,17 +396,17 @@ def test_nf_mapper_and_peak_templates_read_the_option_names_monsda_passes():
     assert checked > 15
 
 
-def test_multiqc_report_keeps_its_name_in_both_engines():
+def test_multiqc_call_is_the_same_in_both_engines():
     """MultiQC puts a title (tool option MULTI) in front of the file name of the report and
     names the data after it. The report is a target of the run, so the name of the report
-    and of the data are set after the tool option, in the rules and in the processes."""
-    named = '-n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o '
-    for name in ("multiqc.smk", "multiqc_rustqc.smk"):
-        calls = re.findall(r"multiqc -f \{params\.qpara\}[^;]*", (WORKFLOWS / name).read_text())
-        assert calls and all(named.replace('"', '\\"') in x for x in calls), name
-    for name in ("multiqc.nf", "multiqc_rustqc.nf", "premultiqc.nf"):
-        calls = [x.strip() for x in (WORKFLOWS / name).read_text().splitlines() if x.strip().startswith("multiqc -f ")]
-        assert len(calls) == 1 and calls[0].startswith("multiqc -f $MQCPARAMS \\$MODS " + named), (name, calls)
+    and of the data are set after the tool option, in the rule and in the process."""
+    [smk] = re.findall(r"(multiqc -f .*?) -o ", (WORKFLOWS / "multiqc.smk").read_text())
+    [nf] = re.findall(r"(multiqc -f .*?) -o ", (WORKFLOWS / "multiqc.nf").read_text())
+    smk, nf = smk.replace('\\"', '"').replace("{params.qpara}", "MULTI"), nf.replace("$MQCPARAMS", "MULTI")
+    assert smk == nf.replace("\\$", "$")
+    assert smk.endswith(' MULTI $MODS -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z')
+    # raw and trimmed reads keep names of their own
+    assert "'.idxstats'" in smk and "_trimmed" not in smk
 
 
 def test_sra_nextflow_prefetch_uses_unambiguous_groovy_filename():

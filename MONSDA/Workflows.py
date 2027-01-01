@@ -81,17 +81,31 @@ def needs_postmapping(tool: str) -> bool:
     return mapper_output_format(tool) not in NON_SAM_FORMATS
 
 
-def nf_rad_multiqc_input(flowlist: list[str]) -> str:
+def running_qc_tools(works: list, envs: list) -> list:
+    """QC tools of a combination that run: RustQC reads BAM files, so not without MAPPING."""
+    return [
+        env
+        for work, env in zip(works, envs)
+        if work == "QC" and (env != "rustqc" or "MAPPING" in works)
+    ]
+
+
+def nf_multiqc_input(flowlist: list[str]) -> str:
+    """Channel MultiQC waits for: the results of every QC step and the logs of the mapper."""
     channels = [
         f"{step}.out.qc"
-        for step in ("QC_RAW", "QC_TRIMMING")
+        for step in ("QC_RAW", "QC_DEDUP", "QC_TRIMMING", "QC_MAPPING", "RUSTQC_MAPPING")
         if step in flowlist
     ]
-    channels.append("MAPPING.out.logs")
-    expression = channels[0]
-    for channel in channels[1:]:
-        expression += f".concat({channel})"
-    return expression
+    if "MAPPING" in flowlist:
+        channels.append("MAPPING.out.logs")
+    return channels[0] + "".join(f".concat({x})" for x in channels[1:])
+
+
+def _without_combo(lines: list) -> list:
+    """Template lines for a run without a processing combination, whose paths have no
+    directory of one: QC/<condition>, not QC/<combination>/<condition>."""
+    return [re.sub(r"(?i)\$?\{(wildcards\.)?combo\}/", "", x) for x in lines]
 
 
 def maps_single_cell(config: dict, tool: str) -> bool:
@@ -399,7 +413,7 @@ def nf_paramize(content):
 # the step a template of a tool is for, in its first lines: DEENV = get_always('DEENV')
 _TEMPLATE_STEP = re.compile(r"""get_always\(['"]([A-Z]+)ENV['"]\)""")
 # templates that name a step but belong to no tool
-_SHARED_TEMPLATES = ("demux_common", "mapping", "multiqc", "multiqc_rustqc", "premultiqc")
+_SHARED_TEMPLATES = ("demux_common", "mapping", "multiqc")
 # DEDUP tools that run before the mapping, QC then has templates of its own
 _UMI_TOOLS = ("umitools", "fgumi", "umicollapse")
 
@@ -1448,11 +1462,8 @@ def make_pre(
             add.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
             add.append("\n\n")
 
-            # Add variable for combination string
             add.append(
-                'combo="'
-                + os.sep
-                + "\"\n\nwildcard_constraints:\n    combo = combo,\n    rawfile = '|'.join(list(SAMPLES)),\n    file = '|'.join(list(samplecond(SAMPLES, config))),\n    read = \"R1|R2\"\n"
+                "wildcard_constraints:\n    rawfile = '|'.join(list(SAMPLES)),\n    file = '|'.join(list(samplecond(SAMPLES, config))),\n    read = \"R1|R2\"\n"
             )
             add.append("\n\n")
 
@@ -1521,6 +1532,11 @@ def make_pre(
                 smkf = os.path.abspath(os.path.join(workflowpath, subname))
                 subjobs.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
                 subjobs.append("\n\n")
+                if subwork == "QC":
+                    smkf = os.path.abspath(os.path.join(workflowpath, "multiqc.smk"))
+                    subjobs.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
+                    subjobs.append("\n\n")
+                subjobs = _without_combo(subjobs)
 
                 smkf = os.path.abspath(os.path.join(workflowpath, "footer.smk"))
                 subjobs.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
@@ -1641,11 +1657,9 @@ def make_demux(config, subdir, loglevel):
         smkf = os.path.abspath(os.path.join(workflowpath, "header.smk"))
         add.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
         add.append("\n\n")
-        # same combination block as make_pre without combinations
+        # as make_pre without combinations
         add.append(
-            'combo="'
-            + os.sep
-            + "\"\n\nwildcard_constraints:\n    combo = combo,\n    rawfile = '|'.join(list(SAMPLES)),\n    file = '|'.join(list(samplecond(SAMPLES, config))),\n    read = \"R1|R2\"\n"
+            "wildcard_constraints:\n    rawfile = '|'.join(list(SAMPLES)),\n    file = '|'.join(list(samplecond(SAMPLES, config))),\n    read = \"R1|R2\"\n"
         )
         add.append("\n\n")
         for name in (tool + ".smk", "footer.smk"):
@@ -1700,9 +1714,7 @@ def make_sub(
                 works = worklist[i].split("-")
                 envs = envlist[i].split("-")
                 subjobs = list()
-                use_rustqc_multiqc = any(
-                    works[j] == "QC" and envs[j] == "rustqc" for j in range(len(works))
-                )
+                qctools = running_qc_tools(works, envs)
 
                 # Add variable for combination string
                 subjobs.append(
@@ -1716,7 +1728,7 @@ def make_sub(
                 subjobs.append(
                     "".join(
                         rulethemall(
-                            subworkflows,
+                            [x for x in subworkflows if x != "QC" or qctools],
                             config,
                             loglevel,
                             condapath,
@@ -1821,14 +1833,8 @@ def make_sub(
                     smkf = os.path.abspath(os.path.join(workflowpath, "mapping.smk"))
                     subjobs.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
                     subjobs.append("\n\n")
-                if "QC" in subworkflows:
-                    # Use rustqc-specific multiqc whenever rustqc is part of this combo
-                    qc_mqc = (
-                        "multiqc_rustqc.smk"
-                        if use_rustqc_multiqc
-                        else "multiqc.smk"
-                    )
-                    smkf = os.path.abspath(os.path.join(workflowpath, qc_mqc))
+                if qctools:
+                    smkf = os.path.abspath(os.path.join(workflowpath, "multiqc.smk"))
                     subjobs.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
                     subjobs.append("\n\n")
 
@@ -1969,18 +1975,10 @@ def make_sub(
                     smkf = os.path.abspath(os.path.join(workflowpath, "mapping.smk"))
                     subjobs.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
                     subjobs.append("\n\n")
-                if "QC" in subworkflows:
-                    # Use rustqc-specific multiqc whenever rustqc is part of this combo
-                    _qc_tools, _ = create_subworkflow(config, "QC", [condition])
-                    qc_mqc = (
-                        "multiqc_rustqc.smk"
-                        if _qc_tools is not None
-                        and any(str(t[0]) == "rustqc" for t in _qc_tools)
-                        else "multiqc.smk"
-                    )
-                    smkf = os.path.abspath(os.path.join(workflowpath, qc_mqc))
-                    subjobs.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
-                    subjobs.append("\n\n")
+            if "QC" in subworkflows:
+                smkf = os.path.abspath(os.path.join(workflowpath, "multiqc.smk"))
+                subjobs.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
+                subjobs.append("\n\n")
 
             smkf = os.path.abspath(os.path.join(workflowpath, "footer.smk"))
             subjobs.extend(_fill_template(smkf, loglevel, logfix, condapath, 'conda: "' + envpath, nfmode=False))
@@ -4661,8 +4659,7 @@ def nf_make_pre(
                 )
                 if subwork == "QC":
                     flowlist.append("MULTIQC")
-                    # no combo here, premultiqc.nf builds its paths without one
-                    nfi = os.path.abspath(os.path.join(workflowpath, "premultiqc.nf"))
+                    nfi = os.path.abspath(os.path.join(workflowpath, "multiqc.nf"))
                     subjobs.extend(_fill_template(nfi, loglevel, logfix, condapath, 'conda "' + envpath, nfmode=True))
                     subjobs.append("\n\n")
 
@@ -4691,7 +4688,7 @@ def nf_make_pre(
                     )
                 )
                 if writeout:
-                    _write_workflow(nfo, "".join(subjobs))
+                    _write_workflow(nfo, "".join(_without_combo(subjobs)))
 
                 confo = os.path.abspath(
                     os.path.join(
@@ -4810,6 +4807,7 @@ def nf_make_sub(
                 subjobs = list()
                 subconf = mu.NestedDefaultDict()
                 deduptool = None
+                qctools = running_qc_tools(works, envs)
 
                 for j in range(len(works)):
                     listoftools, listofconfigs = create_subworkflow(
@@ -4901,7 +4899,7 @@ def nf_make_sub(
                             if toolenv in ["umitools", "fgumi", "umicollapse"]:
                                 flowlist.append("PREDEDUP")
                                 subconf["PREDEDUP"] = "enabled"
-                                if "QC" in flowlist:
+                                if set(qctools) - {"rustqc"}:
                                     flowlist.append("QC_DEDUP")
                                 subname = toolenv + ".nf"
                                 nfi = os.path.abspath(
@@ -4970,30 +4968,14 @@ def nf_make_sub(
                     if "DEDUP" in works:
                         flowlist.append("DEDUPBAM")
 
-                if "QC" in works:
+                if qctools:
                     flowlist.append("MULTIQC")
-                    _mqc_nf = (
-                        "multiqc_rustqc.nf"
-                        if (
-                            ("QC_MAPPING" in flowlist or "RUSTQC_MAPPING" in flowlist)
-                            and "QC_RAW" not in flowlist
-                        )
-                        else "multiqc.nf"
-                    )
-                    nfi = os.path.abspath(os.path.join(workflowpath, _mqc_nf))
+                    nfi = os.path.abspath(os.path.join(workflowpath, "multiqc.nf"))
                     subjobs.extend(_fill_template(nfi, loglevel, logfix, condapath, 'conda "' + envpath, nfmode=True))
                     subjobs.append("\n\n")
 
                 # workflow merger
                 log.debug("FLOWLIST: " + str(flowlist))
-
-                map_qc_chan = "QC_MAPPING.out.qc"
-                if "RUSTQC_MAPPING" in flowlist:
-                    map_qc_chan = (
-                        "QC_MAPPING.out.qc.concat(RUSTQC_MAPPING.out.qc)"
-                        if "QC_MAPPING" in flowlist
-                        else "RUSTQC_MAPPING.out.qc"
-                    )
 
                 subjobs.append("\n\n" + "workflow {\n")
                 for w in [
@@ -5070,58 +5052,9 @@ def nf_make_sub(
                                 + f"({rustqc_mapping_channel})\n"
                             )
                         elif w == "MULTIQC":
-                            if "QC_RAW" not in flowlist and (
-                                "QC_MAPPING" in flowlist
-                                or "RUSTQC_MAPPING" in flowlist
-                            ):
-                                # RustQC: only BAM-level QC, no FASTQ QC
-                                subjobs.append(
-                                    " " * 4 + w + f"({map_qc_chan}.collect())\n"
-                                )
-                            elif "MAPPING" in flowlist and maprad:
-                                subjobs.append(
-                                    " " * 4
-                                    + w
-                                    + f"({nf_rad_multiqc_input(flowlist)}.collect())\n"
-                                )
-                            elif "DEDUPBAM" in flowlist and "QC_TRIMMING" in flowlist:
-                                subjobs.append(
-                                    " " * 4
-                                    + w
-                                    + f"(QC_RAW.out.qc.concat(QC_TRIMMING.out.qc.concat({map_qc_chan}.concat(MAPPING.out.logs))).collect())\n"
-                                )
-                            elif (
-                                "DEDUPBAM" in flowlist and "QC_TRIMMING" not in flowlist
-                            ):
-                                subjobs.append(
-                                    " " * 4
-                                    + w
-                                    + f"(QC_RAW.out.qc.concat({map_qc_chan}.concat(MAPPING.out.logs)).collect())\n"
-                                )
-                            elif "MAPPING" in flowlist and "QC_TRIMMING" in flowlist:
-                                subjobs.append(
-                                    " " * 4
-                                    + w
-                                    + f"(QC_RAW.out.qc.concat(QC_TRIMMING.out.qc.concat({map_qc_chan}.concat(POSTMAPPING.out.postmapuni))).collect())\n"
-                                )
-                            elif (
-                                "MAPPING" in flowlist and "QC_TRIMMING" not in flowlist
-                            ):
-                                subjobs.append(
-                                    " " * 4
-                                    + w
-                                    + f"(QC_RAW.out.qc.concat({map_qc_chan}.concat(POSTMAPPING.out.postmapuni)).collect())\n"
-                                )
-                            elif "TRIMMING" in flowlist and "QC_TRIMMING" in flowlist:
-                                subjobs.append(
-                                    " " * 4
-                                    + w
-                                    + "(QC_RAW.out.qc.concat(QC_TRIMMING.out.qc).collect())\n"
-                                )
-                            else:
-                                subjobs.append(
-                                    " " * 4 + w + "(QC_RAW.out.qc.collect())\n"
-                                )
+                            subjobs.append(
+                                " " * 4 + w + f"({nf_multiqc_input(flowlist)}.collect())\n"
+                            )
                         else:
                             subjobs.append(" " * 4 + w + "(dummy)\n")
                 subjobs.append("}\n\n")
@@ -5262,7 +5195,7 @@ def nf_make_sub(
                         deduptool = toolenv
                         flowlist.append("PREDEDUP")
                         subconf["PREDEDUP"] = "enabled"
-                        if "QC" in flowlist:
+                        if "QC_RAW" in flowlist:
                             flowlist.append("QC_DEDUP")
                         subname = toolenv + ".nf"
                         nfi = os.path.abspath(os.path.join(workflowpath, subname))
@@ -5314,28 +5247,12 @@ def nf_make_sub(
 
             if "QC" in subworkflows:
                 flowlist.append("MULTIQC")
-                _mqc_nf = (
-                    "multiqc_rustqc.nf"
-                    if (
-                        ("QC_MAPPING" in flowlist or "RUSTQC_MAPPING" in flowlist)
-                        and "QC_RAW" not in flowlist
-                    )
-                    else "multiqc.nf"
-                )
-                nfi = os.path.abspath(os.path.join(workflowpath, _mqc_nf))
+                nfi = os.path.abspath(os.path.join(workflowpath, "multiqc.nf"))
                 subjobs.extend(_fill_template(nfi, loglevel, logfix, condapath, 'conda "' + envpath, nfmode=True))
                 subjobs.append("\n\n")
 
             # workflow merger
             log.debug("FLOWLIST: " + str(flowlist))
-
-            map_qc_chan = "QC_MAPPING.out.qc"
-            if "RUSTQC_MAPPING" in flowlist:
-                map_qc_chan = (
-                    "QC_MAPPING.out.qc.concat(RUSTQC_MAPPING.out.qc)"
-                    if "QC_MAPPING" in flowlist
-                    else "RUSTQC_MAPPING.out.qc"
-                )
 
             subjobs.append("\n\n" + "workflow {\n")
             for w in [
@@ -5408,51 +5325,9 @@ def nf_make_sub(
                             + f"({rustqc_mapping_channel})\n"
                         )
                     elif w == "MULTIQC":
-                        if "QC_RAW" not in flowlist and (
-                            "QC_MAPPING" in flowlist or "RUSTQC_MAPPING" in flowlist
-                        ):
-                            # RustQC: only BAM-level QC, no FASTQ QC
-                            subjobs.append(
-                                " " * 4 + w + f"({map_qc_chan}.collect())\n"
-                            )
-                        elif "MAPPING" in flowlist and maprad:
-                            subjobs.append(
-                                " " * 4
-                                + w
-                                + f"({nf_rad_multiqc_input(flowlist)}.collect())\n"
-                            )
-                        elif "DEDUPBAM" in flowlist and "QC_TRIMMING" in flowlist:
-                            subjobs.append(
-                                " " * 4
-                                + w
-                                + f"(QC_RAW.out.qc.concat(QC_TRIMMING.out.qc.concat({map_qc_chan}.concat(MAPPING.out.logs))).collect())\n"
-                            )
-                        elif "DEDUPBAM" in flowlist and "QC_TRIMMING" not in flowlist:
-                            subjobs.append(
-                                " " * 4
-                                + w
-                                + f"(QC_RAW.out.qc.concat({map_qc_chan}.concat(MAPPING.out.logs)).collect())\n"
-                            )
-                        elif "MAPPING" in flowlist and "QC_TRIMMING" in flowlist:
-                            subjobs.append(
-                                " " * 4
-                                + w
-                                + f"(QC_RAW.out.qc.concat(QC_TRIMMING.out.qc.concat({map_qc_chan}.concat(POSTMAPPING.out.postmapuni))).collect())\n"
-                            )
-                        elif "MAPPING" in flowlist and "QC_TRIMMING" not in flowlist:
-                            subjobs.append(
-                                " " * 4
-                                + w
-                                + f"(QC_RAW.out.qc.concat({map_qc_chan}.concat(POSTMAPPING.out.postmapuni)).collect())\n"
-                            )
-                        elif "TRIMMING" in flowlist and "QC_TRIMMING" in flowlist:
-                            subjobs.append(
-                                " " * 4
-                                + w
-                                + "(QC_RAW.out.qc.concat(QC_TRIMMING.out.qc).collect())\n"
-                            )
-                        else:
-                            subjobs.append(" " * 4 + w + "(QC_RAW.out.qc.collect())\n")
+                        subjobs.append(
+                            " " * 4 + w + f"({nf_multiqc_input(flowlist)}.collect())\n"
+                        )
                     else:
                         subjobs.append(" " * 4 + w + "(dummy)\n")
             subjobs.append("}\n\n")

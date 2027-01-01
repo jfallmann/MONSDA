@@ -1874,8 +1874,33 @@ What a user sees of the changes that came after those of the section above, one 
 The section gets its version with the release these changes are part of.
 
 .. Every change that a user sees adds its line to the list of its area. The areas, in this
-   order: counting and differential analyses, tracks and peaks, DEMUX, startup checks,
-   Nextflow paths. The list of an area is added with its first entry.
+   order: quality control, counting and differential analyses, tracks and peaks, DEMUX,
+   startup checks, Nextflow paths. The list of an area is added with its first entry.
+
+Quality control:
+
+* Snakemake, QC with TRIMMING, DEDUP or both and without MAPPING runs, and writes its report to
+  ``QC/Multi/<combination>/<condition>/multiqc_report.html``. Until now it stopped before its first
+  job (``The name multiqc is already used by another rule`` or ``Rule qc_trimmed is not defined in
+  this workflow``).
+* Snakemake, QC with ``fastqc`` and ``rustqc`` together: FastQC runs as well. In v1.4.0 to v1.6.3 a
+  run with MAPPING had no FastQC job, its ``QC`` directory has no ``*_fastqc.zip`` and its report
+  only RustQC. A new run in the same directory adds them. Nextflow was not affected.
+* Nextflow, QC with ``rastqc`` runs. Since v1.5.0, its first version, every workflow with it ended
+  with ``Unexpected character: '$'``.
+* Nextflow, QC with ``umitools``, ``umicollapse`` or ``fgumi`` in DEDUP: the FASTQ files with the
+  extracted UMIs have a QC of their own (``*_dedup_fastqc.zip``), as with Snakemake.
+* Nextflow, QC with ``rustqc`` runs. In v1.5.0 to v1.6.3 it looked for the annotation below the run
+  directory, although it was given as absolute path, and stopped with ``No such file or directory``.
+* QC with TRIMMING: the MultiQC report has the FastQC results of the raw and of the trimmed reads, in
+  rows of their own (``<sample>_R1`` and ``<sample>_R1_trimmed``). Since v1.5.0 both had one name, and
+  the report showed only one of the two. The FastQC files were not affected, a new report is enough.
+  With Nextflow the report also has the results of the trimming tool.
+* QC with ``rustqc`` alone and without MAPPING is left out with a warning, and the other steps run.
+  Until now both engines stopped with an error.
+* A run with QC as its only step has the same MultiQC report with both engines: limited to the tools
+  of the run, sample names without the file ending, and ``versions.txt`` next to it. Nextflow reads
+  the option ``MULTI`` of ``rastqc``, and the paths of Snakemake have no ``///`` any more.
 
 Counting and differential analyses:
 

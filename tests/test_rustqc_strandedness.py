@@ -183,7 +183,7 @@ def test_nextflow_gate(tmp_path, monkeypatch, fake_rustqc, mismatch):
     monkeypatch.setenv('INFER_TEXT', infer_text())
     (tmp_path / 'sample.bam').touch()
     values = dict(POSTQCENV='rustqc', POSTQCBIN='rustqc', rustqc_params_QC='',
-                  MAPPINGANNO='annotation with spaces.gtf')
+                  MAPPINGANNO=str(tmp_path / 'annotation with spaces.gtf'))
     prefix = (
         'def get_always(key) {\n    return params[key]\n}\n'
         f'BINS = {json.dumps(str(fake_rustqc))}\n'

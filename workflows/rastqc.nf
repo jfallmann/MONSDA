@@ -26,12 +26,13 @@ process qc_raw{
     script:
     """
     rastqc --quiet --extract -t ${task.cpus} $QCPARAMS $read
-    FILE=\$(basename "$read")
-    BASE=\${FILE%.gz}
-    BASE=\${BASE%.*}_fastqc
-    sed -i -E '/^>>.*\t(PASS|WARN|FAIL)$/ s/\tPASS$/\tpass/; /^>>.*\t(PASS|WARN|FAIL)$/ s/\tWARN$/\twarn/; /^>>.*\t(PASS|WARN|FAIL)$/ s/\tFAIL$/\tfail/' "\$BASE/fastqc_data.txt"
-    rm "\$BASE.zip"
-    python -m zipfile -c "\$BASE.zip" "\$BASE"
+    for FILE in $read; do
+        BASE=\${FILE%.gz}
+        BASE=\${BASE%.*}_fastqc
+        sed -i -E '/^>>.*\t(PASS|WARN|FAIL)\$/ s/\tPASS\$/\tpass/; /^>>.*\t(PASS|WARN|FAIL)\$/ s/\tWARN\$/\twarn/; /^>>.*\t(PASS|WARN|FAIL)\$/ s/\tFAIL\$/\tfail/' "\$BASE/fastqc_data.txt"
+        rm "\$BASE.zip"
+        python -m zipfile -c "\$BASE.zip" "\$BASE"
+    done
     """
 }
 
@@ -72,12 +73,13 @@ process qc_trimmed{
     script:
     """
     rastqc --quiet --extract -t ${task.cpus} $QCPARAMS $read
-    FILE=\$(basename "$read")
-    BASE=\${FILE%.gz}
-    BASE=\${BASE%.*}_fastqc
-    sed -i -E '/^>>.*\t(PASS|WARN|FAIL)$/ s/\tPASS$/\tpass/; /^>>.*\t(PASS|WARN|FAIL)$/ s/\tWARN$/\twarn/; /^>>.*\t(PASS|WARN|FAIL)$/ s/\tFAIL$/\tfail/' "\$BASE/fastqc_data.txt"
-    rm "\$BASE.zip"
-    python -m zipfile -c "\$BASE.zip" "\$BASE"
+    for FILE in $read; do
+        BASE=\${FILE%.gz}
+        BASE=\${BASE%.*}_fastqc
+        sed -i -E '/^>>.*\t(PASS|WARN|FAIL)\$/ s/\tPASS\$/\tpass/; /^>>.*\t(PASS|WARN|FAIL)\$/ s/\tWARN\$/\twarn/; /^>>.*\t(PASS|WARN|FAIL)\$/ s/\tFAIL\$/\tfail/' "\$BASE/fastqc_data.txt"
+        rm "\$BASE.zip"
+        python -m zipfile -c "\$BASE.zip" "\$BASE"
+    done
     """
 }
 
@@ -118,12 +120,13 @@ process qc_mapped{
     script:
     """
     rastqc --quiet --extract -t ${task.cpus} $QCPARAMS $map
-    FILE=\$(basename "$map")
-    BASE=\${FILE%.gz}
-    BASE=\${BASE%.*}_fastqc
-    sed -i -E '/^>>.*\t(PASS|WARN|FAIL)$/ s/\tPASS$/\tpass/; /^>>.*\t(PASS|WARN|FAIL)$/ s/\tWARN$/\twarn/; /^>>.*\t(PASS|WARN|FAIL)$/ s/\tFAIL$/\tfail/' "\$BASE/fastqc_data.txt"
-    rm "\$BASE.zip"
-    python -m zipfile -c "\$BASE.zip" "\$BASE"
+    for FILE in $map; do
+        BASE=\${FILE%.gz}
+        BASE=\${BASE%.*}_fastqc
+        sed -i -E '/^>>.*\t(PASS|WARN|FAIL)\$/ s/\tPASS\$/\tpass/; /^>>.*\t(PASS|WARN|FAIL)\$/ s/\tWARN\$/\twarn/; /^>>.*\t(PASS|WARN|FAIL)\$/ s/\tFAIL\$/\tfail/' "\$BASE/fastqc_data.txt"
+        rm "\$BASE.zip"
+        python -m zipfile -c "\$BASE.zip" "\$BASE"
+    done
     """
 }
 
@@ -162,12 +165,13 @@ process qc_dedup{
     script:
     """
     rastqc --quiet --extract -t ${task.cpus} $QCPARAMS $read
-    FILE=\$(basename "$read")
-    BASE=\${FILE%.gz}
-    BASE=\${BASE%.*}_fastqc
-    sed -i -E '/^>>.*\t(PASS|WARN|FAIL)$/ s/\tPASS$/\tpass/; /^>>.*\t(PASS|WARN|FAIL)$/ s/\tWARN$/\twarn/; /^>>.*\t(PASS|WARN|FAIL)$/ s/\tFAIL$/\tfail/' "\$BASE/fastqc_data.txt"
-    rm "\$BASE.zip"
-    python -m zipfile -c "\$BASE.zip" "\$BASE"
+    for FILE in $read; do
+        BASE=\${FILE%.gz}
+        BASE=\${BASE%.*}_fastqc
+        sed -i -E '/^>>.*\t(PASS|WARN|FAIL)\$/ s/\tPASS\$/\tpass/; /^>>.*\t(PASS|WARN|FAIL)\$/ s/\tWARN\$/\twarn/; /^>>.*\t(PASS|WARN|FAIL)\$/ s/\tFAIL\$/\tfail/' "\$BASE/fastqc_data.txt"
+        rm "\$BASE.zip"
+        python -m zipfile -c "\$BASE.zip" "\$BASE"
+    done
     """
 }
 
