@@ -483,9 +483,9 @@ def test_macs_nf_input_format_matches_snakemake():
                 "PEAKCONTROLPOOL)") in _read_template(name)
 
 
-def test_macs_peaktobedg_outputs_match_shell():
+def test_peaktobedg_outputs_match_shell():
     """The shell of PeakToBedg writes {output.tre}, the output must be called tre."""
-    for name in ["macs2.smk", "macs3.smk"]:
+    for name in ["macs2.smk", "macs3.smk", "peaks.smk", "piranha.smk", "scyphy.smk"]:
         assert "trw = temp(" not in _read_template(name), name
 
 
