@@ -5,8 +5,10 @@ templates in ``workflows/``. Each check corresponds to a class of bug that has
 already shipped at least once, see the docstrings of the individual tests.
 """
 
+import gzip
 import re
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -368,6 +370,21 @@ def test_bwa_nf_builds_the_index_with_the_first_word_of_the_binary():
         generated = MONSDA.Workflows.nf_paramize(template)
         assert not re.search(r"^params\.g\w+ = params\.g\w+\.split\('_'\)", generated, flags=re.M), path.name
     assert checked > 10
+
+
+@pytest.mark.parametrize("mapper", ["star", "rustar"])
+def test_star_nf_writes_the_unmapped_reads_of_both_mates(tmp_path, mapper):
+    """The single-cell script called ``at`` instead of ``cat`` for the second mate."""
+    scripts = re.findall(r"touch \$\{fn\}\.Unmapped.*_R2_unmapped\.fastq\.gz", (WORKFLOWS / f"{mapper}.nf").read_text())
+    assert len(scripts) == 2
+    for number, script in enumerate(scripts):
+        for mate in "12":
+            (tmp_path / f"{number}.Unmapped.out.mate{mate}").write_text(f"@r1 {mate}\nACGT\n+\nIIII\n")
+        script = script.replace("${fn}", str(number)).replace('\\"', '"').replace("\\\\", "\\")
+        subprocess.run(["bash", "-uec", script], cwd=tmp_path, check=True)
+        for mate in "12":
+            with gzip.open(tmp_path / f"{number}_R{mate}_unmapped.fastq.gz", "rt") as handle:
+                assert handle.read() == f"@r1 {mate}\nACGT\n+\nIIII\n"
 
 
 def test_nf_mapper_and_peak_templates_read_the_option_names_monsda_passes():
