@@ -228,7 +228,7 @@ def test_every_condition_gets_the_arguments_of_its_own_library():
 
 def test_a_step_that_counts_with_another_tool_has_no_featurecounts_arguments():
     config = cfg({"ko": "paired,rf", "ont": "single"})
-    add_step(config, "DEU", ["dexseq"])
+    add_step(config, "DEU", ["dexseq"], options={"ko": {"COUNTTOOL": ""}})
     add_step(config, "DE", ["deseq2"], options={"ko": {"COUNTTOOL": "featureCounts"}, "ont": {"COUNTTOOL": "oarfish"}})
     assert args_of(config, "DEU")["T/ko"] == {"fc_paired": "-p --countReadPairs", "fc_stranded": "-s 2"}
     assert args_of(config, "DE") == {
@@ -297,7 +297,7 @@ def test_a_tool_without_a_row_takes_every_key_once():
 
 
 def test_the_message_names_the_analysis_set():
-    config = two({"SET": "one", "SEQUENCING": "paired,fr"}, {"SET": "one"}, "TRACKS", "ucsc")
+    config = two({"SET": "one", "SEQUENCING": "paired,rf"}, {"SET": "one"}, "TRACKS", "ucsc")
     with pytest.raises(ConfigError, match="the analysis set 'one' mixes conditions that differ in the strandedness"):
         resolve(config, "TRACKS")
 
@@ -362,6 +362,10 @@ MIXES = {
     "ucsc, single and paired with an rf library": (
         lambda: two("paired,rf", "single,rf", "TRACKS", "ucsc"), "TRACKS", "the read layout (T/ko: paired; T/wt: single)"),
     "ucsc, single and paired without": (lambda: two("paired,fr", "single,fr", "TRACKS", "ucsc"), "TRACKS", None),
+    "ucsc, fr is read as unstranded": (lambda: two("paired,fr", "paired", "TRACKS", "ucsc"), "TRACKS", None),
+    "piranha, fr is read as unstranded": (lambda: two("paired,fr", "paired", "PEAKS", "piranha"), "PEAKS", None),
+    "countreads, fr is not read as unstranded": (lambda: two("paired,fr", "paired", "COUNTING", "countreads"),
+                                                 "COUNTING", "the strandedness (T/ko: fr; T/wt: unstranded)"),
     "ucsc, options and annotation": (
         lambda: changed(two("paired", "paired", "TRACKS", "ucsc", options={"ko": {"UCSC": "-n a"}, "wt": {"TRACKS": "-n b"}}),
                         "SETTINGS", ID, "ko", "ANNOTATION", value={"GTF": "other.gtf"}), "TRACKS", None),
@@ -390,6 +394,10 @@ MIXES = {
                        "ANNOTATION (T/ko: GENOMES/ref.gtf; T/wt: other.gtf)"),
     "DTU, R options": (lambda: two("paired", "paired", "DTU", "drimseq", options={"ko": {"DTU": "a"}, "wt": {"DTU": "b"}}),
                        "DTU", "OPTIONS.DTU (T/ko: a; T/wt: b)"),
+    "simpleaf, an empty INDEX": (lambda: two("paired", "paired", "COUNTING", "simpleaf", options={"ko": {"INDEX": ""}}),
+                                 "COUNTING", ("OPTIONS.INDEX (T/ko: ''; T/wt: not set)", None)),
+    "DTU, an empty TERMINUS": (lambda: two("paired", "paired", "DTU", "spit", options={"ko": {"TERMINUS": ""}}), "DTU",
+                               ("OPTIONS.TERMINUS (T/ko: ''; T/wt: not set)", None)),
     "STAR-Fusion, junction mode": (lambda: two("paired", "single", "FUSIONS", "starfusion"), "FUSIONS", None),
     "STAR-Fusion, FASTQ mode": (
         lambda: two("paired", "single", "FUSIONS", "starfusion", options={x: {"FASTQ": "true"} for x in ("ko", "wt")}),
@@ -410,6 +418,21 @@ def test_what_a_mix_of_conditions_does_per_tool(name, engine):
         with pytest.raises(ConfigError) as err:
             resolve(config(), step, engine, mapper)
         assert expected in str(err.value)
+
+
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+@pytest.mark.parametrize("step, tool, ko, wt, handed_on", [
+    ("DTU", "dexseq", {"DTU": "a = 1,  b = 2"}, {"DTU": "a = 1, b = 2 "}, {"DTU": "a = 1,  b = 2"}),
+    ("DE", "deseq2", {}, {"DE": ""}, {"DE": ""}),
+    ("DE", "deseq2", {}, {"COUNTTOOL": "featureCounts"}, {"COUNTTOOL": "featureCounts"}),
+    ("DAS", "diego", {"COUNTTOOL": ""}, {"COUNTTOOL": "featureCounts"}, {"COUNTTOOL": "featureCounts"}),
+    ("DTU", "spit", {"COUNTTOOL": "salmon"}, {}, {"COUNTTOOL": "salmon"}),
+    ("COUNTING", "simpleaf", {}, {"INDEX": "--ref-type spliced+unspliced"}, {"INDEX": "--ref-type spliced+unspliced"}),
+    ("FUSIONS", "starfusion", {"FASTQ": "true"}, {"FASTQ": "Yes"}, {"FASTQ": "true"}),
+])
+def test_values_that_give_the_same_commands_do_not_differ(step, tool, ko, wt, handed_on, engine):
+    config = two("paired", "paired", step, tool, options={"ko": ko, "wt": wt})
+    assert resolve(config, step, engine)["run"]["options"] == handed_on
 
 
 @pytest.mark.parametrize("engine", list(mr.ENGINES))
@@ -464,6 +487,12 @@ def test_the_nextflow_template_for_de_on_peaks_reads_layout_and_quant_per_sample
     (run,) = mr.post_runs(config, "DE")
     per_sample, _ = mr.tool_keys(config, run, "nf", {"T/ko": {"options": {}}})
     assert {{"quant": "options.QUANT"}.get(x, x) for x in read} == per_sample - {"stranded"} == {"paired", "options.QUANT"}
+
+
+def test_the_defaults_of_options_are_those_of_the_nextflow_templates():
+    default = re.compile(r"get_always\('\w+?_params_(\w+)'\) \?: '([^']+)'")
+    found = {(tool, k): v for step, tool in ROWS for k, v in default.findall(template(step, tool, "nf"))}
+    assert found == mr._DEFAULTS
 
 
 @pytest.mark.parametrize("step, tool", ROWS)

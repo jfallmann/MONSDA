@@ -92,8 +92,19 @@ ALL = "*"
 LAYOUT = ("paired", "stranded")
 RAWLAYOUT = ("rawpaired", "rawstranded")
 _FIELDS = LAYOUT + RAWLAYOUT + ("ip",)
-# strandedness with which ucsc reads the read layout: the reads are flipped by mate
+# tools that read of the strandedness only whether the reads are flipped, and the values that do
+_FLIPPING = ("ucsc", "peaks", "piranha", "scyphy")
 _FLIPPED = ("rf", "ISR")
+# COUNTTOOL of a step without one in OPTIONS
+_COUNTTOOL = {"DE": "featureCounts", "DEU": "featureCounts", "DAS": "featureCounts", "DTU": "salmon"}
+# what the templates take for another option without a value, where that is not nothing
+_DEFAULTS = {
+    ("simpleaf", "INDEX"): "--ref-type spliced+unspliced",
+    ("simpleaf", "QUANT"): "--chemistry 10xv3 --resolution cr-like --expected-ori fw --unfiltered-pl",
+    ("alevinfry", "PERMIT"): "--unfiltered-pl",
+    ("dexseq", "DTU_IMPORT"): "no",
+    ("drimseq", "DTU_IMPORT"): "no",
+}
 
 
 def _row(smk=(), nf=(), unread=()) -> dict:
@@ -197,7 +208,7 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     ):
         unread.update(LAYOUT)
     if (run.step, run.tool) == ("FUSIONS", "starfusion") and not any(
-        str(x.get("FASTQ") or "").lower() in ("1", "true", "yes") for x in options
+        _effective(run, engine, "options.FASTQ", x.get("FASTQ")) for x in options
     ):
         unread.add("rawpaired")
     if (run.step, run.tool) == ("TRACKS", "ucsc") and not any(
@@ -257,7 +268,7 @@ def _counts_with_featurecounts(run: Run, options: dict) -> bool:
         return run.tool == "countreads"
     return (
         run.step in ("DE", "DEU", "DAS")
-        and options.get("COUNTTOOL", "featureCounts") == "featureCounts"
+        and (options.get("COUNTTOOL") or "featureCounts") == "featureCounts"
     )
 
 
@@ -351,6 +362,28 @@ def _once(config: dict, run: Run, cond: dict, engine: str) -> dict:
     return {k: {x: v.get(x) for x in compared} for k, v in values.items()}
 
 
+def _effective(run: Run, engine: str, key: str, value):
+    """a value as the tool sees it, for the comparison only: what gives the same commands is equal
+
+    An option without a value is the default of the tool, whether the key is
+    missing or empty, and white space in an option is collapsed. Snakemake
+    tells missing from empty in two options: INDEX of simpleaf (empty: not the
+    default) and TERMINUS (empty: terminus runs).
+    """
+    if key in ("stranded", "rawstranded") and run.tool in _FLIPPING:
+        return value in _FLIPPED
+    if not key.startswith("options.") or isinstance(value, (dict, list)):
+        return json.dumps(value or None, sort_keys=True)
+    key = key.split(".", 1)[1]
+    text = " ".join(str("" if value is None else value).split())
+    if key == "FASTQ":
+        return text.lower() in ("1", "true", "yes")
+    empty = key == "TERMINUS" or (run.tool, key) == ("simpleaf", "INDEX")
+    if text or (empty and engine == "smk" and value is not None):
+        return text
+    return _COUNTTOOL.get(run.step) if key == "COUNTTOOL" else _DEFAULTS.get((run.tool, key))
+
+
 _KEY_NAMES = {
     "paired": "the read layout",
     "stranded": "the strandedness",
@@ -418,7 +451,9 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
         conditions agree. ``reference`` and ``annotation`` (mp.step_reference,
         the values of the config, not made absolute; no ``annotation`` where
         the step reads none), ``features`` (COUNTING, where the tool reads
-        them) and ``options``, the keys of OPTIONS the tool takes once.
+        them) and ``options``, the keys of OPTIONS the tool takes once, as
+        the first condition that sets a key writes it: an option without a
+        value or with other white space is no difference.
 
         ``cond``: per condition (condition_name)
 
@@ -451,11 +486,12 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
     differing = {
         k: v
         for k, v in once.items()
-        if len({json.dumps(x, sort_keys=True) for x in v.values()}) > 1
+        if len({_effective(run, engine, k, x) for x in v.values()}) > 1
     }
     if differing:
         raise mu.ConfigError(_differences(run, mapper, engine, differing))
-    once = {k: next(iter(v.values())) for k, v in once.items()}
+    # as written by the first condition that sets the key
+    once = {k: max(v.values(), key=lambda x: (x is not None, bool(x))) for k, v in once.items()}
     whole = {k: once[k] for k in ("reference", "annotation", "features") if k in once}
     whole["options"] = {
         k.split(".", 1)[1]: v for k, v in once.items() if k.startswith("options.")
