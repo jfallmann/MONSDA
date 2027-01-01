@@ -307,6 +307,10 @@ paths. A list is added with its first entry, at the comment line of its area.
   comparison of DE, DEU, DAS or DTU that names a group only such
   conditions have stops MONSDA at startup (`Config invalid: <STEP>: the
   comparison ...`).
+- Nextflow writes `REPORTS/SUMMARY/SUMMARY.html` after every run of DE, DEU, DAS
+  or DTU, with its figures and `SUMMARY_files`, the same report as Snakemake.
+  Before, it was not written if there was no figure or no `.tsv.gz` table (DIEGO
+  alone), without an error, and a written report had no figures and no tabs.
 
 **Tracks and peaks.**
 

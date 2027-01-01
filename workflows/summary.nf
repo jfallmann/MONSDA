@@ -1,12 +1,7 @@
-// The result files of all runs of DE, DEU, DAS and DTU are staged for the report. Two
-// analysis sets write files of the same names below their own directories
-// (<tool>-<set>), so every file is staged in a directory of its own (figs/<n>/,
-// tables/<n>/): none replaces the one of another set and the task does not stop on a name
-// that comes twice. A snippet of the summary names a result either by its path where it
-// is published (DE on consensus peaks) or by the name of the file alone, read in the
-// directory of the task (the other templates): that name is linked there if exactly one
-// staged file has it. A name that several runs share is not linked, so that a snippet
-// cannot show the file of another run under it.
+// The report is rendered from summary.Rmd, as with Snakemake, with or without figures. It
+// names them by the path where they are published. They are staged as well, each in a
+// directory of its own since two analysis sets have files of the same name: a figure that
+// is missing stops the run, one that changed renders the report again.
 process make_rmd{
     conda "summary.yaml"
     container "oras://jfallmann/monsda:"+"summary"
@@ -16,25 +11,24 @@ process make_rmd{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename == 'SUMMARY.html')         "REPORTS/SUMMARY/SUMMARY.html"                               
         // the name of the log of the rule make_rmd of Snakemake
-        else if (filename == "log")        "LOGS/REPORTS/SUMMARY/SUMMARY/summary/make_rmd.log"
+        if (filename == "log")        "LOGS/REPORTS/SUMMARY/SUMMARY/summary/make_rmd.log"
+        else                          "REPORTS/SUMMARY/${filename}"
     }
 
     input:
+    path rmd
     path figs, stageAs: 'figs/?/*'
-    path tables, stageAs: 'tables/?/*'
 
     output:
-    path "*.html", emit: report
+    path "SUMMARY.html", emit: report
+    path "SUMMARY_files", emit: libs
     path "log", emit: log
 
     script:
     """
-    ln -f \"${projectDir}/../REPORTS/SUMMARY/summary.Rmd\" .;
-    find figs tables -mindepth 2 -maxdepth 2 | awk -F/ '{cnt[\$NF]++; last[\$NF]=\$0} END{for (name in cnt) if (cnt[name] == 1) print last[name]}' | while IFS= read -r staged; do ln -sfn \"\$staged\" \"\$(basename \"\$staged\")\"; done;
     touch log;
-    Rscript --vanilla -e \"rmarkdown::render('summary.Rmd', params=list(root='.'), output_file='SUMMARY.html', quiet=TRUE)\" 2> log
+    Rscript --vanilla -e \"rmarkdown::render('$rmd', params=list(root='.'), output_file='SUMMARY.html', quiet=TRUE)\" 2> log
     """
 }
 
@@ -44,13 +38,11 @@ workflow SUMMARY{
 
     main:
 
-    png_ch =  Channel.fromPath("${projectDir}/../D{E,EU,AS,TU}/**/Figures/*.{png,pdf}")
-    tab_ch =  Channel.fromPath("${projectDir}/../D{E,EU,AS,TU}/**/Tables/*.tsv.gz")
-    //png_ch.subscribe {  println "PNG: $it"  }
-    //tab_ch.subscribe {  println "TABLE: $it"  }
+    rmd = file("${projectDir}/../REPORTS/SUMMARY/summary.Rmd", checkIfExists: true)
+    figs = rmd.text.findAll(/(?m)^fig\.\d+ <- '([^']+)'/){ it[1] }.unique()
 
-    make_rmd(png_ch.collect(), tab_ch.collect())
-    
+    make_rmd(rmd, figs.collect{ file(it, checkIfExists: true, glob: false) })
+
     emit:
     rmds = make_rmd.out.report
 }
