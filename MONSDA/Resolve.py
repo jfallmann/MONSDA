@@ -31,13 +31,6 @@ def condition_name(condition) -> str:
     return os.sep.join(str(x) for x in condition)
 
 
-def _without_comments(node):
-    """the config without its keys ``comment``: they hold text for the user, as in template_base_commented.json"""
-    if not mu.dict_inst(node):
-        return node
-    return {k: _without_comments(v) for k, v in node.items() if k != "comment"}
-
-
 def post_runs(config: dict, step: str) -> list:
     """the runs of a post-processing step
 
@@ -585,7 +578,6 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
         if the conditions the run uses (_compared) differ in a key that the
         tool takes once, naming step, tool, keys, conditions and values
     """
-    config = _without_comments(config)
     cond, compared = resolve_conditions(config, run, mapper), _compared(config, run)
     once = _once(config, run, cond, engine, compared)
     if _differing(run, engine, once):
@@ -819,7 +811,6 @@ def check_runs(config: dict, engine: str) -> list:
         would be generated with values nobody compared
     """
     logid = mp.scriptname + ".Resolve_check_runs: "
-    config = _without_comments(config)
     problems = {x: dict() for x in _sequencing_problems(config)}  # message: its tools
     warnings = list()
     for step in [] if problems else dict.fromkeys(mp.workflow_steps(config)):

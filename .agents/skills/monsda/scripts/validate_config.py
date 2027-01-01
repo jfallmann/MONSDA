@@ -70,13 +70,19 @@ def read_config(path):
     except yaml.YAMLError as exc:
         stop(
             f"{problem}\nIt is no valid YAML either, MONSDA cannot read it: {exc}\n"
-            "configs/template.json is for reading only, start from "
-            "configs/template_clean.json."
+            "Start from configs/template_clean.json."
         )
     return config, (
         "the file is not valid JSON, it was read as YAML, as MONSDA does (JSON with "
         "'# comments'). Other programs that read JSON will refuse it."
     )
+
+
+def without_comments(node):
+    """The config without its keys "comment", text for the user that MONSDA leaves out as well."""
+    if not isinstance(node, dict):
+        return node
+    return {k: without_comments(v) for k, v in node.items() if k != "comment"}
 
 
 def walk_settings_leaves(node, path=()):
@@ -1384,6 +1390,7 @@ def main():
     errors, warnings = [], []
 
     config, note = read_config(args.config)
+    config = without_comments(config)
     if not isinstance(config, dict):
         stop(f"{args.config} holds no object with keys such as WORKFLOWS and SETTINGS")
 

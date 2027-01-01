@@ -460,7 +460,7 @@ def run_snakemake(
 ):
     try:
         logid = scriptname + ".run_snakemake: "
-        config = mu.link_bgz_to_gz(load_configfile(configfile))
+        config = mu.link_bgz_to_gz(mu.without_comments(load_configfile(configfile)))
         subdir = "SubSnakes"
         mp.create_skeleton(subdir, skeleton)
 
@@ -870,7 +870,7 @@ def run_nextflow(
     try:
         logid = scriptname + ".run_nextflow: "
         argslist = list()
-        config = mu.link_bgz_to_gz(load_configfile(configfile))
+        config = mu.link_bgz_to_gz(mu.without_comments(load_configfile(configfile)))
         options = _engine_options(optionalargs)
         if _runs_in_container(options):
             config["BINS"] = CONTAINER_BINS
@@ -1314,7 +1314,7 @@ def main():
             + "{}".format(" ".join([shlex.quote(s) for s in sys.argv[1:]]))
         )
 
-        config = load_configfile(knownargs.configfile)
+        config = mu.without_comments(load_configfile(knownargs.configfile))
         required_version = config.get("VERSION")
         if not required_version:
             sys.exit(

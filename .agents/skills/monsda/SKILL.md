@@ -42,8 +42,7 @@ Read the reference files below on demand (do not load all of them up front):
      `tutorial_toolmix.json`, `tutorial_exhaustive.json`,
      `tutorial_postprocess.json`) carry trailing `#comments` for human
      documentation and are **not valid JSON**. MONSDA and the validator read
-     such a file as YAML (but for `template.json`, which neither can read);
-     other programs do not, so write new configs without comments — see
+     such a file as YAML; other programs do not, so write new configs without comments — see
      `reference/config-guide.md` for the full list.
    - Keep `WORKFLOWS` as a single comma-separated string in the **order**
      steps should run, and give every listed step a corresponding top-level

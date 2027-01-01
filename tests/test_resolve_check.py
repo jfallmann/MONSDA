@@ -21,7 +21,7 @@ from snakemake.common.configfile import load_configfile  # noqa: E402
 import MONSDA.Params as mp  # noqa: E402
 import MONSDA.Resolve as mr  # noqa: E402
 import MONSDA.RunMONSDA as run_monsda  # noqa: E402
-from MONSDA.Utils import ConfigError  # noqa: E402
+from MONSDA.Utils import ConfigError, without_comments  # noqa: E402
 
 BOTH = pytest.mark.parametrize("engine", list(mr.ENGINES))
 
@@ -472,7 +472,7 @@ def test_the_shipped_configs_start(engine):
     files = [*(REPO / "configs").glob("tutorial_*.json"), *(REPO / "tests" / "data").glob("*.json"),
              REPO / "configs" / "template_umicollapse.json", REPO / "configs" / "template_base_commented.json"]
     assert len(files) > 12
-    assert {x.name: problems(load_configfile(str(x)), engine) for x in files} == {x.name: [] for x in files}
+    assert {x.name: problems(without_comments(load_configfile(str(x))), engine) for x in files} == {x.name: [] for x in files}
     assert problems(every_step(), engine) == []
 
 
@@ -482,22 +482,6 @@ def test_the_check_is_silent_about_the_legacy_count_key(caplog):
     with caplog.at_level(logging.WARNING):
         assert mr.check_runs(config, "nf") == []
     assert caplog.records == []
-
-
-@BOTH
-def test_a_comment_is_no_value(engine):
-    """the explanations of template_base_commented.json, at every level a user can leave them"""
-    said = load_configfile(str(REPO / "configs" / "template_base_commented.json"))
-    config = two("paired,rf", "paired,rf", "COUNTING", "countreads", options={x: {"comment": x} for x in ("ko", "wt")})
-    config["SETTINGS"]["comment"] = said["SETTINGS"]["comment"]
-    config["MAPPING"]["comment"] = config["COUNTING"]["comment"] = said["MAPPING"]["bowtie2"]["comment"]
-    for cond in ("ko", "wt"):
-        config["SETTINGS"][ID][cond]["comment"] = {"SEQUENCING": ["text"]}
-        config["COUNTING"][ID][cond]["countreads"]["comment"] = {"SEQUENCING": "single, or paired"}
-    assert problems(config, engine) == []
-    (run,) = mr.post_runs(add_step(cfg({"ko": "paired", "wt": "paired"}), "TRACKS", ["ucsc"],
-                                   options={x: {"comment": x} for x in ("ko", "wt")}), "TRACKS")
-    assert mr.resolve_run(config | {"TRACKS": config["COUNTING"]}, run._replace(tool="countreads"), "star", engine)["run"]["options"] == {}
 
 
 def test_a_config_without_postprocessing_is_not_compared():

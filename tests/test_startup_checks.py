@@ -180,24 +180,17 @@ def test_every_step_needs_a_section_and_the_post_processing_an_entry():
 
 
 def test_the_sections_of_the_shipped_configs_are_the_steps_they_list():
-    """the comments of a tutorial config are read as MONSDA reads them, template.json is no config"""
+    """the comments of template.json and of the tutorials are read as MONSDA reads them"""
     import MONSDA.Workflows as mw
     from snakemake.common.configfile import load_configfile
-    from snakemake.exceptions import WorkflowError
 
-    unreadable = list()
     for path in sorted((REPO / "configs").glob("*.json")):
-        try:
-            config = load_configfile(str(path))
-        except WorkflowError:
-            unreadable.append(path.name)
-            continue
+        config = mu.without_comments(load_configfile(str(path)))
         steps = mp.workflow_steps(config)
         assert [x for x in steps if not config.get(x)] == [], path.name
-        general = {"WORKFLOWS", "BINS", "MAXTHREADS", "VERSION", "SETTINGS", "comment"}
+        general = {"WORKFLOWS", "BINS", "MAXTHREADS", "VERSION", "SETTINGS"}
         assert set(config) - general <= set(mp.KNOWN_STEPS), path.name
         assert mw.check_preprocessing_entries(config) == {}, path.name
-    assert unreadable == ["template.json"]
 
 
 @pytest.mark.skipif(not VALIDATOR.is_file(), reason="skill script not part of this tree")

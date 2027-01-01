@@ -89,6 +89,16 @@ def test_example_config_is_accepted(tmp_path, rundir):
     assert "warning" not in out, out
 
 
+def test_comments_are_left_out(tmp_path, rundir):
+    def mutate(config):
+        config["comment"] = {"UNIQUEPAIRS": "what it is", "SAMPLES": "text"}
+        config["PEAKS"]["comment"] = {"PEAKTOOL": "text"}
+        config["SETTINGS"]["comment"] = {"SAMPLES": "text"}
+        _opts(config)["comment"] = {"FINDPEAKS": "text"}
+
+    assert _run(tmp_path, rundir, mutate) == _run(tmp_path, rundir)
+
+
 def test_missing_blacklist_file_is_a_warning(tmp_path, rundir):
     (rundir / "GENOMES" / "Ecoli" / "blacklist.bed").unlink()
     code, out = _run(tmp_path, rundir)
