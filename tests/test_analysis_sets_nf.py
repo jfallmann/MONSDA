@@ -610,3 +610,18 @@ def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypat
     shown = [os.path.basename(x) for x in reports[nf] if x.startswith("shown ")]
     assert sorted(os.path.basename(x) for x in reports[nf] if x.startswith("figs/")) == sorted(shown)
     assert shown.count("DE_DESEQ2_star_wt-vs-ko_figure_MA.png") == 2
+
+
+@pytest.mark.parametrize("step,tool", [("TRACKS", "ucsc"), ("COUNTING", "countreads"), ("DE", "edger"), ("DEU", "edger"),
+                                       ("DAS", "edger"), ("DTU", "dexseq"), ("CIRCS", "ciri2"), ("FUSIONS", "starfusion")])
+def test_a_step_gets_the_gff_if_settings_have_no_gtf(tmp_path, monkeypatch, step, tool):
+    """As header.smk, which has the same choice for every step"""
+    config = tas.with_step(tas.cfg(workflows="MAPPING"), step, tool=tool)
+    if step in ("DE", "DEU", "DAS", "DTU"):
+        config[step]["COMPARABLE"] = {"wt-vs-ko": [["wt"], ["ko"]]}
+    if step == "CIRCS":
+        config["MAPPING"] = json.loads(json.dumps(config["MAPPING"]).replace("star", "bwa"))
+    for settings in config["SETTINGS"][tas.ID].values():
+        settings["ANNOTATION"] = {"GTF": "", "GFF": "GENOMES/ref.gff.gz"}
+    annotations = {x[2][step + "ANNO"] for x in _nf(config, step, tmp_path, monkeypatch).values()}
+    assert annotations == {str(tmp_path / "GENOMES/ref.gff.gz")}

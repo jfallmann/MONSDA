@@ -3462,7 +3462,7 @@ def nf_fetch_params(
                 ANNOTATION = XANNO
             else:
                 ANNOTATION = (
-                    ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
+                    ANNO.get("GTF") or ANNO.get("GFF")
                 )  # by default GTF format
             if XDECOY and not mu.dict_inst(XDECOY):
                 DECOY = XDECOY
@@ -3529,7 +3529,7 @@ def nf_fetch_params(
                 ANNOTATION = XANNO
             else:
                 ANNOTATION = (
-                    ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
+                    ANNO.get("GTF") or ANNO.get("GFF")
                 )  # by default GTF format
             if XDECOY and not mu.dict_inst(XDECOY):
                 DECOY = XDECOY
@@ -3648,7 +3648,7 @@ def nf_fetch_params(
             ANNOTATION = CANNO
         else:
             ANNOTATION = (
-                ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
+                ANNO.get("GTF") or ANNO.get("GFF")
             )  # by default GTF format will be used
 
         CSEQ = mp.step_sequencing(config, "CIRCS", SETUP, CIRCENV)
@@ -3676,7 +3676,7 @@ def nf_fetch_params(
             ANNOTATION = FANNO
         else:
             ANNOTATION = (
-                ANNO.get("GTF") if "GTF" in ANNO else ANNO.get("GFF")
+                ANNO.get("GTF") or ANNO.get("GFF")
             )  # by default GTF format will be used
 
         FSEQ = mp.step_sequencing(config, "FUSIONS", SETUP, FUSENV)
