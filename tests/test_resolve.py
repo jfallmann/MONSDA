@@ -534,6 +534,12 @@ def test_de_takes_nothing_from_an_excluded_condition_but_the_first(step, rf, exc
         assert resolve(config, step, engine)["run"]["annotation"] == "GENOMES/ref.gtf"
 
 
+def test_the_counting_tool_of_an_excluded_condition_does_not_matter():
+    config = cfg({"a": "paired,rf", "b": "single", "short": "paired"})
+    add_step(config, "DE", ["edger"], options={x: {"COUNTTOOL": "oarfish"} for x in "ab"}, EXCLUDE=["short1", "short2"])
+    assert resolve(config, "DE")["run"]["options"] == {"COUNTTOOL": "oarfish"}
+
+
 def test_a_control_of_another_set_is_compared_in_its_own():
     config = cfg({"a": {"SET": "one"}, "b": {"SET": "two"}, "c": {"SET": "two"}})
     add_step(config, "PEAKS", ["macs3"], COMPARABLE={"a1": "b1", "a2": "b2"})
