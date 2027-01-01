@@ -55,6 +55,20 @@ def test_every_nextflow_script_with_a_pipe_stops_at_an_error_in_it():
     assert {"star_mapping", "sortsam", "featurecount", "FindPeaks", "NormalizeBedg", "sam2bam"} <= found
 
 
+def test_no_flatmap_hides_the_message_of_an_error():
+    """What a function of a template throws in a flatMap ends the run with 'Unexpected error
+    [InvocationTargetException]'; in a map the message is shown."""
+    texts = {path.name: path.read_text() for path in WORKFLOWS.glob("*.nf")}
+    throwing = {name for text in texts.values()
+                for name, body in re.findall(r"^def (\w+)\(.*?\{\n(.*?)^\}", text, flags=re.S | re.M) if "throw new" in body}
+    assert {"sample_files", "sample_meta"} <= throwing
+    for name, text in texts.items():
+        for rest in text.split(".flatMap{")[1:]:
+            # up to the brace that closes it
+            closure = next(rest[:i] for i in range(len(rest)) if rest[:i].count("}") > rest[:i].count("{"))
+            assert not throwing & set(re.findall(r"(\w+)\(", closure)), name
+
+
 def test_no_snakemake_rule_switches_the_error_handling_off():
     for path in _templates("smk"):
         rules = "\n".join(x for x in path.read_text().splitlines() if not x.lstrip().startswith("#"))

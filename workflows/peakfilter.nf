@@ -62,7 +62,7 @@ process FilterPeakBam{
 def peak_filter_inputs(entries, types){
     def mapdir = "MAPPED/${COMBO}"
     def keys = entries.collect{ entry -> entry.tokenize(':') }.flatten().unique()
-    return Channel.fromList(keys).flatMap{ sample ->
+    return Channel.fromList(keys).map{ sample ->
         def known = sample_meta('PEAKBAMS', sample)
         def meta = [filter: known.filter ?: '', blacklist: known.blacklist ?: '', layout: known.layout ?: '']
         def bl = meta.blacklist
@@ -72,7 +72,7 @@ def peak_filter_inputs(entries, types){
             def bai = file(bam.toString()+'.bai')
             return tuple(sample, type, meta, bam, bai.exists() ? bai : [], blacklist)
         }
-    }
+    }.flatMap{ found -> found }
 }
 
 // Input of FindPeaks from the output of FilterPeakBam: (ip key, type, filtered BAM of the IP,
