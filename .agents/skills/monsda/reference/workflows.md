@@ -398,10 +398,16 @@ tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
   complement of i5.
 - `MISMATCHES: "auto"` follows the facility rule: 0 if every segment is shorter
   than 7 nt, 2 if every segment is longer than 10 nt, else 1. An integer must
-  be >= 0, and at most 2 for bcl-convert/bcl2fastq. Note that
-  fastq-multx `-m` counts mismatches over the union of both index reads, so a
-  dual index is stricter with multx than with bcl-convert, bcl2fastq and fqtk
-  (per-index semantics).
+  be >= 0, and at most 2 for bcl-convert/bcl2fastq. fqtk and fastq-multx count
+  over all segments together, bcl-convert/bcl2fastq per index: with 1, a read
+  with one mismatch in i7 and one in i5 stays unmatched with fqtk and multx.
+- `N` in a barcode: any base for fqtk, a mismatch for multx (with
+  `MISMATCHES: 0` such a sample gets no reads).
+- fqtk and FASTQ from SRA/ENA with the original read name as comment
+  (`@SRR1.1 A01234:77:HXX:2:1101:1000:5000 length=80`): the pool fails with
+  `Comment in did not have 4 segments`; set `OPTIONS.EXTRA` to
+  `--header-format unmodified` (with an `M` segment add `--umi-in-name true`, or
+  the UMI is lost). Not needed for a comment without `:` nor for multx.
 - multx takes only whole index reads (`<n>B`) or a leading inline R1 barcode
   (`<n>B+T`, two-pass rescue); BCL tools reject inline barcodes in non-index
   reads (not supported yet). Anything else needs fqtk. A hand-written BCL
