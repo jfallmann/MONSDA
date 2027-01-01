@@ -1928,6 +1928,20 @@ Counting and differential analyses:
   Until now this was so for PEAKS with ``macs2`` or ``macs3`` only, no workflow was
   generated for any other step. A comparison of DE, DEU, DAS or DTU that loses a group this
   way stops MONSDA at startup, see :ref:`config-startup-checks`.
+* Conditions of one postprocessing run that differ in what its tool takes once, the strandedness,
+  the read layout or ``OPTIONS``, stop MONSDA at startup with a message that names the conditions
+  and their values, see :ref:`run-shared-values`. Until now, in every version up to v1.6.3, the
+  run used the values of one condition, usually the first, for all of them and ended without an
+  error in most cases. This concerns COUNTING, TRACKS, PEAKS (not ``macs2`` and ``macs3``), DE, DEU,
+  DAS, DTU, CIRCS and FUSIONS, for example ``rf`` libraries counted with the ``-s`` of an unstranded
+  first condition. With Nextflow also conditions with their own ``QUANT``, ``FINDPEAKS``,
+  ``PREPROCESS``, ``SOFTCLIP``, ``PERMIT``, ``CIRC`` or ``FUSION``, which Snakemake uses per sample.
+  **To find such results,** start ``monsda --save`` with the config of the old run, its ``VERSION``
+  set to the new one, in an empty directory with links to the input files: if MONSDA names a step,
+  run that step again with a config it accepts.
+* A strandedness in ``SEQUENCING`` that the tool does not know, for example ``paired,reverse`` or
+  ``paired,ISR`` for ``countreads`` with Snakemake, stops MONSDA at startup. Until now such a library
+  was counted as unstranded without a message. **Run the counting again** for it.
 
 Tracks and peaks:
 
@@ -1980,6 +1994,9 @@ Startup checks (see :ref:`config-startup-checks`):
 
 * A config without ``SETTINGS`` stops MONSDA with a message that names ``--samplesheet`` as the
   other way to give them. Until now it ended in a ``KeyError``.
+* An empty ``COUNTTOOL`` in DE, DEU, DAS or DTU, and a condition with an entry in a postprocessing
+  step but none with ``OPTIONS`` for one of its tools, stop MONSDA, see :ref:`run-shared-values`.
+  Until now the second ended in a ``KeyError`` after the config was read.
 * A name in ``WORKFLOWS`` that is no step, a typo or ``UCSC`` for ``TRACKS``, stops MONSDA. Until
   now it was left out of the run without a message.
 * A step in ``WORKFLOWS`` without its section in the config, and a postprocessing step whose

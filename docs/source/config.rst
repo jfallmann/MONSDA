@@ -57,7 +57,7 @@ wildcards have to be qualified by condition so files are not mixed up; the condi
 expressed by the position in the condition tree, not by typing it into the *SAMPLES* list of
 a leaf.
 
-The *SEQUENCING* key allows you to define *single* , *paired* or *singlecell* as values to enable analysis of a mix of single- and paired end or singlecell sequences at once, split in different leafs of the condition-tree.  You can also specify strandedness of the data at hand. If unstranded leave empty or write *unstranded* (in *SETTINGS* and in *SEQUENCING* of a workflow step), else add strandedness according to http://rseqc.sourceforge.net/#infer-experiment-py as comma separated value (rf Assumes a stranded library fr-firststrand [1+-,1-+,2++,2--], fr Assumes a stranded library fr-secondstrand [1++,1--,2+-,2-+]). **MONSDA** will use these values to configure tools automatically where possible. It is therefore not required to add sequencing specific settings for each used tool to your config file.
+The *SEQUENCING* key allows you to define *single* , *paired* or *singlecell* as values to enable analysis of a mix of single- and paired end or singlecell sequences at once, split in different leafs of the condition-tree.  You can also specify strandedness of the data at hand. If unstranded leave empty or write *unstranded* (in *SETTINGS* and in *SEQUENCING* of a workflow step), else add strandedness according to http://rseqc.sourceforge.net/#infer-experiment-py as comma separated value (rf Assumes a stranded library fr-firststrand [1+-,1-+,2++,2--], fr Assumes a stranded library fr-secondstrand [1++,1--,2+-,2-+]). Some tools also know the library types of salmon, any other word stops MONSDA at startup, see :ref:`run-shared-values`. **MONSDA** will use these values to configure tools automatically where possible. It is therefore not required to add sequencing specific settings for each used tool to your config file.
 
 Now the actual workflow section begins, where you can define which environments and tools to use and which settings to apply to the run for each step and condition/setting. These follow the same scheme for each step. The *ENV* key defines the conda environment to load from the *env* directory of this installation. This allows to add your own environment.yaml files if needed, just make sure to share those along with your configuration. The *BIN* key defines the name of the executable, this is needed in case the env and the bin differ as e.g. for the mapping tool **segemehl/segemehl.x**. Some tools, e.g. guppy are not available via conda, hence you have to install the tool locally and indicate the path to the executable. This also allows you to swap out R scripts for the postprocessing steps in DE/DEU/DAS/DTU with your own, just make sure that all parameters used in the default scripts are taken care of in your substitution scripts and to make them available together with the pipeline when sharing your config.
 
@@ -480,19 +480,6 @@ A config that only maps (no postprocessing step in ``WORKFLOWS``) is not affecte
        Conditions that must not be analysed together need their own SET in SETTINGS.`` Without
        sets the message starts ``<STEP>: the conditions without SET (they are analysed together)
        differ in ...``
-   * - the conditions of one set differ in ``SEQUENCING`` (read layout or strandedness) as the
-       step resolves it. Not checked for PEAKS with ``macs2`` and ``macs3`` and for DE on
-       consensus peaks, which resolve the layout per sample. With several mappers every run is
-       checked and the message names the mapper if the layout depends on it
-     - ``<STEP>: the analysis set '<set>' mixes conditions that differ in SEQUENCING (<values>).
-       <STEP> reads read layout and strandedness from one condition for all of them. Conditions
-       that must not be analysed together need their own SET in SETTINGS.``
-   * - without ``SET``: single-end next to paired-end conditions in a step whose tool takes the
-       read layout once for all conditions (see below)
-     - ``<STEP>: the conditions without SET (they are analysed together) differ in the read
-       layout (<values>). <tool> takes the read layout once for all conditions of a run:
-       single-end and paired-end data cannot be processed in one run. Conditions that must not
-       be analysed together need their own SET in SETTINGS.``
    * - ``ANNOTATION`` of a step or ``PEAKS.BLACKLIST`` at the level of the step is used by sets
        of different genomes
      - ``<STEP>.<KEY> at the level of the step is used by the analysis sets <sets>, which differ
@@ -515,7 +502,8 @@ A config that only maps (no postprocessing step in ``WORKFLOWS``) is not affecte
 For DE on consensus peaks the last case is reported as ``DE config invalid: DE.COUNTON is 'peaks'
 but in the analysis set '<set>' the comparison <name> of DE.COMPARABLE names the group <group>,
 which has no counted sample: ...``, see :ref:`de-on-peaks`. The checks of the options of PEAKS are
-made per set, see :ref:`chipseq-peaks`.
+made per set, see :ref:`chipseq-peaks`. What else the conditions of one run have to share is in
+:ref:`run-shared-values`.
 
 .. note::
 
@@ -523,30 +511,6 @@ made per set, see :ref:`chipseq-peaks`.
     ``SET``: one that runs a postprocessing step over conditions of two genomes. Such a run used
     the genome and the annotation of its first condition for all of them. Give the conditions
     that do not belong together their own ``SET``.
-
-    A postprocessing step takes ``SEQUENCING`` once for all conditions of a run. For a config
-    without ``SET`` MONSDA compares what the tool of the step reads:
-
-    * Single-end next to paired-end conditions stop MONSDA at startup where the run could not
-      be processed: COUNTING with ``countreads``, ``salmon``, ``kallisto`` or ``simpleaf``, DE,
-      DEU and DAS on genes (unless all conditions count with another ``COUNTTOOL`` than
-      featureCounts), DTU, FUSIONS with ``starfusion`` in FASTQ mode, and TRACKS if one of
-      the conditions is an ``rf`` library (the reads are flipped by mate). Such a run ended in
-      the counting or with missing input files before, after the mapping.
-    * Conditions that differ in strandedness are not stopped, the run uses one strandedness
-      for all of them. MONSDA warns at startup: ``<STEP>: the conditions without SET (they are
-      analysed together) differ in strandedness (<values>). <tool> takes the strandedness once
-      for all conditions of a run: the conditions with another value than the run takes are
-      processed with a strandedness that is not theirs. Conditions that must not be analysed
-      together need their own SET in SETTINGS.`` ``unstranded`` and no value are the same.
-    * What a tool does not read is not compared: the read layout for ``piranha``, ``peaks`` and
-      ``scyphy`` (they read the strandedness of ``SETTINGS`` only), nothing for ``oarfish``,
-      ``ciri2`` and ``starfusion`` in junction mode, and nothing for ``macs2`` and ``macs3``,
-      which resolve the layout per sample.
-
-    Inside a named set every difference in ``SEQUENCING`` is an error. Which condition gives
-    the value of a run is not the first one of the config, the messages therefore name the
-    conditions with their values only.
 
 .. rubric:: Adding sets to an existing run directory
 
@@ -558,6 +522,94 @@ sets. The old directories stay until they are removed by hand, and so do the sni
 run in ``REPORTS/SUMMARY/RmdSnippets/``, which the summary report would show next to those of the
 sets. Remove the results of the run without sets, or use a new run directory. The same holds the
 other way round, when ``SET`` is removed again.
+
+.. _run-shared-values:
+
+What the conditions of a run have to share
+------------------------------------------
+
+A postprocessing tool runs once for all conditions of its step, or once per set (:ref:`config-sets`).
+Some values it reads per sample, others once for the whole run. Conditions that differ in a value
+of the second kind stop MONSDA at startup, before anything is generated, with a message like
+
+.. code-block:: text
+
+   Config invalid: COUNTING: the conditions without SET (they are analysed together) differ in
+   the strandedness (T/ko: rf; T/wt: unstranded). A run of countreads takes this value once for
+   all its conditions. Please give them equal values, or a SET of their own in SETTINGS if they
+   are not to be analysed together.
+
+Every step and tool with such a difference has its line. MONSDA compares the values the tool gets:
+``SEQUENCING`` as the step resolves it for a condition, from the step, ``MAPPING`` or ``SETTINGS``. A
+default next to the same value written out is no difference. The message does not advise ``SET`` if
+a comparison of DE, DEU, DAS or DTU needs the groups of both sides: a set holds for all steps, and
+each set needs the groups of every comparison.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 40 30
+
+   * - Tools
+     - Have to agree in
+     - Can differ in
+   * - COUNTING ``countreads``
+     - read layout (also that of ``SETTINGS``), strandedness
+     - Snakemake: ``QUANT``
+   * - COUNTING ``salmon``, ``kallisto``
+     - read layout and strandedness of ``SETTINGS``, not if all conditions have ``BAM`` of salmon
+     - Snakemake: ``QUANT``
+   * - COUNTING ``simpleaf``
+     - read layout of ``SETTINGS``
+     - Snakemake: ``QUANT``
+   * - COUNTING ``alevinfry``, ``oarfish``
+     -
+     - ``SEQUENCING``. Snakemake: ``QUANT``, ``PERMIT``
+   * - TRACKS ``ucsc``
+     - strandedness, with an ``rf`` library also the read layout
+     - ``UCSC``, ``TRACKS``
+   * - PEAKS ``macs2``, ``macs3``
+     - the options named in :ref:`chipseq-peaks`
+     - everything else
+   * - PEAKS ``peaks``, ``piranha``, ``scyphy``
+     - strandedness of ``SETTINGS``, ``IP``
+     - read layout. Snakemake: ``FINDPEAKS``, ``PREPROCESS``, ``SOFTCLIP``
+   * - DE on genes, DEU, DAS, DTU
+     - read layout, strandedness; not if all conditions have a ``COUNTTOOL`` for long reads
+     - Snakemake: ``QUANT``
+   * - DE on consensus peaks
+     -
+     - ``SEQUENCING``, ``QUANT``
+   * - CIRCS ``ciri2``
+     -
+     - ``SEQUENCING``. Snakemake: ``CIRC``
+   * - FUSIONS ``starfusion``
+     - read layout of ``SETTINGS`` if it starts from the FASTQ files
+     - strandedness. Snakemake: ``FUSION``
+
+Every other key of ``OPTIONS`` has to be the same for all conditions of a run, also one the tool
+does not read. ``salmon``, ``kallisto`` and the tools of DTU also need one ``INDEX`` and one ``DECOY``
+in ``SETTINGS``, ``simpleaf`` one ``INDEX``. The message names the engine if the run can be made with the other one, and the
+mapper if the difference depends on it. ``REFERENCE`` and ``ANNOTATION`` are in the table of the
+startup checks above.
+
+MONSDA also stops for these entries, they are no matter of a difference:
+
+* A strandedness the tool does not know: ``<STEP>: the strandedness <word> in SEQUENCING of
+  <conditions> is not known to <tool>. Known are ...``. Every tool that reads the strandedness knows
+  ``fr``, ``rf`` and ``unstranded``. ``salmon``, ``salmonalign`` and the tools of DTU also know
+  ``ISF``, ``ISR`` and ``IU`` for paired-end and ``SF``, ``SR`` and ``U`` for single-end reads,
+  ``kallisto`` ``ISF``, ``ISR``, ``SF`` and ``SR``, ``hisat2`` ``ff`` for paired-end reads. ``ISF``
+  and ``ISR`` are known to ``ucsc``, ``peaks``, ``piranha`` and ``scyphy``, and with Nextflow to
+  ``countreads``, DE, DEU and DAS. A word no tool knows, or a ``SEQUENCING`` that is no text,
+  is an error wherever it stands in ``SETTINGS``, ``MAPPING`` or a step of ``WORKFLOWS``.
+* A condition with an entry in a step that has none with ``OPTIONS`` for one of its tools (not
+  PEAKS with ``macs2`` or ``macs3``). ``"OPTIONS": {}`` takes the defaults.
+* An empty ``COUNTTOOL`` in DE, DEU, DAS or DTU. Without the key the default counts.
+
+If the groups of a comparison of DE, DEU, DAS or DTU have another read layout or strandedness and
+the run can count them, as DE on consensus peaks does, MONSDA logs a ``WARNING``: ``<STEP>: the
+groups of the comparison <name> differ in the read layout (<values>). The run counts them, but
+what it finds between these groups can come from the libraries.``
 
 .. _config-chipseq:
 
