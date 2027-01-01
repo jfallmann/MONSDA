@@ -1,9 +1,12 @@
-MQCENV=get_always('PREQCENV')
-MQCBIN=get_always('PREQCBIN')
-MQCPARAMS = get_always('fastqc_params_MULTI') ?: ''
+// The MultiQC process of every run with QC. The tool for reads comes first: its environment
+// runs MultiQC, and its option MULTI is used if it has one.
+MQCENV = get_always('PREQCENV') ?: get_always('POSTQCENV')
+MQCPARAMS = get_always('fastqc_params_MULTI') ?: get_always('rastqc_params_MULTI') ?: get_always('rustqc_params_MULTI') ?: ''
 
 // The names of the report and of its data are set after the tool option MULTI, as in the
 // Snakemake rule: with a title MultiQC would put it in front of the file name.
+// fn_clean_trim is the list of MultiQC without '_trimmed'. With it raw and trimmed reads have
+// one name, and only one of their FastQC results is in the report.
 process mqc{
     conda "$MQCENV"+".yaml"
     container "oras://jfallmann/monsda:"+"$MQCENV"
@@ -20,7 +23,6 @@ process mqc{
 
     input:
     path others, stageAs: 'mqc_input??/*'
-    //path samples
 
     output:
     path "*.zip", emit: mqc
@@ -31,41 +33,32 @@ process mqc{
     """
     touch $others
     OUT=\${PWD}
-    LOGDIR="${workflow.workDir}/../LOGS"
-    BASE_QC_DIR="${workflow.workDir}/../QC"
-    COMBO_VAL="${COMBO}"
-    CONDITION_VAL="${CONDITION}"
-    VERSIONS="\${LOGDIR}/versions.txt"
-    SCAN="\${LOGDIR}/\${COMBO_VAL}/\${CONDITION_VAL}"
+    ROOT="${workflow.workDir}/.."
+    VERSIONS="\${ROOT}/LOGS/versions.txt"
 
-    # All QC results of this combo are reported, no need to collect them first.
-    QC_DIR="\${BASE_QC_DIR}/\${COMBO_VAL}/\${CONDITION_VAL}"
-    if [[ -d "\$QC_DIR" ]]; then
-        SCAN="\$SCAN \$QC_DIR"
-    fi
-
-    # If the corresponding fastqc combo exists, include its output in the MultiQC report.
-    FQ_DIR="\${BASE_QC_DIR}/\${COMBO_VAL/rustqc/fastqc}/\${CONDITION_VAL}"
-    if [[ "\$FQ_DIR" != "\$QC_DIR" && -d "\$FQ_DIR" ]]; then
-        SCAN="\$SCAN \$FQ_DIR"
-    fi
+    # All logs, trimming reports and QC results of this condition are reported, no need to
+    # collect them first. MultiQC rejects a path that does not exist.
+    SCAN=""
+    for d in "\${ROOT}/LOGS/${COMBO}/${CONDITION}" "\${ROOT}/TRIMMED_FASTQ/${COMBO}/${CONDITION}" "\${ROOT}/QC/${COMBO}/${CONDITION}"; do
+        if [[ -d "\$d" ]]; then SCAN="\$SCAN \$d"; fi
+    done
 
     MODS=""
     if [[ -f "\$VERSIONS" ]]; then
-        MODS=\$(grep -v '^#' "\$VERSIONS" | cut -f3 | tr ',' '\\n' | grep -vx '-' | sort -u | sed 's/^/-m /' | tr '\\n' ' ')
+        MODS=\$(awk -F '\\t' '!/^#/ {n = split(\$3, m, ","); for (i = 1; i <= n; i++) if (m[i] != "-" && !seen[m[i]]++) printf "-m %s ", m[i]}' "\$VERSIONS")
         cp -f "\$VERSIONS" "\$OUT"/
     fi
     export LC_ALL=C.UTF-8
-    multiqc -f $MQCPARAMS \$MODS -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o "\$OUT" \$SCAN
+    multiqc -f --cl-config "fn_clean_trim: ['.', ':', '_', '-', '.r', '_val', '.idxstats', '.csv', '.yaml', '.yml', '.json', '_mqc', 'short_summary_', '_summary', '.summary', '.align', '.h5', '_matrix', '.stats', '.hist', '.phased', '.tar', 'runs_', '.qc']" $MQCPARAMS \$MODS -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o "\$OUT" \$SCAN
     """
 }
 
 workflow MULTIQC{
     take:
     otherqcs
-    
+
     main:
-    
+
     mqc(otherqcs.collect())
 
     emit:

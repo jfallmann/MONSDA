@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import types
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -1435,11 +1436,16 @@ def test_snakemake_looks_at_fastq_of_a_killed_run(tmp_path, monkeypatch, repo_pa
     assert any("FETCH" in c for c in cmds), cmds
 
 
+# FastQC and RastQC, which names the results of its modules in capitals
 STUB_FASTQC = """#!/usr/bin/env bash
+out=.; prev=""
 for f in "$@"; do
+  case "$prev" in -o|--outdir) out=$f;; esac
   case "$f" in
-    *.fastq.gz) b=$(basename "$f" .fastq.gz); echo zip > "${b}_fastqc.zip"; echo html > "${b}_fastqc.html";;
+    *.fastq.gz) b="$out/$(basename "$f" .fastq.gz)_fastqc"; mkdir "$b"; echo zip > "$b.zip"; echo html > "$b.html"
+      printf '>>Basic Statistics\\tPASS\\n' > "$b/fastqc_data.txt";;
   esac
+  prev="$f"
 done
 """
 
@@ -1457,18 +1463,19 @@ echo html > "$out/multiqc_report.html"; echo zip > "$out/multiqc_data.zip"
 """
 
 
-@pytest.mark.parametrize("fetched", [False, True])
-@pytest.mark.engine
-def test_nextflow_qc_only_multiqc_scans_existing_dirs(
-    tmp_path, monkeypatch, repo_paths, fetched
-):
-    # no processing combo: MultiQC scans QC/<condition>, plus LOGS/<condition> only if
-    # a first stage step (FETCH) wrote logs there, never a path with an empty combo
-    if not shutil.which("nextflow"):
-        pytest.skip("nextflow not on PATH")
+@pytest.mark.parametrize("engine,tool,fetched", [
+    ("smk", "fastqc", False),
+    ("smk", "rastqc", True),
+    pytest.param("nf", "fastqc", False, marks=pytest.mark.engine),
+    pytest.param("nf", "rastqc", True, marks=pytest.mark.engine),
+])
+def test_qc_only_has_the_same_multiqc_in_both_engines(tmp_path, monkeypatch, repo_paths, engine, tool, fetched):
+    # no processing combo: MultiQC reads QC/<condition> and LOGS/<condition>, where Nextflow has
+    # logs only of a first stage step (FETCH), and no path has an empty combo
+    _require_engine(engine, tool)
     stubs = tmp_path / "stubs"
     stubs.mkdir()
-    for name, body in (("fastqc", STUB_FASTQC), ("multiqc", STUB_MULTIQC)):
+    for name, body in ((tool, STUB_FASTQC), ("multiqc", STUB_MULTIQC)):
         (stubs / name).write_text(body)
         (stubs / name).chmod(0o755)
     argv = tmp_path / "multiqc_argv.log"
@@ -1477,14 +1484,17 @@ def test_nextflow_qc_only_multiqc_scans_existing_dirs(
             _write_fastq(tmp_path / "FASTQ" / "Test", f"{sample}_{read}.fastq.gz", "@r\nACGT\n+\nIIII\n")
     if fetched:
         _touch(tmp_path / "LOGS" / "Test" / "FETCH" / "sra", "SRA.log")
+    config = _qc_config()
+    config["QC"] = {"TOOLS": {tool: tool}, "Test": {tool: {"OPTIONS": {"QC": "", "MULTI": "--title reads"}}}}
     configfile = tmp_path / "config_qc.json"
-    configfile.write_text(json.dumps(_qc_config()))
+    configfile.write_text(json.dumps(config))
     monkeypatch.chdir(tmp_path)
-    mr.run_nextflow(str(configfile), ".", False, 2, False, "INFO", save=True, optionalargs=[])
+    run = mr.run_nextflow if engine == "nf" else mr.run_snakemake
+    run(str(configfile), ".", False, 2, False, "INFO", save=True, optionalargs=[])
     [command] = [c for c in (tmp_path / "JOBS" / "MONSDA.commands").read_text().splitlines() if c.strip()]
 
     result = subprocess.run(
-        command,
+        re.sub(" --(conda-frontend|software-deployment-method) conda", "", command),
         shell=True,
         capture_output=True,
         text=True,
@@ -1498,13 +1508,18 @@ def test_nextflow_qc_only_multiqc_scans_existing_dirs(
         },
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    args = argv.read_text().split()
-    scanned = [a for a in args if a.startswith("/") and a != args[args.index("-o") + 1]]
-    assert [os.path.relpath(a, tmp_path) for a in scanned] == (
-        ["LOGS/Test", "QC/Test"] if fetched else ["QC/Test"]
-    ), args
-    assert not any("//" in a for a in scanned), args
-    assert (tmp_path / "QC" / "Multi" / "Test" / "multiqc_report.html").is_file()
+    call, scanned = re.fullmatch(r"(.*) -o \S+ (.*)\n", argv.read_text()).groups()
+    assert re.sub(r"--cl-config fn_clean_trim: \[.*?\] ", "", call) == ("-f --title reads -m fastqc -n multiqc_report.html "
+                    "--cl-config data_dir_name: multiqc_data -k json -z")
+    assert [os.path.relpath(a, tmp_path) for a in scanned.split()] == (
+        ["LOGS/Test", "QC/Test"] if fetched or engine == "smk" else ["QC/Test"]
+    )
+    assert "//" not in scanned
+    assert sorted(x.name for x in (tmp_path / "QC" / "Multi" / "Test").iterdir()) == [
+        "multiqc_data.zip", "multiqc_report.html", "versions.txt"]
+    if tool == "rastqc":
+        with zipfile.ZipFile(tmp_path / "QC" / "Test" / "S10_R2_fastqc.zip") as zipped:
+            assert zipped.read("S10_R2_fastqc/fastqc_data.txt") == b">>Basic Statistics\tpass\n"
 
 
 @pytest.mark.parametrize("tool", sorted(BASECALL_RAW))

@@ -1,4 +1,4 @@
-QCBIN, QCENV = env_bin_from_config(config, 'POSTQC')
+RUSTQCBIN, RUSTQCENV = env_bin_from_config(config, 'POSTQC')
 
 # Map MONSDA strandedness to RustQC strandedness
 def rustqc_stranded(stranded):
@@ -18,10 +18,10 @@ rule rustqc_mapped:
              js = "QC/{combo}/{file}_mapped_sorted/rustqc_summary.json",
              tmpanno = temp("TMP/QC/{combo}/{file}_ms_anno.gtf")
     log:     "LOGS/{combo}/{file}/QC/rustqc/rustqc_mapped.log"
-    conda:  ""+QCENV+".yaml"
-    container: "oras://jfallmann/monsda:"+QCENV+""
+    conda:  ""+RUSTQCENV+".yaml"
+    container: "oras://jfallmann/monsda:"+RUSTQCENV+""
     threads: MAXTHREAD
-    params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('QC', ""),
+    params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', RUSTQCENV)['OPTIONS'].get('QC', ""),
              anno = ANNOTATION,
              paired = RUSTQC_PAIRED,
              stranded = RUSTQC_STRANDED,
@@ -35,10 +35,10 @@ rule rustqc_uniquemapped:
         js = "QC/{combo}/{file}_mapped_sorted_unique/rustqc_summary.json",
         tmpanno = temp("TMP/QC/{combo}/{file}_msu_anno.gtf")
     log:    "LOGS/{combo}/{file}/QC/rustqc/rustqc_uniquemapped.log"
-    conda:  ""+QCENV+".yaml"
-    container: "oras://jfallmann/monsda:"+QCENV+""
+    conda:  ""+RUSTQCENV+".yaml"
+    container: "oras://jfallmann/monsda:"+RUSTQCENV+""
     threads: MAXTHREAD
-    params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('QC', ""),
+    params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', RUSTQCENV)['OPTIONS'].get('QC', ""),
              anno = ANNOTATION,
              paired = RUSTQC_PAIRED,
              stranded = RUSTQC_STRANDED,
@@ -51,10 +51,10 @@ rule rustqc_dedupmapped:
             js = "QC/{combo}/{file}_mapped_{type}_dedup/rustqc_summary.json",
             tmpanno = temp("TMP/QC/{combo}/{file}_{type}_dedup_anno.gtf")
     log:    "LOGS/{combo}/{file}/QC/rustqc/rustqc_dedupmapped_{type}.log"
-    conda:  ""+QCENV+".yaml"
-    container: "oras://jfallmann/monsda:"+QCENV+""
+    conda:  ""+RUSTQCENV+".yaml"
+    container: "oras://jfallmann/monsda:"+RUSTQCENV+""
     threads: MAXTHREAD
-    params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('QC', ""),
+    params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', RUSTQCENV)['OPTIONS'].get('QC', ""),
              anno = ANNOTATION,
              paired = RUSTQC_PAIRED,
              stranded = RUSTQC_STRANDED,

@@ -9,7 +9,7 @@ can put under that step's `TOOLS` key. Env names match a `.yaml` in `envs/`.
 | `FETCH` | Download from SRA/ENA | `sra: fasterq-dump` (prefetch + fasterq-dump, `OPTIONS.PREFETCH`/`DOWNLOAD`), `kingfisher: kingfisher` (ENA/AWS FASTQ mirrors, falls back to prefetch, roughly 10x faster in one test; `OPTIONS.DOWNLOAD` = extra `kingfisher get` flags, default `-m ena-ftp aws-http prefetch`) |
 | `BASECALL` | FAST5/POD5 -> FASTQ | `guppy: $PATH_TO_LOCAL_BIN` (no conda pkg), `dorado: $PATH_TO_LOCAL_BIN` (no conda pkg) |
 | `DEMUX` | Demultiplex pooled Illumina data (BCL run folder, FASTQ + index reads or unaligned BAM) into per-sample FASTQ; runs first, not combinable with `FETCH`/`BASECALL` | `fqtk: fqtk`, `multx: fastq-multx`, `bclconvert: $PATH_TO_LOCAL_BIN` (no conda pkg), `bcl2fastq: $PATH_TO_LOCAL_BIN` (no conda pkg); tool chosen per pool |
-| `QC` | QC of FASTQ/BAM (runs standalone pre-processing, or again post-processing for any later step) | `fastqc: fastqc` (FASTQ/BAM, includes MultiQC), `rustqc: rustqc` (BAM only, includes MultiQC, has a strandedness guard — aborts the run if inferred strandedness conflicts with `SEQUENCING`) |
+| `QC` | QC of FASTQ/BAM (runs standalone pre-processing, or again post-processing for any later step) | `fastqc: fastqc` (FASTQ/BAM, includes MultiQC), `rastqc: rastqc` (drop-in for fastqc, use one of the two), `rustqc: rustqc` (BAM only, includes MultiQC, has a strandedness guard — aborts the run if inferred strandedness conflicts with `SEQUENCING`) |
 | `TRIMMING` | Adapter/quality trimming | `trimgalore: trim_galore`, `cutadapt: cutadapt`, `bbduk: bbduk`, `fastp: fastp` |
 | `MAPPING` | Align to reference | `hisat2: hisat2`, `star: STAR` (also used for `STARsolo` single-cell mode), `rustar: rustar` (Rust STAR reimplementation), `segemehl2`/`segemehl3`/`segemehl2bisulfite`/`segemehl3bisulfite: segemehl.x`, `bwa: bwa mem`, `bwa2: bwa-mem2`, `bwameth: bwameth.py`, `bowtie2: bowtie2` (no native stranded-protocol flag, so the strandedness part of `SEQUENCING` is not forwarded to it), `minimap: minimap2` (long-read, use `-x map-ont`/`-x map-pb` in OPTIONS), `salmonalign: salmon` (alignment mode), `rammap: rammap` (long-read, not on bioconda), `piscem: piscem` (single-cell only, emits RAD for `alevinfry`) |
 | `DEDUP` | Remove/mark duplicates | `umitools: umi_tools`, `fgumi: fgumi` (UMI extraction + dedup), `picard: picard` (position-based) |
@@ -259,9 +259,34 @@ MAXTHREADS ...`); for parallel jobs see "On a cluster" in `reference/cli.md`.
 
 What a user sees of the changes after those of "Upgrading a run directory of
 MONSDA <= 1.6.3", same lists as in `docs/source/workflows.rst` (anchor
-`upgrade-notes-next`). One list per area, in this order: counting and
-differential analyses, tracks and peaks, DEMUX, startup checks, Nextflow
-paths. A list is added with its first entry, at the comment line of its area.
+`upgrade-notes-next`). One list per area, in this order: quality control,
+counting and differential analyses, tracks and peaks, DEMUX, startup checks,
+Nextflow paths. A list is added with its first entry, at the comment line of
+its area.
+
+**Quality control.**
+
+- Snakemake, QC with TRIMMING, DEDUP or both and without MAPPING runs. Before,
+  it stopped before its first job (`The name multiqc is already used by another
+  rule`, `Rule qc_trimmed is not defined in this workflow`).
+- Snakemake, `fastqc` and `rustqc` together with MAPPING: FastQC runs as well.
+  In v1.4.0 to v1.6.3 it had no job (no `*_fastqc.zip` below `QC/`, a report of
+  RustQC only); a new run in the same directory adds it. Nextflow: not affected.
+- Nextflow, QC with `rastqc` runs. Since v1.5.0, its first version, it ended
+  with `Unexpected character: '$'`.
+- Nextflow, DEDUP with `umitools`, `umicollapse` or `fgumi`: QC of the FASTQ
+  files with the extracted UMIs (`*_dedup_fastqc.zip`), as with Snakemake.
+- Nextflow, QC with `rustqc` runs. In v1.5.0 to v1.6.3 it did not find its
+  annotation (`No such file or directory`).
+- QC with TRIMMING: raw and trimmed reads have rows of their own in the MultiQC
+  report (`<sample>_R1`, `<sample>_R1_trimmed`). Since v1.5.0 they had one name
+  and only one of the two was shown; the FastQC files are right, run MultiQC
+  again. With Nextflow the report also has the results of the trimming tool.
+- `rustqc` alone and without MAPPING: QC is left out with a warning, the other
+  steps run. Before, both engines stopped with an error.
+- QC as the only step: same MultiQC report with both engines (tools of the run
+  only, sample names without the file ending, `versions.txt` next to it).
+  Nextflow reads `MULTI` of `rastqc`.
 
 **Counting and differential analyses.**
 

@@ -38,7 +38,7 @@ process rustqc_mapped{
 
     script:
     fn = file(bam).getSimpleName()
-    anno = file("${workflow.workDir}/../${MAPANNO}")
+    anno = file(MAPANNO)
     """
     mkdir -p "results/$fn" && gzip -cdfq "$anno" > tmp_anno.gtf && $RUSTQCBIN rna "$bam" --gtf tmp_anno.gtf -t ${task.cpus} $RUSTQC_PAIRED -s $RUSTQC_STRANDED --skip-dup-check -j "results/$fn/rustqc_summary.json" -o "results/$fn" $RUSTQCPARAMS && python "${BINS}/Analysis/check_strandedness.py" --qc-dir "results/$fn" --expected "$RUSTQC_STRANDED" --sample "$fn" --report "results/$fn/strandedness_check.json" && rm -f tmp_anno.gtf
     """
