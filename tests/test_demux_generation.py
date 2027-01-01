@@ -117,9 +117,37 @@ def test_tool_input_type_checked(raw):
     cfg = _demux_config({"lane1": _fq_pool(TOOL="bcl2fastq")}, PAIRED, {"bcl2fastq": "bcl2fastq"})
     with pytest.raises(ValueError, match="Pool lane1: TOOL bcl2fastq needs a run folder"):
         md.demux_manifest(cfg)
-    # bcl2fastq jobs carry the --use-bases-mask value
-    cfg = _demux_config({"r": _bcl_pool(TOOL="bcl2fastq")}, PAIRED, {"bcl2fastq": "bcl2fastq"})
-    assert md.demux_job_manifest(cfg, "bcl2fastq")["r"]["bases_mask"] == "Y151,I8,I8,Y151"
+
+
+@pytest.mark.parametrize(
+    "tool, call, side",
+    [
+        (
+            "bclconvert",
+            '{bcl} --bcl-input-directory {runfolder} --output-directory "$out/out" --sample-sheet {sheet} '
+            '--no-lane-splitting true --fastq-gzip-compression-level 4 {extra} >> "$log" 2>&1',
+            "Logs",
+        ),
+        (
+            "bcl2fastq",
+            '{bcl} --runfolder-dir {runfolder} --output-dir "$out/out" --sample-sheet {sheet} '
+            "--barcode-mismatches 0 --use-bases-mask Y151,I8,I8,Y151 --no-lane-splitting "
+            '--create-fastq-for-index-reads {extra} >> "$log" 2>&1',
+            "Stats",
+        ),
+    ],
+)
+def test_bcl_shell_text_is_in_the_manifest_only(raw, tool, call, side):
+    _runfolder(raw)
+    pool = _bcl_pool(TOOL=tool, OPTIONS={"MISMATCHES": 0})
+    clean, run, move = md.demux_job_manifest(_demux_config({"r": pool}, PAIRED, {tool: tool}), tool)["r"]["bcl_cmd"].split("\n")
+    assert clean == 'rm -rf "$out/out"' and run == call
+    assert f'"$out/out/{side}"' in move and '"$out"/out/Undetermined_*' in move
+    # the templates of both engines hold no copy of it
+    for engine in ("smk", "nf"):
+        text = (REPO / "workflows" / f"{tool}.{engine}").read_text()
+        assert "demux_bcl(" in text
+        assert not any(part in text for part in ("--sample-sheet", "Undetermined_*", "_001.fastq.gz"))
 
 
 SINGLE = {("Test", "WT"): (["WT_1", "WT_2"], "single")}

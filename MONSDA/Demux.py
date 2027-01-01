@@ -983,10 +983,42 @@ def multx_cmd(pool: dict, name: str) -> str:
     )
 
 
+def bcl_cmd(pool: dict) -> str:
+    """Shell snippet demultiplexing a run folder pool with bcl-convert or bcl2fastq.
+
+    Uses the shell variables `out` (pool directory) and `log` (appended to). demux_bcl of
+    the templates puts the binary, the run folder, the sample sheet and EXTRA in place of
+    {bcl}, {runfolder}, {sheet} and {extra}. The tool writes to `$out/out`; undetermined reads, reports and
+    logs (bcl2fastq: stats) are moved to `$out`, the index read FASTQs stay there.
+    """
+    if pool["tool"] == "bclconvert":
+        side = "Logs"
+        call = (
+            '{bcl} --bcl-input-directory {runfolder} --output-directory "$out/out" --sample-sheet {sheet} '
+            "--no-lane-splitting true --fastq-gzip-compression-level 4"
+        )
+    else:
+        side = "Stats"
+        call = (
+            '{bcl} --runfolder-dir {runfolder} --output-dir "$out/out" --sample-sheet {sheet} '
+            f"--barcode-mismatches {pool['mismatches']} "
+            f"--use-bases-mask {bases_mask(pool['read_structures'], pool['reads'])} "
+            "--no-lane-splitting --create-fastq-for-index-reads"
+        )
+    return "\n".join(
+        [
+            'rm -rf "$out/out"',
+            call + ' {extra} >> "$log" 2>&1',
+            f'for f in "$out"/out/Undetermined_* "$out/out/Reports" "$out/out/{side}"; do if [ -e "$f" ]; '
+            'then rm -rf "$out/$(basename "$f")"; mv "$f" "$out/"; fi; done',
+        ]
+    )
+
+
 def demux_job_manifest(config: dict, tool: str) -> dict:
     """Manifest of one tool's DEMUX job: `demux_manifest` plus the template fields
     `bam_fastqs` and `bam2fastq` for BAM pools, `input_check` for fqtk pools,
-    `multx_barcodes` and `multx_cmd` for multx pools and `bases_mask` for bcl2fastq pools."""
+    `multx_barcodes` and `multx_cmd` for multx pools and `bcl_cmd` for run folder pools."""
     manifest = demux_manifest(config, tool)
     for name, pool in manifest.items():
         if pool["input_type"] == "bam":
@@ -998,6 +1030,6 @@ def demux_job_manifest(config: dict, tool: str) -> dict:
         if pool["tool"] == "multx":
             pool["multx_barcodes"] = multx_barcodes(pool)
             pool["multx_cmd"] = multx_cmd(pool, name)
-        if pool["tool"] == "bcl2fastq":
-            pool["bases_mask"] = bases_mask(pool["read_structures"], pool["reads"])
+        if pool["tool"] in BCL_TOOLS:
+            pool["bcl_cmd"] = bcl_cmd(pool)
     return manifest

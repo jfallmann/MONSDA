@@ -11,8 +11,7 @@
 //   sample (single end: _R1 only), using demux_finish for the renaming and the empty gzip
 //   plus WARNING for samples without reads (no reads in the whole pool fails the task),
 //   side files under ${pool}/ and its log as ${pool}/<tool>.log. BAM inputs are converted
-//   inside the same process (bam2fastq). BCL tools match the <tool_id>_S*_ prefix of
-//   their output files, see demux_common.smk.
+//   inside the same process (bam2fastq). The shell text of the BCL tools is demux_bcl.
 // - It publishes everything under ${pool}/ with
 //   publishDir "${workflow.workDir}/../", mode: 'link',
 //   saveAs: {fn -> PUBLISH[fn] ?: (fn.endsWith('.log') ? "LOGS/DEMUX/" + fn : "DEMUX/" + fn)}
@@ -65,4 +64,13 @@ def demux_finish(pool, src){
         'if [ "$nonempty" -eq 0 ]; then ' +
         'echo "ERROR: no reads for any sample of pool ' + pool + ', check the barcodes (i5 orientation), ' +
         'the BC tag of a BAM input and READ_STRUCTURE" | tee -a "$log" >&2; exit 1; fi'
+}
+
+// Shell snippet of a BCL tool: bcl_cmd of the manifest with the binary, the staged paths of this task and EXTRA, then
+// demux_finish on the files the tool names <tool_id>_S<k>_R<read>_001.fastq.gz
+def demux_bcl(pool, inputs, sheet){
+    def p = POOLS[pool]
+    def values = [bcl: DEMUXBIN, runfolder: demux_inputs(pool, inputs), sheet: "'" + sheet + "'", extra: p.extra]
+    def cmd = p.bcl_cmd.replaceAll(/\{(bcl|runfolder|sheet|extra)\}/){ m -> values[m[1]].toString() }
+    return cmd + '\n' + demux_finish(pool, 'out/{id}_S*_R{read}_001.fastq.gz')
 }

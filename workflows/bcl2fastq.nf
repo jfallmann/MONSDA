@@ -3,7 +3,7 @@
 // Undetermined reads, Reports and Stats end up in DEMUX/<pool>/, the index read FASTQs in DEMUX/<pool>/out/.
 // The template contract is described in demux_common.nf.
 
-include { demux_finish; demux_inputs; demux_pools_sheet } from "demux_common.nf"
+include { demux_bcl; demux_pools_sheet } from "demux_common.nf"
 
 process demux_bcl2fastq{
     conda "$DEMUXENV"+".yaml"
@@ -21,16 +21,12 @@ process demux_bcl2fastq{
     path "${pool}/*", emit: files
 
     script:
-    def p = POOLS[pool]
     """
     out=${pool}
     log=${pool}/bcl2fastq.log
     mkdir -p \$out
     : > \$log
-    rm -rf \$out/out
-    $DEMUXBIN --runfolder-dir ${demux_inputs(pool, inputs)} --output-dir \$out/out --sample-sheet '${sheet}' --barcode-mismatches ${p.mismatches} --use-bases-mask ${p.bases_mask} --no-lane-splitting --create-fastq-for-index-reads ${p.extra} >> \$log 2>&1
-    for f in \$out/out/Undetermined_* \$out/out/Reports \$out/out/Stats; do if [ -e "\$f" ]; then rm -rf "\$out/\$(basename "\$f")"; mv "\$f" \$out/; fi; done
-    ${demux_finish(pool, 'out/{id}_S*_R{read}_001.fastq.gz')}
+    ${demux_bcl(pool, inputs, sheet)}
     """
 }
 

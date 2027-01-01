@@ -13,20 +13,13 @@ rule demux_bcl2fastq:
     conda:  ""+DEMUXENV+".yaml"
     container: "oras://jfallmann/monsda:"+DEMUXENV+""
     threads: MAXTHREAD
-    params: bcl = DEMUXBIN,
-            odir = lambda wildcards: "DEMUX/" + wildcards.pool,
-            mm = lambda wildcards: POOLS[wildcards.pool]["mismatches"],
-            mask = lambda wildcards: POOLS[wildcards.pool]["bases_mask"],
-            extra = lambda wildcards: POOLS[wildcards.pool]["extra"],
-            finish = lambda wildcards: demux_finish(wildcards.pool, "out/{id}_S*_R{read}_001.fastq.gz")
+    params: odir = lambda wildcards: "DEMUX/" + wildcards.pool,
+            demux = lambda wildcards, input: demux_bcl(wildcards.pool, input.runfolder, input.sheet)
     shell:
         """
         out={params.odir:q}
         log={log:q}
         mkdir -p "$out"
         : > "$log"
-        rm -rf "$out/out"
-        {params.bcl} --runfolder-dir {input.runfolder:q} --output-dir "$out/out" --sample-sheet {input.sheet:q} --barcode-mismatches {params.mm} --use-bases-mask {params.mask} --no-lane-splitting --create-fastq-for-index-reads {params.extra} >> "$log" 2>&1
-        for f in "$out"/out/Undetermined_* "$out/out/Reports" "$out/out/Stats"; do if [ -e "$f" ]; then rm -rf "$out/$(basename "$f")"; mv "$f" "$out/"; fi; done
-        {params.finish}
+        {params.demux}
         """
