@@ -45,7 +45,7 @@ if MAPPING_PAIRED == 'paired':
                 umn = lambda wildcards, output: output.unmapped_r1.replace('_R1_unmapped.fastq.gz', ''),
                 muz = lambda wildcards, output: output.mapped.replace('.gz', ''),
                 pref = PREFIX
-        shell: "set +euo pipefail; {params.mapp} {params.mpara} {params.stranded} -p {threads} -x {input.uidx}/{params.pref} -1 {input.r1} -2 {input.r2} --new-summary --summary-file {output.summary} --un-conc-gz {params.umn}.unmapped -S {params.muz} &> {log} && gzip {params.muz} && touch {params.umn}.unmapped.1.gz {params.umn}.unmapped.2.gz; rename 's/.unmapped.([1|2]).gz/_R$1_unmapped.fastq.gz/' {params.umn}.unmapped.*.gz; touch {output.unmapped_r1} {output.unmapped_r2} &>> {log}"
+        shell: "{params.mapp} {params.mpara} {params.stranded} -p {threads} -x {input.uidx}/{params.pref} -1 {input.r1} -2 {input.r2} --new-summary --summary-file {output.summary} --un-conc-gz {params.umn}.unmapped -S {params.muz} &> {log} && gzip {params.muz} && touch {params.umn}.unmapped.1.gz {params.umn}.unmapped.2.gz && rename 's/.unmapped.([1|2]).gz/_R$1_unmapped.fastq.gz/' {params.umn}.unmapped.*.gz && touch {output.unmapped_r1} {output.unmapped_r2} &>> {log}"
 
 else:
     rule mapping:
@@ -65,4 +65,4 @@ else:
                 stranded = lambda x: '--rna-strandness F' if MAPPING_STRANDED == 'fr' else '--rna-strandness R' if MAPPING_STRANDED == 'rf' else '',
                 muz = lambda wildcards, output: output.mapped.replace('.gz', ''),
                 pref = PREFIX
-        shell: "set +euo pipefail; {params.mapp} {params.mpara} {params.stranded} -p {threads} -x {input.uidx}/{params.pref} -U {input.query} --new-summary --summary-file {output.summary} --un-gz {output.unmapped} -S {params.muz} &> {log} && gzip {params.muz} && touch {output.unmapped}"
+        shell: "{params.mapp} {params.mpara} {params.stranded} -p {threads} -x {input.uidx}/{params.pref} -U {input.query} --new-summary --summary-file {output.summary} --un-gz {output.unmapped} -S {params.muz} &> {log} && gzip {params.muz} && touch {output.unmapped}"

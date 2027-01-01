@@ -39,7 +39,7 @@ process dedup_bam{
     outm = bams.getSimpleName()+"_dedup_metrix.txt"
     rgf = bams.getSimpleName()+"_rg.bam"
     """
-    mkdir -p TMP; : > $outl; if samtools view -H $bams | grep '^@RG' >/dev/null; then ln -sf $bams $rgf; else $DEDUPBIN $JAVAPARAMS AddOrReplaceReadGroups --INPUT $bams --OUTPUT $rgf --RGID ${bams.getSimpleName()} --RGLB MONSDA --RGPL ILLUMINA --RGPU ${bams.getSimpleName()} --RGSM ${bams.getSimpleName()} &>> $outl; fi && $DEDUPBIN $JAVAPARAMS MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR TMP --INPUT $rgf --OUTPUT $outf --METRICS_FILE $outm $DEDUPPARAMS &>> $outl && rm -f $rgf && samtools index $outf &>> $outl
+    set -o pipefail; mkdir -p TMP; : > $outl; if samtools view -H $bams | grep -c '^@RG' >/dev/null; then ln -sf $bams $rgf; else $DEDUPBIN $JAVAPARAMS AddOrReplaceReadGroups --INPUT $bams --OUTPUT $rgf --RGID ${bams.getSimpleName()} --RGLB MONSDA --RGPL ILLUMINA --RGPU ${bams.getSimpleName()} --RGSM ${bams.getSimpleName()} &>> $outl; fi && $DEDUPBIN $JAVAPARAMS MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR TMP --INPUT $rgf --OUTPUT $outf --METRICS_FILE $outm $DEDUPPARAMS &>> $outl && rm -f $rgf && samtools index $outf &>> $outl
     """
 }
 

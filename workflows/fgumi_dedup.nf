@@ -32,6 +32,7 @@ process dedup_bam{
     outf = bams.getSimpleName()+"_dedup.bam"
     outl = bams.getSimpleName()+"_dedup.log"
     """
+    set -o pipefail
     mkdir -p TMP
     ref_dict=\$(basename $ref .gz).dict
     if [[ ! -f "\${ref_dict}" ]]; then samtools dict $ref -o \${ref_dict} >> $outl 2>&1; fi

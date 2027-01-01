@@ -34,7 +34,7 @@ process sortsam{
     //No Maxthread in nextflow 
     def sortmem = get_sortmem(task.memory)
     """
-    set +o pipefail; mkdir -p TMP; samtools view -H $map|grep -P '^@HD' |pigz -p ${task.cpus} -f > tmphead; samtools view -H $map|grep -P '^@SQ'|sort -t\$'\\t' -k1,1 -k2,2V |pigz -p ${task.cpus} -f >> tmphead ; samtools view -H $map|grep -P '^@RG'|pigz -p ${task.cpus} -f >> tmphead ; samtools view -H $map|grep -P '^@PG'|pigz -p ${task.cpus} -f >> tmphead ; export LC_ALL=C;zcat $map | grep -v \"^@\"|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k3,3V -k4,4n - |pigz -p ${task.cpus} -f > tmpfile; cat tmphead tmpfile > $sorted && rm -f tmphead tmpfile
+    set -o pipefail; mkdir -p TMP; samtools view -H $map|sed -n '/^@HD/p' |pigz -p ${task.cpus} -f > tmphead; samtools view -H $map|sed -n '/^@SQ/p'|sort -t\$'\\t' -k1,1 -k2,2V |pigz -p ${task.cpus} -f >> tmphead ; samtools view -H $map|sed -n '/^@RG/p'|pigz -p ${task.cpus} -f >> tmphead ; samtools view -H $map|sed -n '/^@PG/p'|pigz -p ${task.cpus} -f >> tmphead ; export LC_ALL=C;samtools view $map|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k3,3V -k4,4n - |pigz -p ${task.cpus} -f > tmpfile; cat tmphead tmpfile > $sorted && rm -f tmphead tmpfile
     """
 }
 
@@ -66,7 +66,7 @@ process sam2bam{
     fn = file(sam[0]).getSimpleName()
     bam = fn+".bam"
     """
-    zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> sam2bam.log
+    set -o pipefail; zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> sam2bam.log
     """
 }
 
@@ -132,7 +132,7 @@ process sam2bamuniq{
     fn = file(sam[0]).getSimpleName()
     bam = fn+'.bam'
     """
-    zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> uniquebam.log
+    set -o pipefail; zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> uniquebam.log
     """
 }
 
