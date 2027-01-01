@@ -150,6 +150,32 @@ def test_blanks_and_empty_entries_of_workflows_are_no_step_names(rundir, monkeyp
         assert found == [step]
 
 
+@pytest.mark.parametrize("args", [(), ("--nextflow",), ("--save",)])
+def test_a_step_without_its_section_stops_monsda(rundir, monkeypatch, args):
+    """PEAKS would be left out as a step that no condition has an entry for"""
+    config = _config()
+    config["PEAK"] = config.pop("PEAKS")
+    message, reached = _start(rundir, monkeypatch, config, *args)
+    assert not reached
+    assert message.startswith("Config invalid: WORKFLOWS lists PEAKS, but the config has no section PEAKS.")
+
+
+def test_every_step_needs_a_section_and_the_post_processing_an_entry():
+    check = mp.check_workflow_steps
+    for step in mp.SUB_STEPS + mp.POST_STEPS:
+        config = {"WORKFLOWS": step, "SETTINGS": _config()["SETTINGS"], step: {"TOOLS": {"x": "x"}}}
+        if step in mp.POST_STEPS:
+            with pytest.raises(mu.ConfigError, match=f"the section {step} has an entry for no condition"):
+                check(config)
+            config[step]["Ecoli"] = {"KO": {"x": {}}}
+        check(config)
+        for section in (None, "x"):
+            with pytest.raises(mu.ConfigError, match=f"no section {step}"):
+                check({**config, step: section})
+    # with the FASTQ files in place these are not run, with Snakemake no section is read
+    check({"WORKFLOWS": "FETCH,BASECALL", "SETTINGS": config["SETTINGS"]})
+
+
 def test_the_sections_of_the_shipped_configs_are_the_steps_they_list():
     """the comments of a tutorial config are read as MONSDA reads them, template.json is no config"""
     import MONSDA.Workflows as mw

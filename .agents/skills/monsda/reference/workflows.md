@@ -319,6 +319,10 @@ paths. A list is added with its first entry, at the comment line of its area.
   MONSDA (`Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA.
   Known steps: ...`), also with `--save`. Before, it was left out of the run
   without a message.
+- A step in `WORKFLOWS` without its section, and a post-processing step whose
+  section has an entry for no condition, stop MONSDA (`Config invalid: WORKFLOWS
+  lists <STEP>, but ...`). Before, it was a traceback, an error after the mapping,
+  or (Snakemake, `QC` before post-processing steps only) no message at all.
 - `configs/template_umicollapse.json` has its mapping section as `MAPPING`. It
   was `MAP`, and no workflow could be generated: rename the section in a config
   made from it (the option key `MAP` of a mapper stays).

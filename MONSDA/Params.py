@@ -93,10 +93,11 @@ def workflow_steps(config: dict) -> list:
 
 
 def check_workflow_steps(config: dict) -> None:
-    """a name in WORKFLOWS that is no step stops MONSDA at startup
+    """a name in WORKFLOWS that is no step, or has no settings, stops MONSDA at startup
 
     The generators only look for the steps they know, a name that is none of them
-    would be left out of the run.
+    would be left out of the run, as would a post-processing step that no condition
+    has an entry for.
 
     Parameters
     ----------
@@ -107,15 +108,33 @@ def check_workflow_steps(config: dict) -> None:
     ------
     ConfigError
         for every name that is not in KNOWN_STEPS. Empty entries, e.g. of a comma
-        at the end, are no names
+        at the end, are no names. For a step of SUB_STEPS or POST_STEPS without a
+        section in the config, and one of POST_STEPS whose section has an entry for
+        no condition
     """
-    unknown = [x for x in dict.fromkeys(workflow_steps(config)) if x not in KNOWN_STEPS]
+    steps = list(dict.fromkeys(workflow_steps(config)))
+    problems = list()
+    unknown = [x for x in steps if x not in KNOWN_STEPS]
     if unknown:
         several = len(unknown) > 1
-        msg = (
+        problems.append(
             f"WORKFLOWS lists {', '.join(unknown)}, which {'are no steps' if several else 'is no step'} "
             + f"of MONSDA. Known steps: {', '.join(KNOWN_STEPS)}"
         )
+    for step in [x for x in steps if x in SUB_STEPS + POST_STEPS]:
+        if not mu.dict_inst(config.get(step)):
+            lacks = f"the config has no section {step}"
+        elif step in POST_STEPS and not any(
+            _step_has_entry(config, step, x) for x in sequencing_keysets(config)
+        ):
+            lacks = f"the section {step} has an entry for no condition of SETTINGS"
+        else:
+            continue
+        problems.append(
+            f"WORKFLOWS lists {step}, but {lacks}. Please add it, or take the step out of WORKFLOWS"
+        )
+    if problems:
+        msg = ". ".join(problems)
         log.error(scriptname + ".Params_check_workflow_steps: " + msg)
         raise mu.ConfigError(msg)
 

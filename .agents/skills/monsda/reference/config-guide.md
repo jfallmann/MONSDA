@@ -22,7 +22,9 @@ Full human docs: `docs/source/config.rst`, `docs/source/conditiontree.rst`,
 - `WORKFLOWS`: comma-separated step names, in run order. Every step listed
   here needs a matching top-level key with its own settings, or MONSDA errors.
   A name that is no step stops MONSDA at startup, also with `--save`, and is an
-  error of the validator; blanks and empty entries are ignored.
+  error of the validator; blanks and empty entries are ignored. So does a step
+  (`QC` and all after it) without its section, or a post-processing step whose
+  section has an entry for no condition.
   Available steps: see `reference/workflows.md`.
 - `VERSION` must equal the installed `MONSDA.__version__` for the interpreter
   that will run the job, or the run aborts.
@@ -564,7 +566,8 @@ It is never stricter than MONSDA: where MONSDA reads an option only for some
 samples and the script cannot tell, it warns (tool option `IDR` outside a
 replicate pair, `PROFILE`/`ANNOTATE` without an annotation).
 
-Only MONSDA itself stops for, at `monsda --save`: differences of the "must
+Only MONSDA itself stops for, at `monsda --save`: a post-processing step of
+`WORKFLOWS` whose section has an entry for no condition, differences of the "must
 agree" options between conditions, a control that `SETTINGS` lists but that
 has no FASTQ file (checked on the files before the first step),
 another `COUNTTOOL` than
