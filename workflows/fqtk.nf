@@ -39,6 +39,7 @@ process demux_fqtk{
     rc=0
     $DEMUXBIN demux --inputs ${demux_inputs(pool, inputs)} --read-structures ${p.read_structures.join(' ')} --sample-metadata \$out/samples.tsv --output \$out --max-mismatches ${p.mismatches} --threads ${fqthreads} ${p.extra} >> \$log 2>&1 || rc=\$?
     finish_check fqtk ${demux_inputs(pool, inputs)}
+    keep_unmatched \$out
     ${demux_finish(pool, '{id}.R{read}.fq.gz')}
     rm -rf \$fqdir
     """
