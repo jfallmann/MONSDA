@@ -63,12 +63,14 @@ def test_every_step_is_named_once_with_all_its_tools():
     add_step(config, "COUNTING", ["countreads", "kallisto", "oarfish"])
     add_step(config, "DEU", ["dexseq", "edger"])
     start = ": the conditions without SET (they are analysed together) differ in the strandedness"
-    end = (" takes this value once for all its conditions. Please give them equal values, or a SET of their own "
-           "in SETTINGS if they are not to be analysed together.")
+    once = (" takes this value once for all its conditions. If the libraries are the same, please give them equal "
+            "values. If not, give them a SET of their own in SETTINGS if they are not to be analysed together, or ")
+    one = "set one SEQUENCING for all of them in {0} ('paired,unstranded' takes all of them without strand), or "
+    out = "leave a condition out: take its entry out of {0}."
     assert problems(config) == [
-        f"COUNTING{start} (T/ko: rf; T/wt: unstranded). A run of countreads{end}",
-        f"COUNTING{start} of SETTINGS (T/ko: rf; T/wt: unstranded). A run of kallisto{end}",
-        f"DEU{start} (T/ko: rf; T/wt: unstranded). A run of dexseq or edger{end}",
+        f"COUNTING{start} (T/ko: rf; T/wt: unstranded). A run of countreads{once}{(one + out).format('COUNTING')}",
+        f"COUNTING{start} of SETTINGS (T/ko: rf; T/wt: unstranded). A run of kallisto{once}{out.format('COUNTING')}",
+        f"DEU{start} (T/ko: rf; T/wt: unstranded). A run of dexseq or edger{once}{(one + out).format('DEU')}",
     ]
 
 
@@ -120,13 +122,14 @@ def test_a_narrow_next_to_a_broad_mark_starts(engine):
 # What the message advises
 # --------------------------------------------------------------------------- #
 
-NO_SET = "Please give them equal values. A SET of their own does not help, every set needs "
+NO_SET = " A SET of their own does not help, every set needs "
+A_SET = "give them a SET of their own in SETTINGS"
 
 
 @pytest.mark.parametrize("name", [x for x in MIXES if not x.startswith("salmon without")])
 def test_the_set_the_message_advises_helps(name):
     config = MIXES[name][0]()
-    if any("or a SET of their own" in x for x in problems(config)):
+    if any("a SET of their own in SETTINGS" in x for x in problems(config)):
         for cond in ("ko", "wt"):
             config["SETTINGS"][ID][cond]["SET"] = cond
         mp.check_analysis_sets(config)
@@ -136,8 +139,8 @@ def test_the_set_the_message_advises_helps(name):
 @pytest.mark.parametrize("labels, comparable, advice", [
     ({}, None, NO_SET + "the groups of every comparison of DE (ko-vs-wt)."),
     ({}, {}, NO_SET + "two groups to compare in DE."),
-    ({"ko": ["ko", "wt"], "wt": ["ko", "wt"]}, None, "or a SET of their own in SETTINGS"),
-    ({"ko": ["ko", "wt"], "wt": ["ko", "wt"]}, {}, "or a SET of their own in SETTINGS"),
+    ({"ko": ["ko", "wt"], "wt": ["ko", "wt"]}, None, A_SET),
+    ({"ko": ["ko", "wt"], "wt": ["ko", "wt"]}, {}, A_SET),
     ({"wt": ["wt", "x"]}, {"a": [["ko"], ["wt+x"]]}, NO_SET + "the groups of every comparison of DE (a)."),
 ])
 def test_a_set_is_no_advice_if_it_splits_a_comparison(labels, comparable, advice):
@@ -146,6 +149,66 @@ def test_a_set_is_no_advice_if_it_splits_a_comparison(labels, comparable, advice
     found = problems(groups(config, comparable=comparable, **labels))
     assert [x.split(":")[0] for x in found] == ["DE", "TRACKS"]
     assert all(advice in x for x in found), found
+
+
+@BOTH
+@pytest.mark.parametrize("comparable", [None, {}])
+def test_no_condition_can_be_left_out_if_one_group_remains(comparable, engine):
+    (text,) = problems(groups(two("paired,rf", "paired", "DE", "edger"), comparable=comparable), engine)
+    assert "If not, set one SEQUENCING for all of them in DE ('paired,unstranded' takes all of them without strand). A SET" in text
+    config = groups(two("paired", "single", "DE", "edger"), comparable=comparable)
+    (text,) = problems(config, engine)
+    assert "please give them equal values. If not, DE cannot analyse them in one run. A SET of their own does not help" in text
+    del config["DE"][ID]["ko"]
+    config["DE"]["COMPARABLE"] = {}
+    with pytest.raises(ConfigError, match="less than two groups left to compare"):
+        mp.check_compared_groups(config)
+
+
+def test_options_are_no_matter_of_the_library():
+    config = two("paired", "paired", "DE", "edger", options={"ko": {"DE": "a"}})
+    assert problems(config)[0].endswith("conditions. Please give them equal values, or a SET of their own in SETTINGS "
+                                        "if they are not to be analysed together.")
+    (text,) = problems(groups(config))
+    assert ". Please give them equal values. A SET of their own does not help" in text and "library" not in text
+
+
+@BOTH
+@pytest.mark.parametrize("step, tool, ko, wt, sequencing", [
+    ("COUNTING", "countreads", "paired,rf", "paired", "paired,unstranded"), ("TRACKS", "ucsc", "single,fr", "single,rf", "single,unstranded"),
+    ("DTU", "spit", "single,rf", "single", "single,unstranded"), ("DE", "edger", "paired,rf", "paired", "paired,unstranded"),
+    ("COUNTING", "salmon", "paired,rf", "paired", None), ("PEAKS", "piranha", "single,rf", "single", None),
+    ("DEU", "edger", "paired,rf", "single", None), ("PEAKS", "scyphy", {"IP": "iCLIP"}, "paired", None),
+])
+def test_what_the_message_says_about_other_libraries_helps(step, tool, ko, wt, sequencing, engine):
+    """SEQUENCING of the step where the tool reads it and it is the strandedness alone, and to leave a condition out"""
+    config = two(ko, wt, step, tool)
+    (text,) = problems(config, engine)
+    assert "If the libraries are the same, please give them equal values. If not, give them a SET" in text
+    assert (f"set one SEQUENCING for all of them in {step} ('{sequencing}' takes" in text) == (sequencing is not None)
+    assert ("SEQUENCING" in text) == (sequencing is not None)
+    if sequencing:
+        config[step]["SEQUENCING"] = sequencing
+        assert problems(config, engine) == []
+        del config[step]["SEQUENCING"]
+    assert text.endswith(f"or leave a condition out: take its entry out of {step}.")
+    del config[step][ID]["ko"]
+    assert problems(config, engine) == []
+
+
+@BOTH
+def test_a_condition_that_is_left_out_takes_its_groups_out_of_the_comparisons(engine):
+    config = groups(add_step(cfg({"ko": "paired", "odd": "paired,rf", "wt": "paired"}), "DE", ["edger"]),
+                    comparable={"ko-vs-wt": [["ko"], ["wt"]], "odd-vs-wt": [["odd"], ["wt"]]})
+    (text,) = problems(config, engine)
+    assert ("or leave a condition out: take its entry out of DE, and out of COMPARABLE the groups that only it has. A SET "
+            "of their own does not help, every set needs the groups of every comparison of DE (") in text
+    del config["DE"][ID]["odd"]
+    with pytest.raises(ConfigError, match="odd-vs-wt"):
+        mp.check_compared_groups(config)
+    del config["DE"]["COMPARABLE"]["odd-vs-wt"]
+    mp.check_compared_groups(config)
+    assert problems(config, engine) == []
 
 
 # --------------------------------------------------------------------------- #
@@ -231,6 +294,28 @@ def test_a_word_of_a_condition_without_a_counted_sample():
     assert problems(config) == []
     config = two("paired,ISR", "paired,rf", "DE", "edger", EXCLUDE=["ko1", "ko2"])
     assert "strandedness ISR in SEQUENCING of T/ko is not known to edger under Snakemake." in problems(config)[0]
+
+
+def test_the_message_says_what_to_do_about_the_word_of_hisat2():
+    """ff: SEQUENCING of the step where the tool reads it, else ff in MAPPING only"""
+    for step, tool in (("COUNTING", "countreads"), ("TRACKS", "ucsc"), ("DE", "edger"), ("DTU", "spit")):
+        config = two("paired,ff", "paired,ff", step, tool)
+        for engine in mr.ENGINES:
+            assert problems(config, engine)[0].endswith(
+                f" and unstranded. Only hisat2 knows ff: set SEQUENCING in {step} for this step, e.g. 'paired,unstranded'.")
+        config["MAPPING"]["TOOLS"] = {"hisat2": "hisat2"}
+        config[step]["SEQUENCING"] = "paired,unstranded"
+        assert problems(config) == problems(config, "nf") == []
+    for step, tool in (("COUNTING", "kallisto"), ("PEAKS", "piranha")):
+        config = two("paired,ff", "paired,ff", step, tool)
+        assert problems(config)[0].endswith(
+            f" Only hisat2 knows ff: {tool} reads SEQUENCING of SETTINGS, please set ff in MAPPING only.")
+        config = two("paired", "paired", step, tool)
+        config["MAPPING"].update(TOOLS={"hisat2": "hisat2"}, SEQUENCING="paired,ff")
+        assert problems(config) == problems(config, "nf") == []
+    config = cfg({"wt": "single,ff"})
+    config["MAPPING"]["TOOLS"] = {"hisat2": "hisat2"}
+    assert problems(config)[0].endswith("for single-end reads. Known are fr, rf and unstranded.")
 
 
 def test_the_message_says_which_word_means_the_same():
