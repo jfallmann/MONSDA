@@ -534,6 +534,13 @@ Includes DE, DEU, DAS and DTU
   | SPIT    | Differential Transcript Usage     | IF-dominance   |               | KDE          | Mann-Whitney U                | pValue, LFC  | results(transcript, genes, ifs)                    | IF-table                              | Sig, SigUP, SigDOWN (transcipt, gene) |                 | PValues, Wasserstein (per comparison)                           | ✓   |
   +---------+-----------------------------------+----------------+---------------+--------------+-------------------------------+--------------+----------------------------------------------------+---------------------------------------+---------------------------------------+-----------------+-----------------------------------------------------------------+-----+
 
+A run with DE, DEU, DAS or DTU ends with the summary report ``REPORTS/SUMMARY/SUMMARY.html``. It has a
+tab per tool, per comparison and for the results on all samples (``DataSet``). The figures are part of the
+file, so it can be copied alone; of a list of single genes the first 10 are shown. Every result table is
+named with its path below the run directory: ``results`` holds all features, ``Sig results``,
+``SigUP results`` and ``SigDOWN results`` the significant ones. With ``--save`` the last call in
+``JOBS/MONSDA.commands`` writes the report.
+
 .. note::
 
   For DTU analyses, transcripts can optionally be pre-grouped with `terminus <https://github.com/COMBINE-lab/terminus>`_ to collapse transcripts that cannot be confidently distinguished. This is disabled by default and enabled per DTU tool via the ``TERMINUS`` option.
@@ -754,19 +761,14 @@ a table.
 
 The summary report marks such a comparison: its section starts with a framed box ``WARNING: DE
 without replicates, the p-values and the FDR of this comparison are NOT valid statistics``, above
-its figures and tables, with the statement of the scripts and the file (its path; with Nextflow
-and DE on genes its name only, the file is in ``Tables/`` of the DE step). The report
-takes this from the file alone, it finds it next to the result tables it shows. A comparison
-without the file has no box. With Nextflow and DE on consensus peaks the report names the tables
-where they are published and looks for the file there when its part of the report is written: the
-box is missing if the file is not published by then, so check for the file itself if a comparison
-of single samples has no box.
+its figures and tables, with the statement of the scripts and the path of the file. The report
+takes this from the file alone, it finds it next to the result tables it names. A comparison
+without the file has no box.
 
 Nextflow does not remove the file of an earlier run when a rerun in the same directory tests the
 comparison with replicates: remove the old results of the DE step before such a rerun. Otherwise
 the old file stays next to the new tables and says something about them that is no longer true.
-With DE on consensus peaks the report of the rerun still shows the box as well. With DE on genes
-it shows no box, there the report reads the files of the run itself and is right.
+The report of the rerun shows no box, it reads the files of the run itself and is right.
 
 ``DESEQ2.R`` tests nothing with a fixed BCV, so it writes no such file. Its blocks ``WARNING: DE
 WITHOUT REPLICATES`` say that it stops, see **A single comparison without replicates** above.

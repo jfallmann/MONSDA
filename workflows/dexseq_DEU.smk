@@ -120,6 +120,5 @@ rule create_summary_snippet:
     conda:  ""+DEUENV+".yaml"
     container: "oras://jfallmann/monsda:"+DEUENV+""
     threads: int(MAXTHREAD-1) if int(MAXTHREAD-1) >= 1 else 1
-    params: bins = BINS,
-            abspathfiles = lambda w, input: [os.path.abspath(x) for x in input]
-    shell:  "python3 {params.bins}/Analysis/RmdCreator.py --files {params.abspathfiles} --output {output} --env {DEUENV} --loglevel DEBUG 2>> {log}"
+    params: bins = BINS
+    shell:  "python3 {params.bins}/Analysis/RmdCreator.py --files {input} --dir DEU/{combo} --output {output} --env {DEUENV} --loglevel DEBUG 2>> {log}"

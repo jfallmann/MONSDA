@@ -27,7 +27,7 @@ PCOMBO = get_always('COMBO') ?: 'none'
 
 //DTU PROCESSES
 
-include { salmon_quant; decompress_annotation_dtu; decompress_genome_dtu; oarfish_dtu_quant; create_summary_snippet; terminus_collapse } from "dtu_base.nf"
+include { salmon_quant; decompress_annotation_dtu; decompress_genome_dtu; oarfish_dtu_quant; filter_significant_dtu; create_summary_snippet; terminus_collapse } from "dtu_base.nf"
 
 process salmon_idx{
     conda "$COUNTENV"+".yaml"
@@ -197,11 +197,13 @@ workflow DTU{
         dtucounts = quantcounts
     }
     run_spit(dtucounts.collect(), prepare_dtu_annotation.out.anno, annofile)
-    create_summary_snippet(run_spit.out.tbls.concat(run_spit.out.figs.concat(run_spit.out.session)).collect())
+    filter_significant_dtu(run_spit.out.tbls, 'pvalue')
+    create_summary_snippet(run_spit.out.tbls.concat(filter_significant_dtu.out.sigtbls, run_spit.out.figs, run_spit.out.session).collect())
     collect_spit(run_spit.out.tbls.collect().concat(create_summary_snippet.out.snps.collect()))
 
     emit:
     tbls = run_spit.out.tbls
+    sigtbls = filter_significant_dtu.out.sigtbls
     figs = run_spit.out.figs
     snps = create_summary_snippet.out.snps
 }

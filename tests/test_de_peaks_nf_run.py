@@ -359,10 +359,9 @@ def test_nextflow_writes_what_snakemake_writes(tmp_path, bindir, monkeypatch, de
             for kind, peaks in (("Sig", ["peak_000001", "peak_000003"]), ("SigUP", ["peak_000001"]), ("SigDOWN", ["peak_000003"])):
                 with gzip.open(nf / f"DE/{combo}/Tables/{kind}_{name}_{comp}_table_results{norm}.tsv.gz", "rt") as fh:
                     assert [x.split("\t")[0] for x in fh.read().splitlines()[1:]] == peaks, (tool, comp, kind)
-        # the snippet names the published results by their absolute paths
+        # the snippet names the results where they are published, below the run directory
         rmd = (nf / f"REPORTS/SUMMARY/RmdSnippets/{combo}.Rmd").read_text()
-        assert f"{nf}/DE/{combo}/Figures/{name}_A-vs-B_figure_Volcano.pdf" in rmd
-        assert str(nf / "work") not in rmd
+        assert f"\nDE/{combo}/Figures/{name}_A-vs-B_figure_Volcano.pdf\n" in rmd and str(nf) not in rmd
 
 
 def test_changed_option_takes_effect_in_a_resumed_run(tmp_path, bindir, monkeypatch):
@@ -459,9 +458,7 @@ def test_file_of_a_comparison_tested_with_a_fixed_bcv_is_kept_and_marks_it_in_th
     """DE without replicates: EDGER.R writes a file next to the tables of a comparison it
     tested with a fixed BCV, and no rule names it. Both engines keep it. The snippet of the
     summary marks that comparison and no other: RmdCreator.py finds the file next to the
-    tables. The rule runs after the R script has written it. The task of Nextflow names the
-    tables where they are published and does not wait for the file, so its snippet and the
-    log of the snippet are not compared here."""
+    tables, the process of Nextflow gets it with them."""
     nf, smk, _nfjobs, _smkjobs, runs = _both(tmp_path, bindir, monkeypatch, _config(), extra={"FAKE_R": "fixedbcv"}, tools=["edger"])
     smkrun, nfrun = runs["edger"]
     assert smkrun.returncode == 0, smkrun.stdout + smkrun.stderr
@@ -470,16 +467,13 @@ def test_file_of_a_comparison_tested_with_a_fixed_bcv_is_kept_and_marks_it_in_th
     marker = "DE/star/edger_DE/Tables/DE_EDGER_star_A-vs-B_table_WARNING_no_replicates_pvalues_not_valid.txt"
     assert set(published) == set(expected) == _expected("edger", ["A-vs-B", "B-vs-A"]) | {marker}
     name = "REPORTS/SUMMARY/RmdSnippets/star/edger_DE.Rmd"
-    for path in set(published) - {name, "LOGS/star/edger_DE/DE/edger/create_summary_snippet.log"}:
+    for path in published:
         assert published[path] == expected[path], path
     snippet = expected[name]
     assert snippet.count("NOT valid statistics") == 1 and snippet.count("WARNING") == 2
     marked, other = snippet.index("#### A-vs-B "), snippet.index("#### B-vs-A ")
     note = snippet.index("**WARNING: DE without replicates, the p-values and the FDR of this comparison are NOT valid statistics.**")
-    assert marked < note < snippet.index(f"```\n<RUN>/{marker}\n```") < snippet.index("##### FIGURES", marked) < other
-    # the snippet of Nextflow is this one, or the one without the box
-    box = snippet[snippet.index("<div "):snippet.index("</div>\n\n") + len("</div>\n\n")]
-    assert published[name] in (snippet, snippet.replace(box, ""))
+    assert marked < note < snippet.index(f"```\n{marker}\n```") < snippet.index("##### FIGURES", marked) < other
 
 
 def test_missing_result_table_fails_the_r_task(tmp_path, bindir, monkeypatch):

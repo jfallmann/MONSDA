@@ -209,7 +209,7 @@ process run_edger{
 
     output:
     path "*_table*", emit: tbls
-    path "*_table_results*.tsv.gz", emit: result_tbls
+    path "*_table_resultsPValueSorted{,_norm}.tsv.gz", emit: result_tbls
     path "*_figure*", emit: figs
     path "*SESSION.gz", emit: session
     path "DE_edger_${PCOMBO_NORM}_postde.rds", emit: bundle, optional: !POSTDE_ENABLED
@@ -224,6 +224,9 @@ process run_edger{
     """
 }
 
+// The tables the rule filter_significant of Snakemake filters, by the names it gives the
+// result: those sorted by p-value, with control genes for the normalisation (spike) the
+// normalised ones only
 process filter_significant{
     conda "$DEENV"+".yaml"
     container "oras://jfallmann/monsda:"+"$DEENV"
@@ -246,7 +249,7 @@ process filter_significant{
 
     script:  
     """
-    for i in $tabs; do if [[ -s \"\${i}\" ]];then python3 $BINS/Analysis/filter_significant.py --effect-column log2FoldChange --adjusted-p-column padj --p-cutoff $PVAL --lfc-cutoff $LFC --input \"\${i}\" --output-sig Sig_\${i} --output-up SigUP_\${i} --output-down SigDOWN_\${i}; else touch Sig_\${i} SigUP_\${i} SigDOWN_\${i}; fi;done 2> log
+    for i in $tabs; do o=\${i/PValueSorted/}; if [[ -e \"\${i%.tsv.gz}_norm.tsv.gz\" ]]; then continue; fi; if [[ -s \"\${i}\" ]];then python3 $BINS/Analysis/filter_significant.py --effect-column log2FoldChange --adjusted-p-column padj --p-cutoff $PVAL --lfc-cutoff $LFC --input \"\${i}\" --output-sig Sig_\${o} --output-up SigUP_\${o} --output-down SigDOWN_\${o}; else touch Sig_\${o} SigUP_\${o} SigDOWN_\${o}; fi;done 2> log
     """
 }
 
@@ -274,7 +277,7 @@ process create_summary_snippet{
     inlist = de.toString()
     // inlist = de.toList()  // { $workflow.projectDir += "$it.code,"  }
     """
-    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --output out.Rmd --env $DEENV --loglevel DEBUG 2>> log
+    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --dir DE/$SCOMBO --output out.Rmd --env $DEENV --loglevel DEBUG 2>> log
     """
 }
 
@@ -362,7 +365,7 @@ workflow DE{
     prepare_count_table(countcts.collect())
     run_edger(prepare_count_table.out.counts, prepare_count_table.out.anno, annofile)
     filter_significant(run_edger.out.result_tbls)
-    create_summary_snippet(run_edger.out.tbls.concat(run_edger.out.figs.concat(run_edger.out.session)).collect())
+    create_summary_snippet(run_edger.out.tbls.concat(filter_significant.out.sigtbls, run_edger.out.figs, run_edger.out.session).collect())
     collect_edger(filter_significant.out.sigtbls.collect())
 
     if (POSTDE_ENABLED) {

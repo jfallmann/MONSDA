@@ -113,15 +113,11 @@ only if the user confirms.
   box `WARNING: DE without replicates, the p-values and the FDR of this
   comparison are NOT valid statistics` at the start of the section of such a
   comparison, above its figures and tables. It takes that from the file next
-  to the tables it shows; with Nextflow and DE on consensus peaks the box is
-  missing if the file was not yet published when that part of the report was
-  written, so there a comparison without box can still have the file. Nextflow
-  does not remove the file of an earlier run: after a rerun in the same
-  directory that tested the comparison with replicates the old file is still
-  there and no longer true. With DE on consensus peaks the report of the rerun
-  still shows the box; with DE on genes it shows none and is right (it reads
-  the files of the run itself, and names the file without its directory).
-  Remove the old results of the DE step before such a rerun.
+  to the tables it names. Nextflow does not remove the file of an earlier run:
+  after a rerun in the same directory that tested the comparison with replicates
+  the old file is still there and no longer true. The report of the rerun shows
+  no box and is right (it reads the files of the run itself). Remove the old
+  results of the DE step before such a rerun.
 - DEU, DAS and DTU have no such script and no such fallback; the startup
   `WARNING` says so for them.
 

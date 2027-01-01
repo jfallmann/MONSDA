@@ -148,7 +148,7 @@ process run_dexseq{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf("_table") > 0)      "DEU/${SCOMBO}/Tables/${file(filename).getName()}"                
-        else if (filename.indexOf("_figure") > 0)      "DEU/${SCOMBO}/Figures/${file(filename).getName()}" 
+        else if (filename.indexOf("_figure") > 0 || filename.indexOf("_list_") > 0)      "DEU/${SCOMBO}/Figures/${file(filename).getName()}" 
         else if (filename.indexOf(".html") > 0)      "DEU/${SCOMBO}/DEXSeqReport_${COMBO}_${DEUCOMP}/${file(filename).getName()}"
         else if (filename.indexOf("SESSION") > 0)      "DEU/${SCOMBO}/${file(filename).getName()}"                     
         else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DEU/dexseq/run_dexseq.log"
@@ -164,6 +164,7 @@ process run_dexseq{
     path "*_table*", emit: tbls
     path "*_table_results.tsv.gz", emit: result_tbls
     path "*_figure*", emit: figs
+    path "*_list_*", emit: lists
     path "*.html", emit: html
     path "*SESSION.gz", emit: session
     path "log", emit: log
@@ -230,7 +231,7 @@ process create_summary_snippet{
     inlist = de.toString()
     // inlist = de.toList()  // { $workflow.projectDir += "$it.code,"  }
     """
-    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --output out.Rmd --env $DEUENV --loglevel DEBUG 2>> log
+    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --dir DEU/$SCOMBO --output out.Rmd --env $DEUENV --loglevel DEBUG 2>> log
     """
 }
 
@@ -278,7 +279,7 @@ workflow DEU{
     prepare_count_table(featurecount_dexseq.out.fc_cts.collect())
     run_dexseq(prepare_count_table.out.counts, prepare_count_table.out.anno, annofile, prepare_deu_annotation.out.f_gtf)
     filter_significant(run_dexseq.out.result_tbls)
-    create_summary_snippet(run_dexseq.out.tbls.concat(run_dexseq.out.figs.concat(run_dexseq.out.session)).collect())
+    create_summary_snippet(run_dexseq.out.tbls.concat(filter_significant.out.sigtbls, run_dexseq.out.figs, run_dexseq.out.lists, run_dexseq.out.session).collect())
     collect_dexseq(filter_significant.out.sigtbls.collect())
 
     emit:

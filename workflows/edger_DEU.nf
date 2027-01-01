@@ -187,7 +187,7 @@ process create_summary_snippet{
     inlist = de.toString()
     // inlist = de.toList()  // { $workflow.projectDir += "$it.code,"  }
     """
-    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --output out.Rmd --env $DEUENV --loglevel DEBUG 2>> log
+    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --dir DEU/$SCOMBO --output out.Rmd --env $DEUENV --loglevel DEBUG 2>> log
     """
 }
 
@@ -234,7 +234,7 @@ workflow DEU{
     prepare_count_table(featurecount_edger.out.fc_cts.collect())
     run_edger(prepare_count_table.out.counts, prepare_count_table.out.anno, annofile)
     filter_significant(run_edger.out.result_tbls)
-    create_summary_snippet(run_edger.out.tbls.concat(run_edger.out.figs.concat(run_edger.out.session)).collect())
+    create_summary_snippet(run_edger.out.tbls.concat(filter_significant.out.sigtbls, run_edger.out.figs, run_edger.out.session).collect())
     collect_edger(filter_significant.out.sigtbls.collect())
 
     emit:

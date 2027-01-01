@@ -1,7 +1,32 @@
-// The report is rendered from summary.Rmd, as with Snakemake, with or without figures. It
-// names them by the path where they are published. They are staged as well, each in a
-// directory of its own since two analysis sets have files of the same name: a figure that
-// is missing stops the run, one that changed renders the report again.
+// The report is assembled from the snippets the analyses have written for the combinations of
+// the config, those that are there when this workflow starts: an analysis without a snippet
+// stops nothing. The step runs with the python of MONSDA, as the rule of Snakemake.
+process assemble_rmd{
+    cpus 1
+	cache 'lenient'
+
+    publishDir "${workflow.workDir}/../" , mode: 'link', overwrite: true,
+    saveAs: {filename ->
+        if (filename == "log")        "LOGS/REPORTS/SUMMARY/SUMMARY/summary/assemble_rmd.log"
+        else                          "REPORTS/SUMMARY/${filename}"
+    }
+
+    input:
+    path snippets, stageAs: 'snippets/?/*'
+
+    output:
+    path "summary.Rmd", emit: rmd
+    path "log", emit: log
+
+    script:
+    """
+    python3 $BINS/Analysis/SummaryReport.py --snippets $snippets --output summary.Rmd 2> log
+    """
+}
+
+// The report names its figures by the path where they are published and holds them itself. They
+// are staged as well, each in a directory of its own since two analysis sets have files of the
+// same name: a figure that is missing stops the run, one that changed renders the report again.
 process make_rmd{
     conda "summary.yaml"
     container "oras://jfallmann/monsda:"+"summary"
@@ -9,7 +34,7 @@ process make_rmd{
 	cache 'lenient'
     //validExitStatus 0,1
 
-    publishDir "${workflow.workDir}/../" , mode: 'link',
+    publishDir "${workflow.workDir}/../" , mode: 'link', overwrite: true,
     saveAs: {filename ->
         // the name of the log of the rule make_rmd of Snakemake
         if (filename == "log")        "LOGS/REPORTS/SUMMARY/SUMMARY/summary/make_rmd.log"
@@ -22,13 +47,11 @@ process make_rmd{
 
     output:
     path "SUMMARY.html", emit: report
-    path "SUMMARY_files", emit: libs
     path "log", emit: log
 
     script:
     """
-    touch log;
-    Rscript --vanilla -e \"rmarkdown::render('$rmd', params=list(root='.'), output_file='SUMMARY.html', quiet=TRUE)\" 2> log
+    Rscript --vanilla -e \"rmarkdown::render('$rmd', params=list(root='${workflow.workDir.parent}'), output_file='SUMMARY.html', quiet=TRUE)\" 2> log
     """
 }
 
@@ -38,10 +61,13 @@ workflow SUMMARY{
 
     main:
 
-    rmd = file("${projectDir}/../REPORTS/SUMMARY/summary.Rmd", checkIfExists: true)
-    figs = rmd.text.findAll(/(?m)^fig\.\d+ <- '([^']+)'/){ it[1] }.unique()
+    top = workflow.workDir.parent
+    combis = (get_always('SUMMARYCOMBOS') ?: '').toString().split(',')
+    snippets = combis.collectMany{ combi -> files("${top}/REPORTS/SUMMARY/RmdSnippets/${combi}/*.Rmd") }.toSorted{ it.toString() }
+    figs = snippets.collectMany{ it.text.findAll('(?m)^knitr::include_graphics.+, "(.+)"\\)'){ it[1] } }.unique()
 
-    make_rmd(rmd, figs.collect{ file(it, checkIfExists: true, glob: false) })
+    assemble_rmd(snippets)
+    make_rmd(assemble_rmd.out.rmd, figs.collect{ file("${top}/${it}", checkIfExists: true, glob: false) })
 
     emit:
     rmds = make_rmd.out.report

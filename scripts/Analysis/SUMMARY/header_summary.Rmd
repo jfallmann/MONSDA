@@ -5,19 +5,19 @@ author: "`r Sys.getenv('LOGNAME')`"
 output:
   rmdformats::readthedown:
     code_folding: show
-    self_contained: false
+    self_contained: true
     thumbnails: false
     lightbox: false
 pkgdown:
   as_is: true
 params:
-  root: ''
-  outdir: ''
+  root: '../..'
 ---
 
 
 ```{r setup, include=FALSE}
 library(knitr)
 knitr::opts_chunk$set(echo = TRUE)
-knitr::opts_knit$set(root.dir = params$root)
 ```
+
+The figures are part of this file, the tables are named with their path below the directory MONSDA ran in.

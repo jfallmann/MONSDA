@@ -784,10 +784,7 @@ def run_snakemake(
                             if subwork == "PEAKS" and not pull_apptainer_only:
                                 _report_peak_calls(made, logid)
 
-            if (
-                any([x in postprocess for x in ["DE", "DEU", "DAS", "DTU"]])
-                and not save
-            ):
+            if any([x in postprocess for x in ["DE", "DEU", "DAS", "DTU"]]):
                 # SUMMARY RUN
                 combinations = (
                     mw.get_combo(subworkflows, config, conditions)
@@ -1150,10 +1147,7 @@ def run_nextflow(
                             if subwork == "PEAKS":
                                 _report_peak_calls(made, logid)
 
-            if (
-                any([x in postprocess for x in ["DE", "DEU", "DAS", "DTU"]])
-                and not save
-            ):
+            if any([x in postprocess for x in ["DE", "DEU", "DAS", "DTU"]]):
                 # SUMMARY RUN
                 combinations = (
                     mw.get_combo(subworkflows, config, conditions)
