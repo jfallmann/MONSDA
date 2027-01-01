@@ -76,9 +76,8 @@ params.gMAPPREFIX = get_always('MAPPINGPREFIX')
 params.gIDXPARAMS = get_always('rustar_params_INDEX') ?: ''
 params.gMAPPARAMS = get_always('rustar_params_MAP') ?: ''
 params.gUNIQUEMODE = get_always('MAPPINGUNIQUEMODE') ?: 'reads'
-params.gMQCENV = get_always('PREQCENV')
-params.gMQCBIN = get_always('PREQCBIN')
-params.gMQCPARAMS = get_always('fastqc_params_MULTI') ?: ''
+params.gMQCENV = get_always('PREQCENV') ?: get_always('POSTQCENV')
+params.gMQCPARAMS = get_always('fastqc_params_MULTI') ?: get_always('rastqc_params_MULTI') ?: get_always('rustqc_params_MULTI') ?: ''
 def sort_reads(rds){
     def rdslist = (rds instanceof Collection) ? rds.toList() : [rds]
     return rdslist.toSorted{ a, b -> a.toString().split('/')[-1] <=> b.toString().split('/')[-1] }
@@ -652,29 +651,21 @@ process mqc{
     """
     touch $others
     OUT=\${PWD}
-    LOGDIR="${workflow.workDir}/../LOGS"
-    BASE_QC_DIR="${workflow.workDir}/../QC"
-    COMBO_VAL="${params.gCOMBO}"
-    CONDITION_VAL="${params.gCONDITION}"
-    VERSIONS="\${LOGDIR}/versions.txt"
-    SCAN="\${LOGDIR}/\${COMBO_VAL}/\${CONDITION_VAL}"
-    # All QC results of this combo are reported, no need to collect them first.
-    QC_DIR="\${BASE_QC_DIR}/\${COMBO_VAL}/\${CONDITION_VAL}"
-    if [[ -d "\$QC_DIR" ]]; then
-        SCAN="\$SCAN \$QC_DIR"
-    fi
-    # If the corresponding fastqc combo exists, include its output in the MultiQC report.
-    FQ_DIR="\${BASE_QC_DIR}/\${COMBO_VAL/rustqc/fastqc}/\${CONDITION_VAL}"
-    if [[ "\$FQ_DIR" != "\$QC_DIR" && -d "\$FQ_DIR" ]]; then
-        SCAN="\$SCAN \$FQ_DIR"
-    fi
+    ROOT="${workflow.workDir}/.."
+    VERSIONS="\${ROOT}/LOGS/versions.txt"
+    # All logs, trimming reports and QC results of this condition are reported, no need to
+    # collect them first. MultiQC rejects a path that does not exist.
+    SCAN=""
+    for d in "\${ROOT}/LOGS/${params.gCOMBO}/${params.gCONDITION}" "\${ROOT}/TRIMMED_FASTQ/${params.gCOMBO}/${params.gCONDITION}" "\${ROOT}/QC/${params.gCOMBO}/${params.gCONDITION}"; do
+        if [[ -d "\$d" ]]; then SCAN="\$SCAN \$d"; fi
+    done
     MODS=""
     if [[ -f "\$VERSIONS" ]]; then
-        MODS=\$(grep -v '^#' "\$VERSIONS" | cut -f3 | tr ',' '\\n' | grep -vx '-' | sort -u | sed 's/^/-m /' | tr '\\n' ' ')
+        MODS=\$(awk -F '\\t' '!/^#/ {n = split(\$3, m, ","); for (i = 1; i <= n; i++) if (m[i] != "-" && !seen[m[i]]++) printf "-m %s ", m[i]}' "\$VERSIONS")
         cp -f "\$VERSIONS" "\$OUT"/
     fi
     export LC_ALL=C.UTF-8
-    multiqc -f ${params.gMQCPARAMS} \$MODS -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o "\$OUT" \$SCAN
+    multiqc -f --cl-config "fn_clean_trim: ['.', ':', '_', '-', '.r', '_val', '.idxstats', '.csv', '.yaml', '.yml', '.json', '_mqc', 'short_summary_', '_summary', '.summary', '.align', '.h5', '_matrix', '.stats', '.hist', '.phased', '.tar', 'runs_', '.qc']" ${params.gMQCPARAMS} \$MODS -n multiqc_report.html --cl-config "data_dir_name: multiqc_data" -k json -z -o "\$OUT" \$SCAN
     """
 }
 workflow MULTIQC{
@@ -697,6 +688,6 @@ workflow {
     POSTMAPPING(MAPPING.out.mapped)
     DEDUPBAM(POSTMAPPING.out.postmap, POSTMAPPING.out.postbai, POSTMAPPING.out.postmapuni, POSTMAPPING.out.postunibai)
     QC_MAPPING(POSTMAPPING.out.postmap.concat(POSTMAPPING.out.postmapuni.concat(DEDUPBAM.out.dedup)))
-    MULTIQC(QC_RAW.out.qc.concat(QC_TRIMMING.out.qc.concat(QC_MAPPING.out.qc.concat(MAPPING.out.logs))).collect())
+    MULTIQC(QC_RAW.out.qc.concat(QC_TRIMMING.out.qc).concat(QC_MAPPING.out.qc).concat(MAPPING.out.logs).collect())
 }
 

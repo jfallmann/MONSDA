@@ -713,129 +713,34 @@ rule sam2bamuniq:
     shell: "zcat {input.uniqsam} | samtools view -bS - > {output.uniqbam} && samtools index {output.uniqbam} 2> {log}"
 
 
-# Mappers that do not emit SAM (e.g. piscem writing RAD) have no sam2bam step,
-# so neither the BAMs nor any QC running on them are part of the workflow.
-_hasbam = rules.has('sam2bam')
-_mapbams = (
-    expand(rules.sam2bam.output.bam, file=samplecond(SAMPLES, config), combo=combo)
-    + expand(rules.sam2bamuniq.output.uniqbam, file=samplecond(SAMPLES, config), combo=combo)
-) if _hasbam else []
-def _bamqc(rulename, **kwargs):
-    """QC targets of a BAM consuming rule, empty for non-SAM mappers."""
-    if not _hasbam or not rules.has(rulename):
-        return []
-    return expand(getattr(rules, rulename).output.o1, file=samplecond(SAMPLES, config), combo=combo, **kwargs)
-_dedupbams = (
-    expand(rules.dedupbam.output.bam, file=samplecond(SAMPLES, config), combo=combo, type=["sorted", "sorted_unique"])
-) if _hasbam and rules.has('dedupbam') else []
-if rundedup:
-    if QC_PAIRED == 'paired':
-        if prededup:
-            rule multiqc:
-                input:  expand(rules.qc_raw.output.o1, rawfile=list(SAMPLES), read=['R1','R2'], combo=combo),
-                        expand(rules.qc_trimmed.output.o1, file=samplecond(SAMPLES, config), read=['R1','R2'], combo=combo),
-                        expand(rules.qc_dedup.output.o1, file=samplecond(SAMPLES, config), read=['R1','R2'], combo=combo),
-                        _bamqc('qc_mapped'),
-                        _bamqc('qc_uniquemapped'),
-                        _bamqc('qc_dedupmapped'),
-                        _bamqc('qc_uniquededup'),
-                        _mapbams,
-                        _dedupbams,
-                        versions = "LOGS/versions.txt"
-                output: html = report("QC/Multi/{combo}/{condition}/multiqc_report.html", category="QC")
-                log:    "LOGS/{combo}/MULTIQC/multiqc/{condition}_multiqc.log"
-                conda: "<REPO>/envs/qc.yaml"
-                container: "oras://ghcr.io/jfallmann/monsda:qc"+"-VERSION"
-                threads: 1
-                params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('MULTI', "")
-                shell:  "OUT=$(dirname {output.html}); mkdir -p $OUT; SCAN=LOGS/{wildcards.combo}/{wildcards.condition}; for d in QC/{wildcards.combo}/{wildcards.condition} QC/$(echo {wildcards.combo}|sed 's/rustqc/fastqc/g')/{wildcards.condition}; do case \" $SCAN \" in *\" $d \"*) continue;; esac; if [ -d \"$d\" ]; then SCAN=\"$SCAN $d\"; fi; done; MODS=$(grep -v '^#' {input.versions}|cut -f3|tr ',' '\\n'|grep -vx '-'|sort -u|sed 's/^/-m /'|tr '\\n' ' ');export LC_ALL=C.UTF-8; multiqc -f {params.qpara} $MODS -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o $OUT $SCAN 2>> {log}; cp -f {input.versions} $OUT/"
-        else:
-            rule multiqc:
-                input:  expand(rules.qc_raw.output.o1, rawfile=list(SAMPLES), read=['R1','R2'], combo=combo),
-                        expand(rules.qc_trimmed.output.o1, file=samplecond(SAMPLES, config), read=['R1','R2'], combo=combo),                    
-                        _bamqc('qc_mapped'),
-                        _bamqc('qc_uniquemapped'),
-                        _bamqc('qc_dedupmapped'),
-                        _bamqc('qc_uniquededup'),
-                        _mapbams,
-                        _dedupbams,
-                        versions = "LOGS/versions.txt"
-                output: html = report("QC/Multi/{combo}/{condition}/multiqc_report.html", category="QC")
-                log:    "LOGS/{combo}/MULTIQC/multiqc/{condition}_multiqc.log"
-                conda: "<REPO>/envs/qc.yaml"
-                container: "oras://ghcr.io/jfallmann/monsda:qc"+"-VERSION"
-                threads: 1
-                params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('MULTI', "")
-                shell:  "OUT=$(dirname {output.html}); mkdir -p $OUT; SCAN=LOGS/{wildcards.combo}/{wildcards.condition}; for d in QC/{wildcards.combo}/{wildcards.condition} QC/$(echo {wildcards.combo}|sed 's/rustqc/fastqc/g')/{wildcards.condition}; do case \" $SCAN \" in *\" $d \"*) continue;; esac; if [ -d \"$d\" ]; then SCAN=\"$SCAN $d\"; fi; done; MODS=$(grep -v '^#' {input.versions}|cut -f3|tr ',' '\\n'|grep -vx '-'|sort -u|sed 's/^/-m /'|tr '\\n' ' ');export LC_ALL=C.UTF-8; multiqc -f {params.qpara} $MODS -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o $OUT $SCAN 2>> {log}; cp -f {input.versions} $OUT/"
-    else:
-        if prededup:
-            rule multiqc:
-                input:  expand(rules.qc_raw.output.o1, rawfile=list(SAMPLES), combo=combo),
-                        expand(rules.qc_trimmed.output.o1, file=samplecond(SAMPLES, config), combo=combo),
-                        expand(rules.qc_dedup.output.o1, file=samplecond(SAMPLES, config), combo=combo),
-                        _bamqc('qc_mapped'),
-                        _bamqc('qc_uniquemapped'),
-                        _bamqc('qc_dedupmapped'),
-                        _bamqc('qc_uniquededup'),
-                        _mapbams,
-                        _dedupbams,
-                        versions = "LOGS/versions.txt"
-                output: html = report("QC/Multi/{combo}/{condition}/multiqc_report.html", category="QC")
-                log:    "LOGS/{combo}/MULTIQC/multiqc/{condition}_multiqc.log"
-                conda: "<REPO>/envs/qc.yaml"
-                container: "oras://ghcr.io/jfallmann/monsda:qc"+"-VERSION"
-                threads: 1
-                params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('MULTI', "")
-                shell:  "OUT=$(dirname {output.html}); mkdir -p $OUT; SCAN=LOGS/{wildcards.combo}/{wildcards.condition}; for d in QC/{wildcards.combo}/{wildcards.condition} QC/$(echo {wildcards.combo}|sed 's/rustqc/fastqc/g')/{wildcards.condition}; do case \" $SCAN \" in *\" $d \"*) continue;; esac; if [ -d \"$d\" ]; then SCAN=\"$SCAN $d\"; fi; done; MODS=$(grep -v '^#' {input.versions}|cut -f3|tr ',' '\\n'|grep -vx '-'|sort -u|sed 's/^/-m /'|tr '\\n' ' ');export LC_ALL=C.UTF-8; multiqc -f {params.qpara} $MODS -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o $OUT $SCAN 2>> {log}; cp -f {input.versions} $OUT/"
-        else:
-            rule multiqc:
-                input:  expand(rules.qc_raw.output.o1, rawfile=list(SAMPLES), combo=combo),
-                        expand(rules.qc_trimmed.output.o1, file=samplecond(SAMPLES, config), combo=combo),                 
-                        _bamqc('qc_mapped'),
-                        _bamqc('qc_uniquemapped'),
-                        _bamqc('qc_dedupmapped'),
-                        _bamqc('qc_uniquededup'),
-                        _mapbams,
-                        _dedupbams,
-                        versions = "LOGS/versions.txt"
-                output: html = report("QC/Multi/{combo}/{condition}/multiqc_report.html", category="QC")
-                log:    "LOGS/{combo}/MULTIQC/multiqc/{condition}_multiqc.log"
-                conda: "<REPO>/envs/qc.yaml"
-                container: "oras://ghcr.io/jfallmann/monsda:qc"+"-VERSION"
-                threads: 1
-                params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('MULTI', "")
-                shell:  "OUT=$(dirname {output.html}); mkdir -p $OUT; SCAN=LOGS/{wildcards.combo}/{wildcards.condition}; for d in QC/{wildcards.combo}/{wildcards.condition} QC/$(echo {wildcards.combo}|sed 's/rustqc/fastqc/g')/{wildcards.condition}; do case \" $SCAN \" in *\" $d \"*) continue;; esac; if [ -d \"$d\" ]; then SCAN=\"$SCAN $d\"; fi; done; MODS=$(grep -v '^#' {input.versions}|cut -f3|tr ',' '\\n'|grep -vx '-'|sort -u|sed 's/^/-m /'|tr '\\n' ' ');export LC_ALL=C.UTF-8; multiqc -f {params.qpara} $MODS -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o $OUT $SCAN 2>> {log}; cp -f {input.versions} $OUT/"
-else:
-    if QC_PAIRED == 'paired':
-        rule multiqc:
-            input:  expand(rules.qc_raw.output.o1, rawfile=list(SAMPLES), read=['R1','R2'], combo=combo),
-                    expand(rules.qc_trimmed.output.o1, file=samplecond(SAMPLES, config), read=['R1','R2'], combo=combo),
-                    _bamqc('qc_mapped'),
-                    _bamqc('qc_uniquemapped'),
-                    _mapbams,
-                    versions = "LOGS/versions.txt"
-            output: html = report("QC/Multi/{combo}/{condition}/multiqc_report.html", category="QC")
-            log:    "LOGS/{combo}/MULTIQC/multiqc/{condition}_multiqc.log"
-            conda: "<REPO>/envs/qc.yaml"
-            container: "oras://ghcr.io/jfallmann/monsda:qc"+"-VERSION"
-            threads: 1
-            params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('MULTI', "")
-            shell:  "OUT=$(dirname {output.html}); mkdir -p $OUT; SCAN=LOGS/{wildcards.combo}/{wildcards.condition}; for d in QC/{wildcards.combo}/{wildcards.condition} QC/$(echo {wildcards.combo}|sed 's/rustqc/fastqc/g')/{wildcards.condition}; do case \" $SCAN \" in *\" $d \"*) continue;; esac; if [ -d \"$d\" ]; then SCAN=\"$SCAN $d\"; fi; done; MODS=$(grep -v '^#' {input.versions}|cut -f3|tr ',' '\\n'|grep -vx '-'|sort -u|sed 's/^/-m /'|tr '\\n' ' ');export LC_ALL=C.UTF-8; multiqc -f {params.qpara} $MODS -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o $OUT $SCAN 2>> {log}; cp -f {input.versions} $OUT/"
-    else:
-        rule multiqc:
-            input:  expand(rules.qc_raw.output.o1, rawfile=list(SAMPLES), combo=combo),
-                    expand(rules.qc_trimmed.output.o1, file=samplecond(SAMPLES, config), combo=combo),
-                    _bamqc('qc_mapped'),
-                    _bamqc('qc_uniquemapped'),
-                    _mapbams,
-                    versions = "LOGS/versions.txt"
-            output: html = report("QC/Multi/{combo}/{condition}/multiqc_report.html", category="QC")
-            log:    "LOGS/{combo}/MULTIQC/multiqc/{condition}_multiqc.log"
-            conda: "<REPO>/envs/qc.yaml"
-            container: "oras://ghcr.io/jfallmann/monsda:qc"+"-VERSION"
-            threads: 1
-            params:  qpara = lambda wildcards: tool_params(SAMPLES[0], None, config, 'QC', QCENV)['OPTIONS'].get('MULTI', "")
-            shell:  "OUT=$(dirname {output.html}); mkdir -p $OUT; SCAN=LOGS/{wildcards.combo}/{wildcards.condition}; for d in QC/{wildcards.combo}/{wildcards.condition} QC/$(echo {wildcards.combo}|sed 's/rustqc/fastqc/g')/{wildcards.condition}; do case \" $SCAN \" in *\" $d \"*) continue;; esac; if [ -d \"$d\" ]; then SCAN=\"$SCAN $d\"; fi; done; MODS=$(grep -v '^#' {input.versions}|cut -f3|tr ',' '\\n'|grep -vx '-'|sort -u|sed 's/^/-m /'|tr '\\n' ' ');export LC_ALL=C.UTF-8; multiqc -f {params.qpara} $MODS -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o $OUT $SCAN 2>> {log}; cp -f {input.versions} $OUT/"
+# The MultiQC rule of every run with QC. It waits for the QC rules the run has: which ones
+# there are depends on the steps, the QC tools and the mapper.
+_mqcrules = ['qc_raw', 'qc_trimmed'] + (['qc_dedup'] if prededup else [])
+# Mappers that do not emit SAM (e.g. piscem writing RAD) have no sam2bam step, so neither
+# the BAMs nor any QC running on them are part of the workflow.
+if rules.has('sam2bam'):
+    _mqcrules += ['sam2bam', 'sam2bamuniq', 'qc_mapped', 'qc_uniquemapped', 'rustqc_mapped', 'rustqc_uniquemapped']
+    if rundedup:
+        _mqcrules += ['dedupbam', 'qc_dedupmapped', 'qc_uniquededup', 'rustqc_dedupmapped']
+def _mqcfiles(rulename):
+    """The file of a rule for every sample, of RustQC its summary in the output directory."""
+    output = getattr(rules, rulename).output
+    return expand(getattr(output, 'js', output[0]), rawfile=list(SAMPLES), file=samplecond(SAMPLES, config),
+                  read=['R1', 'R2'], type=['sorted', 'sorted_unique'], combo=combo)
+# the tool for reads first: its environment runs MultiQC, and its option MULTI is used if it has one
+_mqctools = [config[x] for x in ('PREQCENV', 'POSTQCENV') if config.get(x)]
+# fn_clean_trim is the list of MultiQC without '_trimmed'. With it raw and trimmed reads have one
+# name, and only one of their FastQC results is in the report.
+rule multiqc:
+    input:  [_mqcfiles(x) for x in _mqcrules if rules.has(x)],
+            versions = "LOGS/versions.txt"
+    output: html = report("QC/Multi/{combo}/{condition}/multiqc_report.html", category="QC")
+    log:    "LOGS/{combo}/MULTIQC/multiqc/{condition}_multiqc.log"
+    conda: "<REPO>/envs/"+_mqctools[0]+".yaml"
+    container: "oras://ghcr.io/jfallmann/monsda:"+_mqctools[0]+""+"-VERSION"
+    threads: 1
+    params: qpara = lambda wildcards: next(filter(None, (tool_params(SAMPLES[0], None, config, 'QC', x)['OPTIONS'].get('MULTI', "") for x in _mqctools)), "")
+    shell:  "OUT=$(dirname {output.html}); mkdir -p $OUT; SCAN=\"\"; for d in LOGS/{wildcards.combo}/{wildcards.condition} QC/{wildcards.combo}/{wildcards.condition}; do if [[ -d \"$d\" ]]; then SCAN=\"$SCAN $d\"; fi; done; MODS=$(awk -F '\\t' '!/^#/ {{n = split($3, m, \",\"); for (i = 1; i <= n; i++) if (m[i] != \"-\" && !seen[m[i]]++) printf \"-m %s \", m[i]}}' {input.versions}); export LC_ALL=C.UTF-8; multiqc -f --cl-config \"fn_clean_trim: ['.', ':', '_', '-', '.r', '_val', '.idxstats', '.csv', '.yaml', '.yml', '.json', '_mqc', 'short_summary_', '_summary', '.summary', '.align', '.h5', '_matrix', '.stats', '.hist', '.phased', '.tar', 'runs_', '.qc']\" {params.qpara} $MODS -n multiqc_report.html --cl-config \"data_dir_name: multiqc_data\" -k json -z -o $OUT $SCAN 2>> {log}; cp -f {input.versions} $OUT/"
 
 
 ## Queue-agnostic fallback resources for all rules.
