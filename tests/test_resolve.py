@@ -405,6 +405,9 @@ MIXES = {
                         "SETTINGS", ID, "ko", "ANNOTATION", value={"GTF": "other.gtf"}), "TRACKS", None),
     "piranha, protocol": (lambda: two({"IP": "iCLIP"}, {"IP": "revCLIP"}, "PEAKS", "piranha"), "PEAKS",
                           "IP (T/ko: iCLIP; T/wt: revCLIP)"),
+    "peaks, a protocol without a rule of its own": (lambda: two({"IP": "CLIP"}, "paired", "PEAKS", "peaks"), "PEAKS", None),
+    "scyphy, CLIP has the rule of iCLIP": (lambda: two({"IP": "CLIP"}, {"IP": "iCLIP"}, "PEAKS", "scyphy"), "PEAKS", None),
+    "scyphy, CLIP next to none": (lambda: two({"IP": "CLIP"}, "paired", "PEAKS", "scyphy"), "PEAKS", "IP (T/ko: CLIP; T/wt: '')"),
     "piranha, strandedness of SETTINGS": (lambda: two("paired,rf", "paired", "PEAKS", "piranha", SEQUENCING="paired,rf"),
                                           "PEAKS", "the strandedness of SETTINGS (T/ko: rf; T/wt: unstranded)"),
     "macs, layout and options per sample": (chip, "PEAKS", None),
@@ -636,6 +639,15 @@ def test_the_nextflow_template_for_de_on_peaks_reads_layout_and_quant_per_sample
 def test_a_row_says_whether_the_template_reads_a_decoy(step, tool, engine):
     reads = bool(re.search(r"\$decoy|params\.decoy", template(step, tool, engine)))
     assert reads == ("decoy" not in mr.TOOL_KEYS[step][tool]["unread"])
+
+
+@pytest.mark.parametrize("tool, protocols", [
+    ("peaks", {"iCLIP", "revCLIP"}), ("piranha", {"iCLIP", "revCLIP"}), ("scyphy", {"iCLIP", "CLIP", "revCLIP"}),
+])
+@pytest.mark.parametrize("engine", list(mr.ENGINES))
+def test_the_protocols_with_a_rule_of_their_own(tool, protocols, engine):
+    rules = re.findall(r"^.*if\b.*\bIP\b.*$", template("PEAKS", tool, engine), re.M)
+    assert set(re.findall(r"'(\w*CLIP)'", " ".join(rules))) == protocols
 
 
 def test_the_defaults_of_options_are_those_of_the_nextflow_templates():
