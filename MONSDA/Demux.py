@@ -714,9 +714,11 @@ def bam_to_fastq_cmd(pool: dict, name: str) -> str:
     first record decides: with a separator (e.g. ACGTACGT-TTGACCAA) `i*i*`,
     else `i<len1>i<len2>`; a fixed format would shift one of the two cases.
 
-    A BAM that is cut off fails first: `samtools fastq` (1.25) would end with status 0
-    if the cut is between two blocks, and with two threads or more never end if it is
-    inside of one.
+    A BAM that is cut off or damaged fails. `samtools quickcheck` finds a cut between two
+    blocks, after which `samtools fastq` (1.25) would end with status 0. All other damage is
+    found by gzip, which unpacks the BAM (its blocks are gzip members with a checksum each):
+    `samtools fastq` with two threads or more does not always end if it reads a block with a
+    damaged head or a cut itself.
     """
     files = bam_fastq_files(pool)
     reads = [f for f in files if f.startswith("R")]
@@ -747,7 +749,12 @@ def bam_to_fastq_cmd(pool: dict, name: str) -> str:
         else:
             # quoted like "$fmt" above, a bare i* would be globbed by the shell
             args.append(f'--index-format "{fmt}"')
-    return pre + " ".join(args) + ' "$bam" 2>> "$log"'
+    return pre + '(set -o pipefail; gzip -cd "$bam" | ' + " ".join(args) + (
+        ' -) 2>> "$log" || { '
+        f'echo "ERROR: pool {name}: $bam is damaged or its reads can not be written: '
+        '$( (grep "^gzip: " "$log" || grep -e "^.E::" -e "^samtools" "$log") | sed "s/decompression OK, //; 1q")" '
+        '| tee -a "$log" >&2; rm -rf "$fqdir"; exit 1; }'
+    )
 
 
 def multx_layout(structures: list) -> tuple:

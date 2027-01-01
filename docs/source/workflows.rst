@@ -1942,8 +1942,9 @@ DEMUX:
   made again. An older run of fastq-multx can be checked with its log: the ``total`` in
   ``LOGS/DEMUX/<pool>/multx.log`` (with an inline barcode the first one) has to be the number of
   reads in R1. For fqtk this is the sum of ``templates`` in ``DEMUX/<pool>/demux-metrics.txt``.
-* fqtk and fastq-multx: a pool fails at once if its unaligned BAM is cut off. Until now
-  ``samtools fastq`` either wrote the reads up to the cut without an error or did not end.
+* fqtk and fastq-multx: a pool fails with an ``ERROR`` line if its unaligned BAM is cut off or
+  damaged. Until now ``samtools fastq`` wrote the reads up to a cut without an error, sometimes did
+  not end, or failed without a message in the output of Nextflow.
 * fqtk: the unmatched reads of a pool are in ``DEMUX/<pool>/unmatched_R1.fastq.gz`` and, paired-end,
   ``unmatched_R2.fastq.gz``, as with fastq-multx. Until now the files had the names
   ``unmatched.R1.fq.gz`` and ``unmatched.R2.fq.gz``, those of a finished pool keep them.

@@ -73,7 +73,8 @@ while i < len(args) - 1:
         i += 2
     else:
         i += 1
-assert os.path.isfile(args[-1]), args[-1]
+# the unpacked BAM; the real one with threads can hang if it unpacks a damaged BAM itself
+assert args[-1] == "-" and sys.stdin.buffer.read().startswith(b"BAM\x01"), args
 for flag, path in files.items():
     with gzip.open(path, "wt") as f:
         f.write(f"@r\n{seqs[flag]}\n+\n{'I' * len(seqs[flag])}\n")
@@ -206,7 +207,7 @@ def demux_dir(tmp_path, monkeypatch):
     for name in ("p_R1.fastq.gz", "p_R2.fastq.gz", "p_I1.fastq.gz", "s_R1.fastq.gz"):
         with gzip.open(raw / name, "wt") as fh:
             fh.write("@r\nACGT\n+\nIIII\n")
-    (raw / "pool.bam").write_bytes(b"BAM\x01" + bytes.fromhex(BAM_EOF))
+    (raw / "pool.bam").write_bytes(gzip.compress(b"BAM\x01") + bytes.fromhex(BAM_EOF))
     _runfolder(tmp_path)
     stubs = tmp_path / "stubs"
     stubs.mkdir()
@@ -593,6 +594,24 @@ def test_malformed_input_fails_the_workflow(demux_dir, mw, engine, tool, path):
     assert re.search(rf"ERROR: pool lane1: .*{os.path.basename(path)} {message}", out), out
     assert not list(demux_dir.glob("FASTQ/**/*.fastq.gz")) and not md.demux_done(cfg)
     assert not list(demux_dir.glob("DEMUX/lane1/*.fq.gz"))
+
+
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
+@pytest.mark.parametrize("tool", ["fqtk", "multx"])
+def test_bam_damaged_in_the_middle_fails_the_workflow(demux_dir, mw, engine, tool):
+    """samtools quickcheck looks at the start and the end only."""
+    _require_engine(engine)
+    block = bytearray(gzip.compress(b"BAM\x01"))
+    block[-6] ^= 0xFF  # its checksum
+    (demux_dir / "RAW" / "pool.bam").write_bytes(block + bytes.fromhex(BAM_EOF))
+    cfg = _engine_config(tools={tool: "fastq-multx" if tool == "multx" else tool}, TOOL=tool, INPUT="RAW/pool.bam")
+    result = _run_demux(mw, engine, cfg, demux_dir, ok=False)
+    out = result.stdout + result.stderr
+    message = r"ERROR: pool lane1: \S*pool.bam is damaged or its reads can not be written: gzip: .*crc error"
+    assert re.search(message, out), out
+    if engine == "smk":
+        assert re.search(message, (demux_dir / "LOGS" / "DEMUX" / "lane1" / f"{tool}.log").read_text())
+    assert not list(demux_dir.glob("FASTQ/**/*.gz")) and not list(demux_dir.glob("DEMUX/**/*.gz"))
 
 
 def _bcl_workflow(root, mw, monkeypatch, engine, tool, binary):

@@ -72,7 +72,7 @@ def test_bam_to_fastq_layout(raw):
     assert '-1 "$fqdir/R1.fq.gz" -2 "$fqdir/R2.fq.gz"' in cmd
     assert '--i1 "$fqdir/I1.fq.gz"' in cmd and "--i2" not in cmd
     # quoted, so a format like i* is never globbed by the shell
-    assert '--index-format "i8" ' in cmd and cmd.rstrip().endswith('"$bam" 2>> "$log"')
+    assert '--index-format "i8" ' in cmd and 'gzip -cd "$bam" | samtools fastq ' in cmd
     pool = _bam_pool(raw, "+T +T 8B+S")
     assert '--index-format "i*" ' in pool["bam2fastq"]
 
