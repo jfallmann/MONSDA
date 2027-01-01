@@ -84,7 +84,7 @@ The next key-level is the *OPTIONS* key which is where you can define additional
 
 .. literalinclude:: ../../configs/template.json
     :language: json
-    :lines: 26-224
+    :lines: 26-225
 
 .. _config-startup-checks:
 

@@ -509,7 +509,7 @@ def test_malformed_input_is_an_error(demux_dir, damage, ext):
 def test_sound_inputs_pass_the_check(demux_dir):
     """Every usual way to name the mates, Windows line ends, an empty line or no line end at the end."""
     heads = ("@r{i} {m}:N:0:1", "@r{i}/{m}", "@SRR1.{i}.{m} {i} length=8", "@SRR1.{i} {i} length=8", "@r{i}\tBC:Z:A{m}",
-             "@r{i}#0/{m}", "@r{i}")
+             "@r{i}#0/{m}", "@r{i}", "@r{i}_{m}:N:0:ACGT", "@r{i}/{m}\tBC:Z:A{m}\tCO:Z:a {m}")
     for head in heads:
         for end in ("\n", "\r\n"):
             for m, path in enumerate(INPUTS, 1):
@@ -521,6 +521,32 @@ def test_sound_inputs_pass_the_check(demux_dir):
         _write(INPUTS[3], "".join([f"@r{i}\nACGT\n+\nIIII\n" for i in range(12)]).rstrip("\n") + 2 * end)
         assert _check_inputs(INPUTS).returncode == 0, end
     assert sorted(os.listdir("out")) == ["S1.R1.fq.gz", "log"]
+
+
+def test_names_of_another_kind_need_an_option(demux_dir):
+    """Mates that are named in another way, or a UMI in one of the names, can not be told from another order."""
+    def check(**options):
+        return _check_inputs(INPUTS, pool=md.demux_manifest(_engine_config(OPTIONS=options))["lane1"])
+
+    def write(head, reads=(0, 1, 2), last=(0, 1, 2)):
+        for m, path in enumerate(INPUTS, 1):
+            _write(path, [f"{head.format(i=i, m=m)}\nACGT\n+\nIIII\n" for i in (last if m == 4 else reads)])
+
+    for head in ("@r{i}_{m}", "@r{i}:UMI{m}"):
+        write(head)
+        for off in ({}, {"IGNORE_NAMES": ""}, {"IGNORE_NAMES": "False"}):
+            _fails(check(**off), r"RAW/p_R1\S* and RAW/p_R2\S* do not have the same reads in the same order, read 1 is \S* and \S*"
+                                 r"\. If this is the same read, set IGNORE_NAMES in the OPTIONS of the pool")
+        for on in ("True", "yes", 1, True):
+            result = check(IGNORE_NAMES=on)
+            assert result.returncode == 0 and result.stderr == "", (head, on, result.stderr)
+    # the numbers of reads and the format are still looked at, and a name that only looks like a mate number still counts
+    write("@r{i}_{m}", last=(0, 1))
+    _fails(check(IGNORE_NAMES="True"), "the inputs differ in the number of reads: ")
+    write("r{i}_{m}")
+    _fails(check(IGNORE_NAMES="True"), "RAW/p_R1.fastq.gz has no @ at the start of record 1")
+    write("@r{i}_{m}:N:0:ACGT", last=(0, 2, 1))
+    _fails(check(), r"RAW/p_R1\S* and RAW/p_I2\S* do not have the same reads in the same order, read 2 is @r1 and @r2")
 
 
 def test_failed_tool_is_an_error(demux_dir):

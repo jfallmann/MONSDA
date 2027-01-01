@@ -320,11 +320,12 @@ paths. A list is added with its first entry, at the comment line of its area.
 
 - fqtk and fastq-multx: a pool fails if an input is missing, cut off or damaged,
   has a malformed record, or does not have the same reads in the same order as
-  the others; the `ERROR` line names pool, file and record. Before, such a pool
-  could end without an error and with a part of its reads (fastq-multx: barcode
-  file cut off or shorter; both: malformed record in a pool with one input) or
-  with wrong mates (both: other order of the reads). Its FASTQs count as
-  finished. To check an older run: number of reads in R1 = (first) `total` in
+  the others; the `ERROR` line names pool, file and record. Different names for
+  the same read need `OPTIONS.IGNORE_NAMES`. Before, a damaged pool could end
+  without an error and with a part of its reads (fastq-multx: barcode file cut
+  off or shorter; both: malformed record in a pool with one input) or with wrong
+  mates (both: other order of the reads). Its FASTQs count as finished. To check
+  an older run: number of reads in R1 = (first) `total` in
   `LOGS/DEMUX/<pool>/multx.log`, or the sum of `templates` in
   `DEMUX/<pool>/demux-metrics.txt` for fqtk.
 - fqtk and fastq-multx: a pool fails with an `ERROR` line if its unaligned BAM is
@@ -381,7 +382,7 @@ the condition tree, else the `cond/path/sample` key). `DEMUX` holds
 `INPUT` (FASTQ list, one unaligned `.bam`, or an Illumina run folder for the BCL
 tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
 `LANES` (run folder only) and `OPTIONS` (`MISMATCHES`: `"auto"` or int,
-`EXTRA`: str). Pool names: letters, digits, `.`, `_`, `-`, not starting with
+`EXTRA`: str, `IGNORE_NAMES`: `"True"` or empty, fqtk/multx only). Pool names: letters, digits, `.`, `_`, `-`, not starting with
 `.` or `-`. See `configs/tutorial_demux.json`.
 
 - Read structure: fqtk syntax, `<n><op>` pairs, op in `T B M S C`, last length
@@ -418,8 +419,13 @@ tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
 - Inputs of fqtk and multx pools are checked during the demultiplexing (complete
   files, FASTQ records, same number, names and order of the reads). An `ERROR:
   pool <pool>: <file> ...` line in the engine output means the file has to be
-  repaired or copied again; do not look for a tool option. Not visible to the
-  check: changed bases in uncompressed files, reads missing in all files alike.
+  repaired or copied again. Not visible to the check: changed bases in
+  uncompressed files, reads missing in all files alike.
+- `do not have the same reads in the same order, read <n> is <a> and <b>`: look at
+  the two names. Two different reads: the order is lost, the files have to be
+  made again. The same read named in two ways (`read7_1`/`read7_2`, a UMI in some
+  of the files only): set `OPTIONS.IGNORE_NAMES` of the pool to `"True"`. Never set
+  it to get past the error, mixed up mates are not seen then.
 - Outputs: `FASTQ/<cond>/<sample>_R1.fastq.gz` and `_R2` (paired) or
   `<sample>.fastq.gz`; side outputs (reads without a sample: fqtk/multx
   `unmatched_R<n>.fastq.gz`, BCL tools `Undetermined_S0_*`; metrics, fqtk/multx

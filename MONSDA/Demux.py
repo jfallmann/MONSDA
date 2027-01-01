@@ -531,6 +531,7 @@ def _build_pool(name: str, pool: dict, tool: str, config: dict) -> dict:
         "mismatches": mismatches,
         "lanes": ",".join(_lane_list(pool.get("LANES"))),
         "extra": str(opts.get("EXTRA", "") or ""),
+        "ignore_names": str(opts.get("IGNORE_NAMES", "")).strip().lower() in ("1", "true", "yes"),
         "samples": samples,
     }
     if reads is not None:
@@ -794,8 +795,9 @@ def multx_barcodes(pool: dict) -> str:
 # slower one.
 _INPUT_CHECK = r"""
 unpack() { case "$1" in *.gz) gzip -cd "$1";; *) cat "$1";; esac; }
-# names of the reads without comment and mate number (/1 or .1); the file $2 gets the number
-# of sound records and, in a second line, what is wrong after them
+# names of the reads without comment (from a blank, a tab or the _ of _1:N:0:ACGT on) and mate
+# number (/1 or .1); the file $2 gets the number of sound records and, in a second line, what
+# is wrong after them
 read_names() {
     unpack "$1" | LC_ALL=C awk -v status="$2" '
         BEGIN {
@@ -810,9 +812,7 @@ read_names() {
                 else if (length(seq) != length(qual)) problem = "has a sequence and a quality of different length in record " n + 1
                 if (problem) break
                 n++
-                if (i = index(head, " ")) head = substr(head, 1, i - 1)
-                else if (i = index(head, "\t")) head = substr(head, 1, i - 1)
-                else if (i = index(head, "\r")) head = substr(head, 1, i - 1)
+                if (match(head, /[ \t\r]|_[1-4]:[YN]:/)) head = substr(head, 1, RSTART - 1)
                 i = length(head) - 1; mate = substr(head, i, 1)
                 if (mate == "/" || mate == ".") head = substr(head, 1, i - 1)
                 print head
@@ -857,7 +857,7 @@ finish_check() {
         if [ -z "$problem" ] && [ "$n" -eq 0 ]; then problem="has no reads"; fi
         if [ -n "$problem" ]; then pool_error "$f $problem"; fi
         if [ "$n" != "${reads:-$n}" ]; then uneven=yes; fi
-        if [ "$names" != "${order:-$names}" ] && [ -z "$other" ]; then other=$f; fi
+        if [ "$names" != "${order:-$names}" ] && [ -z "$other$ignore_names" ]; then other=$f; fi
         counts="$counts $f: $n"; reads=$n; order=${order:-$names}
     done
     stop_if_failed
@@ -866,7 +866,8 @@ finish_check() {
     elif [ -n "$other" ]; then
         pool_error "$1 and $other do not have the same reads in the same order, $(
             paste <(read_names "$1" /dev/null) <(read_names "$other" /dev/null) 2> /dev/null |
-                awk -F '\t' '$1 != $2 && !n {n = NR; print "read " n " is " $1 " and " $2}')"
+                awk -F '\t' '$1 != $2 && !n {n = NR; print "read " n " is " $1 " and " $2}'
+            ). If this is the same read, set IGNORE_NAMES in the OPTIONS of the pool"
     elif [ "$rc" -ne 0 ] || grep -q "panicked at" "$log"; then  # fqtk can end with 0 after that
         pool_error "$tool ended with exit status $rc: $(grep -v "$(printf '\t')" "$log" | tail -n 2 | tr '\n' ' ' | cut -c 1-500)"
         if [ "$tool" = fastq-multx ]; then check_line_ends "$@"; fi
@@ -892,7 +893,8 @@ def input_check(pool: dict, name: str) -> str:
 
     - an input is missing, empty, cut off or damaged, or has a record that is not complete
       or not in FASTQ format,
-    - the inputs do not have the same number of reads or not the same reads in the same order,
+    - the inputs do not have the same number of reads or, by the names, not the same reads in
+      the same order (the names are not compared with IGNORE_NAMES in the OPTIONS of the pool),
     - the tool has failed.
 
     The ERROR line in `$log` and on stderr (where both engines show it) names the pool,
@@ -908,7 +910,8 @@ def input_check(pool: dict, name: str) -> str:
     ids = " ".join(i["tool_id"] for i in pool["samples"].values())
     with_tag = pool["input_type"] == "bam" and any(f.startswith("I") for f in bam_fastq_files(pool))
     hint = " (reads without BC tag in the BAM?)" if with_tag else ""
-    return f'pool="{name}"; ids="{ids}"; hint="{hint}"\n{_INPUT_CHECK}'
+    ignore = "yes" if pool.get("ignore_names") else ""
+    return f'pool="{name}"; ids="{ids}"; hint="{hint}"; ignore_names="{ignore}"\n{_INPUT_CHECK}'
 
 
 def multx_cmd(pool: dict, name: str) -> str:
