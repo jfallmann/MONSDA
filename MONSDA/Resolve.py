@@ -31,6 +31,13 @@ def condition_name(condition) -> str:
     return os.sep.join(str(x) for x in condition)
 
 
+def _without_comments(node):
+    """the config without its keys ``comment``: they hold text for the user, as in template_base_commented.json"""
+    if not mu.dict_inst(node):
+        return node
+    return {k: _without_comments(v) for k, v in node.items() if k != "comment"}
+
+
 def post_runs(config: dict, step: str) -> list:
     """the runs of a post-processing step
 
@@ -73,11 +80,15 @@ def post_mappers(config: dict, step: str) -> list:
 
     The step runs once per tool of MAPPING.TOOLS, and SEQUENCING of MAPPING can
     be set in the entry of a mapper. DTU quantifies from the FASTQ files and
-    takes nothing from MAPPING.
+    takes nothing from MAPPING. CIRCS and FUSIONS are left out of the
+    combinations without their mapper: an empty list if MAPPING does not run it.
     """
     mapping = config.get("MAPPING")
     tools = mapping.get("TOOLS") if mu.dict_inst(mapping) else None
     mappers = [str(x) for x in tools] if mu.dict_inst(tools) else []
+    needed = {"CIRCS": "bwa", "FUSIONS": "star"}.get(step)
+    if needed and "MAPPING" in mp.workflow_steps(config):
+        return [x for x in mappers if x == needed]
     return mappers if mappers and step != "DTU" else [None]
 
 
@@ -494,7 +505,7 @@ def _refusals(config: dict, run: Run, engine: str, compared: list) -> list:
         cond = resolve_conditions(config, run, mapper)
         return _differing(run, engine, _once(config, run, cond, engine, compared))
 
-    found = {x: differing(x, engine) for x in post_mappers(config, run.step)}
+    found = {x: differing(x, engine) for x in post_mappers(config, run.step) or [None]}
     first = next(iter(found))
     several = any(x != found[first] for x in found.values())
     other = next(x for x in ENGINES if x != engine)
@@ -569,6 +580,7 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
         if the conditions the run uses (_compared) differ in a key that the
         tool takes once, naming step, tool, keys, conditions and values
     """
+    config = _without_comments(config)
     cond, compared = resolve_conditions(config, run, mapper), _compared(config, run)
     once = _once(config, run, cond, engine, compared)
     if _differing(run, engine, once):
@@ -628,8 +640,10 @@ def _sequencing_problems(config: dict) -> list:
 
 def _tool_layouts(config: dict, step: str, tool: str) -> dict:
     """{condition: (paired, stranded)} for a tool of STRANDED_TOOLS, where it reads the strandedness"""
-    layouts = dict()
-    for condition in mp.sequencing_keysets(config) if tool in config[step].get("TOOLS", ()) else []:
+    layouts, used = dict(), tool in config[step].get("TOOLS", ())
+    for condition in mp.sequencing_keysets(config) if used else []:
+        if not mp._step_has_entry(config, step, condition):
+            continue
         value = mp.step_sequencing(config, step, condition, tool)
         layout = mp.resolve_sequencing(value, *mp._settings_layout(config, condition))
         if tool not in ("star", "rustar") or layout[0] == "singlecell":
@@ -637,15 +651,16 @@ def _tool_layouts(config: dict, step: str, tool: str) -> dict:
     return layouts
 
 
-def _run_layouts(config: dict, run: Run, mapper: str, engine: str) -> dict:
-    """{condition: (paired, stranded)} a post-processing run works with, {} if it reads no strandedness"""
+def _run_layouts(config: dict, run: Run, mapper: str, engine: str, compared: list) -> dict:
+    """{condition: (paired, stranded)} a run takes from the conditions of _compared, {} if it reads no strandedness"""
     if _on_peaks(config, run) or run.step == "PEAKS" and run.tool in mp.DE_PEAK_TOOLS:
         return {}
     cond = resolve_conditions(config, run, mapper)
     _, unread = tool_keys(config, run, engine, cond)
     for paired, stranded in (LAYOUT, RAWLAYOUT):
         if stranded not in unread:
-            return {name: (x[paired], x[stranded]) for name, x in cond.items()}
+            names = [condition_name(x) for x in compared]
+            return {x: (cond[x][paired], cond[x][stranded]) for x in names}
     return {}
 
 
@@ -758,6 +773,7 @@ def check_runs(config: dict, engine: str) -> list:
         would be generated with values nobody compared
     """
     logid = mp.scriptname + ".Resolve_check_runs: "
+    config = _without_comments(config)
     problems = {x: dict() for x in _sequencing_problems(config)}  # message: its tools
     warnings = list()
     for step in [] if problems else dict.fromkeys(mp.workflow_steps(config)):
@@ -767,13 +783,14 @@ def check_runs(config: dict, engine: str) -> list:
                 layouts = _tool_layouts(config, step, tool)
                 for text in _strand_problems(step, engine, tool, layouts):
                     problems.setdefault(text, dict())[tool] = None
-            for run in post_runs(config, step):
+            mappers = post_mappers(config, step)
+            for run in post_runs(config, step) if mappers else []:
                 tool, key = run.tool, (run.setname, run.conditions)
                 if key not in compared:  # the same for every tool of the step
                     compared[key] = _compared(config, run)
                 found = _entry_problems(config, run, compared[key])
-                for mapper in [] if found else post_mappers(config, step):
-                    layouts = _run_layouts(config, run, mapper, engine)
+                for mapper in [] if found else mappers:
+                    layouts = _run_layouts(config, run, mapper, engine, compared[key])
                     found += _strand_problems(step, engine, tool, layouts)
                 found = found or _refusals(config, run, engine, compared[key])
                 for text in found:
