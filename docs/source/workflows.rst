@@ -189,7 +189,7 @@ The syntax is that of fqtk: a read structure is a series of ``<length><operation
 Barcodes
 --------
 
-The barcode of a sample is the list of its barcode segments in read order joined by ``-``, uppercase, e.g. ``ACGTACGT`` for a single index or ``ACGTACGT-TTGACCAA`` for i7-i5. fqtk gets the segments concatenated without separator. Lowercase letters and surrounding whitespace are normalised; a barcode with other letters than ``A``, ``C``, ``G``, ``T``, ``N`` or whose segment lengths do not match the ``B`` segments of ``READ_STRUCTURE`` stops MONSDA with an error naming the pool and the sample (and the expected lengths). Two samples of a pool may not share a barcode.
+The barcode of a sample is the list of its barcode segments in read order joined by ``-``, uppercase, e.g. ``ACGTACGT`` for a single index or ``ACGTACGT-TTGACCAA`` for i7-i5. fqtk gets the segments concatenated without separator. Lowercase letters and surrounding whitespace are normalised; a barcode with other letters than ``A``, ``C``, ``G``, ``T``, ``N`` or whose segment lengths do not match the ``B`` segments of ``READ_STRUCTURE`` stops MONSDA with an error naming the pool and the sample (and the expected lengths). Two samples of a pool may not share a barcode. An ``N`` is any base for fqtk, but a mismatch for fastq-multx: with ``MISMATCHES: 0`` multx assigns no read to such a barcode.
 
 Enter i5 as the sequencer reads it, i.e. as it appears in the index read 2 FASTQ: fqtk and fastq-multx compare the barcode with the bases of the index read as they are, and bcl2fastq does the same with ``index2``. On instruments that read i5 in the reverse complement workflow this is the reverse complement of the forward strand sequence on the kit sheet. Depending on its version and the run, bcl-convert may handle the i5 orientation itself, check its documentation. If every sample of a pool comes out empty, try the reverse complement of i5.
 
@@ -202,12 +202,13 @@ Mismatches
 
 .. note::
 
-    fastq-multx ``-m`` counts mismatches over the union of both index reads, a dual index is therefore stricter with multx than with bcl-convert, bcl2fastq and fqtk, which apply the allowed mismatches to each index separately.
+    fqtk and fastq-multx count the mismatches over all barcode segments together, bcl-convert and bcl2fastq apply the allowed mismatches to each index separately. A dual index is therefore stricter with fqtk and multx: with ``MISMATCHES: 1`` a read with one mismatch in i7 and one in i5 stays unmatched.
 
 Inputs
 ------
 
-* **FASTQ**: all tools; list the read files and index files in the order of the read structures.
+* **FASTQ**: fqtk and multx; list the read files and index files in the order of the read structures.
+* **FASTQ from SRA or ENA**: fqtk puts the barcode into the comment of the read name, which may have at most four fields separated by ``:``, as that of Illumina (``1:N:0:ACGT``). If the comment is the original read name, as in ``@SRR1.1 A01234:77:HXX:2:1101:1000:5000 length=80``, the pool fails with ``Comment in did not have 4 segments``. Set ``"EXTRA": "--header-format unmodified"`` for such a pool; fqtk then leaves out the UMI of an ``M`` segment too, unless ``--umi-in-name true`` is added. fastq-multx takes these files as they are.
 * **Unaligned BAM** (facility BAM): fqtk and multx convert it with ``samtools fastq`` inside the same job, the index read is taken from the ``BC`` tag. Reading the index from the BC tag is still to be confirmed on a real facility BAM.
 * **Run folder**: bcl-convert and bcl2fastq read the BCL files directly. MONSDA writes the sample sheet for the pool (``SubSnakes/`` or ``SubFlows/``, ``PreDEMUX_<pool>_SampleSheet.csv``) and names the samples ``S1`` to ``Sn`` for the tool, so sample names never reach the tool. Barcodes inline in a non-index read are not supported yet for BCL tools. In a hand-written ``READ_STRUCTURE`` each index read holds at most one ``B`` segment and no ``T`` segment, and the first barcode segment has to be in the first index read (i7): the sheet takes the segments in order as ``Index`` and ``Index2``, a barcode in index read 2 only is rejected.
 * multx accepts only whole index reads (``<n>B`` reads) or a leading inline barcode of R1 (``<n>B+T``); inline barcodes are demultiplexed in two passes, the second one retries the unmatched reads after trimming their first base, which rescues barcodes shifted by one base. Everything else needs fqtk.
