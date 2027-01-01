@@ -1,10 +1,10 @@
 COUNTBIN, COUNTENV = env_bin_from_config(config,'COUNTING')
 keydict = sub_dict(tool_params(SAMPLES[0], None, config, 'COUNTING', COUNTENV)['OPTIONS'], ['INDEX'])
 keydict["REF"] = REFERENCE
-keydict["DECOY"] = DECOY
+keydict["DECOY"] = path_for_name(DECOY, REFERENCE)
 keydict["ENV"] = COUNTENV
-# ANNOTATION as the config has it, like REFERENCE, and not the absolute path header.smk makes of it
-keydict["ANNOTATION"] = XANNO or ANNO.get('GTF') or ANNO.get('GFF')
+# the annotation as the config has it, header.smk makes ANNOTATION absolute
+keydict["ANNOTATION"] = path_for_name(XANNO or ANNO.get('GTF') or ANNO.get('GFF'), REFERENCE)
 unik = get_dict_hash(keydict)
 
 rule themall:

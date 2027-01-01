@@ -17,7 +17,7 @@ if runterminus and COUNTTOOL != 'salmon':
 
 keydict = sub_dict(tool_params(SAMPLES[0], None, config, 'DTU', DTUENV)['OPTIONS'], ['INDEX'])
 keydict["REF"] = REFERENCE
-keydict["DECOY"] = DECOY
+keydict["DECOY"] = path_for_name(DECOY, REFERENCE)
 keydict["ENV"] = DTUENV
 unik = get_dict_hash(keydict)
 
