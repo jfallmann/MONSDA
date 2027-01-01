@@ -218,11 +218,8 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
             unread.update(("options.INDEX", "options.TERMINUS"))
     elif run.step == "DTU":
         unread.add("options.DTU_IMPORT")
-    # salmon takes the BAM files of the mapper, but not in salmon_trim.smk, the template
-    # of Snakemake without TRIMMING: it counts the FASTQ files whatever BAM says
-    on_bam = engine == "nf" or "TRIMMING" in str(config.get("WORKFLOWS"))
-    if (run.step, run.tool, on_bam) == ("COUNTING", "salmon", True) and all(
-        str(x.get("BAM") or "").lower() in ("transcriptome", "genome") for x in options
+    if (run.step, run.tool) == ("COUNTING", "salmon") and all(
+        mp.salmon_bam({"OPTIONS": x}) for x in options
     ):
         unread.update(RAWLAYOUT + _INDEX + ("options.INDEX",))
     if (run.step, run.tool) == ("FUSIONS", "starfusion") and not any(
@@ -397,6 +394,8 @@ def _effective(run: Run, engine: str, key: str, value):
     text = " ".join(str("" if value is None else value).split())
     if key == "FASTQ":
         return text.lower() in ("1", "true", "yes")
+    if key == "BAM":
+        text = text.lower()
     empty = key == "TERMINUS" or (run.tool, key) == ("simpleaf", "INDEX")
     if text or (empty and engine == "smk" and value is not None):
         return text
@@ -699,15 +698,24 @@ def _strand_problems(step: str, engine: str, tool: str, layouts: dict) -> list:
 
 
 def _entry_problems(config: dict, run: Run, compared: list) -> list:
-    """entries of a tool a run cannot start with: without OPTIONS, or with an empty COUNTTOOL"""
-    step, without, empty = run.step, list(), list()
+    """entries of a tool a run cannot start with: without OPTIONS, with an empty COUNTTOOL or an
+    unknown BAM of salmon"""
+    step, without, empty, unknown = run.step, list(), list(), dict()
     for condition in compared:
         options = _node(config, step, condition + (run.tool,)).get("OPTIONS")
         if not mu.dict_inst(options):
             without.append(condition_name(condition))
         elif step in _COUNTTOOL and not str(options.get("COUNTTOOL", "-") or "").strip():
             empty.append(condition_name(condition))
-    problems = list()
+        elif (step, run.tool) == ("COUNTING", "salmon") and str(options.get("BAM") or "").strip():
+            if not mp.salmon_bam({"OPTIONS": options}):
+                unknown.setdefault(repr(options["BAM"]), list()).append(condition_name(condition))
+    problems = [
+        f"COUNTING: BAM in OPTIONS of salmon is {value} for {', '.join(names)}. Please set it to "
+        + f"{' or '.join(mp.SALMON_BAM)}, what the BAM files are mapped to, or take it out to count "
+        + "the reads."
+        for value, names in unknown.items()
+    ]
     if without and not (step == "PEAKS" and run.tool in mp.DE_PEAK_TOOLS):
         problems.append(
             f"{step}: {', '.join(without)} ha{'ve' if len(without) > 1 else 's'} no entry with "
@@ -806,7 +814,8 @@ def check_runs(config: dict, engine: str) -> list:
         one line per problem: conditions of a run that differ in what its tool
         takes once (TOOL_KEYS), a SEQUENCING that is no text or has a word the
         tool does not know, a condition without OPTIONS for a tool, an empty
-        COUNTTOOL, and any other exception: a run that cannot be resolved
+        COUNTTOOL, an unknown BAM of salmon, and any other exception: a run that
+        cannot be resolved
         would be generated with values nobody compared
     """
     logid = mp.scriptname + ".Resolve_check_runs: "

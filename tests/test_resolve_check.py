@@ -374,6 +374,17 @@ def test_an_empty_counttool_stops_also_if_all_agree(step, tool, default, value, 
 
 
 @BOTH
+def test_an_unknown_bam_of_salmon_stops(engine):
+    for value in ("genome", "Transcriptome", "", None):
+        config = two("paired", "paired", "COUNTING", "salmon", options={x: {"BAM": value} for x in ("ko", "wt")})
+        assert problems(config, engine) == []
+    config = two("paired", "paired", "COUNTING", "salmon", options={x: {"BAM": "yes"} for x in ("ko", "wt")})
+    assert problems(config, engine) == [
+        "COUNTING: BAM in OPTIONS of salmon is 'yes' for T/ko, T/wt. Please set it to transcriptome or genome, what the "
+        "BAM files are mapped to, or take it out to count the reads."]
+
+
+@BOTH
 def test_a_condition_without_an_entry_for_a_tool_stops(engine):
     config = add_step(cfg({"ko": "paired", "wt": "paired", "x": "paired"}), "DE", ["deseq2", "edger"], conds=["ko", "wt"])
     assert problems(config, engine) == []

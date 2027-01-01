@@ -6850,6 +6850,16 @@ def _entry_option(entry, key: str) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+# values of OPTIONS.BAM of salmon in COUNTING, what the reads of the BAM files are mapped to
+SALMON_BAM = ("transcriptome", "genome")
+
+
+def salmon_bam(entry) -> str:
+    """the value of SALMON_BAM in the entry of salmon, '' if it counts the reads and no BAM files"""
+    mode = _entry_option(entry, "BAM").lower()
+    return mode if mode in SALMON_BAM else ""
+
+
 def _reads_reference(config: dict, step: str, tool: str, entry) -> bool:
     """True if the workflow of the tool reads the reference the step resolves
 
@@ -6858,8 +6868,7 @@ def _reads_reference(config: dict, step: str, tool: str, entry) -> bool:
     on genes and of DTU) and salmon of COUNTING with OPTIONS.BAM.
     """
     if step == "COUNTING":
-        bam = _entry_option(entry, "BAM").lower()
-        return tool == "oarfish" or (tool == "salmon" and bam in ("transcriptome", "genome"))
+        return tool == "oarfish" or (tool == "salmon" and bool(salmon_bam(entry)))
     if step == "DE":
         counter = _entry_option(entry, "COUNTTOOL")
         return de_counton(config) != "peaks" and counter not in ("", "featureCounts")
@@ -6881,7 +6890,7 @@ def _reads_annotation(config: dict, step: str, tool: str, level: str, entry=None
     if step == "DE" and de_counton(config) == "peaks":
         return False
     if step == "COUNTING" and tool == "salmon":
-        return _entry_option(entry, "BAM").lower() == "genome"
+        return salmon_bam(entry) == "genome"
     tools = _ANNOTATION_READERS.get(step, ())
     return tools is None or tool in tools
 
@@ -6890,8 +6899,9 @@ def _reads_index(step: str, tool: str, entry) -> bool:
     """True if the workflow of the tool takes the finished index of step_index, if there is one"""
     if step == "DTU":
         return _entry_option(entry, "COUNTTOOL") in ("", "salmon")
-    bam = _entry_option(entry, "BAM").lower() in ("transcriptome", "genome")
-    return step == "COUNTING" and (tool in ("kallisto", "simpleaf") or tool == "salmon" and not bam)
+    return step == "COUNTING" and (
+        tool in ("kallisto", "simpleaf") or tool == "salmon" and not salmon_bam(entry)
+    )
 
 
 def check_reference_files(

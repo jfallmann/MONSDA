@@ -38,8 +38,9 @@ if not FINISHED_INDEX:
         threads: MAXTHREAD
         params: mapp = COUNTBIN,
                 ipara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'COUNTING', COUNTENV)['OPTIONS'].get('INDEX', ""),
+                decoy = f"-d {os.path.abspath(DECOY)}" if DECOY else '',
                 linkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0]))
-        shell:  "{params.mapp} index {params.ipara} -p {threads} -t {input.fa} -i {output.uidx} &>> {log} && ln -fs {params.linkidx} {output.idx}"
+        shell:  "{params.mapp} index {params.ipara} {params.decoy} -p {threads} -t {input.fa} -i {output.uidx} &>> {log} && ln -fs {params.linkidx} {output.idx}"
 
 
 if paired == 'paired':
