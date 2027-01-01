@@ -318,12 +318,15 @@ paths. A list is added with its first entry, at the comment line of its area.
 
 **DEMUX.**
 
-- fastq-multx: a pool fails if an input is missing, cut off or damaged or if the
-  inputs differ in their number of reads; the `ERROR` line names pool and file.
-  Before, a barcode file (first index read, or R1 with an inline barcode) that
-  was cut off or shorter than the others gave a part of the reads and no error.
-  Such FASTQs count as finished. To check an older run: the (first) `total` in
-  `LOGS/DEMUX/<pool>/multx.log` has to be the number of reads in R1.
+- fqtk and fastq-multx: a pool fails if an input is missing, cut off or damaged,
+  has a malformed record, or does not have the same reads in the same order as
+  the others; the `ERROR` line names pool, file and record. Before, such a pool
+  could end without an error and with a part of its reads (fastq-multx: barcode
+  file cut off or shorter; both: malformed record in a pool with one input) or
+  with wrong mates (both: other order of the reads). Its FASTQs count as
+  finished. To check an older run: number of reads in R1 = (first) `total` in
+  `LOGS/DEMUX/<pool>/multx.log`, or the sum of `templates` in
+  `DEMUX/<pool>/demux-metrics.txt` for fqtk.
 - fqtk and fastq-multx: a pool fails at once if its unaligned BAM is cut off.
   Before, `samtools fastq` wrote the reads up to the cut without an error, or
   did not end.
@@ -398,6 +401,11 @@ tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
   `READ_STRUCTURE` puts at most one `B` and no `T` in each index read, the first
   barcode segment in the first index read (i7); barcode only in index read 2 is
   rejected.
+- Inputs of fqtk and multx pools are checked during the demultiplexing (complete
+  files, FASTQ records, same number, names and order of the reads). An `ERROR:
+  pool <pool>: <file> ...` line in the engine output means the file has to be
+  repaired or copied again; do not look for a tool option. Not visible to the
+  check: changed bases in uncompressed files, reads missing in all files alike.
 - Outputs: `FASTQ/<cond>/<sample>_R1.fastq.gz` and `_R2` (paired) or
   `<sample>.fastq.gz`; side outputs (unmatched reads, metrics, fqtk/multx
   barcode files) in `DEMUX/<pool>/`, BCL sample sheets next to the generated

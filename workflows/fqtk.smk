@@ -16,6 +16,7 @@ rule demux_fqtk:
             sheet = lambda wildcards: fqtk_samplesheet(POOLS[wildcards.pool]),
             bam = lambda wildcards, input: input[0],
             bam2fastq = lambda wildcards: POOLS[wildcards.pool].get("bam2fastq", ""),
+            check = lambda wildcards: POOLS[wildcards.pool]["input_check"],
             inputs = lambda wildcards, input: demux_inputs(wildcards.pool, input),
             structures = lambda wildcards: " ".join(POOLS[wildcards.pool]["read_structures"]),
             mm = lambda wildcards: POOLS[wildcards.pool]["mismatches"],
@@ -31,7 +32,11 @@ rule demux_fqtk:
         printf '%s' {params.sheet:q} > "$out/samples.tsv"
         bam={params.bam:q}; fqdir="$out/bam2fastq"; threads={threads}
         {params.bam2fastq}
-        {params.fqtk} demux --inputs {params.inputs} --read-structures {params.structures} --sample-metadata "$out/samples.tsv" --output "$out" --max-mismatches {params.mm} --threads {params.fqthreads} {params.extra} >> "$log" 2>&1
+        {params.check}
+        start_check {params.inputs}
+        rc=0
+        {params.fqtk} demux --inputs {params.inputs} --read-structures {params.structures} --sample-metadata "$out/samples.tsv" --output "$out" --max-mismatches {params.mm} --threads {params.fqthreads} {params.extra} >> "$log" 2>&1 || rc=$?
+        finish_check fqtk {params.inputs}
         {params.finish}
         rm -rf "$fqdir"
         """

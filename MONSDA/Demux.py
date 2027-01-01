@@ -713,7 +713,7 @@ def bam_to_fastq_cmd(pool: dict, name: str) -> str:
         args.append(f'--{f[:2].lower()} "$fqdir/{f}"')
     pre = (
         'if ! samtools quickcheck -u "$bam" 2>> "$log"; then '
-        f'echo "ERROR: pool {name}: input missing, cut off or damaged: $bam" | tee -a "$log" >&2; exit 1; fi; '
+        f'echo "ERROR: pool {name}: $bam is missing, cut off or damaged" | tee -a "$log" >&2; exit 1; fi; '
         'mkdir -p "$fqdir"; '
     )
     if index:
@@ -763,51 +763,116 @@ def multx_barcodes(pool: dict) -> str:
     return "".join(f"{i['tool_id']}\t{i['barcode']}\n" for i in pool["samples"].values())
 
 
-# Shell functions of multx_cmd. fastq-multx (1.4.2) takes the end of its first input, the
-# file with the barcode, for the end of the pool: if that file is missing, cut off or shorter
-# than the others, it writes a part of the reads and ends with status 0, as it does for a
-# damaged record in the only file of a pool. count_inputs therefore reads every input
-# a second time next to fastq-multx, which is the slower one, and check_inputs compares.
-_MULTX_FUNCTIONS = r"""
-multx_fail() {
-    echo "ERROR: pool $pool: $1" | tee -a "$log" >&2
-    rm -rf "$out/pass1" "$out/pass2"
-    for id in $ids unmatched; do rm -f "$out/$id".R?.fq.gz; done
-    exit 1
+# Shell functions that check the FASTQ inputs of fqtk and fastq-multx, see input_check. Each
+# input is read once more next to the demultiplexer, which is the slower one.
+_INPUT_CHECK = r"""
+unpack() { case "$1" in *.gz) gzip -cd "$1";; *) cat "$1";; esac; }
+# names of the reads without comment and mate number (/1 or .1); the file $2 gets the number
+# of sound records and, in a second line, what is wrong after them
+read_names() {
+    unpack "$1" | LC_ALL=C awk -v status="$2" '
+        BEGIN {
+            while ((getline head) > 0) {
+                if (head == "") {
+                    while ((getline head) > 0) if (head != "") problem = "has an empty line before record " n + 1
+                    break
+                }
+                if ((getline seq) <= 0 || (getline plus) <= 0 || (getline qual) <= 0) problem = "ends within record " n + 1
+                else if (substr(head, 1, 1) != "@") problem = "has no @ at the start of record " n + 1
+                else if (substr(plus, 1, 1) != "+") problem = "has no + line in record " n + 1
+                else if (length(seq) != length(qual)) problem = "has a sequence and a quality of different length in record " n + 1
+                if (problem) break
+                n++
+                if (i = index(head, " ")) head = substr(head, 1, i - 1)
+                else if (i = index(head, "\t")) head = substr(head, 1, i - 1)
+                else if (i = index(head, "\r")) head = substr(head, 1, i - 1)
+                i = length(head) - 1; mate = substr(head, i, 1)
+                if (mate == "/" || mate == ".") head = substr(head, 1, i - 1)
+                print head
+            }
+            while ((getline head) > 0) { }
+            print n + 0 > status
+            if (problem) print problem > status
+        }'
 }
-multx_status() {
-    if [ "$rc" -ne 0 ]; then
-        multx_fail "fastq-multx ended with exit status $rc: $(grep -v "$(printf '\t')" "$log" | tail -n 2 | tr '\n' ' ')"
+pool_error() { echo "ERROR: pool $pool: $1" | tee -a "$log" >&2; failed=yes; }
+stop_if_failed() {
+    if [ -n "$failed" ]; then
+        rm -rf "$out/pass1" "$out/pass2" "$out/bam2fastq"
+        for id in $ids unmatched; do rm -f "$out/$id".R?.fq.gz; done
+        exit 1
     fi
 }
-summary() { awk -v id="$1" '$1 == id {n = $2} END {print n + 0}' "$log"; }
-count_reads() {
-    if n=$(set -o pipefail; case "$1" in *.gz) gzip -cd "$1";; *) cat "$1";; esac | wc -l); then
-        echo $(((n + 1) / 4))  # a missing line end or an empty line at the end does not count
-    else
-        echo damaged
-    fi
-}
-count_inputs() {
-    k=0
-    for f in "$@"; do k=$((k + 1)); count_reads "$f" > "$out/reads.$k" 2>> "$log" & done
-}
-check_inputs() {
-    wait
-    k=0; damaged=""; counts=""; expected=""; uneven=""
+start_check() {
+    failed=""; k=0
     for f in "$@"; do
-        k=$((k + 1)); n=$(cat "$out/reads.$k"); rm -f "$out/reads.$k"
-        if [ "$n" = damaged ]; then damaged="$damaged $f"; continue; fi
-        if [ "$n" != "${expected:-$n}" ]; then uneven=yes; fi
-        expected=$n; counts="$counts $f: $n"
+        k=$((k + 1))
+        {
+            (set -o pipefail; read_names "$f" "$out/check.$k" | md5sum > "$out/check.$k.names") ||
+                echo "is missing, cut off or damaged after $(head -n 1 "$out/check.$k") reads" >> "$out/check.$k"
+        } 2>> "$log" &
     done
-    if [ -n "$damaged" ]; then multx_fail "input missing, cut off or damaged:$damaged"; fi
-    if [ -n "$uneven" ]; then multx_fail "the inputs differ in the number of reads$hint:$counts"; fi
-    multx_status
-    n=$(summary total)
-    if [ "$n" != "$expected" ]; then multx_fail "fastq-multx took $n of $expected reads, damaged record in the input:$counts"; fi
+}
+# fastq-multx takes the last record for damaged if the last line has no line end
+check_line_ends() {
+    for f in "$@"; do
+        if [ -n "$(unpack "$f" | tail -c 1)" ]; then pool_error "$f has no line end after its last line, fastq-multx needs one"; fi
+    done
+}
+# finish_check <tool> <inputs>, with the exit status of the tool in $rc
+finish_check() {
+    wait
+    tool=$1; shift
+    k=0; counts=""; reads=""; uneven=""; order=""; other=""
+    for f in "$@"; do
+        k=$((k + 1)); n=$(head -n 1 "$out/check.$k"); problem=$(sed 1d "$out/check.$k" | tail -n 1); names=$(cat "$out/check.$k.names")
+        rm -f "$out/check.$k" "$out/check.$k.names"
+        if [ -z "$problem" ] && [ "$n" -eq 0 ]; then problem="has no reads"; fi
+        if [ -n "$problem" ]; then pool_error "$f $problem"; fi
+        if [ "$n" != "${reads:-$n}" ]; then uneven=yes; fi
+        if [ "$names" != "${order:-$names}" ] && [ -z "$other" ]; then other=$f; fi
+        counts="$counts $f: $n"; reads=$n; order=${order:-$names}
+    done
+    stop_if_failed
+    if [ -n "$uneven" ]; then
+        pool_error "the inputs differ in the number of reads$hint:$counts"
+    elif [ -n "$other" ]; then
+        pool_error "$1 and $other do not have the same reads in the same order, $(
+            paste <(read_names "$1" /dev/null) <(read_names "$other" /dev/null) 2> /dev/null |
+                awk -F '\t' '$1 != $2 && !n {n = NR; print "read " n " is " $1 " and " $2}')"
+    elif [ "$rc" -ne 0 ] || grep -q "panicked at" "$log"; then  # fqtk can end with 0 after that
+        pool_error "$tool ended with exit status $rc: $(grep -v "$(printf '\t')" "$log" | tail -n 2 | tr '\n' ' ' | cut -c 1-500)"
+        if [ "$tool" = fastq-multx ]; then check_line_ends "$@"; fi
+    fi
+    stop_if_failed
 }
 """.strip()
+
+
+def input_check(pool: dict, name: str) -> str:
+    """Shell functions `start_check` and `finish_check` for the FASTQ inputs of the pool `name`.
+
+    Uses the shell variables `out` (pool directory) and `log`. A template calls
+    `start_check` with the inputs, runs the tool with its exit status in `rc` and calls
+    `finish_check` with the name of the tool and the inputs. That stops the job if the
+    reads would be lost, wrong or in the wrong sample:
+
+    - an input is missing, empty, cut off or damaged, or has a record that is not complete
+      or not in FASTQ format,
+    - the inputs do not have the same number of reads or not the same reads in the same order,
+    - the tool has failed.
+
+    The ERROR line in `$log` and on stderr (where both engines show it) names the pool,
+    the file and the record, and the FASTQ the tool has written are deleted. Neither
+    tool does this itself: fastq-multx 1.4.2 takes the end of its first input (the file
+    with the barcode) for the end of the pool and leaves out damaged records of an only input,
+    fqtk 0.5.0 ends with status 0 after the first damaged record of an only input, and
+    both ignore the read names.
+    """
+    ids = " ".join(i["tool_id"] for i in pool["samples"].values())
+    with_tag = pool["input_type"] == "bam" and any(f.startswith("I") for f in bam_fastq_files(pool))
+    hint = " (reads without BC tag in the BAM?)" if with_tag else ""
+    return f'pool="{name}"; ids="{ids}"; hint="{hint}"\n{_INPUT_CHECK}'
 
 
 def multx_cmd(pool: dict, name: str) -> str:
@@ -823,11 +888,9 @@ def multx_cmd(pool: dict, name: str) -> str:
     pass 1 lose their first base (`fastp --trim_front1 1` on R1 only, all filters
     off) and go through fastq-multx again; both passes are concatenated per sample.
 
-    The job fails if reads would be lost: with an input that is not complete or has
-    fewer reads than the others, and if pass 2 of a paired pool does not get all
-    unmatched reads (fastp drops a read without bases, R2 would be out of step). The
-    ERROR line in `$log` and on stderr names the pool and the file, and the FASTQ
-    written so far are deleted.
+    The inputs are checked, see input_check. The job also fails if fastq-multx has not
+    taken all reads, and if pass 2 of a paired pool does not get all unmatched reads
+    (fastp drops a read without bases, R2 would be out of step).
     """
     index, reads, inline = multx_layout(pool["read_structures"])
     nreads = range(1, len(reads) + 1)
@@ -845,7 +908,13 @@ def multx_cmd(pool: dict, name: str) -> str:
         )
 
     def checked(files, outdir, na=0):
-        return ['count_inputs "$@"', run(files, outdir, na), 'check_inputs "$@"']
+        return [
+            'start_check "$@"',
+            run(files, outdir, na),
+            'finish_check fastq-multx "$@"',
+            'if [ "$(summary total)" != "$reads" ]; then pool_error "fastq-multx took only $(summary total) of '
+            '$reads reads"; check_line_ends "$@"; stop_if_failed; fi',
+        ]
 
     def keep_unmatched(src):
         return (
@@ -853,9 +922,10 @@ def multx_cmd(pool: dict, name: str) -> str:
             f'mv -f "{src}/unmatched.R$r.fq.gz" "$out/unmatched_R$r.fastq.gz"; fi; done'
         )
 
-    ids = " ".join(i["tool_id"] for i in pool["samples"].values())
-    hint = " (reads without BC tag in the BAM?)" if pool["input_type"] == "bam" and index else ""
-    head = [f'pool="{name}"; ids="{ids}"; hint="{hint}"', _MULTX_FUNCTIONS]
+    head = [
+        input_check(pool, name),
+        'summary() { awk -v id="$1" \'$1 == id {n = $2} END {print n + 0}\' "$log"; }',
+    ]
     files = [f'"${i + 1}"' for i in index + reads]
     if not inline:
         return "\n".join(head + checked(files, "$out", len(index)) + [keep_unmatched("$out")])
@@ -863,8 +933,8 @@ def multx_cmd(pool: dict, name: str) -> str:
     p1, p2 = "$out/pass1", "$out/pass2"
     files2 = [f'"{p2}/trimmed.R1.fq.gz"'] + [f'"{p1}/unmatched.R{n}.fq.gz"' for n in nreads if n > 1]
     in_step = [
-        'if [ "$(summary total)" != "$unmatched" ]; then multx_fail "$1 has reads of less than 2 bases, '
-        'the second pass on the unmatched reads would mix up the pairs"; fi'
+        'if [ "$(summary total)" != "$unmatched" ]; then pool_error "$1 has reads of less than 2 bases, '
+        'the second pass on the unmatched reads would mix up the pairs"; stop_if_failed; fi'
     ]
     return "\n".join(
         head
@@ -878,7 +948,8 @@ def multx_cmd(pool: dict, name: str) -> str:
             '--disable_length_filtering --dont_eval_duplication --thread 1 '
             '--json "$out/fastp_pass2.json" --html "$out/fastp_pass2.html" >> "$log" 2>&1',
             run(files2, p2),
-            "multx_status",
+            'if [ "$rc" -ne 0 ]; then pool_error "fastq-multx ended with exit status $rc in the second pass"; '
+            "stop_if_failed; fi",
         ]
         + (in_step if len(reads) == 2 else [])
         + [
@@ -895,13 +966,15 @@ def multx_cmd(pool: dict, name: str) -> str:
 
 def demux_job_manifest(config: dict, tool: str) -> dict:
     """Manifest of one tool's DEMUX job: `demux_manifest` plus the template fields
-    `bam_fastqs` and `bam2fastq` for BAM pools, `multx_barcodes` and `multx_cmd`
-    for multx pools and `bases_mask` for bcl2fastq pools."""
+    `bam_fastqs` and `bam2fastq` for BAM pools, `input_check` for fqtk pools,
+    `multx_barcodes` and `multx_cmd` for multx pools and `bases_mask` for bcl2fastq pools."""
     manifest = demux_manifest(config, tool)
     for name, pool in manifest.items():
         if pool["input_type"] == "bam":
             pool["bam_fastqs"] = bam_fastq_files(pool)
             pool["bam2fastq"] = bam_to_fastq_cmd(pool, name)
+        if pool["tool"] == "fqtk":
+            pool["input_check"] = input_check(pool, name)
         if pool["tool"] == "multx":
             pool["multx_barcodes"] = multx_barcodes(pool)
             pool["multx_cmd"] = multx_cmd(pool, name)
