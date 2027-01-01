@@ -3,8 +3,9 @@
 
 This does NOT replace MONSDA's own validation (``monsda --save`` + a
 Snakemake/Nextflow dry run, see reference/cli.md) — it only catches obvious
-mistakes (bad JSON, missing step blocks, a stale VERSION, sample/reference
-files that don't exist) before you spend time on a real generate/run.
+mistakes (a file MONSDA cannot read, missing step blocks, a stale VERSION,
+sample/reference files that don't exist) before you spend time on a real
+generate/run.
 
 Usage:
     python validate_config.py CONFIG.json [--base DIR]
@@ -30,6 +31,50 @@ KNOWN_WORKFLOW_STEPS = (
 
 def fail(msg, errors):
     errors.append(msg)
+
+
+def stop(msg):
+    """The config cannot be checked at all"""
+    print(f"ERROR: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def read_config(path):
+    """The config as MONSDA reads it: as JSON, else as YAML. Returns (config, note).
+
+    JSON with trailing ``# comments`` is no valid JSON, but YAML reads it. A file
+    that neither reads, or Python without PyYAML, ends the script (exit code 2).
+    """
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as exc:
+        stop(f"could not read {path}: {exc}")
+    try:
+        return json.loads(text), None
+    except ValueError as exc:
+        problem = f"{path} is not valid JSON: {exc}"
+    try:
+        import yaml
+    except ImportError:
+        stop(
+            f"{problem}\nMONSDA reads such a file as YAML, for example JSON with "
+            "'# comments'. This Python has no PyYAML, so the config was not checked: "
+            "please run the script with the Python of the MONSDA environment, or take "
+            "the comments out."
+        )
+    try:
+        config = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        stop(
+            f"{problem}\nIt is no valid YAML either, MONSDA cannot read it: {exc}\n"
+            "configs/template.json is for reading only, start from "
+            "configs/template_clean.json."
+        )
+    return config, (
+        "the file is not valid JSON, it was read as YAML, as MONSDA does (JSON with "
+        "'# comments'). Other programs that read JSON will refuse it."
+    )
 
 
 def walk_settings_leaves(node, path=()):
@@ -192,9 +237,8 @@ def check_peaks_comparable(config, leaves, errors, unmatched):
 # option for the samples that use it and this script cannot tell, it warns.
 # Left to `monsda --save`: what needs the samples found in FASTQ, what
 # compares options between conditions, equal sample labels, the samples and
-# groups of a DE on peaks, and what the conditions of one run have to share
-# (REFERENCE, ANNOTATION, SEQUENCING inside a set and the read layout where a
-# tool takes it once for a run, the groups of a comparison per set).
+# groups of a DE on peaks, and what the conditions of one run have to share but
+# for SEQUENCING (REFERENCE, ANNOTATION, the groups of a comparison per set).
 # ---------------------------------------------------------------------------
 
 MACS_TOOLS = ("macs2", "macs3")
@@ -435,6 +479,142 @@ def peak_control_use(peaks, leaves):
     return users, resolved
 
 
+# What of SEQUENCING a tool takes once for all conditions of a run, and if from the
+# step or from SETTINGS, as in MONSDA/Params.py (_LAYOUT_PARTS, _layout_reads)
+LAYOUT_DEFAULT = ((("paired", "stranded"), "step"),)
+LAYOUT_PARTS = {
+    "piranha": ((("stranded",), "settings"),),
+    "peaks": ((("stranded",), "settings"),),
+    "scyphy": ((("stranded",), "settings"),),
+    "countreads": LAYOUT_DEFAULT + ((("paired",), "settings"),),
+    "salmon": ((("paired", "stranded"), "settings"),),
+    "kallisto": ((("paired", "stranded"), "settings"),),
+    "simpleaf": ((("paired",), "settings"),),
+    "oarfish": (),
+    "ciri2": (),
+    "starfusion": ((("paired",), "settings"),),
+}
+
+
+def tool_option(config, step, path, tool, key):
+    options = sub_node(config.get(step), tuple(path) + (tool, "OPTIONS"))
+    return options.get(key) if isinstance(options, dict) else None
+
+
+def sequencing(config, step, path, tool, mapper):
+    """(paired, stranded) of a condition: step, then MAPPING (not for DTU), then SETTINGS.
+
+    In a step the entry of the tool wins over the condition, that over the step.
+    step None: SEQUENCING of SETTINGS.
+    """
+    values = []
+    for name, used in ((step, tool), ("MAPPING" if step and step != "DTU" else None, mapper)):
+        section = config.get(name) if name else None
+        for keys in (tuple(path) + (used,), tuple(path), ()):
+            node = sub_node(section, keys)
+            values.append(node.get("SEQUENCING") if isinstance(node, dict) else None)
+    values.append(sub_node(config["SETTINGS"], tuple(path) + ("SEQUENCING",)))
+    parts = (str(next((x for x in values if x), "")) + ",").split(",")
+    return parts[0], "" if parts[1] == "unstranded" else parts[1]
+
+
+def layout_detail(layouts, parts):
+    """The conditions by their value of the parts of SEQUENCING, '' if all agree."""
+    seen = {}
+    for name, (paired, stranded) in layouts:
+        value = [paired] if "paired" in parts else []
+        value += [stranded or "unstranded"] if "stranded" in parts else []
+        seen.setdefault(",".join(value), []).append(name)
+    return "; ".join(f"{', '.join(v)}: {k}" for k, v in seen.items()) if len(seen) > 1 else ""
+
+
+def check_read_layout(config, step, groups, errors, warnings):
+    """SEQUENCING of the conditions a step analyses together, _check_set_layout of MONSDA.
+
+    Conditions of one set that differ are an error. Without SET single-end next
+    to paired-end conditions are one where the tool reads the layout (TRACKS: with
+    an rf library only), another strandedness is a warning.
+    """
+    section = config[step]
+    mappers = sub_node(config, ("MAPPING", "TOOLS"))
+    mappers = list(mappers) if isinstance(mappers, dict) and step != "DTU" else []
+    own = "Conditions that must not be analysed together need their own SET in SETTINGS."
+    for tool in list(section.get("TOOLS") or {}) or [None]:
+        tool = tool.split("_")[0] if tool else None
+        if step == "PEAKS" and tool in MACS_TOOLS:
+            continue
+        for name, paths in groups.items():
+            reads = LAYOUT_DEFAULT
+            if step in ("PEAKS", "COUNTING", "CIRCS", "FUSIONS"):
+                reads = LAYOUT_PARTS.get(tool, LAYOUT_DEFAULT)
+            if tool == "starfusion" and not any(
+                str(tool_option(config, step, x, tool, "FASTQ") or "").lower() in ("1", "true", "yes")
+                for x in paths
+            ):
+                reads = ()
+            if step in ("DE", "DEU", "DAS") and tool:
+                counttools = [tool_option(config, step, x, tool, "COUNTTOOL") for x in paths]
+                if all(x and x != "featureCounts" for x in counttools):
+                    reads = ()
+            if name is not None:
+                reads = LAYOUT_DEFAULT + tuple(x for x in reads if x not in LAYOUT_DEFAULT)
+            for parts, source in reads:
+                runs = {}
+                for mapper in (mappers if source == "step" else None) or [None]:
+                    at = step if source == "step" else None
+                    layouts = tuple(
+                        ("/".join(x), sequencing(config, at, x, tool, mapper)) for x in paths
+                    )
+                    runs.setdefault(layouts, []).append(mapper)
+                for layouts, used in runs.items():
+                    mapped = f" with the mapper {', '.join(used)}" if len(runs) > 1 else ""
+                    if name is not None:
+                        detail = layout_detail(layouts, parts)
+                        what = {("paired",): "the read layout", ("stranded",): "the strandedness"}
+                        where = "SEQUENCING of SETTINGS" if source == "settings" else "SEQUENCING"
+                        msg = (
+                            f"{step}: the analysis set '{name}' mixes conditions that differ in "
+                            f"{where} ({detail}){mapped}. {step} reads "
+                            f"{what.get(parts, 'read layout and strandedness')} from one "
+                            f"condition for all of them. {own}"
+                        )
+                        if detail and msg not in errors:
+                            fail(msg, errors)
+                        continue
+                    only = (
+                        f" {tool or step} reads SEQUENCING of SETTINGS, the one of {step} or of "
+                        "MAPPING does not change it."
+                        if source == "settings"
+                        else ""
+                    )
+                    start = f"{step}: the conditions without SET (they are analysed together) differ in"
+                    detail = layout_detail(layouts, ("stranded",)) if "stranded" in parts else ""
+                    msg = (
+                        f"{start} strandedness ({detail}){mapped}. {tool or step} takes the "
+                        "strandedness once for all conditions of a run: the conditions with "
+                        "another value than the run takes are processed with a strandedness "
+                        f"that is not theirs.{only} {own}"
+                    )
+                    if detail and msg not in warnings:
+                        warnings.append(msg)
+                    detail = layout_detail(layouts, ("paired",)) if "paired" in parts else ""
+                    if step != "TRACKS":
+                        why = "single-end and paired-end data cannot be processed in one run"
+                    elif any(x[1][1] in ("rf", "ISR") for x in layouts):
+                        why = (
+                            "the reads of an rf library are flipped by mate, the samples of "
+                            "the other read layout would get the wrong strand"
+                        )
+                    else:
+                        continue
+                    msg = (
+                        f"{start} the read layout ({detail}){mapped}. {tool or step} takes the "
+                        f"read layout once for all conditions of a run: {why}.{only} {own}"
+                    )
+                    if detail and msg not in errors:
+                        fail(msg, errors)
+
+
 def check_analysis_sets(config, steps, leaves, errors, warnings):
     """SET in SETTINGS: names, and per step conditions with a SET either all or none.
 
@@ -476,7 +656,10 @@ def check_analysis_sets(config, steps, leaves, errors, warnings):
                         for x in mine
                         for ip in users[x]
                     }
-                    if not any(x is not None and x in groups for x in using):
+                    using = [x for x in groups if x is not None and x in using]
+                    for name in using:
+                        groups[name].append(path)
+                    if not using:
                         unused.append("/".join(path))
                         groups.setdefault(None, []).append(path)
         if None in groups and len(groups) > 1:
@@ -545,6 +728,8 @@ def check_analysis_sets(config, steps, leaves, errors, warnings):
                 f"generated once per set ({', '.join(groups)}), but it is not "
                 "adapted to sets and was not run with them"
             )
+        if step != "DE" or not verified:
+            check_read_layout(config, step, groups, errors, warnings)
     return names
 
 
@@ -1298,21 +1483,9 @@ def main():
 
     errors, warnings = [], []
 
-    try:
-        with open(args.config) as fh:
-            config = json.load(fh)
-    except json.JSONDecodeError as exc:
-        print(f"ERROR: {args.config} is not valid JSON: {exc}", file=sys.stderr)
-        print(
-            "Hint: configs/template.json has trailing '#comments' for "
-            "documentation and is NOT valid JSON on its own; start from "
-            "configs/template_clean.json instead.",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    except OSError as exc:
-        print(f"ERROR: could not read {args.config}: {exc}", file=sys.stderr)
-        sys.exit(2)
+    config, note = read_config(args.config)
+    if not isinstance(config, dict):
+        stop(f"{args.config} holds no object with keys such as WORKFLOWS and SETTINGS")
 
     base = args.base or os.path.dirname(os.path.abspath(args.config)) or "."
 
@@ -1389,6 +1562,8 @@ def main():
         check_de_no_rep_script(config, steps, errors, warnings)
 
     print(f"Checked {args.config} (base dir: {base})")
+    if note:
+        print(f"Note: {note}")
     if warnings:
         print(f"\n{len(warnings)} warning(s):")
         for w in warnings:

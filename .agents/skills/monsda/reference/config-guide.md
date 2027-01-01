@@ -544,7 +544,8 @@ cycle; the errors of MONSDA in its words); arguments in `FINDPEAKS` and
 `FILTER` that the rules set themselves;
 `MAPPING.UNIQUEPAIRS` (value `"on"`/`"off"`, level); `SET` in `SETTINGS` (name,
 `SETTINGS.SET`, names that differ only in case, conditions of a step with and
-without `SET`); `DE.EXCLUDE` (unknown entry is a warning, a group left without
+without `SET`); `SEQUENCING` that differs between the conditions of one run of a
+step (see above); `DE.EXCLUDE` (unknown entry is a warning, a group left without
 samples in gene mode an error); a missing `BLACKLIST` file (warning: MONSDA
 stops a run for it, with `--save` it warns as well), IPs without a control in
 `COMPARABLE` (warning) and a step that is not verified with sets (warning).
@@ -561,8 +562,7 @@ featureCounts, a condition without `DE` entry that holds samples to
 count, a comparison of `DE.COMPARABLE` that names a group without a counted
 sample, a sample of the DE step on peaks without called peaks that is not in
 `DE.EXCLUDE`, samples that get the same label, and what the conditions of one run
-have to share (`REFERENCE`, `ANNOTATION`, `SEQUENCING` inside a set and the
-read layout where the tool takes it once for a run, the groups of a
+have to share but for `SEQUENCING` (`REFERENCE`, `ANNOTATION`, the groups of a
 comparison in every set, the `FILTER` of a shared control). A
 validator run without errors is therefore no substitute for `monsda --save`.
 Read its `WARNING` records as well: only MONSDA warns for a compared group
@@ -676,12 +676,15 @@ Valid JSON, safe to copy/parse directly:
   closest start for ChIP-seq work.
 - `configs/template_umicollapse.json` — UMI-aware dedup example.
 
-**Documentation-only, NOT valid JSON** — these have trailing `#comment`
-annotations after values and will fail `json.load`; read them for the
-explanations but copy structure from the valid files above instead:
-`configs/template.json`, `configs/template_base_commented.json`,
-`configs/tutorial_toolmix.json`, `configs/tutorial_exhaustive.json`,
-`configs/tutorial_postprocess.json`. Strip the `#...` trailing comments
-before using one of these as a base, or diff it against
-`configs/template_clean.json` to see the annotation-free version of the same
-keys.
+- `configs/template_base_commented.json` — the input of the Configurator, with
+  the explanations in `comment` keys: to read, not to copy.
+
+**NOT valid JSON** — these have trailing `#comment` annotations and fail
+`json.load`: `configs/tutorial_toolmix.json`, `configs/tutorial_exhaustive.json`,
+`configs/tutorial_postprocess.json`. MONSDA reads a file that is no valid JSON
+as YAML, in which `# comments` (with a blank before the `#`) are allowed, and
+`scripts/validate_config.py` does the same and says so in a note; it needs
+PyYAML for that and stops with a message without it (the Python of the MONSDA
+environment has it). Everything else that reads JSON fails on them, so strip the
+comments before using one as a base. `configs/template.json` is for reading
+only, it is no valid YAML either and MONSDA cannot load it.
