@@ -36,8 +36,7 @@ if COUNTTOOL == 'salmon':
         rule mapping:
             input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R1_trimmed.fastq.gz", scombo=scombo),
                     r2 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R2_trimmed.fastq.gz", scombo=scombo),
-                    index = rules.salmon_index.output.idx,
-                    uix = rules.salmon_index.output.uidx
+                    uidx = FINISHED_INDEX or rules.salmon_index.output.uidx[0]
             output: cnts = report("DTU/{combo}/salmon/{file}_counts.sf.gz", category="COUNTING"),
                     ctsdir = report(directory("DTU/{combo}/salmon/{file}"), category="COUNTING")
             log:    "LOGS/{combo}/{file}/DTU/salmon/salmonquant.log"
@@ -48,13 +47,12 @@ if COUNTTOOL == 'salmon':
                     mapp=COUNTBIN,
                     stranded = lambda x: '-l ISF' if (DTU_STRANDED == 'fr' or DTU_STRANDED == 'ISF') else '-l ISR' if (DTU_STRANDED == 'rf' or DTU_STRANDED == 'ISR') else '-l IU',
                     linksf = lambda wildcards, output: str(os.path.abspath(output.ctsdir))
-            shell: "{params.mapp} quant -p {threads} -i {input.index} {params.stranded} {params.cpara} -o {output.ctsdir} -1 {input.r1} -2 {input.r2} &>> {log} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
+            shell: "{params.mapp} quant -p {threads} -i {input.uidx} {params.stranded} {params.cpara} -o {output.ctsdir} -1 {input.r1} -2 {input.r2} &>> {log} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
 
     else:
         rule mapping:
             input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_trimmed.fastq.gz", scombo=scombo),
-                    index = rules.salmon_index.output.idx,
-                    uix = rules.salmon_index.output.uidx
+                    uidx = FINISHED_INDEX or rules.salmon_index.output.uidx[0]
             output: cnts = report("DTU/{combo}/salmon/{file}_counts.sf.gz", category="COUNTING"),
                     ctsdir = report(directory("DTU/{combo}/salmon/{file}"), category="COUNTING")
             log:    "LOGS/{combo}/{file}/DTU/salmon/salmonquant.log"
@@ -65,7 +63,7 @@ if COUNTTOOL == 'salmon':
                     mapp=COUNTBIN,
                     stranded = lambda x: '-l SF' if (DTU_STRANDED == 'fr' or DTU_STRANDED == 'SF') else '-l SR' if (DTU_STRANDED == 'rf' or DTU_STRANDED == 'SR') else '-l U',
                     linksf = lambda wildcards, output: str(os.path.abspath(output.ctsdir))
-            shell: "{params.mapp} quant -p {threads} -i {input.index} {params.stranded} {params.cpara} -o {output.ctsdir} -r {input.r1} &>> {log} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
+            shell: "{params.mapp} quant -p {threads} -i {input.uidx} {params.stranded} {params.cpara} -o {output.ctsdir} -r {input.r1} &>> {log} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
 
 else:
     # Long-read quantifier path (e.g. oarfish): quantify directly from the

@@ -2231,6 +2231,17 @@ def _carry_control_filter(config, sconf, subwork, toolenv):
         sconf["CONTROLFILTER"] = {tool: filters}
 
 
+def _carry_index(config, sconf, subwork, toolenv, condition):
+    """Write FINISHED_INDEX into the sub-config of COUNTING and DTU, '' without one.
+
+    mp.step_index on the whole config: the sub-config does not show whether the
+    INDEX of SETTINGS is the one of the mapper. The conditions of a run agree in
+    it (Resolve.check_runs), that of one is taken.
+    """
+    if subwork in ("COUNTING", "DTU"):
+        sconf["FINISHED_INDEX"] = mp.step_index(config, subwork, condition, toolenv)[0] or ""
+
+
 @check_run
 def make_post(
     postworkflow,
@@ -2407,6 +2418,7 @@ def _make_post_set(
                     config, sconf, postworkflow, skipped + toolskip, toolskip
                 )
                 _carry_control_filter(config, sconf, postworkflow, toolenv)
+                _carry_index(config, sconf, postworkflow, toolenv, toolconds[0])
 
                 # Deep-merge postworkflow config from all conditions (preserves all condition paths)
                 for cond in toolconds:
@@ -2587,6 +2599,7 @@ def _make_post_set(
                     _skip_conditions(config, allconf, subwork, skipped + toolskip, toolskip)
                 )
             _carry_control_filter(config, subconf, subwork, toolenv)
+            _carry_index(config, subconf, subwork, toolenv, toolconds[0])
             if subwork in ["DE", "DEU", "DAS", "DTU"] and toolbin not in [
                 "deseq",
                 "diego",
@@ -3018,6 +3031,25 @@ def sm_check_version(v):
             return True
     else:
         return shutil.which("snakemake")
+
+
+def _nf_index(config, step, tool, sample, reference, decoy, ending):
+    """the parameters of the index of COUNTING or DTU for the Nextflow templates
+
+    <step>UIDX is the index the run reads: FINISHED_INDEX of the sub-config, or
+    the one the template builds if it is not there, named by what it is made of.
+    <step>IDX is the link to the latest index that was built for the tool.
+    """
+    refdir = os.path.dirname(reference) if reference else ""
+    keydict = mu.sub_dict(mp.tool_params(sample, None, config, step, tool)["OPTIONS"], ["INDEX"])
+    keydict.update({"REF": reference, "DECOY": decoy, "ENV": tool})
+    name = f"{tool}_{mu.get_dict_hash(keydict)}"
+    finished = config.get("FINISHED_INDEX")
+    return {
+        step + "IDX": os.path.abspath(f"{refdir}/INDICES/{tool}.idx"),
+        step + "UIDX": os.path.abspath(finished) if finished else f"{refdir}/INDICES/{name}{ending}",
+        step + "UIDXNAME": name,
+    }
 
 
 @check_run
@@ -3466,30 +3498,10 @@ def nf_fetch_params(
                 REFERENCE = REF
                 REFDIR = str(os.path.dirname(REFERENCE))
             if XENV in ["salmon", "kallisto", "simpleaf"]:
-                IDX = XCONF.get("INDEX")
-                if IDX:
-                    INDEX = IDX
-                else:
-                    INDEX = str.join(os.sep, [REFDIR, "INDICES", XENV]) + ".idx"
-                    keydict = mu.sub_dict(
-                        mp.tool_params(SAMPLES[0], None, config, x, XENV)["OPTIONS"],
-                        ["INDEX"],
-                    )
-                    keydict["REF"] = REFERENCE
-                    keydict["DECOY"] = DECOY
-                    keydict["ENV"] = XENV
-                    unikey = mu.get_dict_hash(keydict)
-                    UIDX = f"{REFDIR}/INDICES/{XENV}_{unikey}.idx"
-                    UIDXNAME = f"{XENV}_{unikey}"
-                INDICES = INDEX.split(",") if INDEX else list(UIDX)
-                INDEX = (
-                    str(os.path.abspath(INDICES[0]))
-                    if str(os.path.abspath(INDICES[0])) not in UIDX
-                    else str(os.path.abspath(INDICES[0])) + "_idx"
+                # the index of kallisto is a file, of the others a directory
+                retconf.update(
+                    _nf_index(config, x, XENV, SAMPLES[0], REFERENCE, DECOY, ".idx" if XENV == "kallisto" else "")
                 )
-                retconf[x + "IDX"] = INDEX
-                retconf[x + "UIDX"] = UIDX
-                retconf[x + "UIDXNAME"] = UIDXNAME
             elif XBIN == "featureCounts":
                 fdict = config[x].get("FEATURES")
                 # flist = [f"-t {k} -g {v}" for k, v in fdict.items()]
@@ -3604,32 +3616,7 @@ def nf_fetch_params(
                 ].get("COUNTTOOL", "salmon")
                 retconf[x + "COUNTTOOL"] = COUNTTOOL
                 if COUNTTOOL == "salmon":
-                    IDX = XCONF.get("INDEX")
-                    if IDX:
-                        INDEX = IDX
-                    if not INDEX:
-                        INDEX = str.join(os.sep, [REFDIR, "INDICES", XENV]) + ".idx"
-                        keydict = mu.sub_dict(
-                            mp.tool_params(SAMPLES[0], None, config, x, XENV)[
-                                "OPTIONS"
-                            ],
-                            ["INDEX"],
-                        )
-                        keydict["REF"] = REFERENCE
-                        keydict["DECOY"] = DECOY
-                        keydict["ENV"] = XENV
-                        unikey = mu.get_dict_hash(keydict)
-                        UIDX = f"{REFDIR}/INDICES/{XENV}_{unikey}.idx"
-                        UIDXNAME = f"{XENV}_{unikey}"
-                    INDICES = INDEX.split(",") if INDEX else list(UIDX)
-                    INDEX = (
-                        str(os.path.abspath(INDICES[0]))
-                        if str(os.path.abspath(INDICES[0])) not in UIDX
-                        else str(os.path.abspath(INDICES[0])) + "_idx"
-                    )
-                    retconf[x + "IDX"] = INDEX
-                    retconf[x + "UIDX"] = UIDX
-                    retconf[x + "UIDXNAME"] = UIDXNAME
+                    retconf.update(_nf_index(config, x, XENV, SAMPLES[0], REFERENCE, DECOY, ".idx"))
                 else:
                     # Long-read quantifiers (e.g. oarfish) quantify directly
                     # from the genome-mapped BAM, no transcript index needed.
@@ -5569,6 +5556,7 @@ def _nf_make_post_set(
                 sconf = _skip_conditions(config, sconf, subwork, skipped + toolskip, toolskip)
                 # FILTER of the controls from conditions outside the run, as for Snakemake
                 _carry_control_filter(config, sconf, subwork, toolenv)
+                _carry_index(config, sconf, subwork, toolenv, toolconds[0])
                 toolfirst = first_condition if first_condition in toolconds else toolconds[0]
 
                 # Merge subwork config from all conditions
@@ -5739,6 +5727,7 @@ def _nf_make_post_set(
             sconf = _skip_conditions(config, allconf, subwork, skipped + toolskip, toolskip)
             # FILTER of the controls from conditions outside the run, as for Snakemake
             _carry_control_filter(config, sconf, subwork, toolenv)
+            _carry_index(config, sconf, subwork, toolenv, toolconds[0])
             # Append subwork suffix for all applicable postprocess workflows
             if subwork in ["DE", "DEU", "DAS", "DTU"] and toolbin not in ["deseq", "diego"]:
                 toolenv = toolenv + "_" + subwork

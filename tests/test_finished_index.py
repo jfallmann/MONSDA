@@ -1,0 +1,163 @@
+"""INDEX: a finished index for the quantifiers of COUNTING and DTU, used as it is in both engines
+
+INDEX stands in the entry of the tool, at the condition in the step or in SETTINGS
+(mp.step_index). In a config with a MAPPING section the one of SETTINGS is the mapper's.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("snakemake")
+
+import MONSDA.Params as mp  # noqa: E402
+import MONSDA.Utils as mu  # noqa: E402
+import MONSDA.Workflows as mw  # noqa: E402
+
+CONDS = {"ko": ["a", "b"], "wt": ["c", "d"]}
+TOOLS = [("COUNTING", "salmon"), ("COUNTING", "kallisto"), ("COUNTING", "simpleaf"), ("DTU", "dexseq"),
+         ("DTU", "drimseq"), ("DTU", "spit")]
+INDEX = "IDX/mine.idx"  # as MONSDA calls its own links
+
+
+def config(step, tool, level=None, trimming=False, **options):
+    """one tool of COUNTING or DTU for two conditions, INDEX at a level: tool, condition or SETTINGS"""
+    layout = "singlecell" if tool == "simpleaf" else "paired"
+    settings, entries = dict(), dict()
+    for cond, samples in CONDS.items():
+        settings[cond] = {
+            "SAMPLES": list(samples), "GROUPS": [cond] * 2, "SEQUENCING": layout, "REFERENCE": "GENOMES/t.fa.gz",
+            "ANNOTATION": {"GTF": "GENOMES/t.gtf.gz", "GFF": ""}, "INDEX": "", "PREFIX": "",
+        }
+        entries[cond] = {tool: {"OPTIONS": {"INDEX": "", "QUANT": "", **options}}}
+        node = {"tool": entries[cond][tool], "condition": entries[cond], "SETTINGS": settings[cond]}.get(level)
+        if node is not None:
+            node["INDEX"] = INDEX
+    ret = {
+        "WORKFLOWS": ("TRIMMING," if trimming else "") + step, "BINS": "", "MAXTHREADS": "1",
+        "SETTINGS": {"T": settings}, step: {"TOOLS": {tool: tool}, "T": entries},
+    }
+    if step == "DTU":
+        ret[step]["COMPARABLE"] = {"ko-vs-wt": [["ko"], ["wt"]]}
+    if trimming:
+        ret["TRIMMING"] = {"TOOLS": {"cutadapt": "cutadapt"},
+                           "T": {x: {"cutadapt": {"OPTIONS": {"TRIM": ""}}} for x in CONDS}}
+    return ret
+
+
+@pytest.fixture()
+def rundir(tmp_path, monkeypatch, tree_paths):
+    monkeypatch.chdir(tmp_path)
+    for name in ("GENOMES/t.fa.gz", "GENOMES/t.gtf.gz", INDEX + "/info.json", "LOGS/x") + tuple(
+        f"FASTQ/T/{cond}/{x}_{r}.fastq.gz" for cond, samples in CONDS.items() for x in samples for r in ("R1", "R2")
+    ):
+        Path(name).parent.mkdir(parents=True, exist_ok=True)
+        Path(name).write_text("")
+    return tmp_path
+
+
+def generate(conf, step, engine):
+    """the one job of the step as the generator of the engine returns it"""
+    conds = mp.get_conditions(conf)
+    sub = mw.get_processes(conf)[1]
+    combos = mw.get_combo(sub, conf, conds) if sub else None
+    subdir, make = ("SubFlows", mw.nf_make_post) if engine == "nf" else ("SubSnakes", mw.make_post)
+    mp.create_skeleton(subdir, None)
+    (job,) = make(step, conf, mp.get_samples_postprocess(conf, step), conds, subdir, "INFO", combinations=combos)
+    return job
+
+
+def dry_run(job):
+    """the commands of a dry run of a generated Snakemake workflow"""
+    run = subprocess.run(
+        [sys.executable, "-m", "snakemake", "-n", "-p", "-s", job[0], "--configfile", job[1], "--directory", "."],
+        capture_output=True, text=True,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    return run.stdout
+
+
+# simpleaf reads the trimmed FASTQ files of a run with TRIMMING
+@pytest.mark.parametrize("step, tool, trimming", [
+    (*x, y) for x in TOOLS for y in (False, True) if y or x[1] != "simpleaf"
+])
+def test_snakemake_takes_the_finished_index_and_builds_none(rundir, step, tool, trimming):
+    for x in (f"TRIMMED_FASTQ/cutadapt/T/{c}/{s}_{r}_trimmed.fastq.gz"
+              for c, samples in CONDS.items() for s in samples for r in ("R1", "R2") if trimming):
+        Path(x).parent.mkdir(parents=True, exist_ok=True)
+        Path(x).write_text("")
+    out = dry_run(generate(config(step, tool, "condition", trimming), step, "smk"))
+    assert not re.search(r"^rule (salmon_index|kallisto_index|generate_index):", out, re.M)
+    wanted = f"{rundir}/{INDEX}" + ("/index" if tool == "simpleaf" else "")
+    assert out.count(f" {wanted} ") == 4, out
+
+
+@pytest.mark.parametrize("step, tool", TOOLS)
+def test_nextflow_gets_the_finished_index_as_the_one_to_read(rundir, step, tool):
+    *_, para = generate(config(step, tool, "condition"), step, "nf")
+    assert para[step + "UIDX"] == f"{rundir}/{INDEX}"
+    # the link to an index that is built stays below INDICES
+    assert para[step + "IDX"] == f"{rundir}/GENOMES/INDICES/{tool}.idx"
+    *_, para = generate(config(step, tool), step, "nf")
+    ending = "" if tool in ("salmon", "simpleaf") else ".idx"
+    assert para[step + "UIDX"] == f"GENOMES/INDICES/{para[step + 'UIDXNAME']}{ending}"
+
+
+@pytest.mark.parametrize("level", ["tool", "condition", "SETTINGS"])
+@pytest.mark.parametrize("step, tool", [("COUNTING", "salmon"), ("DTU", "dexseq")])
+def test_the_levels_of_index(rundir, step, tool, level):
+    conf = config(step, tool, level)
+    conds = mp.get_conditions(conf)
+    assert mp.step_index(conf, step, conds[0], tool) == (INDEX, level)
+    for engine in ("smk", "nf"):
+        assert f'"FINISHED_INDEX": "{INDEX}"' in Path(generate(conf, step, engine)[1]).read_text()
+    # the index of the mapper is none of a quantifier
+    conf["MAPPING"] = {"TOOLS": {"star": "STAR"}, "T": {x: {"star": {"OPTIONS": {}}} for x in CONDS}}
+    assert mp.step_index(conf, step, conds[0], tool) == ((None, None) if level == "SETTINGS" else (INDEX, level))
+
+
+@pytest.mark.parametrize("step, tool, options, read", [
+    ("COUNTING", "salmon", {}, True), ("COUNTING", "salmon", {"BAM": "genome"}, False), ("COUNTING", "kallisto", {}, True),
+    ("COUNTING", "simpleaf", {}, True), ("COUNTING", "countreads", {}, False),
+    ("DTU", "spit", {}, True), ("DTU", "spit", {"COUNTTOOL": "oarfish"}, False),
+])
+def test_a_missing_index_stops_a_run(rundir, step, tool, options, read):
+    conf = config(step, tool, "condition", **options)
+    assert mp.check_reference_files(conf) == []
+    shutil.rmtree("IDX")
+    if read:
+        with pytest.raises(mu.ConfigError, match=rf"{INDEX} \({step}\.T\.ko\.INDEX, {step}\.T\.wt\.INDEX; "):
+            mp.check_reference_files(conf)
+        assert mp.check_reference_files(conf, run=False) == [INDEX]
+    else:
+        assert mp.check_reference_files(conf) == []
+
+
+FAKE_SALMON = """#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+while [[ $# -gt 1 ]]; do case "$1" in -i) idx=$2 ;; -o) out=$2 ;; esac; shift; done
+mkdir -p $out; ls -L $idx > $out/quant.sf
+"""
+
+
+@pytest.mark.engine
+def test_nextflow_quantifies_with_the_finished_index(rundir, monkeypatch):
+    """salmon.nf cut '.idx' out of the path of the index"""
+    if not shutil.which("nextflow"):
+        pytest.skip("nextflow not on PATH")
+    nfo, _conf, tools, para = generate(config("COUNTING", "salmon", "condition"), "COUNTING", "nf")
+    Path("bin").mkdir()
+    Path("bin/salmon").write_text(FAKE_SALMON)
+    Path("bin/salmon").chmod(0o755)
+    pars = " ".join(f"--{k} {v}" for k, v in para.items())
+    run = subprocess.run(
+        f"nextflow run {nfo} -ansi-log false -w {rundir}/NextFlowWork {pars} {tools}", shell=True, capture_output=True,
+        text=True, env=dict(os.environ, CALLS=f"{rundir}/calls", PATH=f"{rundir}/bin:{os.environ['PATH']}"),
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    calls = Path("calls").read_text().splitlines()
+    assert len(calls) == 4 and all(x.startswith("quant ") and " -i mine.idx " in x for x in calls), calls

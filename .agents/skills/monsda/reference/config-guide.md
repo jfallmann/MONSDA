@@ -109,6 +109,11 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
   strandedness of `SETTINGS`, for them set `ff` in `MAPPING` only.
 - `REFERENCE` / `ANNOTATION.GTF` / `ANNOTATION.GFF` / `INDEX` / `PREFIX` /
   `DECOY`: per-condition defaults, can be overridden per workflow step.
+- `INDEX` with the path of a finished index for salmon, kallisto, simpleaf
+  (COUNTING) or the salmon of DTU: next to `OPTIONS` in the entry of the tool, or
+  at the condition in the step. In `SETTINGS` it is the index of the mapper, only a
+  config without a `MAPPING` section gives it to these tools. It is read as it
+  is, and has to be the same for all conditions of a run.
 - `GROUPS` / `BATCHES` / `TYPES`: optional, same length as `SAMPLES`, used
   by DE/DEU/DAS/DTU design matrices (batch correction, type covariate).
   MONSDA reads them by the position of the sample and does not compare the
@@ -616,7 +621,7 @@ with a single sample in DE, DEU, DAS and DTU (`<STEP>: the group <group>
 `COUNTTOOL` `oarfish`; annotation: COUNTING with `countreads`, `oarfish` or
 `salmon` and `"BAM": "genome"`, DE on genes, DEU, DAS, DTU, CIRCS, PEAKS with an
 `ANNOTATION` of its own or with `CHIPQC`, QC with `rustqc` next to MAPPING;
-the `GFF` only without a `GTF`). Not checked, the engine reports them: files
+the `GFF` only without a `GTF`), and at a finished `INDEX` for COUNTING or DTU. Not checked, the engine reports them: files
 read only to build an index or library next to the reference (`salmon`
 without `BAM`, `kallisto`, `simpleaf`, `alevinfry`, DTU with `salmon`, the
 annotation of `star` and `rustar`, `starfusion`).

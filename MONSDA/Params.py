@@ -3161,6 +3161,25 @@ def step_reference(config: dict, step: str, condition, tool=None) -> tuple:
     return _step_reference(config, step, condition, tool)[:2]
 
 
+def step_index(config: dict, step: str, condition, tool: str) -> tuple:
+    """(path, level) of the finished index COUNTING or DTU takes for a condition
+
+    ``INDEX`` of the entry of the tool, else of the condition in the step, else
+    of SETTINGS. In a config with a MAPPING section the one of SETTINGS is the
+    index of the mapper and not looked at. (None, None) without one: the run
+    builds its index from the reference.
+    """
+    for level in ("tool", "condition"):
+        path, found = _step_level(config, step, condition, tool, "INDEX", (level,))
+        if path:
+            return path, found
+    if "MAPPING" not in config:
+        path, _ = _step_level(config, "SETTINGS", condition, None, "INDEX", ("condition",))
+        if path:
+            return path, "SETTINGS"
+    return None, None
+
+
 def _settings_layout(config: dict, condition) -> tuple:
     """(paired, stranded) of SEQUENCING of SETTINGS of a condition"""
     settings = config.get("SETTINGS")
@@ -6867,10 +6886,18 @@ def _reads_annotation(config: dict, step: str, tool: str, level: str, entry=None
     return tools is None or tool in tools
 
 
+def _reads_index(step: str, tool: str, entry) -> bool:
+    """True if the workflow of the tool takes the finished index of step_index, if there is one"""
+    if step == "DTU":
+        return _entry_option(entry, "COUNTTOOL") in ("", "salmon")
+    bam = _entry_option(entry, "BAM").lower() in ("transcriptome", "genome")
+    return step == "COUNTING" and (tool in ("kallisto", "simpleaf") or tool == "salmon" and not bam)
+
+
 def check_reference_files(
     config: dict, run: bool = True, workdir: str = None, nextflow: bool = False
 ) -> list:
-    """the REFERENCE and ANNOTATION files that a configured step reads have to exist
+    """the REFERENCE, ANNOTATION and INDEX files that a configured step reads have to exist
 
     Nothing writes these files. A path that names no file stops the first
     sub-workflow that reads it: the reference at the index of the mapper, after
@@ -6890,6 +6917,9 @@ def check_reference_files(
     is not the one of this run. The check does not look at the outputs. A
     directory in which every output exists is stopped as well if a file the
     config names was removed.
+
+    An INDEX is checked where step_index names one for a quantifier of COUNTING or
+    DTU. The one of a mapper is not: the mapping builds its index under that name.
 
     A path is taken as it is written, relative to the directory the
     sub-workflows resolve it in. Snakemake runs them in workdir (--directory).
@@ -6970,10 +7000,14 @@ def check_reference_files(
                                 default = settings.get("ANNOTATION") if mu.dict_inst(settings) else None
                                 kind += ".GTF" if mu.dict_inst(default) and default.get("GTF") else ".GFF"
                             wanted.append((kind, anno, annolevel))
+                        if _reads_index(step, tool, entry):
+                            wanted.append(("INDEX", *step_index(config, step, condition, tool)))
                         for key, path, level in wanted:
                             if not isinstance(path, str) or not path.strip():
                                 continue
-                            if any(os.path.exists(os.path.join(x, path)) for x in bases):
+                            # the one place nf_fetch_params resolves an INDEX in
+                            places = bases[:1] if key == "INDEX" else bases
+                            if any(os.path.exists(os.path.join(x, path)) for x in places):
                                 continue
                             where = {
                                 "SETTINGS": ["SETTINGS"] + list(condition),

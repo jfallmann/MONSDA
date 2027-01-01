@@ -72,6 +72,7 @@ The next key-level is the *OPTIONS* key which is where you can define additional
   A few tool-specific options are worth highlighting:
 
   * **salmon COUNTING from BAM**: in addition to the default FASTQ quantification, salmon can quantify directly from an alignment BAM by setting the ``BAM`` option to ``transcriptome`` (alignments against a transcriptome FASTA) or ``genome`` (alignments against the genome, requires the annotation GTF). Leave it empty/unset for the default FASTQ mode. Salmon indices are automatically rebuilt when the environment changes (salmon >= 2.3, ``--validateMappings`` is no longer needed).
+  * **finished index for a quantifier**: ``salmon``, ``kallisto`` and ``simpleaf`` of COUNTING and the tools of DTU (with the ``COUNTTOOL`` ``salmon``) take the path of a finished index as ``INDEX`` next to ``OPTIONS``, in the entry of the tool, or at the level of the condition in the step for all tools of the step. Without one there they take ``INDEX`` of 'SETTINGS', but not in a config with a 'MAPPING' section, where that key belongs to the mapper. The index is read as it is, nothing is built: ``REFERENCE``, ``DECOY`` and ``INDEX`` in ``OPTIONS`` do not change it. It is what the tool itself writes, a directory for ``salmon`` and ``simpleaf`` and a file for ``kallisto``. Without a finished index **MONSDA** builds one in ``INDICES`` next to the reference.
   * **long-read quantification**: use ``minimap`` with ``-x map-ont``/``-x map-pb`` (or ``rammap``) for mapping and ``oarfish`` for transcript quantification from the resulting transcriptome BAM.
   * **single-cell**: use ``piscem`` as MAPPING tool (emits a RAD file, single-cell only, generic post-mapping is skipped) together with ``alevinfry`` as COUNTING tool, or use the self-contained ``simpleaf`` COUNTING tool.
   * **DTU pre-grouping**: any DTU tool (drimseq/dexseq/spit) accepts an optional ``TERMINUS`` option to pre-group transcripts with terminus before analysis. It is disabled by default.
@@ -126,7 +127,8 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   its 'OPTIONS' decide: COUNTING with ``oarfish`` reads both files, ``salmon`` the reference with
   ``"BAM": "transcriptome"`` or ``"genome"`` and the annotation with ``"genome"``; DE on genes
   and DTU read the reference with ``"COUNTTOOL": "oarfish"``; ``rustqc`` of QC reads the
-  annotation that MAPPING resolves, if MAPPING is in 'WORKFLOWS'. Not checked are files a tool
+  annotation that MAPPING resolves, if MAPPING is in 'WORKFLOWS'. A finished index (``INDEX``)
+  for COUNTING or DTU has to exist as well. Not checked are files a tool
   reads only to build an index or a library that it keeps next to the reference, since that
   depends on what is in that directory: the reference of ``salmon`` without ``BAM``, of
   ``kallisto``, ``simpleaf`` and of DTU with ``salmon``, the annotation of ``alevinfry``,
@@ -598,10 +600,8 @@ differ would swap the strands of those with ``rf``.
 
 Every other key of ``OPTIONS`` has to be the same for all conditions of a run, also one the tool
 does not read. ``DECOY`` has to be the same for ``salmon``, ``kallisto`` and the tools of DTU, in the step
-and in ``SETTINGS``. ``INDEX`` has to be the same where the run takes a finished index from it: for the
-tools of DTU in the step and in ``SETTINGS``, for ``salmon`` and ``kallisto`` in the step and with
-Snakemake also in ``SETTINGS``, for ``simpleaf`` in the step with Nextflow. The message names the
-engine if the run can be made with the other one, and the mapper if the difference depends on it.
+and in ``SETTINGS``, and so has the finished index (``INDEX``) of these tools and of ``simpleaf``.
+The message names the engine if the run can be made with the other one, and the mapper if the difference depends on it.
 ``REFERENCE`` and ``ANNOTATION`` are in the table of the startup checks above.
 
 MONSDA also stops for these entries, they are no matter of a difference:
