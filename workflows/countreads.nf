@@ -45,6 +45,7 @@ process count_fastq{
         ot = ft+"_raw_R2_fq.count"
         ol = fn+".log"
         """
+        set -o pipefail
         a=\$(zcat $r1|wc -l ); echo \$((a/4)) > $oo 2>> $ol &&
         a=\$(zcat $r2|wc -l ); echo \$((a/4)) > $ot 2>> $ol
         """
@@ -53,7 +54,7 @@ process count_fastq{
         oc = fn+"_raw_fq.count"
         ol = fn+".log"
         """
-        a=\$(zcat $reads|wc -l ); echo \$((a/4)) > $oc 2>> $ol
+        set -o pipefail; a=\$(zcat $reads|wc -l ); echo \$((a/4)) > $oc 2>> $ol
         """
     }
 }
@@ -89,6 +90,7 @@ process count_trimmed_fastq{
         ot = ft+"_trimmed_R2_fq.count"
         ol = fn+".log"
         """
+        set -o pipefail
         a=\$(zcat $r1|wc -l ); echo \$((a/4)) > $oo 2>> $ol &&
         a=\$(zcat $r2|wc -l ); echo \$((a/4)) > $ot 2>> $ol
         """
@@ -97,7 +99,7 @@ process count_trimmed_fastq{
         oc = fn+"_trimmed_fq.count"
         ol = fn+".log"
         """
-        a=\$(zcat $reads|wc -l ); echo \$((a/4)) > $oc 2>> $ol
+        set -o pipefail; a=\$(zcat $reads|wc -l ); echo \$((a/4)) > $oc 2>> $ol
         """
     }
 }
@@ -133,6 +135,7 @@ process count_dedup_fastq{
         ot = ft+"_dedup_R2_fq.count"
         ol = fn+".log"
         """
+        set -o pipefail
         a=\$(zcat $r1|wc -l ); echo \$((a/4)) > $oo 2>> $ol &&
         a=\$(zcat $r2|wc -l ); echo \$((a/4)) > $ot 2>> $ol
         """
@@ -141,7 +144,7 @@ process count_dedup_fastq{
         oc = fn+"_dedup_fq.count"
         ol = fn+".log"
         """
-        a=\$(zcat $reads|wc -l ); echo \$((a/4)) > $oc 2>> $ol
+        set -o pipefail; a=\$(zcat $reads|wc -l ); echo \$((a/4)) > $oc 2>> $ol
         """
     }
 }
@@ -173,7 +176,7 @@ process count_mappers{
     ol = fn+".log"
     def sortmem = get_sortmem(task.memory)
     """
-    mkdir -p TMP; export LC_ALL=C; samtools view -F 260 $reads | cut -d\$'\\t' -f1|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -u |wc -l > $oc 2>> $ol
+    set -o pipefail; mkdir -p TMP; export LC_ALL=C; samtools view -F 260 $reads | cut -d\$'\\t' -f1|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -u |wc -l > $oc 2>> $ol
     """
 }
 
@@ -225,7 +228,7 @@ process featurecount{
             stranded = ''
     }
     """
-    mkdir -p TMP; $COUNTBIN -T ${task.cpus} $COUNTPARAMS $pair $stranded $COUNTMAP -a <(gzip -cdfq $anno) -o tmpcts $reads 2> $ol && head -n2 tmpcts |gzip > $oc && export LC_ALL=C; tail -n+3 tmpcts|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> $oc 2>> $ol && mv tmpcts.summary $os
+    set -o pipefail; mkdir -p TMP; gzip -cdfq $anno | $COUNTBIN -T ${task.cpus} $COUNTPARAMS $pair $stranded $COUNTMAP -a /dev/stdin -o tmpcts $reads 2> $ol && head -n2 tmpcts |gzip > $oc && export LC_ALL=C && tail -n+3 tmpcts|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> $oc 2>> $ol && mv tmpcts.summary $os
     """
 }
 

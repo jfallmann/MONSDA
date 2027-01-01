@@ -66,7 +66,7 @@ process featurecount_diego{
             stranded = ''
     }
     """
-    mkdir -p TMP; $COUNTBIN -T ${task.cpus} $COUNTPARAMS $pair $stranded -a <(zcat $anno) -o tmpcts $reads 2> $ol && head -n2 tmpcts |gzip > $oc && export LC_ALL=C; tail -n+3 tmpcts|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> $oc 2>> $ol && mv tmpcts.summary $os
+    set -o pipefail; mkdir -p TMP; zcat $anno | $COUNTBIN -T ${task.cpus} $COUNTPARAMS $pair $stranded -a /dev/stdin -o tmpcts $reads 2> $ol && head -n2 tmpcts |gzip > $oc && export LC_ALL=C && tail -n+3 tmpcts|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> $oc 2>> $ol && mv tmpcts.summary $os
     """
 }
 
@@ -92,7 +92,7 @@ process create_samplemaps{
 
     script:
     """
-    echo $DASSAMPLES|sed -e 's/:/\\t/' -e 's/\\|/\\n/' 1> samplemap.txt 2>> log && echo $DASGROUPS|sed -e 's/:/\\t/' -e 's/\\|/\\n/' 1> groupings.txt 2>> log
+    set -o pipefail; echo $DASSAMPLES|sed -e 's/:/\\t/' -e 's/\\|/\\n/' 1> samplemap.txt 2>> log && echo $DASGROUPS|sed -e 's/:/\\t/' -e 's/\\|/\\n/' 1> groupings.txt 2>> log
     """
 }
 
@@ -149,7 +149,7 @@ process create_contrast_files{
 
     script:
     """
-    python ${BINS}/Analysis/DAS/diego_contrast_files.py -a <(zcat $anno) -b $DASCOMPS -c $DASCOMP -o . 2> log
+    set -o pipefail; zcat $anno | python ${BINS}/Analysis/DAS/diego_contrast_files.py -a /dev/stdin -b $DASCOMPS -c $DASCOMP -o . 2> log
     """
 }
 
@@ -181,7 +181,7 @@ process run_diego{
     bin = "${BINS}"+File.separatorChar+"${DASBIN}"
     outcomb = "DAS_DIEGO_"+"${COMBO}"
     """    
-    arr=($contrast); for i in \${!arr[@]}; do basecond=\$(head -n 1 \${arr[\$i]} | cut -f1); outcond=\$(echo \${basecond}|sed "s/_[0-9][0-9]*//g"); $bin -a <(zcat $tbl) -b \${arr[\$i]} -x \${basecond} -e -f ${outcomb}_\${outcond}_figure_dendrogram &> log; $bin -a <(zcat $tbl) -b \${arr[\$i]} -x \$basecond $DASPARAMS 1> ${outcomb}_\${outcond}_table_results.csv 2>> log;done
+    set -o pipefail; arr=($contrast); for i in \${!arr[@]}; do basecond=\$(head -n 1 \${arr[\$i]} | cut -f1); outcond=\$(echo \${basecond}|sed "s/_[0-9][0-9]*//g"); zcat $tbl | $bin -a /dev/stdin -b \${arr[\$i]} -x \${basecond} -e -f ${outcomb}_\${outcond}_figure_dendrogram &> log; zcat $tbl | $bin -a /dev/stdin -b \${arr[\$i]} -x \$basecond $DASPARAMS 1> ${outcomb}_\${outcond}_table_results.csv 2>> log;done
     """
 }
 
@@ -207,7 +207,7 @@ process filter_significant{
 
     script:  
     """
-    set +o pipefail; arr=($tabs); for i in \${!arr[@]}; do a=\${arr[\$i]}; if [[ -s \"\$a\" ]];then python3 $BINS/Analysis/filter_significant.py --flag-column significant --flag-value yes --input \"\$a\" --output-sig Sig_\$a; else touch Sig_\$a; fi; done 2> log
+    arr=($tabs); for i in \${!arr[@]}; do a=\${arr[\$i]}; if [[ -s \"\$a\" ]];then python3 $BINS/Analysis/filter_significant.py --flag-column significant --flag-value yes --input \"\$a\" --output-sig Sig_\$a; else touch Sig_\$a; fi; done 2> log
     """
 }
 

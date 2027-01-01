@@ -69,7 +69,7 @@ process featurecount_unique{
     def ol = "LOGS/${SCOMBO}/${sample}/DE/deseq2/featurecounts_deseq2_unique.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${oc}) \$(dirname ${ol}); ${links}mkdir -p \$(dirname ${px}); if [[ \$(tail -n +2 ${ia} | grep -c . || true) -lt 1 ]]; then echo 'ERROR: consensus peak set is empty, nothing to count' | tee ${ol} >&2; exit 1; fi; dereads=\$(samtools view -c -@ ${task.cpus} ${ib} 2> ${ol}); if [[ \$dereads -lt 1 ]]; then echo 'ERROR: no reads in ${ib}, list the sample ${sample} in DE.EXCLUDE' | tee ${ol} >&2; exit 1; fi; ${COUNTBIN} -T ${task.cpus} ${quant} ${paired} -s 0 -F SAF -a ${ia} -o ${ot} ${ib} 2> ${ol} && head -n2 ${ot} |gzip > ${oh} && export LC_ALL=C; tail -n+3 ${ot}|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> ${og} && zcat ${oh} ${og} |gzip > ${oc} && mv ${ot}.summary ${oc}.summary
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p TMP \$(dirname ${oc}) \$(dirname ${ol}); ${links}mkdir -p \$(dirname ${px}); if [[ \$(tail -n +2 ${ia} | grep -c . || true) -lt 1 ]]; then echo 'ERROR: consensus peak set is empty, nothing to count' | tee ${ol} >&2; exit 1; fi; dereads=\$(samtools view -c -@ ${task.cpus} ${ib} 2> ${ol}); if [[ \$dereads -lt 1 ]]; then echo 'ERROR: no reads in ${ib}, list the sample ${sample} in DE.EXCLUDE' | tee ${ol} >&2; exit 1; fi; ${COUNTBIN} -T ${task.cpus} ${quant} ${paired} -s 0 -F SAF -a ${ia} -o ${ot} ${ib} 2> ${ol} && head -n2 ${ot} |gzip > ${oh} && export LC_ALL=C && tail -n+3 ${ot}|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> ${og} && zcat ${oh} ${og} |gzip > ${oc} && mv ${ot}.summary ${oc}.summary
     """
 }
 
@@ -189,7 +189,7 @@ process filter_significant{
     def ol = "LOGS/${SCOMBO}/DE/deseq2/filter_deseq2.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p ${od}/Tables \$(dirname ${ol}); ${links}set +o pipefail; arr=(${tl}); orr=(${sl}); orrt=(${dl}); orrr=(${ul}); for i in "\${!arr[@]}"; do a="\${arr[\$i]}"; if [[ -s "\$a" ]];then python3 ${BINS}/Analysis/filter_significant.py --effect-column log2FoldChange --adjusted-p-column padj --p-cutoff ${pv} --lfc-cutoff ${lfc} --input "\$a" --output-sig "\${orr[\$i]}" --output-up "\${orrr[\$i]}" --output-down "\${orrt[\$i]}"; else touch "\${orr[\$i]}" "\${orrt[\$i]}" "\${orrr[\$i]}"; fi;done 2> ${ol}
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p ${od}/Tables \$(dirname ${ol}); ${links}arr=(${tl}); orr=(${sl}); orrt=(${dl}); orrr=(${ul}); for i in "\${!arr[@]}"; do a="\${arr[\$i]}"; if [[ -s "\$a" ]];then python3 ${BINS}/Analysis/filter_significant.py --effect-column log2FoldChange --adjusted-p-column padj --p-cutoff ${pv} --lfc-cutoff ${lfc} --input "\$a" --output-sig "\${orr[\$i]}" --output-up "\${orrr[\$i]}" --output-down "\${orrt[\$i]}"; else touch "\${orr[\$i]}" "\${orrt[\$i]}" "\${orrr[\$i]}"; fi;done 2> ${ol}
     """
 }
 

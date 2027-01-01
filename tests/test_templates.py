@@ -235,6 +235,14 @@ def test_picard_dedup_adds_missing_read_groups():
         assert "MarkDuplicates" in text
 
 
+@pytest.mark.parametrize("ext", ["nf", "smk"])
+def test_dexseq_annotation_is_read_from_its_file(ext):
+    """HTSeq takes an annotation for GFF3 if its name does not end with .gtf or .gtf.gz, a pipe for
+    example: the quotes of a GTF stayed in the gene names and featureCounts found none."""
+    call = re.search(r"prepare_deu_annotation\.py .*", (WORKFLOWS / f"dexseq_DEU.{ext}").read_text()).group(0)
+    assert ("{input.anno} {output.deugtf}" if ext == "smk" else "$anno $da") in call
+
+
 def test_diego_nextflow_shell_has_valid_quoting():
     text = (WORKFLOWS / "diego_DAS.nf").read_text()
     assert "awk \\'" not in text
