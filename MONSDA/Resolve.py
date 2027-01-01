@@ -167,7 +167,13 @@ TOOL_KEYS = {
     "DE": {"deseq2": _MODEL, "edger": _MODEL},
     "DEU": {"dexseq": _MODEL, "edger": _MODEL},
     "DAS": {"diego": _MODEL, "edger": _MODEL},
-    "DTU": {"dexseq": _DTU, "drimseq": _DTU, "spit": _DTU},
+    "DTU": {
+        "dexseq": _DTU,
+        "drimseq": _DTU,
+        "spit": _row(
+            smk=_QUANT, unread=RAWLAYOUT + ("ip", "options.DTU_IMPORT"), index=_INDEX
+        ),
+    },
     "CIRCS": {"ciri2": _row(smk=("options.CIRC",), unread=LAYOUT + RAWLAYOUT + ("ip",))},
     "FUSIONS": {
         "starfusion": _row(smk=("options.FUSION",), unread=LAYOUT + ("rawstranded", "ip"))
@@ -186,8 +192,8 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     The row of the tool in TOOL_KEYS and what depends on the options of the run:
 
     - DE, DEU and DAS read no layout when no condition counts with
-      featureCounts, DTU no layout, DECOY and INDEX when none counts with
-      salmon.
+      featureCounts, DTU no layout, DECOY, INDEX and TERMINUS when none
+      counts with salmon. With salmon it reads no DTU_IMPORT.
     - salmon of COUNTING reads no layout and no index when it quantifies from
       the BAM files of the mapper (BAM in OPTIONS). Without TRIMMING in
       WORKFLOWS Snakemake takes salmon_trim.smk, which counts the FASTQ files
@@ -221,6 +227,10 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
         x.get("COUNTTOOL") not in (None, "", _COUNTTOOL[run.step]) for x in options
     ):
         unread.update(LAYOUT + _INDEX)
+        if run.step == "DTU":
+            unread.update(("options.INDEX", "options.TERMINUS"))
+    elif run.step == "DTU":
+        unread.add("options.DTU_IMPORT")
     on_bam = engine == "nf" or "TRIMMING" in str(config.get("WORKFLOWS"))
     if (run.step, run.tool, on_bam) == ("COUNTING", "salmon", True) and all(
         str(x.get("BAM") or "").lower() in ("transcriptome", "genome") for x in options
