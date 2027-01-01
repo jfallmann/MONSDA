@@ -18,6 +18,12 @@ params:
 ```{r setup, include=FALSE}
 library(knitr)
 knitr::opts_chunk$set(echo = TRUE)
+show_figure <- function(path) {
+    # path: below the run directory. The link has a name that needs no quoting in HTML
+    link <- tempfile(fileext = paste0(".", tools::file_ext(path)))
+    file.symlink(file.path(params$root, path), link)
+    knitr::include_graphics(link, rel_path = FALSE)
+}
 ```
 
 The figures are part of this file, the tables are named with their path below the directory MONSDA ran in.

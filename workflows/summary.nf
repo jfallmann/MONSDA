@@ -1,9 +1,10 @@
 // The report is assembled from the snippets the analyses have written for the combinations of
 // the config, those that are there when this workflow starts: an analysis without a snippet
-// stops nothing. The step runs with the python of MONSDA, as the rule of Snakemake.
+// stops nothing. The step runs with the python of MONSDA, as the rule of Snakemake. Both steps
+// compare the content of their files (cache): those have the same path in every run.
 process assemble_rmd{
     cpus 1
-	cache 'lenient'
+	cache 'deep'
 
     publishDir "${workflow.workDir}/../" , mode: 'link', overwrite: true,
     saveAs: {filename ->
@@ -31,7 +32,7 @@ process make_rmd{
     conda "summary.yaml"
     container "oras://jfallmann/monsda:"+"summary"
     cpus THREADS
-	cache 'lenient'
+	cache 'deep'
     //validExitStatus 0,1
 
     publishDir "${workflow.workDir}/../" , mode: 'link', overwrite: true,
@@ -64,7 +65,7 @@ workflow SUMMARY{
     top = workflow.workDir.parent
     combis = (get_always('SUMMARYCOMBOS') ?: '').toString().split(',')
     snippets = combis.collectMany{ combi -> files("${top}/REPORTS/SUMMARY/RmdSnippets/${combi}/*.Rmd") }.toSorted{ it.toString() }
-    figs = snippets.collectMany{ it.text.findAll('(?m)^knitr::include_graphics.+, "(.+)"\\)'){ it[1] } }.unique()
+    figs = snippets.collectMany{ it.text.findAll('(?m)^show_figure\\((".+")\\)$'){ new groovy.json.JsonSlurperClassic().parseText("[${it[1]}]")[0] } }.unique()
 
     assemble_rmd(snippets)
     make_rmd(assemble_rmd.out.rmd, figs.collect{ file("${top}/${it}", checkIfExists: true, glob: false) })

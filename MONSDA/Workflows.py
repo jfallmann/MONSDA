@@ -2662,11 +2662,12 @@ def _make_post_set(
 def _summary_subconf(config, combinations):
     """Subconfig of the summary workflow. The snippets of the report lie below one directory
     per mapping combination in REPORTS/SUMMARY/RmdSnippets, the workflow looks for them when
-    it runs."""
+    it runs. It puts them together with the python of MONSDA outside of any container, so BINS
+    is never the path inside the images."""
     subconf = mu.NestedDefaultDict()
     for key in ["MAXTHREADS", "SETTINGS"]:
         subconf[key] = config[key]
-    subconf["BINS"] = config.get("BINS") or binpath
+    subconf["BINS"] = binpath
     combname = mp.get_combo_name(combinations) if combinations else {}
     subconf["SUMMARYCOMBOS"] = sorted({str(x) for cond in combname for x in combname[cond]["envs"]})
     return subconf

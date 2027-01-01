@@ -480,11 +480,13 @@ FAKE_SUMMARY = r"""#!/usr/bin/env bash
 if [[ "$1" == --vanilla && "$2" == -e ]]; then
     echo "Rscript $*" >> "$FAKE_CALLS"
     rmd=$(sed -E "s/.*render\('([^']+)'.*/\1/" <<< "$3"); root=$(sed -E "s/.*root='([^']+)'.*/\1/" <<< "$3")
-    figures=$(sed -nE 's/^knitr::include_graphics\(file\.path\(params\$root, "([^"]+)"\).*/\1/p' "$rmd")
-    for fig in $figures; do
+    html="$(dirname "$rmd")/SUMMARY.html"; grep -E "^#+ " "$rmd" > "$html"
+    while IFS= read -r fig; do
+        eval "fig=$fig"
         [[ -s "$root/$fig" ]] || { echo "fake rmarkdown: cannot find the file $fig" | tee /dev/stderr; exit 1; }
-    done
-    { grep -E "^#+ " "$rmd"; for fig in $figures; do echo "shown $fig"; done; if [[ -d figs ]]; then find -L figs -type f | sort; fi; } > "$(dirname "$rmd")/SUMMARY.html"
+        { echo "shown $fig"; cat "$root/$fig"; } >> "$html"
+    done < <(sed -nE 's/^show_figure\((".+")\)$/\1/p' "$rmd")
+    if [[ -d figs ]]; then find -L figs -type f | sort >> "$html"; fi
     exit 0
 fi
 """

@@ -535,7 +535,7 @@ Includes DE, DEU, DAS and DTU
   +---------+-----------------------------------+----------------+---------------+--------------+-------------------------------+--------------+----------------------------------------------------+---------------------------------------+---------------------------------------+-----------------+-----------------------------------------------------------------+-----+
 
 A run with DE, DEU, DAS or DTU ends with the summary report ``REPORTS/SUMMARY/SUMMARY.html``. It has a
-tab per tool, per comparison and for the results on all samples (``DataSet``). The figures are part of the
+tab per tool, per mapper, per comparison and for the results on all samples (``DataSet``). The figures are part of the
 file, so it can be copied alone; of a list of single genes the first 10 are shown. Every result table is
 named with its path below the run directory: ``results`` holds all features, ``Sig results``,
 ``SigUP results`` and ``SigDOWN results`` the significant ones. With ``--save`` the last call in
