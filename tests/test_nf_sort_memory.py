@@ -52,6 +52,18 @@ def test_no_template_needs_process_memory():
     assert {x: _unguarded(x) for x in templates if _unguarded(x)} == {}
 
 
+@pytest.mark.parametrize("name", ["macs2.nf", "macs3.nf", "ucsc.nf", "peaks.nf", "piranha.nf", "scyphy.nf"])
+def test_sort_gets_gigabytes_and_an_existing_directory(name):
+    """A number without a unit is kilobytes for sort: it then writes temporary files for any
+    real input, and stops if the directory of -T does not exist. At the start of a pipe that
+    is no error of the task, the result is empty."""
+    lines = [x for x in (WORKFLOWS / name).read_text().splitlines() if re.search(r"\bsort .*-S ", x)]
+    assert lines
+    for line in lines:
+        assert line.count("-S ") == line.count("-S ${sortmem}G "), line
+        assert "-T TMP" not in line or "mkdir -p TMP" in line, line
+
+
 # macs2.nf is macs3.nf up to the name of the tool and MACS3_NUM_THREADS, compared as a whole
 # file in test_peaks_nf_parity.py (test_macs2_template_is_the_macs3_template)
 @pytest.mark.parametrize("name,processes", [
@@ -73,8 +85,6 @@ def test_sort_memory_falls_back_as_get_sortmem_does(name, processes):
         body = bodies[process]
         assert [x.strip() for x in body.splitlines() if "task.memory" in x] == [SORTMEM], (name, process)
         assert not re.search(r"^\s*memory\s", body, flags=re.M), (name, process)
-        if name in ("macs2.nf", "macs3.nf", "ucsc.nf"):
-            assert "-S ${sortmem}G" in body, (name, process)
     assert [p for p, body in _processes(name) if "task.memory" in body] == processes
     # the fallback of the Snakemake side
     header = (WORKFLOWS / "header.smk").read_text()
