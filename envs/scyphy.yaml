@@ -14,3 +14,5 @@ dependencies:
   - python =3.10.8
   - readline =8.3
   - samtools =1.18
+  # pyfaidx 0.7.0 imports pkg_resources, which later versions do not have any more
+  - setuptools =80.9.0
