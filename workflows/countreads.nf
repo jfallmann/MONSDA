@@ -35,7 +35,7 @@ process count_fastq{
     path "*.log", emit: fq_log
 
     script:    
-    if (PAIRED == 'paired'){
+    if (PAIRED in ['paired', 'singlecell']){
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
@@ -80,7 +80,7 @@ process count_trimmed_fastq{
     path "*.log", emit: fqt_log
 
     script:    
-    if (PAIRED == 'paired'){
+    if (PAIRED in ['paired', 'singlecell']){
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
@@ -125,7 +125,7 @@ process count_dedup_fastq{
     path "*.log", emit: fqd_log
 
     script:    
-    if (PAIRED == 'paired'){
+    if (PAIRED in ['paired', 'singlecell']){
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
@@ -302,7 +302,7 @@ process summarize_counts{
 // there is named and left out
 def fastq_files(samples, folder, step){
     return Channel.fromList(samples as List).map{ sample ->
-        return (PAIRED == 'paired' ? ['_R1', '_R2'] : ['']).collect{ read -> file("${workflow.workDir}/../${folder}/${sample}${read}${step}.fastq.gz") }
+        return (PAIRED in ['paired', 'singlecell'] ? ['_R1', '_R2'] : ['']).collect{ read -> file("${workflow.workDir}/../${folder}/${sample}${read}${step}.fastq.gz") }
     }.filter{ reads ->
         def gone = reads.findAll{ read -> !read.exists() }
         gone.each{ read -> log.warn("${read.normalize()} does not exist, its reads are missing in the summary of the counts") }

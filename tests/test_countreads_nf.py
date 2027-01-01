@@ -103,6 +103,23 @@ def test_counts_of_single_end_reads_after_a_deduplication(tmp_path, counting, to
     assert _counts(tables / "ip1_mapped_sorted.counts.gz")["ip1_mapped_sorted.bam"] == "7"
     assert "Assigned\t7" in (tables / "ip1_mapped_sorted.counts.summary").read_text()
 
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
+@pytest.mark.parametrize("layout", ["paired", "singlecell"])
+def test_both_reads_of_a_sample_are_counted(tmp_path, counting, layout, engine):
+    """Single-cell data has the files of paired-end data, its BAM files hold single reads."""
+    done = counting(engine, layout, {"FASTQ/{cond}/{sample}_R1.fastq.gz": 2, "FASTQ/{cond}/{sample}_R2.fastq.gz": 2,
+                                     "TRIMMED_FASTQ/star/{cond}/{sample}_R1_trimmed.fastq.gz": 1,
+                                     "TRIMMED_FASTQ/star/{cond}/{sample}_R2_trimmed.fastq.gz": 1}, {"ip1": 7, "ip10": 3})()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "does not exist" not in done.stdout + done.stderr
+    counted = {path.name: path.read_text().strip() for path in (tmp_path / "COUNTS/star").rglob("*_fq.count")}
+    name = "{sample}_{step}_{read}_fq.count" if engine == "nf" else "{sample}_{read}_{step}_fq.count"
+    assert counted == {name.format(sample=sample, step=step, read=read): reads for sample in ("ip1", "ip10")
+                       for step, reads in (("raw", "2"), ("trimmed", "1")) for read in ("R1", "R2")}
+    table, = (tmp_path / "COUNTS/Featurecounts_genes").rglob("COUNTS_mapped.counts.gz")
+    assert _counts(table) == {"ID": "g1", "Length": "50", "ip1": "7", "ip10": "3"}
+
+
 @pytest.mark.engine
 def test_simulated_trimming_after_a_deduplication_gives_the_names_of_a_trimming_tool(tmp_path, bindir):  # noqa: F811
     """The mapping names its files after them."""
