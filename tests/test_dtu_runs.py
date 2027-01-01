@@ -2,6 +2,7 @@
 
 import gzip
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ sys.path.insert(0, str(REPO))
 
 import test_summary_report as tsr  # noqa: E402
 from test_analysis_sets_nf import FAKE_SUMMARY, bindir  # noqa: E402,F401
+from test_de_on_peaks import FAKE_FC  # noqa: E402
 
 ANALYSIS = REPO / "scripts" / "Analysis"
 COMP = tsr.COMP
@@ -24,7 +26,7 @@ def _lib_paths():
             yield pytest.param(script, lib, id=str(script.relative_to(ANALYSIS)))
 
 
-@pytest.mark.parametrize("script,lib", _lib_paths())
+@pytest.mark.parametrize("script,lib", list(_lib_paths()))
 def test_script_finds_its_library(script, lib):
     assert (script.parent / lib / "Logger.py").is_file()
 
@@ -96,11 +98,7 @@ def _dtu(root, bindir, tool, layout="paired", before=None, reads="FASTQ", names=
     for name in ("tx.fa.gz", "anno.gtf.gz"):
         (root / "GENOMES" / name).write_bytes(gzip.compress(b"text\n"))
     (root / "GENOMES/decoy.txt").write_text("decoy\n")
-    (root / "bins/Analysis/DTU").mkdir(parents=True)
-    for path in [*(REPO / "scripts").iterdir(), *ANALYSIS.iterdir()]:
-        link = root / "bins" / path.relative_to(REPO / "scripts")
-        if not link.exists():
-            link.symlink_to(path)
+    shutil.copytree(REPO / "scripts", root / "bins")
     for name in SCRIPTS.values():
         (root / "bins/Analysis/DTU" / name).write_text(FAKE_DTU)
     for name, text in (("salmon", FAKE_SALMON), ("oarfish", FAKE_OARFISH), ("samtools", '#!/bin/bash\ncp "$6" "$5"\n'), ("Rscript", FAKE_SUMMARY + 'while [[ "$1" == --* ]]; do shift; done; exec python3 "$@"\n')):
@@ -109,14 +107,15 @@ def _dtu(root, bindir, tool, layout="paired", before=None, reads="FASTQ", names=
     return config
 
 
-def _run(config, root, bindir, monkeypatch, engine):
-    """The saved call of DTU and what it leaves below DTU: path -> text"""
-    monkeypatch.setattr(tsr.tas, "_fastq", lambda *_: None)
-    call = next(x for x in tsr._save(config, root, monkeypatch, engine) if "_DTU_" in x)
+def _run(config, root, bindir, monkeypatch, engine, step="DTU"):
+    """The saved call of a step and its results: path below the directory of the step -> text"""
+    if step == "DTU":  # the reads are there
+        monkeypatch.setattr(tsr.tas, "_fastq", lambda *_: None)
+    call = next(x for x in tsr._save(config, root, monkeypatch, engine) if f"_{step}_" in x)
     done = tsr._call(root, bindir, call)
     found = {}
-    for path in (x for x in (root / "DTU").rglob("*") if x.is_file()):
-        found[str(path.relative_to(root / "DTU"))] = gzip.decompress(path.read_bytes()).decode() if path.name.endswith(".gz") else path.read_text()
+    for path in (x for x in (root / step).rglob("*") if x.is_file()):
+        found[str(path.relative_to(root / step))] = gzip.decompress(path.read_bytes()).decode() if path.name.endswith(".gz") else path.read_text()
     return done, found
 
 
@@ -196,21 +195,69 @@ def test_long_reads_are_quantified_from_the_mapped_reads_with_both_engines(tmp_p
 # --------------------------------------------------------------------------- #
 
 
+def _analysis(root, step, tool, comparable=None):
+    """A config with one tool of a step and the BAM files it starts from"""
+    entry = {tool: {"OPTIONS": {}}}
+    (root / "anno.gtf.gz").write_bytes(gzip.compress(b'chr1 x exon 11 60 . + . gene_id "g1";\n' * 3))
+    for group in "ab":
+        bam = root / f"MAPPED/E/{group}/{group}1_mapped_sorted_unique.bam"
+        bam.parent.mkdir(parents=True)
+        bam.write_text("bam\n")
+    return {
+        "WORKFLOWS": step, "MAXTHREADS": "2", "BINS": str(root / "bins"),
+        "SETTINGS": {"E": {x: {"SAMPLES": [f"{x}1"], "GROUPS": [x], "SEQUENCING": "single", "ANNOTATION": {"GTF": "anno.gtf.gz", "GFF": ""}} for x in "ab"}},
+        step: {"TOOLS": {tool: f"Analysis/{step}/{tool.upper()}{'.py' if tool == 'diego' else '.R'}"}, "COMPARABLE": comparable or {COMP: [["a"], ["b"]]}, "CUTOFFS": {"padj": "0.05", "lfc": "1"}, "E": {"a": entry, "b": entry}},
+    }
+
+
 @pytest.mark.parametrize("step,tool", [("DE", "deseq2"), ("DE", "edger"), ("DEU", "dexseq"), ("DEU", "edger"), ("DAS", "edger"), ("DAS", "diego")])
 def test_analysis_without_mapping_is_planned_with_snakemake(tmp_path, bindir, monkeypatch, tree_paths, step, tool):
     """Every file lies below the directory of the tool, the names have no combination."""
-    entry = {tool: {"OPTIONS": {}}}
-    config = {
-        "WORKFLOWS": step, "MAXTHREADS": "2", "BINS": "",
-        "SETTINGS": {"E": {x: {"SAMPLES": [f"{x}1"], "GROUPS": [x], "SEQUENCING": "single", "ANNOTATION": {"GTF": "anno.gtf.gz", "GFF": ""}} for x in "ab"}},
-        step: {"TOOLS": {tool: f"Analysis/{step}/{tool.upper()}"}, "COMPARABLE": {COMP: [["a"], ["b"]]}, "CUTOFFS": {"padj": "0.05", "lfc": "1"}, "E": {"a": entry, "b": entry}},
-    }
-    (tmp_path / "anno.gtf.gz").touch()
-    for group in "ab":
-        bam = tmp_path / f"MAPPED/E/{group}/{group}1_mapped_sorted_unique.bam"
-        bam.parent.mkdir(parents=True)
-        bam.touch()
+    config = _analysis(tmp_path, step, tool)
     done = tsr._call(tmp_path, bindir, tsr._save(config, tmp_path, monkeypatch, "smk")[0] + " -n")
     assert done.returncode == 0, done.stdout + done.stderr
     table = "_junction_table_dexdas.txt.gz" if tool == "diego" else "_COUNTS.gz"
     assert re.search(rf"output: .*\b{step}/{tool}_{step}/Tables/{table}", done.stdout), done.stdout
+
+
+# DEXSEQ.R: script, samples, counts, annotation, flat annotation, directory, comparisons and combination
+FAKE_DEXSEQ = r"""
+while [[ "$1" == --* ]]; do shift; done
+cd "$6"; IFS=, read -ra comps <<< "$7"; combi=${8#none}
+for comp in "${comps[@]%%:*}"; do
+    name=${combi}_$comp; report=DEXSeqReport_$name; mkdir -p "$report/files"
+    echo "page of $comp" > "$report/DEXSeq_$name.html"; echo "gene of $comp" > "$report/files/g_table_1.html"
+    for x in DispEsts plotMA; do echo "$x of $comp" > "Figures/DEU_DEXSEQ_${name}_figure_$x.png"; done
+    printf 'geneID\tdxr1ID\tfile\n' > "Figures/DEU_DEXSEQ_${name}_list_sigGroupsFigures.tsv"
+    printf 'groupID\tlog2FoldChange\tpadj\n%s\t3\t0.01\n' "$comp" | gzip > "Tables/DEU_DEXSEQ_${name}_table_results.tsv.gz"
+done
+echo session | gzip > "DEU_DEXSEQ_${combi}_SESSION.gz"
+"""
+# what a tool leaves for one comparison, next to the files of all comparisons
+RESULTS = {
+    "dexseq": ("DEXSeqReport__{0}/DEXSeq__{0}.html DEXSeqReport__{0}/files/g_table_1.html Figures/DEU_DEXSEQ__{0}_figure_DispEsts.png "
+               "Figures/DEU_DEXSEQ__{0}_figure_plotMA.png Figures/DEU_DEXSEQ__{0}_list_sigGroupsFigures.tsv Tables/DEU_DEXSEQ__{0}_table_results.tsv.gz "
+               "Tables/Sig_DEU_DEXSEQ__{0}_table_results.tsv.gz Tables/SigUP_DEU_DEXSEQ__{0}_table_results.tsv.gz Tables/SigDOWN_DEU_DEXSEQ__{0}_table_results.tsv.gz"),
+}
+
+
+@pytest.mark.engine
+@pytest.mark.parametrize("step,tool", [("DEU", "dexseq")])
+def test_results_of_every_comparison_are_the_same_with_both_engines(tmp_path, bindir, monkeypatch, tree_paths, step, tool):
+    comps = {"day_7_ko-vs-day_0": [["a"], ["b"]], "day_8_ko-vs-day_0": [["b"], ["a"]]}
+    (bindir / "featureCounts").write_text(FAKE_FC)
+    (bindir / "Rscript").write_text(FAKE_SUMMARY + FAKE_DEXSEQ)
+    left = []
+    for engine in ("smk", "nf"):
+        root = tmp_path / engine
+        root.mkdir()
+        config = _analysis(root, step, tool, comps)
+        shutil.copytree(REPO / "scripts", root / "bins")
+        # the annotation of the exons, HTSeq is not in the environment of the tests
+        (root / "bins/Analysis/DEU/prepare_deu_annotation.py").write_text('#!/bin/bash\ngzip -c < /dev/null | tee "${@: -3:1}" > "${@: -1}"\n')
+        done, found = _run(config, root, bindir, monkeypatch, engine, step)
+        assert done.returncode == 0, done.stdout + done.stderr
+        left.append({path: text for path, text in found.items() if "/Featurecounts/" not in path})
+    assert sorted(left[1]) == sorted(left[0])
+    assert left[1] == left[0]
+    assert {f"{tool}_{step}/{x}" for comp in comps for x in RESULTS[tool].format(comp).split()} <= set(left[1])

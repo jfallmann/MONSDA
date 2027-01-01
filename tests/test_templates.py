@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 import MONSDA.Params
-import MONSDA.Utils
 import MONSDA.Workflows
+from MONSDA.Utils import comment_remover
 
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO / "workflows"
@@ -244,6 +244,24 @@ def test_dexseq_annotation_is_read_from_its_file(ext):
     assert ("{input.anno} {output.deugtf}" if ext == "smk" else "$anno $da") in call
 
 
+def test_names_of_joined_genes_are_the_same_in_every_run():
+    """The order of a set of names changes from run to run."""
+    script = (REPO / "scripts/Analysis/DEU/prepare_deu_annotation.py").read_text()
+    joined = re.findall(r"\"\+\"\.join\((\w+)", script)
+    assert joined == ["sorted", "sorted"], joined
+
+
+def test_the_scripts_hold_nothing_that_looks_like_a_comment():
+    """MONSDA takes the comments out of a template line by line (comment_remover), and in a
+    command ``/* . && mv Report_*/`` is one: ``mv Tables/* . && mv Report_*/* .`` became
+    ``mv Tables* .``, which stops the run."""
+    for path in sorted(WORKFLOWS.glob("*.nf")) + sorted(WORKFLOWS.glob("*.smk")):
+        text = path.read_text()
+        scripts = re.findall(r'"""(.*?)"""', text, flags=re.S) if path.suffix == ".nf" else [text]
+        for line in "\n".join(scripts).splitlines():
+            assert not line.strip() or comment_remover([line]) == [line], (path.name, line)
+
+
 def test_diego_nextflow_shell_has_valid_quoting():
     text = (WORKFLOWS / "diego_DAS.nf").read_text()
     assert "awk \\'" not in text
@@ -272,13 +290,6 @@ def test_checks_cover_all_templates():
     """Guard against the selectors silently matching nothing."""
     assert len(_postprocess_smk()) > 20
     assert len(_postprocess_nf()) > 20
-
-
-def test_two_globs_of_a_command_are_no_comment():
-    """MONSDA takes the comments out of a template line by line: ``mv A/* B_*/* .`` would lose its middle."""
-    lines = [(path.name, x) for path in [*WORKFLOWS.glob("*.nf"), *WORKFLOWS.glob("*.smk")]
-             for x in path.read_text().splitlines() if re.search(r"\S/\*.*\*/", x)]
-    assert [x for x in lines if MONSDA.Utils.comment_remover([x[1]]) != [x[1]]] == []
 
 
 def test_multiqc_does_not_ignore_linked_inputs():
