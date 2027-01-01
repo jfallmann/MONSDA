@@ -41,6 +41,7 @@
   },
   "DTUBIN": "Analysis/DTU/DRIMSEQ.R",
   "DTUENV": "drimseq_DTU",
+  "FINISHED_INDEX": "",
   "MAXTHREADS": "4",
   "RUNDEDUP": "enabled",
   "SAMPLES": [

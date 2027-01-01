@@ -379,7 +379,7 @@ process salmon_idx{
     path "*.idx", emit: tmpidx
     script:    
     gen =  genome.getName()
-    if (params.gDTUDECOY){
+    if (params.gDTUDECOY && params.gDTUDECOY != 'None'){
         decoy = "-d "+"${params.gDTUDECOY}" 
     }else{
         decoy = ''
@@ -462,7 +462,7 @@ workflow DTU{
                 element -> return "${workflow.workDir}/../TRIMMED_FASTQ/${params.gCOMBO}/"+element+"_{R1,R2}*.fastq.gz"
             }
         trimsamples_ch =  Channel.fromPath(TRIMSAMPLES.sort())
-        checkidx = file(params.gDTUIDX)
+        checkidx = file(params.gDTUUIDX, checkIfExists: get_always('DTUFINISHED') as boolean)
         if (checkidx.exists()){
             idxfile = Channel.fromPath(params.gDTUUIDX)
             if (params.gDTUPAIRED == 'paired'){
