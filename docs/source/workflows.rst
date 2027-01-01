@@ -1889,6 +1889,9 @@ Counting and differential analyses:
   condition, or a sample without an entry in ``GROUPS``, ends the DAS workflow of DIEGO before
   its first job, also in a dry run: Snakemake reports an ``InputFunctionException`` in rule
   ``create_samplemaps`` with a message that names the sample and its condition.
+* Snakemake, COUNTING with ``kallisto`` in a run without TRIMMING builds its job list and writes
+  ``<sample>_counts.gz``, as with TRIMMING. Until now it asked for ``<sample>_counts.sf.gz``,
+  which no rule writes, and ended with an ``InputFunctionException`` before its first job.
 
 Tracks and peaks:
 

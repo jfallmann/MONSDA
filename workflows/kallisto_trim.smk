@@ -6,7 +6,7 @@ keydict["ENV"] = COUNTENV
 unik = get_dict_hash(keydict)
 
 rule themall:
-    input:  expand("COUNTS/{combo}/{file}_counts.sf.gz", combo=combo, file=samplecond(SAMPLES, config)),
+    input:  expand("COUNTS/{combo}/{file}_counts.gz", combo=combo, file=samplecond(SAMPLES, config)),
 
 if paired == 'paired':
     rule simulate_trim:

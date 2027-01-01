@@ -289,6 +289,9 @@ paths. A list is added with its first entry, at the comment line of its area.
   workflow of DIEGO before its first job, also in a dry run
   (`InputFunctionException` in rule `create_samplemaps`, the message names the
   sample and its condition).
+- Snakemake, COUNTING with `kallisto` and without TRIMMING works and writes
+  `<sample>_counts.gz`, as with TRIMMING. Before, it ended with an
+  `InputFunctionException` before its first job.
 
 **Tracks and peaks.**
 
