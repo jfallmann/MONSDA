@@ -311,6 +311,9 @@ paths. A list is added with its first entry, at the comment line of its area.
   MONSDA (`Config invalid: WORKFLOWS lists <name>, which is no step of MONSDA.
   Known steps: ...`), also with `--save`. Before, it was left out of the run
   without a message.
+- `configs/template_umicollapse.json` has its mapping section as `MAPPING`. It
+  was `MAP`, and no workflow could be generated: rename the section in a config
+  made from it (the option key `MAP` of a mapper stays).
 - A tool in `TOOLS` (or `POSTENV` of a condition) without a template for the
   chosen engine stops MONSDA, also with `--save` (`Config invalid: <STEP> uses
   <tool> (no template <file>), which MONSDA cannot run with <engine>. Tools for

@@ -1909,6 +1909,9 @@ Startup checks (see :ref:`config-startup-checks`):
   other way to give them. Until now it ended in a ``KeyError``.
 * A name in ``WORKFLOWS`` that is no step, a typo or ``UCSC`` for ``TRACKS``, stops MONSDA. Until
   now it was left out of the run without a message.
+* The mapping section of ``configs/template_umicollapse.json`` is named ``MAPPING``, as the step.
+  It was named ``MAP``, which is no step, and MONSDA could not generate a workflow from it: a
+  config made from this template needs the same change.
 * A tool without a template for the chosen engine, usually a typo in ``TOOLS``, stops MONSDA with
   the tools the step can use. Until now the generation ended with a traceback.
 * ``POSTDE`` at the top level of the config stops MONSDA and points to ``DE.POSTDE``. Until now
