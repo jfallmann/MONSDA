@@ -172,6 +172,10 @@ def sample_meta(name, sample){
 def shell_quote(text){
     return "'"+text.toString().replace("'", "'\"'\"'")+"'"
 }
+def get_sortmem(memory, sorts = 1){
+    def giga = memory ? Math.max((memory.toGiga() as int) - 2, 1) : 4
+    return Math.max(giga.intdiv(sorts), 1)
+}
 
 process qc_raw{
     conda "<REPO>/envs/${params.gQCENV}"+".yaml"
@@ -369,7 +373,7 @@ process dedup_bam{
     outm = bams.getSimpleName()+"_dedup_metrix.txt"
     rgf = bams.getSimpleName()+"_rg.bam"
     """
-    mkdir -p TMP; : > $outl; if samtools view -H $bams | grep '^@RG' >/dev/null; then ln -sf $bams $rgf; else ${params.gDEDUPBIN} ${params.gJAVAPARAMS} AddOrReplaceReadGroups --INPUT $bams --OUTPUT $rgf --RGID ${bams.getSimpleName()} --RGLB MONSDA --RGPL ILLUMINA --RGPU ${bams.getSimpleName()} --RGSM ${bams.getSimpleName()} &>> $outl; fi && ${params.gDEDUPBIN} ${params.gJAVAPARAMS} MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR TMP --INPUT $rgf --OUTPUT $outf --METRICS_FILE $outm ${params.gDEDUPPARAMS} &>> $outl && rm -f $rgf && samtools index $outf &>> $outl
+    set -o pipefail; mkdir -p TMP; : > $outl; if samtools view -H $bams | grep -c '^@RG' >/dev/null; then ln -sf $bams $rgf; else ${params.gDEDUPBIN} ${params.gJAVAPARAMS} AddOrReplaceReadGroups --INPUT $bams --OUTPUT $rgf --RGID ${bams.getSimpleName()} --RGLB MONSDA --RGPL ILLUMINA --RGPU ${bams.getSimpleName()} --RGSM ${bams.getSimpleName()} &>> $outl; fi && ${params.gDEDUPBIN} ${params.gJAVAPARAMS} MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR TMP --INPUT $rgf --OUTPUT $outf --METRICS_FILE $outm ${params.gDEDUPPARAMS} &>> $outl && rm -f $rgf && samtools index $outf &>> $outl
     """
 }
 workflow DEDUPBAM{
@@ -450,7 +454,7 @@ process bwa_mapping{
         uf2 = fn+"_R2_unmapped.fastq.gz"
         lf = "bwa_"+fn+".log"
         """
-        ${params.gMAPBIN} ${params.gMAPPARAMS} -t ${task.cpus} ${idx}/${params.gMAPPREFIX} $r1 $r2  2> $lf|tee >(samtools view -h -F 4 |gzip > $pf) >(samtools view -h -f 4 |samtools collate -u -O -|samtools fastq -n -c 6 -1 $uf1 -2 $uf2 ) 2>> $lf >/dev/null && touch $uf1 $uf2 2>> $lf >/dev/null
+        set -o pipefail; ${params.gMAPBIN} ${params.gMAPPARAMS} -t ${task.cpus} ${idx}/${params.gMAPPREFIX} $r1 $r2  2> $lf | samtools view -h -F 4 -U unmapped.bam - | gzip > $pf && samtools collate -u -O unmapped.bam | samtools fastq -n -c 6 -1 $uf1 -2 $uf2 && rm -f unmapped.bam
         """
     }else{
         read = reads[1]
@@ -459,7 +463,7 @@ process bwa_mapping{
         uf = fn+"_unmapped.fastq.gz"
         lf = "bwa_"+fn+".log"
         """
-        ${params.gMAPBIN} ${params.gMAPPARAMS} -t ${task.cpus} ${idx}/${params.gMAPPREFIX} $read  2> $lf|tee >(samtools view -h -F 4 |gzip > $pf) >(samtools view -h -f 4 |samtools fastq -n - | pigz > $uf) 2>> $lf >/dev/null && touch $uf
+        set -o pipefail; ${params.gMAPBIN} ${params.gMAPPARAMS} -t ${task.cpus} ${idx}/${params.gMAPPREFIX} $read  2> $lf | samtools view -h -F 4 -U unmapped.bam - | gzip > $pf && samtools fastq -n unmapped.bam | pigz > $uf && rm -f unmapped.bam
         """
     }
 }
@@ -501,9 +505,9 @@ process sortsam{
     script:
     fn = file(map[0]).getSimpleName()
     sorted = fn+'_sorted.sam.gz'
-    def sortmem = Math.ceil(task.memory.giga as double) as int 
+    def sortmem = get_sortmem(task.memory)
     """
-    set +o pipefail; mkdir -p TMP; samtools view -H $map|grep -P '^@HD' |pigz -p ${task.cpus} -f > tmphead; samtools view -H $map|grep -P '^@SQ'|sort -t\$'\\t' -k1,1 -k2,2V |pigz -p ${task.cpus} -f >> tmphead ; samtools view -H $map|grep -P '^@RG'|pigz -p ${task.cpus} -f >> tmphead ; samtools view -H $map|grep -P '^@PG'|pigz -p ${task.cpus} -f >> tmphead ; export LC_ALL=C;zcat $map | grep -v \"^@\"|sort --parallel=${task.cpus} -S $sortmem -T TMP -t\$'\\t' -k3,3V -k4,4n - |pigz -p ${task.cpus} -f > tmpfile; cat tmphead tmpfile > $sorted && rm -f tmphead tmpfile
+    set -o pipefail; mkdir -p TMP; samtools view -H $map|sed -n '/^@HD/p' |pigz -p ${task.cpus} -f > tmphead; samtools view -H $map|sed -n '/^@SQ/p'|sort -t\$'\\t' -k1,1 -k2,2V |pigz -p ${task.cpus} -f >> tmphead ; samtools view -H $map|sed -n '/^@RG/p'|pigz -p ${task.cpus} -f >> tmphead ; samtools view -H $map|sed -n '/^@PG/p'|pigz -p ${task.cpus} -f >> tmphead ; export LC_ALL=C;samtools view $map|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k3,3V -k4,4n - |pigz -p ${task.cpus} -f > tmpfile; cat tmphead tmpfile > $sorted && rm -f tmphead tmpfile
     """
 }
 process sam2bam{
@@ -529,7 +533,7 @@ process sam2bam{
     fn = file(sam[0]).getSimpleName()
     bam = fn+".bam"
     """
-    zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> sam2bam.log
+    set -o pipefail; zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> sam2bam.log
     """
 }
 process uniqsam{
@@ -580,7 +584,7 @@ process sam2bamuniq{
     fn = file(sam[0]).getSimpleName()
     bam = fn+'.bam'
     """
-    zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> uniquebam.log
+    set -o pipefail; zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> uniquebam.log
     """
 }
 workflow POSTMAPPING{
