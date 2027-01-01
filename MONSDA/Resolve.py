@@ -231,11 +231,6 @@ def _node(config: dict, section: str, keys) -> dict:
     return node if mu.dict_inst(node) else {}
 
 
-def _strand(value) -> str:
-    """strandedness as the map holds it: '' for none, also when it is spelled 'unstranded'"""
-    return "" if value in (None, "unstranded") else str(value)
-
-
 def _options(config: dict, step: str, condition, tool) -> dict:
     """OPTIONS of the entry of a tool for a condition as mp.tool_params returns them, {} without"""
     options = _node(config, step, list(condition) + [tool]).get("OPTIONS")
@@ -275,13 +270,12 @@ def _condition(config: dict, run: Run, condition, mapper) -> dict:
         step, tool = "PEAKS", mp.resolve_peak_env(config)
     _check_sequencing(config, step, condition, tool)
     paired, stranded = mp.step_layout(config, step, condition, tool, mapper)
-    paired, stranded = paired or "", _strand(stranded)
     rawpaired, rawstranded = mp._settings_layout(config, condition)
     return {
-        "paired": paired,
-        "stranded": stranded,
+        "paired": paired or "",
+        "stranded": stranded or "",
         "rawpaired": rawpaired or "",
-        "rawstranded": _strand(rawstranded),
+        "rawstranded": rawstranded or "",
         "ip": _ip(config, condition),
         "options": _options(config, run.step, condition, run.tool),
     }
