@@ -734,7 +734,7 @@ def _pre_runs(config: dict, step: str) -> list:
 
 
 def _unused_entries(config: dict, step: str) -> list:
-    """a warning per tool that conditions have an entry for, but that the step does not run"""
+    """a warning that names the tools conditions have an entry for, but that the step does not run"""
     unused, tools = dict(), _node(config, step, ("TOOLS",))
     for condition in mp.get_conditions(config) if step in mp.SUB_STEPS + mp.POST_STEPS else ():
         entry = _node(config, step, condition)
@@ -742,11 +742,10 @@ def _unused_entries(config: dict, step: str) -> list:
         for tool, node in entry.items():
             if mu.dict_inst(node) and "OPTIONS" in node and tool not in run:
                 unused.setdefault(tool, list()).append(condition_name(condition))
-    return [
-        f"{step}: {', '.join(names)} ha{'ve' if len(names) > 1 else 's'} an entry for {tool}, "
-        + f"which is not in TOOLS of {step} and does not run."
-        for tool, names in unused.items()
-    ]
+    if not unused:
+        return []
+    found = "; ".join(f"{tool} ({', '.join(names)})" for tool, names in unused.items())
+    return [f"{step}: entries for tools that are not in TOOLS of {step} and do not run: {found}."]
 
 
 def _library_warnings(config: dict, run: Run, compared: list) -> list:
