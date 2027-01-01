@@ -833,6 +833,32 @@ def run_snakemake(
         sys.exit(1)
 
 
+# bytes an argument of a process can have on Linux. runjob hands a whole call to sh as one
+ARG_LIMIT = 128 * 1024
+
+
+def _nextflow_call(job, workdir, argslist):
+    """the command line that runs a generated Nextflow workflow
+
+    The parameters are part of it. With very many samples it gets longer than an
+    argument can be: the long values are then written to <workflow>_params.json
+    next to the workflow, where the call reads them.
+    """
+    nfo, _, tp, params = job
+    pars = " ".join("--{!s} {!s}".format(key, val) for (key, val) in params.items())
+    run = f"nextflow -log {workdir}/run.log run {nfo} -w {workdir} {' '.join(argslist)}"
+    call = f"{run} {pars} {tp}"
+    if len(call.encode()) < ARG_LIMIT:
+        return call
+    words = shlex.split(f"{pars} {tp}")
+    values = [i for i, x in enumerate(words) if len(x) > 1000]
+    path = os.path.splitext(nfo)[0] + "_params.json"
+    with open(path, "w") as out:
+        json.dump({words[i - 1][2:]: words[i] for i in values}, out, indent=4)
+    short = [x for i, x in enumerate(words) if i not in values and i + 1 not in values]
+    return f"{run} -params-file {path} {shlex.join(short)}"
+
+
 def run_nextflow(
     configfile,
     workdir,
@@ -964,15 +990,7 @@ def run_nextflow(
 
                 jobstorun = list()
                 for job in jobs:
-                    nfo, confo, tp, params = job
-                    pars = " ".join(
-                        "--{!s} {!s}".format(key, val) for (key, val) in params.items()
-                    )
-                    rest = " ".join(argslist)
-
-                    jobstorun.append(
-                        f"nextflow -log {workdir}/run.log run {nfo} -w {workdir} {rest} {pars} {tp}"
-                    )
+                    jobstorun.append(_nextflow_call(job, workdir, argslist))
 
                 for job in jobstorun:
                     with open("JOBS" + os.sep + scriptname + ".commands", "a") as j:
@@ -1027,15 +1045,7 @@ def run_nextflow(
                 jobstorun = list()
 
                 for job in jobs:
-                    nfo, confo, tp, params = job
-                    pars = " ".join(
-                        "--{!s} {!s}".format(key, val) for (key, val) in params.items()
-                    )
-                    rest = " ".join(argslist)
-
-                    jobstorun.append(
-                        f"nextflow -log {workdir}/run.log run {nfo} -w {workdir} {rest} {pars} {tp}"
-                    )
+                    jobstorun.append(_nextflow_call(job, workdir, argslist))
                     log.debug(f"{logid} JOBS: {jobstorun}")
 
                 for job in jobstorun:
@@ -1072,15 +1082,7 @@ def run_nextflow(
             jobstorun = list()
 
             for job in jobs:
-                nfo, confo, tp, params = job
-                pars = " ".join(
-                    "--{!s} {!s}".format(key, val) for (key, val) in params.items()
-                )
-                rest = " ".join(argslist)
-
-                jobstorun.append(
-                    f"nextflow -log {workdir}/run.log run {nfo} -w {workdir} {rest} {pars} {tp}"
-                )
+                jobstorun.append(_nextflow_call(job, workdir, argslist))
 
             log.debug(f"{logid} JOBS: {jobstorun}")
             for job in jobstorun:
@@ -1130,15 +1132,7 @@ def run_nextflow(
                 jobstorun = list()
 
                 for job in jobs:
-                    nfo, confo, tp, params = job
-                    pars = " ".join(
-                        "--{!s} {!s}".format(key, val) for (key, val) in params.items()
-                    )
-                    rest = " ".join(argslist)
-
-                    jobstorun.append(
-                        f"nextflow -log {workdir}/run.log run {nfo} -w {workdir} {rest} {pars} {tp}"
-                    )
+                    jobstorun.append(_nextflow_call(job, workdir, argslist))
 
                 for made, job in zip(jobs, jobstorun):
                     with open("JOBS" + os.sep + scriptname + ".commands", "a") as j:
@@ -1166,15 +1160,7 @@ def run_nextflow(
                 jobstorun = list()
 
                 for job in jobs:
-                    nfo, confo, tp, params = job
-                    pars = " ".join(
-                        "--{!s} {!s}".format(key, val) for (key, val) in params.items()
-                    )
-                    rest = " ".join(argslist)
-
-                    jobstorun.append(
-                        f"nextflow -log {workdir}/run.log run {nfo} -w {workdir} {rest} {pars} {tp}"
-                    )
+                    jobstorun.append(_nextflow_call(job, workdir, argslist))
 
                 for job in jobstorun:
                     with open("JOBS" + os.sep + scriptname + ".commands", "a") as j:
