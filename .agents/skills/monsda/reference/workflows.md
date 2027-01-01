@@ -259,40 +259,9 @@ MAXTHREADS ...`); for parallel jobs see "On a cluster" in `reference/cli.md`.
 
 What a user sees of the changes after those of "Upgrading a run directory of
 MONSDA <= 1.6.3", same lists as in `docs/source/workflows.rst` (anchor
-`upgrade-notes-next`). One list per area, in this order: quality control,
-counting and differential analyses, tracks and peaks, DEMUX, startup checks,
-Nextflow paths. A list is added with its first entry, at the comment line of
-its area.
-
-**Quality control.**
-
-- Snakemake, QC with TRIMMING, DEDUP or both and without MAPPING runs. Before,
-  it stopped before its first job (`The name multiqc is already used by another
-  rule`, `Rule qc_trimmed is not defined in this workflow`).
-- Snakemake, `fastqc` and `rustqc` together with MAPPING: FastQC runs as well.
-  In v1.4.0 to v1.6.3 it had no job (no `*_fastqc.zip` below `QC/`, a report of
-  RustQC only); a new run in the same directory adds it. Nextflow had the job.
-- Nextflow, QC with TRIMMING and without MAPPING or DEDUP runs. In v1.5.0 to
-  v1.6.3 it stopped in MultiQC (`LOGS/<combination>/<condition>` did not exist).
-- Nextflow, QC with `rastqc` runs. Since v1.5.0, its first version, it ended
-  with `Unexpected character: '$'`.
-- Nextflow, DEDUP with `umitools`, `umicollapse` or `fgumi`: QC of the FASTQ
-  files with the extracted UMIs (`*_dedup_fastqc.zip`), as with Snakemake.
-- Nextflow, QC with `rustqc` runs. In v1.5.0 to v1.6.3 it did not find its
-  annotation (`No such file or directory`).
-- QC with TRIMMING: raw and trimmed reads have rows of their own in the MultiQC
-  report (`<sample>_R1`, `<sample>_R1_trimmed`). Since v1.5.0 they had one name
-  and only one of the two was shown; the FastQC files are right, run MultiQC
-  again.
-- TRIMMING with `trimgalore`: section `Trim Galore` with all samples in the
-  MultiQC report. Missing in v1.5.1 to v1.6.3 (Trim Galore 2). With Nextflow the
-  results of `cutadapt` are in the report as well, as with Snakemake.
-- `rustqc` as the only QC tool, with TRIMMING or DEDUP and without MAPPING: QC is
-  left out with a warning, TRIMMING and the UMI extraction of DEDUP run. Before,
-  both engines stopped with an error. DEDUP with `picard` needs MAPPING.
-- QC as the only step: same MultiQC report with both engines (tools of the run
-  only, sample names without the file ending, `versions.txt` next to it).
-  Nextflow reads `MULTI` of `rastqc`.
+`upgrade-notes-next`). One list per area, in this order: counting and
+differential analyses, tracks and peaks, DEMUX, startup checks, Nextflow
+paths. A list is added with its first entry, at the comment line of its area.
 
 **Counting and differential analyses.**
 
@@ -311,9 +280,6 @@ its area.
   Nextflow; before below `DE/`. In an older run directory Snakemake counts
   once more and reruns the DEU or DAS analysis; the old count files below
   `DE/` are not read any more.
-- DAS with `diego` runs to its end. In v1.5.0 to v1.6.3 both engines stopped in
-  `run_diego` (`module 'numpy' has no attribute 'float'`, with Snakemake a
-  `MissingOutputException`).
 - Snakemake, DAS with DIEGO and DEDUP: `<combination>_samplemap.txt` and
   `<combination>_groupings.txt` in `DAS/<combination>/diego_DAS/Tables` hold
   the sample names, as without DEDUP (before: `None` in the grouping file,
@@ -341,10 +307,6 @@ its area.
   comparison of DE, DEU, DAS or DTU that names a group only such
   conditions have stops MONSDA at startup (`Config invalid: <STEP>: the
   comparison ...`).
-- Nextflow writes `REPORTS/SUMMARY/SUMMARY.html` after every run of DE, DEU, DAS
-  or DTU, with its figures, tabs and `SUMMARY_files`. Before, it was not written
-  if there was no figure or no `.tsv.gz` table, without an error, and a written
-  report had no figures and no tabs.
 
 **Tracks and peaks.**
 
@@ -421,16 +383,6 @@ its area.
   `configs/template_clean.json`), or a pool without `BARCODES`, stops MONSDA with
   an error. Before, MONSDA logged that all DEMUX outputs are already available
   and ran no demultiplexing.
-- Lane files next to an existing `<sample>_R1.fastq.gz` or `<sample>.fastq.gz`
-  that are not part of it (a lane that came later) are named in a `WARNING`
-  (`... exists and is used as it is, these files are ignored: ...`): delete the
-  existing file to merge all lanes. Before, an `INFO` line (`Found split files
-  for ...`) came for every paired-end or single-cell sample.
-- `FETCH` is skipped with both engines if the FASTQ files of all samples are
-  there, both files of a paired-end or single-cell sample and none empty (`All
-  SAMPLES already available, skipping FETCH process`). Before, Snakemake started
-  a FETCH workflow without jobs, and Nextflow skipped the download of a missing
-  second file. Snakemake keeps an empty file: delete it to download it again.
 
 - Options for conda and containers are recognised, see `reference/cli.md`.
   Before, `-with-conda` was added twice (Nextflow refused the run), and
