@@ -318,7 +318,8 @@ paths. A list is added with its first entry, at the comment line of its area.
   directory with links to the inputs names the steps to run again.
 - A strandedness in `SEQUENCING` the tool does not know (`paired,reverse`, or
   `paired,ISR` for countreads with Snakemake) stops MONSDA at startup. Before,
-  such a library was counted as unstranded without a message: count it again.
+  such a library was counted as unstranded without a message: count it again
+  (not for `IU` and `U`, which mean unstranded).
 
 **Tracks and peaks.**
 

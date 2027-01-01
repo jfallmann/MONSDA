@@ -104,6 +104,9 @@ Snakemake's own `--omit-from <rule>` on the command line instead of editing
   salmonalign and DTU, `ISF`/`ISR`/`SF`/`SR` for kallisto, `ISF`/`ISR` for ucsc,
   peaks, piranha, scyphy and, with Nextflow, countreads, DE, DEU, DAS. `ff` is
   for hisat2, paired-end. A word the tool does not know stops MONSDA at startup.
+  With `ff` the other steps need a `SEQUENCING` of their own (e.g.
+  `paired,unstranded`); salmon, kallisto, peaks, piranha and scyphy read the
+  strandedness of `SETTINGS`, for them set `ff` in `MAPPING` only.
 - `REFERENCE` / `ANNOTATION.GTF` / `ANNOTATION.GFF` / `INDEX` / `PREFIX` /
   `DECOY`: per-condition defaults, can be overridden per workflow step.
 - `GROUPS` / `BATCHES` / `TYPES`: optional, same length as `SAMPLES`, used
@@ -350,10 +353,12 @@ analysed together (several ChIP targets, two genomes, two experiments).
     see below), `QUANT` of DE on peaks, and with Snakemake only: `QUANT`, `PERMIT`,
     `FINDPEAKS`, `PREPROCESS`, `SOFTCLIP`, `CIRC`, `FUSION`.
 
-  Fix: equal values, or a `SET` per group of conditions. The message says so if
-  `SET` cannot help, because a comparison needs the groups of both sides. Never
-  make values equal that differ for a reason, e.g. the strandedness of two
-  libraries: ask the user, or use a config per library.
+  The message names the fixes that help. Never write a wrong `SEQUENCING` into
+  `SETTINGS` to get past the check. Equal values are right only if the libraries
+  are the same: ask the user. Otherwise a `SET` per group of conditions (not if a
+  comparison needs the groups of both sides), one `SEQUENCING` in the step for all
+  (`paired,unstranded` counts without strand, same read layout only), or the
+  entry of a condition taken out of the step.
 - **Entries a run cannot start with** stop MONSDA as well: a condition with an
   entry in a step but none with `OPTIONS` for one of its tools (not MACS; `{}`
   takes the defaults), and an empty `COUNTTOOL` (take the key out).

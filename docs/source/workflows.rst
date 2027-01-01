@@ -1938,7 +1938,8 @@ Counting and differential analyses:
   run that step again with a config it accepts.
 * A strandedness in ``SEQUENCING`` that the tool does not know, for example ``paired,reverse`` or
   ``paired,ISR`` for ``countreads`` with Snakemake, stops MONSDA at startup. Until now such a library
-  was counted as unstranded without a message. **Run the counting again** for it.
+  was counted as unstranded without a message. **Run the counting again** for it, except for ``IU``
+  and ``U``, which mean unstranded.
 
 Tracks and peaks:
 

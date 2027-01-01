@@ -536,14 +536,21 @@ of the second kind stop MONSDA at startup, before anything is generated, with a 
 
    Config invalid: COUNTING: the conditions without SET (they are analysed together) differ in
    the strandedness (T/ko: rf; T/wt: unstranded). A run of countreads takes this value once for
-   all its conditions. Please give them equal values, or a SET of their own in SETTINGS if they
-   are not to be analysed together.
+   all its conditions. If the libraries are the same, please give them equal values. If not, give
+   them a SET of their own in SETTINGS if they are not to be analysed together, or set one
+   SEQUENCING for all of them in COUNTING ('paired,unstranded' takes all of them without strand),
+   or leave a condition out: take its entry out of COUNTING.
 
 Every step and tool with such a difference has its line. MONSDA compares the values the tool gets:
 ``SEQUENCING`` as the step resolves it for a condition, from the step, ``MAPPING`` or ``SETTINGS``. A
-default next to the same value written out is no difference. The message does not advise ``SET`` if
-a comparison of DE, DEU, DAS or DTU needs the groups of both sides: a set holds for all steps, and
-each set needs the groups of every comparison.
+default next to the same value written out is no difference. A key ``comment``, as in
+``configs/template_base_commented.json``, is text at every level and not compared, and neither is a
+step that is not generated (CIRCS without ``bwa`` and FUSIONS without ``star`` in MAPPING).
+
+Do not change ``SEQUENCING`` of a library only to get past this check: it describes the library, and
+the mapping uses it as well. The message names what fits the case. It does not advise ``SET`` if a
+comparison of DE, DEU, DAS or DTU needs the groups of both sides: a set holds for all steps, and each
+set needs the groups of every comparison.
 
 .. list-table::
    :header-rows: 1
@@ -556,7 +563,8 @@ each set needs the groups of every comparison.
      - read layout (also that of ``SETTINGS``), strandedness
      - Snakemake: ``QUANT``
    * - COUNTING ``salmon``, ``kallisto``
-     - read layout and strandedness of ``SETTINGS``, not if all conditions have ``BAM`` of salmon
+     - read layout and strandedness of ``SETTINGS``, not if all conditions have ``BAM`` of
+       salmon (Snakemake: with TRIMMING only)
      - Snakemake: ``QUANT``
    * - COUNTING ``simpleaf``
      - read layout of ``SETTINGS``
@@ -587,10 +595,12 @@ each set needs the groups of every comparison.
      - strandedness. Snakemake: ``FUSION``
 
 Every other key of ``OPTIONS`` has to be the same for all conditions of a run, also one the tool
-does not read. ``salmon``, ``kallisto`` and the tools of DTU also need one ``INDEX`` and one ``DECOY``
-in ``SETTINGS``, ``simpleaf`` one ``INDEX``. The message names the engine if the run can be made with the other one, and the
-mapper if the difference depends on it. ``REFERENCE`` and ``ANNOTATION`` are in the table of the
-startup checks above.
+does not read. ``DECOY`` has to be the same for ``salmon``, ``kallisto`` and the tools of DTU, in the step
+and in ``SETTINGS``. ``INDEX`` has to be the same where the run takes a finished index from it: for the
+tools of DTU in the step and in ``SETTINGS``, for ``salmon`` and ``kallisto`` in the step and with
+Snakemake also in ``SETTINGS``, for ``simpleaf`` in the step with Nextflow. The message names the
+engine if the run can be made with the other one, and the mapper if the difference depends on it.
+``REFERENCE`` and ``ANNOTATION`` are in the table of the startup checks above.
 
 MONSDA also stops for these entries, they are no matter of a difference:
 
@@ -601,7 +611,11 @@ MONSDA also stops for these entries, they are no matter of a difference:
   ``kallisto`` ``ISF``, ``ISR``, ``SF`` and ``SR``, ``hisat2`` ``ff`` for paired-end reads. ``ISF``
   and ``ISR`` are known to ``ucsc``, ``peaks``, ``piranha`` and ``scyphy``, and with Nextflow to
   ``countreads``, DE, DEU and DAS. A word no tool knows, or a ``SEQUENCING`` that is no text,
-  is an error wherever it stands in ``SETTINGS``, ``MAPPING`` or a step of ``WORKFLOWS``.
+  is an error wherever it stands in ``SETTINGS``, ``MAPPING`` or a step of ``WORKFLOWS``. For a library
+  with ``ff`` set ``SEQUENCING`` in the other steps, e.g. ``paired,unstranded``. ``salmon``, ``kallisto``,
+  ``peaks``, ``piranha`` and ``scyphy`` read the strandedness of ``SETTINGS``: for them set ``ff`` in
+  ``MAPPING`` only. Conditions without an entry in a step are not checked for it, nor are those of DE
+  whose samples are all in ``DE.EXCLUDE``, except the first one: Snakemake takes its strandedness.
 * A condition with an entry in a step that has none with ``OPTIONS`` for one of its tools (not
   PEAKS with ``macs2`` or ``macs3``). ``"OPTIONS": {}`` takes the defaults.
 * An empty ``COUNTTOOL`` in DE, DEU, DAS or DTU. Without the key the default counts.
