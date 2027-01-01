@@ -292,6 +292,13 @@ paths. A list is added with its first entry, at the comment line of its area.
 - Snakemake, COUNTING with `kallisto` and without TRIMMING works and writes
   `<sample>_counts.gz`, as with TRIMMING. Before, it ended with an
   `InputFunctionException` before its first job.
+- COUNTING with `kallisto` gets `--fr-stranded` or `--rf-stranded` from
+  `SEQUENCING` in `SETTINGS`, paired-end and single-end, both engines. Before,
+  these libraries were counted as unstranded without an error, and have to be
+  counted again: `rf` with Snakemake, paired-end and single-end (`-rf-stranded`,
+  kallisto logs `invalid option` and goes on); `fr` and `rf` single-end reads
+  with Nextflow (salmon's `-l SF`/`-l SR`). Single-end reads need `-l` and `-s`
+  (fragment length) in `OPTIONS.QUANT`.
 
 - A condition without an entry in the section of a post-processing step is left
   out of it with a warning (`Condition <condition> has no entry for <STEP>,

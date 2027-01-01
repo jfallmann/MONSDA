@@ -6,6 +6,8 @@ are read with a dry run, which needs no tool and runs no job.
 """
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -118,6 +120,94 @@ def test_a_quantifier_without_trimming_builds_its_job_list(root, tool, mapping):
     for condition, names in SAMPLES.items():
         for name in names:
             assert f"COUNTS/{combo}{tool}/E/{condition}/{name}_counts.gz" in written
+
+
+# --- strandedness of kallisto -------------------------------------------------
+
+KALLISTO = """#!/bin/sh
+echo "$@" >> "$KALLISTO_CALLS"
+mode=$1
+while [ $# -gt 0 ]; do case $1 in -i) idx=$2;; -o) out=$2;; esac; shift; done
+if [ $mode = index ]; then touch $idx; exit 0; fi
+mkdir -p $out && touch $out/abundance.tsv $out/abundance.h5 $out/run_info.json
+"""
+
+
+def _strand_options(calls):
+    """the options of the kallisto quant calls that are about the strand or the fragment length"""
+    calls = {x.split("quant ", 1)[1] for x in calls if "quant " in x}  # a dry run can print a call twice
+    assert len(calls) == sum(map(len, SAMPLES.values())), calls
+    options = ("--fr-stranded", "--rf-stranded", "-rf-stranded", "-l", "SF", "SR", "U")
+    return {" ".join(y for y in x.split() if y in options) for x in calls}
+
+
+@pytest.mark.parametrize("layout,strand,option,trimming", [
+    ("single", ",rf", "--rf-stranded", True), ("paired", ",rf", "--rf-stranded", True),
+    ("single", ",rf", "--rf-stranded", False), ("paired", ",rf", "--rf-stranded", False),
+    # the expression is the same in all rules, see the test below
+    ("single", "", "", False), ("single", ",unstranded", "", False),
+    ("single", ",fr", "--fr-stranded", False), ("single", ",SF", "--fr-stranded", False),
+    ("single", ",ISF", "--fr-stranded", False), ("single", ",SR", "--rf-stranded", False),
+    ("single", ",ISR", "--rf-stranded", False),
+])
+def test_kallisto_gets_the_strandedness(root, layout, strand, option, trimming):
+    """kallisto warns about -rf-stranded with one dash and counts the reads as unstranded"""
+    config = _config("COUNTING", ["kallisto"], mapping=False, sequencing=layout + strand)
+    if trimming:
+        config["WORKFLOWS"] = "TRIMMING,COUNTING"
+        entry = {"trimgalore": {"OPTIONS": {"TRIM": ""}}}
+        config["TRIMMING"] = {"TOOLS": {"trimgalore": "trim_galore"}, "E": {x: entry for x in SAMPLES}}
+    for condition, names in SAMPLES.items():
+        for name in names:
+            for mate in ("_R1", "_R2") if layout == "paired" else ("",):
+                for path in (f"FASTQ/E/{condition}/{name}{mate}.fastq.gz",
+                             f"TRIMMED_FASTQ/trimgalore/E/{condition}/{name}{mate}_trimmed.fastq.gz"):
+                    if trimming or path.startswith("FASTQ"):
+                        (root / path).parent.mkdir(parents=True, exist_ok=True)
+                        (root / path).touch()
+    [job] = _generate(config, "COUNTING")
+    done = subprocess.run(
+        [sys.executable, "-m", "snakemake", "-s", job[0], "--configfile", job[1],
+         "--directory", str(root), "-j", "1", "-n", "-p"],
+        capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(REPO)},
+    )
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    assert _strand_options((done.stdout + done.stderr).splitlines()) == {option}
+
+
+def test_all_rules_of_kallisto_translate_the_strandedness_alike():
+    lines = [
+        x.strip() for name in ("kallisto.smk", "kallisto_trim.smk")
+        for x in (REPO / "workflows" / name).read_text().splitlines() if "stranded = lambda" in x]
+    assert len(lines) == 4 and len(set(lines)) == 1
+
+
+@pytest.mark.engine
+@pytest.mark.parametrize("strand,option", [
+    ("", ""), (",fr", "--fr-stranded"), (",ISR", "--rf-stranded")], ids=["none", "fr", "ISR"])
+def test_kallisto_of_nextflow_gets_the_strandedness_of_single_end_reads(
+    root, monkeypatch, strand, option
+):
+    """-l SF is an option of salmon, for kallisto -l is the length of the fragments"""
+    if not shutil.which("nextflow"):
+        pytest.skip("nextflow not on PATH")
+    (root / "bin").mkdir()
+    (root / "bin" / "kallisto").write_text(KALLISTO)
+    (root / "bin" / "kallisto").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("KALLISTO_CALLS", str(root / "calls"))
+    config = _config("COUNTING", ["kallisto"], mapping=False, sequencing="single" + strand)
+    workflow, _, options, params = _generate(config, "COUNTING", nextflow=True)[0]
+    call = ["nextflow", "run", workflow, "-ansi-log", "false", "-w", str(root / "work")]
+    for key, value in params.items():
+        call += [f"--{key}", str(value)]
+    done = subprocess.run(
+        call + shlex.split(options),
+        capture_output=True, text=True, timeout=300, cwd=root,
+        env={**os.environ, "JAVA_TOOL_OPTIONS": "-XX:-UseContainerSupport"},
+    )
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    assert _strand_options((root / "calls").read_text().splitlines()) == {option}
 
 
 # --- a condition without an entry in the step --------------------------------

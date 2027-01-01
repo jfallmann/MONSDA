@@ -36,7 +36,7 @@ if paired == 'paired':
         threads: MAXTHREAD
         params: cpara = lambda wildcards: tool_params(wildcards.file, None, config, 'COUNTING', COUNTENV)['OPTIONS'].get('QUANT', ""),
                 mapp=COUNTBIN,
-                stranded = lambda x: '--fr-stranded' if (stranded == 'fr' or stranded == 'ISF') else '-rf-stranded' if (stranded == 'rf' or stranded == 'ISR') else '',
+                stranded = lambda x: '--fr-stranded' if stranded in ('fr', 'SF', 'ISF') else '--rf-stranded' if stranded in ('rf', 'SR', 'ISR') else '',
                 linksf = lambda wildcards, output: str(os.path.abspath(output.ctsdir))
         shell: "set +euo pipefail; {params.mapp} quant -t {threads} -i {input.uidx} {params.stranded} {params.cpara} -o {output.ctsdir} {input.r1} {input.r2} &>> {log} && gzip {output.ctsdir}/abundance.tsv && ln -fs {params.linksf}/abundance.tsv.gz {output.cnts} &>> {log}"
 
@@ -52,6 +52,6 @@ else:
         threads: MAXTHREAD
         params: cpara = lambda wildcards: tool_params(wildcards.file, None, config, 'COUNTING', COUNTENV)['OPTIONS'].get('QUANT', ""),
                 mapp=COUNTBIN,
-                stranded = lambda x: '--fr-stranded' if (stranded == 'fr' or stranded == 'ISF') else '-rf-stranded' if (stranded == 'rf' or stranded == 'ISR') else '',
+                stranded = lambda x: '--fr-stranded' if stranded in ('fr', 'SF', 'ISF') else '--rf-stranded' if stranded in ('rf', 'SR', 'ISR') else '',
                 linksf = lambda wildcards, output: str(os.path.abspath(output.ctsdir))
         shell: "set +euo pipefail; {params.mapp} quant -t {threads} -i {input.uidx} {params.stranded} {params.cpara} -o {output.ctsdir} --single {input.r1} &>> {log} && gzip {output.ctsdir}/abundance.tsv && ln -fs {params.linksf}/abundance.tsv.gz {output.cnts} &>> {log}"

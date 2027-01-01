@@ -114,9 +114,9 @@ process kallisto_quant{
 
     idx = reads[0]
     if (PAIRED == 'paired'){
-        if (STRANDED == 'fr' || STRANDED == 'ISF'){
+        if (STRANDED in ['fr', 'SF', 'ISF']){
             stranded = '--fr-stranded'
-        }else if (STRANDED == 'rf' || STRANDED == 'ISR'){
+        }else if (STRANDED in ['rf', 'SR', 'ISR']){
             stranded = '--rf-stranded'
         }else{
             stranded = ''
@@ -133,12 +133,12 @@ process kallisto_quant{
         $COUNTBIN quant -t ${task.cpus} -i $idx $stranded $COUNTPARAMS -o $fn $r1 $r2 &>> $lf && gzip $of && ln -fs $oz $ol && ln -fs ${fn}/run_info.json ${fn}_run_info.json && ln -fs ${fn}/abundance.h5 ${fn}_abundance.h5
         """
     }else{
-        if (STRANDED == 'fr' || STRANDED == 'SF'){
-            stranded = '-l SF'
-        }else if (STRANDED == 'rf' || STRANDED == 'SR'){
-            stranded = '-l SR'
+        if (STRANDED in ['fr', 'SF', 'ISF']){
+            stranded = '--fr-stranded'
+        }else if (STRANDED in ['rf', 'SR', 'ISR']){
+            stranded = '--rf-stranded'
         }else{
-            stranded = '-l U'
+            stranded = ''
         }
         read = reads[1]
         fn = file(reads[1]).getSimpleName().replaceAll(/\Q_trimmed\E/,"")

@@ -1892,6 +1892,18 @@ Counting and differential analyses:
 * Snakemake, COUNTING with ``kallisto`` in a run without TRIMMING builds its job list and writes
   ``<sample>_counts.gz``, as with TRIMMING. Until now it asked for ``<sample>_counts.sf.gz``,
   which no rule writes, and ended with an ``InputFunctionException`` before its first job.
+* COUNTING with ``kallisto`` passes the strandedness of ``SEQUENCING`` in ``SETTINGS`` as
+  ``--fr-stranded`` or ``--rf-stranded`` for paired-end and single-end reads, with Snakemake and
+  with Nextflow. Until now some stranded libraries were counted as unstranded, and the run ended
+  without an error. **Run the counting with** ``kallisto`` **again for:**
+
+  * ``rf`` libraries counted with Snakemake, paired-end and single-end. MONSDA wrote
+    ``-rf-stranded``, kallisto printed ``invalid option`` into its log and went on without it.
+  * ``fr`` and ``rf`` libraries of single-end reads counted with Nextflow. MONSDA passed the
+    library types of salmon (``-l SF``, ``-l SR``), for kallisto ``-l`` is the fragment length.
+
+  Single-end reads still need the mean and the standard deviation of the fragment length, ``-l``
+  and ``-s`` in the option ``QUANT``.
 
 * A condition without an entry in the section of a postprocessing step is left out of the step,
   with a warning, and the step runs for the other conditions, with Snakemake and with Nextflow.
