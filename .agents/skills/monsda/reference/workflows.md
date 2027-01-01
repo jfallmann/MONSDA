@@ -328,6 +328,11 @@ paths. A list is added with its first entry, at the comment line of its area.
   <STEP> with <engine>: ...`). Before, the generation ended with a traceback.
 - `POSTDE` at the top level of the config stops MONSDA (`DE.POSTDE config
   invalid: ...`), it belongs to `DE.POSTDE`. Before, the block was ignored.
+- A condition without an entry in `QC`, `TRIMMING`, `MAPPING` or `DEDUP` gets
+  none of these steps. A run stops if a later step reads files of it that are
+  not on disk (`Config invalid: The condition <condition> has no entry in
+  <step>: ...`), `--save` logs a warning. Before, the post-processing waited for
+  files no step writes, or was not generated for any condition.
 
 - Options for conda and containers are recognised, see `reference/cli.md`.
   Before, `-with-conda` was added twice (Nextflow refused the run), and

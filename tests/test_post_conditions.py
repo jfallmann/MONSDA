@@ -164,6 +164,21 @@ def test_the_job_list_is_the_one_of_a_config_without_the_condition(root, step, t
     assert _dry_run(job, root) == written
 
 
+@pytest.mark.parametrize("nextflow", [False, True], ids=["snakemake", "nextflow"])
+@pytest.mark.parametrize("unmapped", list(SAMPLES))
+def test_a_condition_that_is_not_mapped_does_not_stop_the_step(root, unmapped, nextflow):
+    """The combinations of the first condition decide, without an entry in MAPPING it had none"""
+    config = _config("DE", ["edger"])
+    expected = [Path(x[0]).name for x in _generate(config, "DE", nextflow)]
+    assert len(expected) == 1
+    del config["MAPPING"]["E"][unmapped]
+    jobs = _generate(config, "DE", nextflow)
+    assert [Path(x[0]).name for x in jobs] == expected
+    if not nextflow:  # the BAMs of all conditions are in place
+        counted = {x.split("/")[-2] for x in _dry_run(jobs[0], root) if x.endswith(".counts.gz")}
+        assert counted == set(SAMPLES)
+
+
 def test_de_on_consensus_peaks_decides_itself_which_condition_it_needs():
     """mp.de_peak_conditions stops for a condition with samples to count, it must see it"""
     config = _config("DE", ["deseq2"], without=["wt"])

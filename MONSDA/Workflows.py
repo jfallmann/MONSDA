@@ -540,6 +540,215 @@ def check_tool_templates(config, nextflow=False):
         raise mu.ConfigError(msg)
 
 
+# files of a sample below the working directory, one of them is enough. Conservative:
+# what a mapper writes next to the BAM file counts as well
+_TRIMMED_FILES = tuple(
+    "TRIMMED_FASTQ/{combo}/{sample}" + x
+    for x in ("_trimmed.fastq.gz", "_R1_trimmed.fastq.gz", "_R2_trimmed.fastq.gz")
+)
+_MAPPED_FILES = tuple("MAPPED/{combo}/{sample}" + x for x in ("_mapped_*", ".*", "/*"))
+_DEDUP_FILES = ("MAPPED/{combo}/{sample}_mapped_*dedup.bam",)
+_JUNCTION_FILES = ("MAPPED/{combo}/{sample}.Chimeric.out.junction",)  # of STAR
+# post-processing tools that read the trimmed reads, always or in one of their modes
+_FASTQ_TOOLS = {
+    "COUNTING": ("salmon", "kallisto", "simpleaf"),
+    "DTU": ("drimseq", "dexseq", "spit"),
+    "FUSIONS": ("starfusion",),
+}
+# of these, the tools whose Snakemake rules link the raw reads in a run without TRIMMING. For
+# all others, and with Nextflow, the mapping does that for the conditions it is generated for
+_RAW_READ_TOOLS = ("salmon", "kallisto", "drimseq", "dexseq", "spit")
+
+
+def _condition_tools(config, step, condition):
+    """the tools the generators run a step with for a condition
+
+    All of the step, only those of SKIP_UNCONFIGURED are left out of a
+    condition without an entry for them (tool_conditions).
+    """
+    left_out = SKIP_UNCONFIGURED.get(step, ())
+    return [
+        x
+        for x in dict(step_tools(config, step))
+        if x not in left_out or _has_tool_entry(config, step, condition, x)
+    ]
+
+
+def _step_input(config, step, condition, nextflow=False):
+    """name patterns of what a step reads of the steps before it, per sample
+
+    One of the files is enough, a message names the first. Empty if it reads
+    nothing that a step of WORKFLOWS writes.
+    """
+    steps = mp.workflow_steps(config)
+    if step in ("QC", "TRIMMING"):
+        return ()
+    trimmed = _TRIMMED_FILES
+    if mp._settings_layout(config, condition)[0] in ("paired", "singlecell"):
+        trimmed = trimmed[1:] + trimmed[:1]
+    if step == "MAPPING":
+        return trimmed + _MAPPED_FILES if "TRIMMING" in steps else ()
+    tools = _condition_tools(config, step, condition)
+    if tools == ["starfusion"]:
+        entry = mu.get_from_dict(config[step], list(condition) + ["starfusion", "OPTIONS", "FASTQ"])
+        if str(entry[0] if entry else "").lower() not in ("1", "true", "yes"):
+            return _JUNCTION_FILES if "MAPPING" in steps else ()
+        if "MAPPING" in steps or "TRIMMING" in steps:
+            return trimmed
+    if tools and all(x in _FASTQ_TOOLS.get(step, ()) for x in tools):
+        linked = not nextflow and all(x in _RAW_READ_TOOLS for x in tools)
+        if "TRIMMING" in steps or ("MAPPING" in steps and not linked):
+            return trimmed + _MAPPED_FILES
+        return ()
+    if "MAPPING" not in steps:
+        return ()
+    if "DEDUP" in steps and step in ("TRACKS", "PEAKS", "DE", "DEU", "DAS"):
+        return _DEDUP_FILES
+    return _MAPPED_FILES
+
+
+def check_preprocessing_entries(config, run=True, workdir=None, nextflow=False):
+    """a condition without an entry in a pre-processing step of WORKFLOWS
+
+    The sub-workflows of QC, TRIMMING, MAPPING and DEDUP are generated per
+    condition and combination of their tools. A condition without an entry in
+    one of them has no combination, so none of these steps is generated for
+    it, while the later steps still expect its files. They can be there from
+    elsewhere: only files that are missing below workdir stop a run. QC next
+    to other steps counts, its tool is part of the combination.
+
+    Parameters
+    ----------
+    config : dict
+        the whole config
+    run : bool, optional
+        True for a run: missing files are an error. False with --save, the
+        files can still be put in place: a warning
+    workdir : str, optional
+        the directory given with -d, by default the working directory
+    nextflow : bool, optional
+        the engine of the run, a few tools read other files with Nextflow
+
+    Returns
+    -------
+    dict
+        {condition as path: {later step: the first file it misses}}
+
+    Raises
+    ------
+    ConfigError
+        with run, if a later step needs a file that is not there
+    """
+    logid = scriptname + ".Workflows_check_preprocessing_entries: "
+    steps = mp.workflow_steps(config)
+    subs = [x for x in steps if x in mp.SUB_STEPS]
+    if not [x for x in subs if x != "QC"]:
+        return dict()  # QC alone runs before the other steps, no step needs its files
+    conditions = [tuple(x) for x in mp.sequencing_keysets(config)]
+    without = {
+        x: [y for y in subs if not mp._step_has_entry(config, y, x)] for x in conditions
+    }
+    lacking = {x: y for x, y in without.items() if y}
+    if not lacking:
+        return dict()
+    # every condition with all entries has the same combinations (create_subworkflow)
+    complete = next((x for x in conditions if x not in lacking), None)
+    combos = ["*"]
+    if complete:
+        combos = mp.get_combo_name(get_combo(subs, config, [complete]))[complete]["envs"]
+
+    def runs(step, condition):
+        """True if the step is generated for the condition"""
+        return mp._step_has_entry(config, step, condition) and (
+            step != "PEAKS" or bool(_condition_tools(config, step, condition))
+        )
+
+    controls = set()
+    if "PEAKS" in steps:
+        called = [x for x in conditions if runs("PEAKS", x)]
+        called = set(mp._settings_samples(config, called, "PEAKS"))
+        users = mp._peak_control_use(config)[0]
+        controls = {x for x, ips in users.items() if called.intersection(ips)}
+
+    def missing(step, condition):
+        """the first file the step misses for the condition"""
+        samples = mp._settings_samples(config, [condition], step)
+        if not runs(step, condition):
+            # no peaks are called for it, but its samples can be the control of others
+            samples = [x for x in samples if step == "PEAKS" and x in controls]
+        patterns = _step_input(config, step, condition, nextflow)
+
+        def there(combo, sample):
+            return any(
+                glob.glob(
+                    os.path.join(
+                        glob.escape(workdir or ""),
+                        x.format(combo=combo, sample=glob.escape(sample)),
+                    )
+                )
+                for x in patterns
+            )
+
+        # ciri2 and starfusion are left out of the combinations without their mapper
+        mapper = {"CIRCS": "bwa", "FUSIONS": "star"}.get(step)
+        read = [x for x in combos if not mapper or x == "*" or mapper in x.split("-")]
+        absent = [
+            next((x for x in samples if not there(combo, x)), None)
+            for combo in (read if patterns else ())
+        ]
+        return next(
+            (patterns[0].format(combo=x, sample=y) for x, y in zip(read, absent) if y), None
+        )
+
+    ret, problems = dict(), list()
+    for condition, lacks in lacking.items():
+        name = os.sep.join(condition)
+        later = subs[subs.index(lacks[0]) + 1 :] + [x for x in steps if x in mp.POST_STEPS]
+        files = {x: missing(x, condition) for x in later}
+        ret[name] = {x: y for x, y in files.items() if y}
+        msg = (
+            f"The condition {name} has no entry in {', '.join(lacks)}: none of the steps "
+            + f"{', '.join(subs)} is generated for it."
+        )
+        if not ret[name]:
+            log.warning(logid + msg)
+            continue
+        # file -> the steps that read it, of the post-processing if it misses any: what
+        # the pre-processing reads does not help, it is not generated for the condition
+        post = any(x in mp.POST_STEPS for x in ret[name])
+        read = dict()
+        for step, path in ret[name].items():
+            if step in mp.POST_STEPS or not post:
+                read.setdefault(path, list()).append(step)
+        problems.append(
+            msg
+            + " Later steps read files of it that are not there: "
+            + "; ".join(f"{x} (read by {', '.join(y)})" for x, y in read.items())
+            + f". Please give it an entry in {', '.join(lacks)}"
+            + (", or put the files in place (relative to the working directory)." if post else ".")
+        )
+    if problems and run:
+        msg = " ".join(problems)
+        log.error(logid + msg)
+        raise mu.ConfigError(msg)
+    for msg in problems:
+        log.warning(logid + msg + " Nothing runs with --save, this can still be done.")
+    return ret
+
+
+def _combo_condition(combname, conditions):
+    """the condition whose combinations a run of a post-processing step takes
+
+    The first one that has any: a condition without an entry in a
+    pre-processing step has none (check_preprocessing_entries), the step
+    still runs for it and the others.
+    """
+    return next(
+        (x for x in list(conditions) + list(combname) if combname[x].get("envs")),
+        conditions[0],
+    )
+
+
 def _write_workflow(filepath, content):
     """Write workflow file with ORAS registry fix applied."""
     if str(filepath).endswith(".nf"):
@@ -2124,9 +2333,9 @@ def _make_post_set(
                 logid + f"No condition left for {postworkflow}{ofset}, nothing to do"
             )
             return jobs
-        # Use the envlist from the first condition; all conditions are expected to share
+        # Use the envlist of the first condition with one; all conditions are expected to share
         # the same upstream tool chain (e.g. same aligner) for cross-condition analysis
-        first_condition = all_conditions[0]
+        first_condition = _combo_condition(combname, all_conditions)
         envlist = list(combname[first_condition].get("envs"))
         log.debug(
             logid
@@ -5399,7 +5608,7 @@ def _nf_make_post_set(
         if not all_conditions:
             log.warning(logid + f"No condition left for {subwork}{ofset}, nothing to do")
             return jobs
-        first_condition = all_conditions[0]
+        first_condition = _combo_condition(combname, all_conditions)
         envlist = combname[first_condition].get("envs")
         log.debug(
             logid + f"POSTLISTS (all conditions):{all_conditions}, {subwork}, {envlist}"

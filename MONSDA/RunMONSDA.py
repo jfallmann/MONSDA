@@ -1444,6 +1444,14 @@ def main():
                 workdir=knownargs.directory,
                 nextflow=bool(knownargs.nextflow),
             )
+            # the same for the files of a condition without an entry in a
+            # pre-processing step, which is then generated for the others only
+            mw.check_preprocessing_entries(
+                config,
+                run=not knownargs.save,
+                workdir=knownargs.directory,
+                nextflow=bool(knownargs.nextflow),
+            )
         except mu.ConfigError as err:
             sys.exit("Config invalid: " + str(err))
 

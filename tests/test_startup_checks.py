@@ -152,6 +152,7 @@ def test_blanks_and_empty_entries_of_workflows_are_no_step_names(rundir, monkeyp
 
 def test_the_sections_of_the_shipped_configs_are_the_steps_they_list():
     """the comments of a tutorial config are read as MONSDA reads them, template.json is no config"""
+    import MONSDA.Workflows as mw
     from snakemake.common.configfile import load_configfile
     from snakemake.exceptions import WorkflowError
 
@@ -166,6 +167,7 @@ def test_the_sections_of_the_shipped_configs_are_the_steps_they_list():
         assert [x for x in steps if not config.get(x)] == [], path.name
         general = {"WORKFLOWS", "BINS", "MAXTHREADS", "VERSION", "SETTINGS", "comment"}
         assert set(config) - general <= set(mp.KNOWN_STEPS), path.name
+        assert mw.check_preprocessing_entries(config) == {}, path.name
     assert unreadable == ["template.json"]
 
 
@@ -396,6 +398,254 @@ def test_a_condition_without_entry_that_is_not_compared_is_no_error(rundir, monk
     config["DE"].pop("COUNTON")
     config["WORKFLOWS"] = "MAPPING"
     mp.check_compared_groups(config)
+
+
+# --- a condition without an entry in a pre-processing step --------------------
+
+
+def _touch(root, *paths):
+    for path in paths:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).touch()
+
+
+def _ko_mapped(config, combo="bwa-picard", ending="_mapped_sorted_unique_dedup.bam"):
+    return [
+        f"MAPPED/{combo}/Ecoli/KO/{x}{ending}" for x in config["SETTINGS"]["Ecoli"]["KO"]["SAMPLES"]
+    ]
+
+
+def _ko_without(*steps):
+    def mutate(config):
+        for step in steps:
+            del config[step]["Ecoli"]["KO"]
+    return mutate
+
+
+@pytest.mark.parametrize("step", ["MAPPING", "DEDUP"])
+@pytest.mark.parametrize("args", [(), ("--nextflow",), ("--save",), ("--nextflow", "--save")])
+def test_a_condition_that_is_not_mapped_stops_a_run_and_is_a_warning_with_save(
+    rundir, monkeypatch, caplog, tree_paths, args, step
+):
+    with caplog.at_level("WARNING"):
+        message, reached = _start(rundir, monkeypatch, _config(_ko_without(step)), *args)
+    text = (
+        f"The condition Ecoli/KO has no entry in {step}: none of the steps MAPPING, DEDUP is "
+        "generated for it. Later steps read files of it that are not there: "
+        "MAPPED/bwa-picard/Ecoli/KO/KO_ip1_mapped_*dedup.bam (read by PEAKS, DE). "
+        f"Please give it an entry in {step}")
+    save = "--save" in args
+    assert reached == save
+    assert message is None if save else message.startswith("Config invalid: " + text)
+    assert len(_records(caplog, "WARNING" if save else "ERROR", text)) == 1
+
+
+def test_mapped_files_in_the_directory_of_the_run_are_enough(
+    rundir, tmp_path_factory, monkeypatch, caplog, tree_paths
+):
+    config = _config(_ko_without("MAPPING", "DEDUP"))
+    files = _ko_mapped(config)
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    monkeypatch.chdir(elsewhere)
+    _touch(elsewhere, *files)
+    _touch(rundir, *files[:-1])
+    message, reached = _start(rundir, monkeypatch, config)
+    assert not reached and "KO_input2_mapped_*dedup.bam (read by PEAKS, DE)" in message
+    _touch(rundir, files[-1])
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert _start(rundir, monkeypatch, config) == (None, True)
+    assert len(_records(caplog, "WARNING", "none of the steps MAPPING, DEDUP is generated for it")) == 1
+
+
+def test_only_files_that_a_later_step_reads_are_needed(rundir, tree_paths):
+    import MONSDA.Workflows as mw
+
+    def missing(config):
+        return mw.check_preprocessing_entries(config, run=False)
+
+    bam = "MAPPED/bwa-picard/Ecoli/KO/KO_ip1_mapped_*"
+    # no later step has an entry for the condition, only the step before has one
+    assert missing(_config(_ko_without("MAPPING", "DEDUP", "PEAKS", "DE"))) == {"Ecoli/KO": {}}
+    assert missing(_config(_ko_without("MAPPING", "PEAKS", "DE"))) == {"Ecoli/KO": {"DEDUP": bam}}
+    assert missing(_config(_ko_without("DEDUP", "PEAKS", "DE"))) == {"Ecoli/KO": {}}
+    # no peaks are called for it, but one of its samples is the control of another condition
+    config = _config(_ko_without("MAPPING", "DEDUP", "PEAKS", "DE"))
+    config["PEAKS"]["COMPARABLE"]["WT_ip1"] = "KO_input1"
+    assert missing(config) == {"Ecoli/KO": {"PEAKS": bam.replace("ip1", "input1") + "dedup.bam"}}
+
+    # a mapper reads the trimmed reads, a quantifier too if TRIMMING is part of the run
+    config = _config(_ko_without("PEAKS", "DE"))
+    entry = {"trimgalore": {"OPTIONS": {"TRIM": ""}}}
+    config.update(
+        WORKFLOWS="TRIMMING,MAPPING",
+        TRIMMING={"TOOLS": {"trimgalore": "trim_galore"}, "Ecoli": {"WT": entry}})
+    trimmed = "TRIMMED_FASTQ/trimgalore-bwa/Ecoli/KO/KO_ip1_trimmed.fastq.gz"
+    assert missing(config) == {"Ecoli/KO": {"MAPPING": trimmed}}
+    config["COUNTING"] = {
+        "TOOLS": {"salmon": "salmon"}, "Ecoli": {x: {"salmon": {"OPTIONS": {}}} for x in ("WT", "KO")}}
+    config["WORKFLOWS"] = "TRIMMING,COUNTING"
+    assert missing(config) == {"Ecoli/KO": {"COUNTING": trimmed.replace("-bwa", "")}}
+    for sample in config["SETTINGS"]["Ecoli"]["KO"]["SAMPLES"]:
+        _touch(rundir, f"TRIMMED_FASTQ/trimgalore/Ecoli/KO/{sample}_R1_trimmed.fastq.gz")
+    assert missing(config) == {"Ecoli/KO": {}}
+    del config["MAPPING"]["Ecoli"]["KO"]
+    config["WORKFLOWS"] = "MAPPING,COUNTING"
+    assert missing(config) == {"Ecoli/KO": {}}
+    config["COUNTING"]["TOOLS"] = {"countreads": "featureCounts"}
+    assert missing(config) == {"Ecoli/KO": {"COUNTING": bam.replace("-picard", "")}}
+
+    # the tool of QC next to other steps is part of the combination, QC alone is not
+    config.update(WORKFLOWS="QC,COUNTING", QC={"TOOLS": {"fastqc": "fastqc"}, "Ecoli": {}})
+    assert missing(config) == {}
+
+
+@pytest.mark.parametrize("step,tool,binary,snakemake,nextflow", [
+    ("COUNTING", "salmon", "salmon", False, True),
+    ("COUNTING", "kallisto", "kallisto", False, True),
+    ("COUNTING", "simpleaf", "simpleaf", True, True),
+    ("DTU", "dexseq", "DEXSeq", False, True),
+])
+def test_without_trimming_the_mapping_links_the_reads_for_the_tools_that_read_them(
+    rundir, tree_paths, step, tool, binary, snakemake, nextflow
+):
+    """only the Snakemake rules of salmon, kallisto and DTU link the raw reads themselves"""
+    import MONSDA.Workflows as mw
+
+    config = _config(_ko_without("MAPPING"))
+    config["WORKFLOWS"] = f"MAPPING,{step}"
+    config["MAPPING"] = {"TOOLS": {"star": "STAR"}, "Ecoli": {"WT": {"star": {"OPTIONS": {}}}}}
+    config[step] = {"TOOLS": {tool: binary}, "Ecoli": {x: {tool: {"OPTIONS": {}}} for x in ("WT", "KO")}}
+    for engine, needed in ((False, snakemake), (True, nextflow)):
+        missing = mw.check_preprocessing_entries(config, run=False, nextflow=engine)
+        assert bool(missing["Ecoli/KO"]) == needed
+    for sample in config["SETTINGS"]["Ecoli"]["KO"]["SAMPLES"]:
+        _touch(rundir, f"TRIMMED_FASTQ/star/Ecoli/KO/{sample}_trimmed.fastq.gz")
+    assert mw.check_preprocessing_entries(config, run=False, nextflow=True) == {"Ecoli/KO": {}}
+
+
+def test_the_tools_the_generators_run_for_a_condition_decide_what_it_needs(
+    rundir, monkeypatch, tree_paths
+):
+    import MONSDA.Workflows as mw
+
+    config = _config(_ko_without("MAPPING"))
+    # countreads runs for every condition of COUNTING, also for one with an entry for salmon only
+    config["WORKFLOWS"] = "MAPPING,COUNTING"
+    config["COUNTING"] = {
+        "TOOLS": {"countreads": "featureCounts", "salmon": "salmon"},
+        "Ecoli": {"WT": {"countreads": {}, "salmon": {}}, "KO": {"salmon": {"OPTIONS": {}}}}}
+    bam = "MAPPED/bwa/Ecoli/KO/KO_ip1_mapped_*"
+    assert mw.check_preprocessing_entries(config, run=False) == {"Ecoli/KO": {"COUNTING": bam}}
+    # ciri2 is left out of a combination without bwa
+    config["WORKFLOWS"] = "MAPPING,CIRCS"
+    config["CIRCS"] = {"TOOLS": {"ciri2": "CIRI2"}, "Ecoli": {x: {"ciri2": {}} for x in ("WT", "KO")}}
+    assert mw.check_preprocessing_entries(config, run=False) == {"Ecoli/KO": {"CIRCS": bam}}
+    config["MAPPING"] = {"TOOLS": {"star": "STAR"}, "Ecoli": {"WT": {"star": {"OPTIONS": {}}}}}
+    assert mw.check_preprocessing_entries(config, run=False) == {"Ecoli/KO": {}}
+
+
+@pytest.mark.parametrize("steps", ["MAPPING,FUSIONS", "TRIMMING,MAPPING,FUSIONS"])
+@pytest.mark.parametrize("nextflow", [False, True], ids=["snakemake", "nextflow"])
+def test_starfusion_reads_the_junctions_of_star_or_the_reads(rundir, tree_paths, steps, nextflow):
+    import MONSDA.Workflows as mw
+
+    def missing():
+        return mw.check_preprocessing_entries(config, run=False, nextflow=nextflow)["Ecoli/KO"]
+
+    config = _config(_ko_without("MAPPING"))
+    config["MAPPING"] = {"TOOLS": {"star": "STAR"}, "Ecoli": {"WT": {"star": {"OPTIONS": {}}}}}
+    options = {"OPTIONS": {}}
+    config["FUSIONS"] = {
+        "TOOLS": {"starfusion": "STAR-Fusion"}, "Ecoli": {x: {"starfusion": options} for x in ("WT", "KO")}}
+    entry = {"trimgalore": {"OPTIONS": {"TRIM": ""}}}
+    config["TRIMMING"] = {"TOOLS": {"trimgalore": "trim_galore"}, "Ecoli": {"WT": entry, "KO": entry}}
+    config["WORKFLOWS"] = steps
+    combo = "trimgalore-star" if "TRIMMING" in steps else "star"
+    reads = [f"TRIMMED_FASTQ/{combo}/Ecoli/KO/{x}_trimmed.fastq.gz"
+             for x in config["SETTINGS"]["Ecoli"]["KO"]["SAMPLES"]]
+    junctions = _ko_mapped(config, combo, ".Chimeric.out.junction")
+    _touch(rundir, *reads, *_ko_mapped(config, combo, "_mapped_sorted.bam"))
+    assert missing() == {"FUSIONS": junctions[0]}
+    _touch(rundir, *junctions)
+    assert missing() == {}
+    options["OPTIONS"]["FASTQ"] = "True"
+    assert missing() == {}
+    for path in reads + _ko_mapped(config, combo, "_mapped_sorted.bam"):
+        (rundir / path).unlink()
+    assert missing() == {"FUSIONS": reads[0]}
+
+
+def test_the_message_names_the_first_mate_of_paired_end_reads(rundir, tree_paths):
+    import MONSDA.Workflows as mw
+
+    config = _config(_ko_without("MAPPING"))
+    config["SETTINGS"]["Ecoli"]["KO"]["SEQUENCING"] = "paired,rf"
+    config["WORKFLOWS"] = "MAPPING,COUNTING"
+    config["COUNTING"] = {
+        "TOOLS": {"simpleaf": "simpleaf"}, "Ecoli": {x: {"simpleaf": {"OPTIONS": {}}} for x in ("WT", "KO")}}
+    assert mw.check_preprocessing_entries(config, run=False) == {
+        "Ecoli/KO": {"COUNTING": "TRIMMED_FASTQ/bwa/Ecoli/KO/KO_ip1_R1_trimmed.fastq.gz"}}
+
+
+@pytest.mark.parametrize("tools,own,needed", [
+    ({"countreads": "featureCounts"}, ("salmon", "salmon"), False),
+    (None, ("salmon", "salmon"), False),
+    ({"salmon": "salmon"}, ("countreads", "featureCounts"), True),
+    ({"countreads": "featureCounts"}, ("salmon", ""), True),
+], ids=["salmon", "salmon-without-tools", "countreads", "no-binary"])
+def test_postenv_of_the_conditions_overrules_tools(rundir, tree_paths, tools, own, needed):
+    import MONSDA.Workflows as mw
+
+    config = _config(_ko_without("MAPPING"))
+    config["WORKFLOWS"] = "MAPPING,COUNTING"
+    entry = {"POSTENV": own[0], "POSTBIN": own[1], own[0]: {"OPTIONS": {}}}
+    config["COUNTING"] = {"Ecoli": {"WT": entry, "KO": entry}}
+    if tools:
+        config["COUNTING"]["TOOLS"] = tools
+    bam = {"COUNTING": "MAPPED/bwa/Ecoli/KO/KO_ip1_mapped_*"}
+    assert mw.check_preprocessing_entries(config, run=False) == {"Ecoli/KO": bam if needed else {}}
+
+
+def test_a_condition_without_a_macs_tool_of_the_run_is_not_called(rundir, tree_paths):
+    import MONSDA.Workflows as mw
+
+    config = _config(_ko_without("MAPPING", "DEDUP", "DE"))
+    [tool] = config["PEAKS"]["TOOLS"]
+    entry = config["PEAKS"]["Ecoli"]["KO"]
+    entry["macs2" if tool == "macs3" else "macs3"] = entry.pop(tool)
+    assert mw.check_preprocessing_entries(config, run=False) == {"Ecoli/KO": {}}
+
+
+@pytest.mark.parametrize("steps,advice", [
+    ("TRIMMING,MAPPING", "Please give it an entry in TRIMMING."),
+    ("TRIMMING,MAPPING,PEAKS", "Please give it an entry in TRIMMING, or put the files in place "
+                               "(relative to the working directory)."),
+])
+def test_files_in_place_are_only_advised_if_the_post_processing_reads_them(
+    rundir, monkeypatch, tree_paths, steps, advice
+):
+    """the steps before it are not generated for the condition, with or without its files"""
+    config = _config()
+    config.update(WORKFLOWS=steps, TRIMMING={
+        "TOOLS": {"trimgalore": "trim_galore"},
+        "Ecoli": {"WT": {"trimgalore": {"OPTIONS": {"TRIM": ""}}}}})
+    message, reached = _start(rundir, monkeypatch, config)
+    assert not reached and message.endswith(advice)
+
+
+def test_the_files_of_every_combination_of_tools_are_needed(rundir, tree_paths):
+    """but for the steps whose tools run for the combination with one mapper only"""
+    import MONSDA.Workflows as mw
+
+    config = _config(_ko_without("MAPPING"))
+    config["MAPPING"]["TOOLS"]["star"] = "STAR"
+    config["MAPPING"]["Ecoli"]["WT"]["star"] = {"OPTIONS": {}}
+    config["WORKFLOWS"] = "MAPPING,PEAKS,FUSIONS"
+    config["FUSIONS"] = {"TOOLS": {"starfusion": "STAR-Fusion"}, "Ecoli": {"KO": {"starfusion": {}}}}
+    _touch(rundir, *_ko_mapped(config, "star", ".Chimeric.out.junction"))
+    missing = mw.check_preprocessing_entries(config, run=False)
+    assert missing == {"Ecoli/KO": {"PEAKS": "MAPPED/bwa/Ecoli/KO/KO_ip1_mapped_*"}}
 
 
 # --- an IP sample without control --------------------------------------------

@@ -137,6 +137,17 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   reads the reference next to the index, and the index of another reference path is not the one
   of this run. The check does not look at the outputs, so a directory in which everything is
   done stops as well if a file the config names was removed.
+* ``QC``, ``TRIMMING``, ``MAPPING`` and ``DEDUP`` need an entry for every condition. Without one
+  in a step of 'WORKFLOWS', none of these steps is generated for the condition, also not those
+  that have an entry. A later step still reads its files: if they are not below the working
+  directory either, for example from an earlier run, a run stops with ``Config invalid: The
+  condition <condition> has no entry in <step>: ... Later steps read files of it that are not
+  there: <file> (read by <steps>). ...``. The same text is a ``WARNING`` with ``--save``. If
+  the files are there, or no later step has an entry for the condition, a ``WARNING`` says
+  that nothing is generated for it. The files are those of the combination of tools of the
+  run, ``MAPPED/<combination>/<condition>/<sample>_mapped_*``, or the trimmed reads in
+  ``TRIMMED_FASTQ`` for a step that reads these. The check does not look at the results of the
+  later steps: a condition whose results are there, but not its mapped files, stops a run as well.
 * A comparison of DE, DEU, DAS or DTU that names a group which only conditions without an entry in
   the step have stops MONSDA, in a run and with ``--save``, with ``Config invalid: <STEP>: the
   comparison <name> of <STEP>.COMPARABLE names the group <group>. The condition(s) ... have no

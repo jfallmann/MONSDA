@@ -237,8 +237,12 @@ Each step listed in `WORKFLOWS` needs:
   warning. For `DE` on consensus peaks only a condition without samples to
   count can be left out. A comparison of `DE`, `DEU`, `DAS` or `DTU` that names
   a group only such conditions have, or less than two groups left without
-  `COMPARABLE`, stops MONSDA at startup. The steps before (`QC`, `TRIMMING`,
-  `MAPPING`, `DEDUP`) need an entry for every condition.
+  `COMPARABLE`, stops MONSDA at startup.
+- The steps before (`QC`, `TRIMMING`, `MAPPING`, `DEDUP`) need an entry for
+  every condition: without one in a single step, none of them is generated for
+  the condition. A run stops at startup if a later step reads files of it that
+  are not on disk, `--save` logs a warning. Results of the later step that are
+  there already do not count.
 
 ## Analysis sets (`SET` in `SETTINGS`)
 
