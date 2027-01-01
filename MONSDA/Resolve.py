@@ -92,6 +92,7 @@ ALL = "*"
 LAYOUT = ("paired", "stranded")
 RAWLAYOUT = ("rawpaired", "rawstranded")
 _FIELDS = LAYOUT + RAWLAYOUT + ("ip",)
+_INDEX = ("decoy", "index")
 # tools that read of the strandedness only whether the reads are flipped, and the values that do
 _FLIPPING = ("ucsc", "peaks", "piranha", "scyphy")
 _FLIPPED = ("rf", "ISR")
@@ -107,8 +108,10 @@ _DEFAULTS = {
 }
 
 
-def _row(smk=(), nf=(), unread=()) -> dict:
-    return {"smk": tuple(smk), "nf": tuple(nf), "unread": tuple(unread)}
+def _row(smk=(), nf=(), unread=(), index=()) -> dict:
+    """a row of TOOL_KEYS, index: what of _INDEX the tool reads, most tools read neither"""
+    unread = tuple(unread) + tuple(x for x in _INDEX if x not in index)
+    return {"smk": tuple(smk), "nf": tuple(nf), "unread": unread}
 
 
 _QUANT = ("options.QUANT",)
@@ -116,6 +119,7 @@ _UCSC = ("options.UCSC", "options.TRACKS")
 _CLIP = ("options.FINDPEAKS", "options.PREPROCESS")
 # tools that count with featureCounts or quantify for a model of all samples
 _MODEL = _row(smk=_QUANT, unread=RAWLAYOUT + ("ip",))
+_DTU = _row(smk=_QUANT, unread=RAWLAYOUT + ("ip",), index=_INDEX)
 # the MACS chain resolves layout and options per sample: macs2.nf and macs3.nf read
 # the options of the condition (sample_params), the other templates of the chain
 # (filter, QC, consensus, IDR, summary) get theirs per sample in their own parameters
@@ -124,7 +128,8 @@ _CLIPCALLER = _row(smk=_CLIP, unread=LAYOUT + ("rawpaired",))
 
 # What the templates of a tool do with the keys of a condition, per step and tool.
 # The keys are those of a condition in the map of resolve_run ("paired", "stranded",
-# "rawpaired", "rawstranded", "ip", "options.<KEY>") and "annotation" and "features".
+# "rawpaired", "rawstranded", "ip", "options.<KEY>") and those of the run ("annotation",
+# "features", "decoy", "index").
 #   "smk", "nf": the keys the templates of that engine resolve per sample (ALL: every
 #                key). Conditions of a run can differ in them.
 #   "unread":    the keys the tool does not read in any engine. They are not compared.
@@ -137,9 +142,12 @@ TOOL_KEYS = {
     "COUNTING": {
         # featureCounts with the layout of the step, the FASTQ counts with that of SETTINGS
         "countreads": _row(smk=_QUANT, unread=("rawstranded", "ip")),
-        "salmon": _row(smk=_QUANT, unread=LAYOUT + ("ip", "features")),
-        "kallisto": _row(smk=_QUANT, unread=LAYOUT + ("ip", "features")),
-        "simpleaf": _row(smk=_QUANT, unread=LAYOUT + ("rawstranded", "ip", "features")),
+        "salmon": _row(smk=_QUANT, unread=LAYOUT + ("ip", "features"), index=_INDEX),
+        "kallisto": _row(smk=_QUANT, unread=LAYOUT + ("ip", "features"), index=_INDEX),
+        # the header of Snakemake looks for no INDEX for simpleaf, see _index
+        "simpleaf": _row(
+            smk=_QUANT, unread=LAYOUT + ("rawstranded", "ip", "features"), index=("index",)
+        ),
         "alevinfry": _row(
             smk=_QUANT + ("options.PERMIT",), unread=RAWLAYOUT + ("ip", "features")
         ),
@@ -158,7 +166,7 @@ TOOL_KEYS = {
     "DE": {"deseq2": _MODEL, "edger": _MODEL},
     "DEU": {"dexseq": _MODEL, "edger": _MODEL},
     "DAS": {"diego": _MODEL, "edger": _MODEL},
-    "DTU": {"dexseq": _MODEL, "drimseq": _MODEL, "spit": _MODEL},
+    "DTU": {"dexseq": _DTU, "drimseq": _DTU, "spit": _DTU},
     "CIRCS": {"ciri2": _row(smk=("options.CIRC",), unread=LAYOUT + RAWLAYOUT + ("ip",))},
     "FUSIONS": {
         "starfusion": _row(smk=("options.FUSION",), unread=LAYOUT + ("rawstranded", "ip"))
@@ -179,7 +187,7 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     - DE on consensus peaks takes the read layout per sample from the PEAKS
       run, in both engines also QUANT, and reads no annotation.
     - DE, DEU and DAS read no layout when no condition counts with
-      featureCounts.
+      featureCounts, DTU no DECOY and INDEX when none counts with salmon.
     - STAR-Fusion reads the layout of the FASTQ files in FASTQ mode only.
     - ucsc reads the read layout only for an rf library, to flip the reads by
       mate.
@@ -196,17 +204,17 @@ def tool_keys(config: dict, run: Run, engine: str, cond: dict) -> tuple:
     """
     if engine not in ENGINES:
         raise ValueError(f"engine has to be one of {', '.join(ENGINES)}, got {engine!r}")
-    row = TOOL_KEYS.get(run.step, {}).get(run.tool) or _row()
+    row = TOOL_KEYS.get(run.step, {}).get(run.tool) or _row(index=_INDEX)
     per_sample, unread = set(row[engine]), set(row["unread"])
     options = [x["options"] for x in cond.values()]
     if _on_peaks(config, run):
         # DEPEAKS of Nextflow (nf_de_peaks) holds both per sample
         per_sample.update(LAYOUT + _QUANT)
         unread.add("annotation")
-    elif run.step in ("DE", "DEU", "DAS") and all(
-        x.get("COUNTTOOL") and x["COUNTTOOL"] != "featureCounts" for x in options
+    elif run.step in _COUNTTOOL and all(
+        x.get("COUNTTOOL") not in (None, "", _COUNTTOOL[run.step]) for x in options
     ):
-        unread.update(LAYOUT)
+        unread.update(_INDEX if run.step == "DTU" else LAYOUT)
     if (run.step, run.tool) == ("FUSIONS", "starfusion") and not any(
         _effective(run, engine, "options.FASTQ", x.get("FASTQ")) for x in options
     ):
@@ -343,6 +351,31 @@ def _features(config: dict, condition):
     )
 
 
+def _decoy(config: dict, run: Run, condition):
+    """DECOY of the entry of the tool, else of the condition, else of SETTINGS for the tool"""
+    value, _ = mp._step_level(
+        config, run.step, condition, run.tool, "DECOY", ("tool", "condition")
+    )
+    if value and not mu.dict_inst(value):
+        return value
+    return _node(config, "SETTINGS", list(condition) + ["DECOY"]).get(run.tool)
+
+
+def _index(config: dict, run: Run, condition, engine: str):
+    """INDEX, a finished index: that of the condition in the step, else of SETTINGS
+
+    As the generators look it up: for COUNTING Nextflow leaves the one of
+    SETTINGS to the mapper, and Snakemake reads none for simpleaf.
+    """
+    sections = [run.step, "SETTINGS"]
+    if run.step == "COUNTING" and engine == "nf":
+        sections = [run.step]
+    elif run.tool == "simpleaf":
+        sections = []
+    values = [_node(config, x, condition).get("INDEX") for x in sections]
+    return next((x for x in values if x), None)
+
+
 def _once(config: dict, run: Run, cond: dict, engine: str) -> dict:
     """{key: {condition: value}} of what the run takes once, for the conditions it compares"""
     per_sample, unread = tool_keys(config, run, engine, cond)
@@ -351,6 +384,8 @@ def _once(config: dict, run: Run, cond: dict, engine: str) -> dict:
     for name, condition in compared.items():
         ref, anno = mp.step_reference(config, run.step, condition, run.tool)
         got = {"reference": ref, "annotation": anno}
+        got["decoy"] = _decoy(config, run, condition)
+        got["index"] = _index(config, run, condition, engine)
         if run.step == "COUNTING":
             got["features"] = _features(config, condition)
         if ALL not in per_sample:
@@ -394,6 +429,8 @@ _KEY_NAMES = {
     "reference": "REFERENCE",
     "annotation": "ANNOTATION",
     "features": "FEATURES",
+    "decoy": "DECOY",
+    "index": "INDEX",
 }
 
 
@@ -451,8 +488,9 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
         ``run``: what holds for the whole run, written after all its
         conditions agree. ``reference`` and ``annotation`` (mp.step_reference,
         the values of the config, not made absolute; no ``annotation`` where
-        the step reads none), ``features`` (COUNTING, where the tool reads
-        them) and ``options``, the keys of OPTIONS the tool takes once, as
+        the step reads none), ``features`` (COUNTING), ``decoy`` and
+        ``index`` (salmon, kallisto, simpleaf, DTU), each where the tool reads
+        it, and ``options``, the keys of OPTIONS the tool takes once, as
         the first condition that sets a key writes it: an option without a
         value or with other white space is no difference.
 
@@ -493,7 +531,8 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
         raise mu.ConfigError(_differences(run, mapper, engine, differing))
     # as written by the first condition that sets the key
     once = {k: max(v.values(), key=lambda x: (x is not None, bool(x))) for k, v in once.items()}
-    whole = {k: once[k] for k in ("reference", "annotation", "features") if k in once}
+    keys = ("reference", "annotation", "features") + _INDEX
+    whole = {k: once[k] for k in keys if k in once}
     whole["options"] = {
         k.split(".", 1)[1]: v for k, v in once.items() if k.startswith("options.")
     }
