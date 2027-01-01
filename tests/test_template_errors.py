@@ -213,3 +213,41 @@ def test_piranha_with_a_few_reads_finds_no_peaks_and_any_other_error_stops(tmp_p
     warning = "WARNING: too few reads in s_prepeak.bed.gz for Piranha, no peaks"
     assert (warning in (tmp_path / "log").read_text()) == (stops is False)
     assert bool(_gz(tmp_path / "peak.bed.gz")) == (stops is None)
+
+
+@pytest.mark.parametrize("tool", ["bowtie2", "hisat2"])
+def test_no_index_is_built_from_a_damaged_genome_file(tmp_path, run, tool):
+    builder = tmp_path / "bin" / f"{tool}-build"
+    builder.write_text('#!/usr/bin/env bash\ntouch built\n')
+    builder.chmod(0o755)
+    cmd = _smk_shell(
+        f"{tool}.smk", "generate_index", threads=1, log="log", input=SimpleNamespace(fa="genome.fa.gz"),
+        output=SimpleNamespace(idx="idx", uidx="uidx", tmp="tmp.fa", idxfile="idxfile"),
+        params=SimpleNamespace(indexer=tool, ipara="", lnkidx="uidx", pref="pref"))
+    data = gzip.compress(os.urandom(5000).hex().encode())
+    for content, stops in ((data[:3000], True), (data, False)):
+        (tmp_path / "genome.fa.gz").write_bytes(content)
+        result = run(cmd, "")
+        assert (result.returncode != 0) == stops, result.stderr
+        assert (tmp_path / "built").exists() != stops
+
+
+@pytest.mark.parametrize("rule", ["count_fastq", "count_trimmed_fastq"])
+@pytest.mark.parametrize("damaged", ["r1", "r2"])
+def test_reads_of_a_damaged_file_are_not_counted(tmp_path, run, rule, damaged):
+    data = gzip.compress(b"".join(b"@r\n%s\n+\nI\n" % os.urandom(8).hex().encode() for _ in range(500)))
+    cmd = _smk_shell("countreads.smk", rule, log="log", input=SimpleNamespace(r1="r1.gz", r2="r2.gz"),
+                     output=SimpleNamespace(r1="r1.count", r2="r2.count"))
+    for read in ("r1", "r2"):
+        (tmp_path / f"{read}.gz").write_bytes(data[:3000] if read == damaged else data)
+    assert run(cmd, "").returncode != 0
+    (tmp_path / f"{damaged}.gz").write_bytes(data)
+    assert run(cmd, "").returncode == 0
+    assert [(tmp_path / f"{read}.count").read_text() for read in ("r1", "r2")] == ["500\n"] * 2
+
+
+def test_no_loop_with_several_commands_stands_before_an_and():
+    """bash ignores the error of a command in such a loop, whatever stands before it."""
+    for path in _templates("smk") + _templates("nf"):
+        found = re.search(r"\bdo\b(?:(?!\bdone\b)[^;\n])*;(?:(?!\bdone\b)[^\n])*;\s*done\b[^;|\n]*(?:&&|\|\|)", path.read_text())
+        assert not found, (path.name, found.group(0))

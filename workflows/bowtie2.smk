@@ -19,7 +19,7 @@ rule generate_index:
             ipara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'MAPPING', MAPPERENV)['OPTIONS'].get('INDEX', ""),
             lnkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0])),
             pref = PREFIX
-    shell:  "if [[ -f \"{output.idxfile}\" ]]; then ln -fs {params.lnkidx} {output.idx} && mkdir -p {output.uidx} && touch {output.tmp} {output.idxfile} && echo \"Found bowtie2 index, continue with mapping\" ; else zcat {input.fa} > {output.tmp} && mkdir -p {output.uidx} ;{params.indexer}-build {params.ipara} --threads {threads} {output.tmp} {output.uidx}/{params.pref} 2> {log} && ln -fs {params.lnkidx} {output.idx} && touch {output.uidx} && touch {output.idxfile};fi"
+    shell:  "if [[ -f \"{output.idxfile}\" ]]; then ln -fs {params.lnkidx} {output.idx} && mkdir -p {output.uidx} && touch {output.tmp} {output.idxfile} && echo \"Found bowtie2 index, continue with mapping\" ; else zcat {input.fa} > {output.tmp} && mkdir -p {output.uidx} && {params.indexer}-build {params.ipara} --threads {threads} {output.tmp} {output.uidx}/{params.pref} 2> {log} && ln -fs {params.lnkidx} {output.idx} && touch {output.uidx} && touch {output.idxfile};fi"
 
 # NOTE: unlike hisat2, bowtie2 has no --rna-strandness/stranded-protocol flag,
 # so MAPPING_STRANDED is intentionally unused here.
