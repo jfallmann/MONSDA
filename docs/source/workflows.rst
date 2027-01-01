@@ -253,7 +253,10 @@ This workflow step can be run as preprocessing step if none of the processing wo
   +---------------------------+--------------------------------------------------------------------+--------+--------+------------------------------------------------------------------------+-----------+--------------+
   | RustQC (includes MULTIQC) | High-performance RNA-seq QC suite with MultiQC-compatible outputs. | rustqc | rustqc | `rustqc <https://github.com/seqeralabs/RustQC>`_                       | BAM       | TEXT/TSV/LOG |
   +---------------------------+--------------------------------------------------------------------+--------+--------+------------------------------------------------------------------------+-----------+--------------+
-  
+
+RastQC (ENV and BIN ``rastqc``, includes MULTIQC) can take the place of FASTQC, its results have the
+same names. Use one of the two in a config: a run with both stops, also if they belong to different
+conditions.
 
 PROCESSING
 ==========
@@ -1885,7 +1888,9 @@ Quality control:
   this workflow``).
 * Snakemake, QC with ``fastqc`` and ``rustqc`` together: FastQC runs as well. In v1.4.0 to v1.6.3 a
   run with MAPPING had no FastQC job, its ``QC`` directory has no ``*_fastqc.zip`` and its report
-  only RustQC. A new run in the same directory adds them. Nextflow was not affected.
+  only RustQC. A new run in the same directory adds them. With Nextflow FastQC had its jobs.
+* Nextflow, QC with TRIMMING and without MAPPING or DEDUP runs. In v1.5.0 to v1.6.3 it stopped in
+  MultiQC, ``LOGS/<combination>/<condition>`` did not exist.
 * Nextflow, QC with ``rastqc`` runs. Since v1.5.0, its first version, every workflow with it ended
   with ``Unexpected character: '$'``.
 * Nextflow, QC with ``umitools``, ``umicollapse`` or ``fgumi`` in DEDUP: the FASTQ files with the
@@ -1895,9 +1900,12 @@ Quality control:
 * QC with TRIMMING: the MultiQC report has the FastQC results of the raw and of the trimmed reads, in
   rows of their own (``<sample>_R1`` and ``<sample>_R1_trimmed``). Since v1.5.0 both had one name, and
   the report showed only one of the two. The FastQC files were not affected, a new report is enough.
-  With Nextflow the report also has the results of the trimming tool.
-* QC with ``rustqc`` alone and without MAPPING is left out with a warning, and the other steps run.
-  Until now both engines stopped with an error.
+* QC with TRIMMING by ``trimgalore``: the MultiQC report has a section ``Trim Galore`` with all samples.
+  In v1.5.1 to v1.6.3, which run Trim Galore 2, its results were missing. With Nextflow the results of
+  ``cutadapt`` are in the report as well, as with Snakemake.
+* ``rustqc`` as the only QC tool of a run with TRIMMING or DEDUP and without MAPPING is left out with a
+  warning, TRIMMING and the UMI extraction of DEDUP run. Until now both engines stopped with an error.
+  DEDUP with ``picard`` needs MAPPING.
 * A run with QC as its only step has the same MultiQC report with both engines: limited to the tools
   of the run, sample names without the file ending, and ``versions.txt`` next to it. Nextflow reads
   the option ``MULTI`` of ``rastqc``, and the paths of Snakemake have no ``///`` any more.
@@ -1955,9 +1963,9 @@ Counting and differential analyses:
   way stops MONSDA at startup, see :ref:`config-startup-checks`.
 * Nextflow, summary report: ``REPORTS/SUMMARY/SUMMARY.html`` is written after every run of DE, DEU,
   DAS or DTU, and it shows its figures. Until now the run ended without an error and without a
-  report if there was no figure or no ``.tsv.gz`` table, as after a run of DIEGO alone. A report that
-  was written named its figures without their directory and came without its style sheets and
-  scripts (``SUMMARY_files``): a browser shows it without figures and tabs.
+  report if there was no figure or no ``.tsv.gz`` table. A report that was written named its figures
+  without their directory and came without its style sheets and scripts (``SUMMARY_files``): a browser
+  shows it without figures and tabs.
 
 Tracks and peaks:
 
