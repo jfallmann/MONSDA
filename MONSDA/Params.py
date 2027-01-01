@@ -371,16 +371,19 @@ def _configured_samples(search: str, config: dict) -> list:
     )
 
 
+def _fastq_paths(directory: str) -> list:
+    """List all FASTQ files of one directory, sorted."""
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        names = []
+    return [os.path.join(directory, n) for n in names if n.endswith(".fastq.gz")]
+
+
 def _fastq_dir_files(directory: str, cache: dict) -> list:
     """List the merged-preferring FASTQ files of one directory, cached per call."""
     if directory not in cache:
-        try:
-            names = sorted(os.listdir(directory))
-        except OSError:
-            names = []
-        cache[directory] = _filter_lane_files_when_merged_exists(
-            [os.path.join(directory, n) for n in names if n.endswith(".fastq.gz")]
-        )
+        cache[directory] = _filter_lane_files_when_merged_exists(_fastq_paths(directory))
     return cache[directory]
 
 
@@ -796,34 +799,37 @@ def prepare_lane_split_fastqs(config: dict, max_workers: Optional[int] = None) -
             if "paired" in sequencing or "singlecell" in sequencing
             else ["1"]
         )
+        # matched does not name the lane files next to a merged file, the warning does
+        sample_dir = os.path.dirname(next(iter(matched)))
         by_sample = defaultdict(list)
-        for path, sample in matched.items():
+        for path, sample in _match_configured_samples(_fastq_paths(sample_dir), samples).items():
             by_sample[sample].append(path)
         for sample in samples:
-            if sample not in by_sample:
-                continue
-            sample_dir = os.path.dirname(by_sample[sample][0])
             for read in reads:
-                candidates = []
-                for path in by_sample[sample]:
-                    parsed = _parse_fastq_name(path, sample)
-                    if parsed and parsed.read == int(read):
-                        candidates.append(path)
-                if not candidates:
-                    continue
                 if "paired" in sequencing or "singlecell" in sequencing:
                     target = os.path.join(sample_dir, f"{sample}_R{read}.fastq.gz")
                 else:
                     target = os.path.join(sample_dir, f"{sample}.fastq.gz")
+                candidates = []
+                for path in by_sample[sample]:
+                    parsed = _parse_fastq_name(path, sample)
+                    if parsed and parsed.read == int(read) and path != target:
+                        candidates.append(path)
+                if not candidates:
+                    continue
                 if target in targets:
                     continue
                 targets.add(target)
                 if os.path.exists(target):
-                    log.info(
-                        logid
-                        + f"Found split files for {sample} R{read}, but target already exists: {target} (keeping existing file)"
-                    )
+                    # a merged file is as large as its parts together
+                    if os.path.getsize(target) != sum(map(os.path.getsize, candidates)):
+                        log.warning(
+                            logid
+                            + f"{target} exists and is used as it is, these files are ignored: "
+                            + ", ".join(sorted(map(os.path.basename, candidates)))
+                        )
                     continue
+                candidates = _filter_lane_files_when_merged_exists(candidates)
                 log.info(
                     logid
                     + f"Concatenating {len(candidates)} split files into {target}"

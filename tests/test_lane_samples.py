@@ -1,6 +1,7 @@
 import glob
 import gzip
 import json
+import logging
 import os
 import re
 import shutil
@@ -176,6 +177,31 @@ def test_prepare_existing_canonical_wins(fastq_cwd):
     assert mp.prepare_lane_split_fastqs(cfg) == 0
     assert {p.name: p.read_bytes() for p in fastq.iterdir()} == before
     assert mp.get_samples(cfg) == ["Test/S1_R1", "Test/S1_R2"]
+
+
+def test_prepare_warns_only_about_files_it_ignores(fastq_cwd, caplog):
+    fastq = fastq_cwd / "FASTQ" / "Test"
+    cfg = _settings(["S1"])
+
+    def lines():
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            mp.prepare_lane_split_fastqs(cfg)
+        return [(x.levelname, x.getMessage().split(": ", 1)[1]) for x in caplog.records]
+
+    _write_fastq(fastq, "S1_R1.fastq.gz", "final\n")
+    _write_fastq(fastq, "S1_L001_R2.fastq.gz", "lane 1\n")
+    _write_fastq(fastq, "S1_L002_R2.fastq.gz", "lane 2\n")
+    assert [x for x, _ in lines()] == ["INFO", "INFO"]  # R2 is merged, nothing about R1
+    assert lines() == []  # the lanes are in the merged file
+    _write_fastq(fastq, "S1_L003_R2.fastq.gz", "lane 3\n")
+    assert lines() == [
+        (
+            "WARNING",
+            "FASTQ/Test/S1_R2.fastq.gz exists and is used as it is, these files are ignored: "
+            "S1_L001_R2.fastq.gz, S1_L002_R2.fastq.gz, S1_L003_R2.fastq.gz",
+        )
+    ]
 
 
 def test_prepare_does_not_cross_sample_prefixes(fastq_cwd):
