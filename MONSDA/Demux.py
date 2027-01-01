@@ -833,7 +833,7 @@ stop_if_failed() {
 start_check() {
     failed=""; k=0
     for f in "$@"; do
-        k=$((k + 1))
+        k=$((k + 1)); : > "$out/check.$k"; : > "$out/check.$k.names"
         {
             (set -o pipefail; read_names "$f" "$out/check.$k" | md5sum > "$out/check.$k.names") ||
                 echo "is missing, cut off or damaged after $(head -n 1 "$out/check.$k") reads" >> "$out/check.$k"
@@ -854,7 +854,9 @@ finish_check() {
     for f in "$@"; do
         k=$((k + 1)); n=$(head -n 1 "$out/check.$k"); problem=$(sed 1d "$out/check.$k" | tail -n 1); names=$(cat "$out/check.$k.names")
         rm -f "$out/check.$k" "$out/check.$k.names"
-        if [ -z "$problem" ] && [ "$n" -eq 0 ]; then problem="has no reads"; fi
+        case "$n" in ''|*[!0-9]*) names="";; esac
+        if [ -z "$names" ]; then problem="could not be checked, awk or md5sum did not run to the end"
+        elif [ -z "$problem" ] && [ "$n" -eq 0 ]; then problem="has no reads"; fi
         if [ -n "$problem" ]; then pool_error "$f $problem"; fi
         if [ "$n" != "${reads:-$n}" ]; then uneven=yes; fi
         if [ "$names" != "${order:-$names}" ] && [ -z "$other$ignore_names" ]; then other=$f; fi

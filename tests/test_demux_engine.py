@@ -523,6 +523,16 @@ def test_sound_inputs_pass_the_check(demux_dir):
     assert sorted(os.listdir("out")) == ["S1.R1.fq.gz", "log"]
 
 
+@pytest.mark.parametrize("program", ["awk", "md5sum"])
+def test_check_that_could_not_run_is_an_error(demux_dir, program):
+    """A killed awk or md5sum (no memory left) gives no result, that is no sound input."""
+    for path in INPUTS:
+        _write(path, RECORDS)
+    (demux_dir / "stubs" / program).write_text("#!/bin/sh\nkill -9 $$\n")
+    (demux_dir / "stubs" / program).chmod(0o755)
+    _fails(_check_inputs(INPUTS), r"RAW/p_R1.fastq.gz could not be checked, awk or md5sum did not run to the end")
+
+
 def test_names_of_another_kind_need_an_option(demux_dir):
     """Mates that are named in another way, or a UMI in one of the names, can not be told from another order."""
     def check(**options):
