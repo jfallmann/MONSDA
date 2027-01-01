@@ -3,7 +3,8 @@ keydict = sub_dict(tool_params(SAMPLES[0], None, config, 'COUNTING', COUNTENV)['
 keydict["REF"] = REFERENCE
 keydict["DECOY"] = DECOY
 keydict["ENV"] = COUNTENV
-keydict["ANNOTATION"] = ANNOTATION
+# ANNOTATION as the config has it, like REFERENCE, and not the absolute path header.smk makes of it
+keydict["ANNOTATION"] = XANNO or ANNO.get('GTF') or ANNO.get('GFF')
 unik = get_dict_hash(keydict)
 
 rule themall:
