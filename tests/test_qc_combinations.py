@@ -124,14 +124,25 @@ def test_nextflow_compiles_the_workflow(root, case):
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
 
 
-@pytest.mark.parametrize("sequencing,reads", [("paired", "--in1 {}_R1.fastq.gz --in2 {}_R2.fastq.gz "), ("single", "-i {}.fastq.gz ")])
-def test_snakemake_gives_fastp_its_options_and_keeps_its_reports(root, sequencing, reads):
-    [command] = _commands(root, "smk", "QC,TRIMMING", "rastqc", "", sequencing, "fastp", "--length_required 40")
+def _trim_calls(root, tool, sequencing, trim):
+    """the shell commands of a dry run with Snakemake that have the options of TRIM"""
+    [command] = _commands(root, "smk", "QC,TRIMMING", "rastqc", "", sequencing, tool, trim)
     done = subprocess.run(re.sub(r" --(conda-frontend|software-deployment-method) conda", "", command) + " -n",
                           shell=True, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(REPO)})
-    calls = re.findall(r"^Shell command: (fastp .*)$", done.stdout, re.M)
+    calls = re.findall(rf"^Shell command: (.* {trim}.*)$", done.stdout, re.M)
     assert len(calls) == 2, done.stdout[-3000:] + done.stderr[-3000:]
-    for sample, call in zip(("S1", "S2"), sorted(calls, key=lambda x: "/S2" in x)):
+    return sorted(calls, key=lambda x: "/S2" in x)
+
+
+@pytest.mark.parametrize("sequencing", ["paired", "single"])
+@pytest.mark.parametrize("tool", sorted(x.stem for x in (REPO / "workflows").glob("*.smk") if "'TRIM'" in x.read_text()))
+def test_snakemake_gives_each_trimming_tool_its_options(root, tool, sequencing):
+    _trim_calls(root, tool, sequencing, "--length_required 40")
+
+
+@pytest.mark.parametrize("sequencing,reads", [("paired", "--in1 {}_R1.fastq.gz --in2 {}_R2.fastq.gz "), ("single", "-i {}.fastq.gz ")])
+def test_snakemake_gives_fastp_its_reads_and_keeps_its_reports(root, sequencing, reads):
+    for sample, call in zip(("S1", "S2"), _trim_calls(root, "fastp", sequencing, "--length_required 40")):
         assert reads.replace("{}", f"FASTQ/Test/{sample}") in call
         out = f"TRIMMED_FASTQ/rastqc-fastp/Test/{sample}_fastp"
         log = f"LOGS/rastqc-fastp/Test/{sample}/TRIMMING/fastp/trim.log"
