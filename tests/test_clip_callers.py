@@ -1,14 +1,23 @@
-"""The CLIP peak callers peaks, piranha and scyphy: the shell text of their rules, in both engines."""
+"""The CLIP peak callers peaks, piranha and scyphy: the shell text of their rules in both engines,
+and a run of both engines with the Perl and Python scripts of MONSDA and fakes for the other tools."""
 
 import gzip
+import os
+import re
+import shutil
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from test_template_errors import WORKFLOWS, _gz, _scripts, _smk_shell
+pytest.importorskip("snakemake.utils")
 
-CALLERS = ["peaks", "piranha", "scyphy"]
+import test_analysis_sets as tas  # noqa: E402
+from test_analysis_sets_nf import _jobs  # noqa: E402
+from test_annotatebed_names import _perl  # noqa: E402
+from test_de_peaks_nf_run import _nextflow, _snakemake  # noqa: E402
+from test_template_errors import WORKFLOWS, _gz, _scripts, _smk_shell  # noqa: E402
 
 # What bedtools bamtobed prints for a fragment of an RNA of the plus strand: a mate has the suffix
 # /1 or /2, a single-end read has none
@@ -27,25 +36,25 @@ def _bash(script, cwd):
     return result
 
 
-def _nf_script(tool, process, number=0, **values):
-    """A script of a process, its variables filled by name."""
-    script = [x for name, x in _scripts(WORKFLOWS / f"{tool}.nf") if name == process][number]
+def _nf_script(template, process, **values):
+    """The script of a process, its variables filled by name."""
+    script, = (x for name, x in _scripts(WORKFLOWS / template) if name == process)
     for name, value in dict({"{task.cpus}": 1, "{sortmem}": 1}, **values).items():
         script = script.replace(f"${name}", str(value))
     return script
 
 
 @pytest.mark.parametrize("layout,stranded", READS)
-@pytest.mark.parametrize("engine", ["smk", "nf"])
-@pytest.mark.parametrize("tool", CALLERS)
-def test_reads_get_the_strand_of_the_rna(tmp_path, tool, engine, layout, stranded):
+@pytest.mark.parametrize("template", ["peaks.smk", "piranha.smk", "scyphy.smk", "clippeaks.nf"])
+def test_reads_get_the_strand_of_the_rna(tmp_path, template, layout, stranded):
     (tmp_path / "TMP").mkdir()
     (tmp_path / "reads").write_text(READS[layout, stranded])
-    if engine == "smk":
-        script = _smk_shell(f"{tool}.smk", "BamToBed", int(stranded == "rf"), input=["r.bam"], output=["r.bed.gz"],
-                            log="log", params=SimpleNamespace(sortmem=1))[-1]
+    if template == "clippeaks.nf":
+        mates = re.search(r"def mates = STRANDED in \['rf', 'ISR'\] \? '(.*?)' : '(.*?)'", (WORKFLOWS / template).read_text())
+        script = _nf_script(template, "BamToBed", bam="r.bam", oz="r.bed.gz", ol="log", mates=mates.group(1 if stranded == "rf" else 2))
     else:
-        script = _nf_script(tool, "BamToBed", int(stranded != "rf"), bam="r.bam", fo="r.bed.gz", ol="log")
+        script = _smk_shell(template, "BamToBed", int(stranded == "rf"), input=["r.bam"], output=["r.bed.gz"],
+                            log="log", params=SimpleNamespace(sortmem=1))[-1]
     _bash("bedtools(){ cat reads; }; " + script, tmp_path)
     assert {x.split("\t")[5] for x in _gz(tmp_path / "r.bed.gz").splitlines()} == {"+"}
 
@@ -64,8 +73,8 @@ def test_every_peak_of_piranha_is_kept(tmp_path, engine):
             params=SimpleNamespace(peak="Piranha", ppara="", sortmem=1),
             output=SimpleNamespace(peak="peak.bed.gz", srt="srt.tmp", found="found.tmp"))[-1]
     else:
-        script = _nf_script("piranha", "FindPeaks", PEAKSBIN="Piranha", PEAKSPARAMS="", bed="pre.bed.gz",
-                            of="peak.bed.gz", ol="log")
+        script = _nf_script("piranha.nf", "FindPeaks", PEAKSBIN="Piranha", PEAKSPARAMS="", pre="pre.bed.gz",
+                            oz="peak.bed.gz", ol="log")
     _bash("Piranha(){ cat peaks; }; " + script, tmp_path)
     assert _gz(tmp_path / "peak.bed.gz") == peaks
 
@@ -99,3 +108,104 @@ def test_a_pin_the_tools_need_is_kept(env, pin, reason):
     """An environment that solves is not enough: with other versions of these the tool does not start."""
     pins = (WORKFLOWS.parent / "envs" / f"{env}.yaml").read_text().splitlines()
     assert f"  - {pin}" in pins, reason
+
+
+# A BAM of these tests holds the lines bedtools bamtobed prints for it
+FAKES = {
+    "samtools": """#!/usr/bin/env bash
+case $1 in
+    faidx) awk '/^>/{name = substr($1, 2); next} {print name "\\t" length($0) "\\t6\\t50\\t51"}' "$2" > "$2.fai";;
+    sort) while [[ $1 != -o ]]; do shift; done; cat > "$2";;
+    index) touch "$2.bai";;
+esac
+""",
+    "bedtools": """#!/usr/bin/env python3
+import collections, gzip, sys
+tool, args = sys.argv[1], dict(zip(sys.argv[2:], sys.argv[3:]))
+if tool == "bamtobed":
+    print(open(args["-i"]).read(), end="")
+elif tool == "genomecov":
+    depth = collections.Counter()
+    for chrom, start, end, _name, _score, strand in (x.split() for x in gzip.open(args["-i"], "rt")):
+        depth.update((chrom, pos) for pos in range(int(start), int(end)) if strand == args["-strand"])
+    for (chrom, pos), reads in sorted(depth.items()):
+        print(chrom, pos, pos + 1, reads, sep="\\t")
+elif tool == "getfasta":
+    genome = dict(x.split()[:2] for x in open(args["-fi"]).read().split(">")[1:])
+    with open(args["-fo"], "w") as out:
+        for chrom, start, end, name in (x.split()[:4] for x in open(args["-bed"])):
+            print(name, genome[chrom][int(start):int(end)], sep="\\t", file=out)
+""",
+    "Piranha": """#!/usr/bin/env bash
+cut -f1-6 "${@: -1}" | sed 's/$/\\t0.01/'
+""",
+    # like the real one it stops at an empty file
+    "bedGraphToBigWig": """#!/usr/bin/env bash
+[[ -s $1 ]] && cp "$1" "$3"
+""",
+}
+
+
+def _left(root):
+    """What a run leaves: path -> lines. Of a log and of the hub file, which is named after the
+    last track written, only the name. Nextflow has a log of its own for each track of the reads,
+    Snakemake makes them with those of the peaks."""
+    found = {}
+    for path in sorted(root.glob("*/**/*")):
+        name = str(path.relative_to(root))
+        if path.is_file() and re.match("BED/|PEAKS/|TRACKS/|MAPPED/|LOGS/.*/PEAKS/.*(?<!_mapped)_sorted", name):
+            if name.endswith((".log", "hub.txt")):
+                found[name] = None
+            else:
+                found[name] = sorted((_gz(path) if name.endswith(".gz") else path.read_text(errors="replace")).splitlines())
+    return found
+
+
+@pytest.mark.engine
+@pytest.mark.parametrize("tool,ip", [("piranha", "iCLIP"), ("scyphy", "")])
+def test_both_engines_leave_the_same_files(tmp_path, monkeypatch, tree_paths, tool, ip):
+    """Two conditions with a sample of the same name, and a BAM without reads."""
+    perl = Path(_perl())
+    bindir = tmp_path / "bin"
+    shutil.copytree(WORKFLOWS.parent / "scripts", tmp_path / "scripts")
+    (tmp_path / "scripts/Analysis/RemoveSoftClip.py").write_text("import sys\nprint(open(sys.argv[sys.argv.index('-b') + 1]).read(), end='')\n")
+    bindir.mkdir()
+    for name, text in FAKES.items():
+        (bindir / name).write_text(text)
+        (bindir / name).chmod(0o755)
+    # bc comes with the Perl of envs/perl.yaml
+    for name in ("perl", "bc"):
+        if (perl.parent / name).exists():
+            (bindir / name).symlink_to(perl.parent / name)
+    config = tas.cfg()
+    config["BINS"] = str(tmp_path / "scripts")
+    config["PEAKS"] = {"TOOLS": {tool: "Piranha"}, "ANNOTATION": "GENOMES/ref.gtf.gz", tas.ID: {}}
+    for cond, settings in ((x, config["SETTINGS"][tas.ID][x]) for x in ("wt", "ko")):
+        settings.update(SAMPLES=["ip1"], GROUPS=[cond], SEQUENCING="single,rf", **({"IP": ip} if ip else {}))
+        config["PEAKS"][tas.ID][cond] = {tool: {"OPTIONS": {"PREPROCESS": "", "FINDPEAKS": "", "SOFTCLIP": ""}}}
+    left = {}
+    for engine, run in (("smk", _snakemake), ("nf", _nextflow)):
+        root = tmp_path / engine
+        tas._fastq(root, monkeypatch, config)
+        (root / "GENOMES").mkdir()
+        with gzip.open(root / "GENOMES/ref.fa.gz", "wt") as handle:
+            handle.write(">chr1\n" + "ACGGT" * 200 + "\n")
+        with gzip.open(root / "GENOMES/ref.gtf.gz", "wt") as handle:
+            handle.write('chr1\tx\tgene\t101\t300\t.\t-\t.\tgene_id "geneA"; gene_name "A";\n')
+        for cond, start in (("wt", 150), ("ko", 400)):
+            reads = "".join(f"chr1\t{start + i % 3}\t{start + 30 + i % 3}\tr{i}\t60\t{'+-'[i % 4 == 0]}\n" for i in range(40))
+            for bamtype, text in (("sorted", reads), ("sorted_unique", reads if cond == "wt" else "")):
+                bam = root / f"MAPPED/star/{tas.ID}/{cond}/ip1_mapped_{bamtype}.bam"
+                bam.parent.mkdir(parents=True, exist_ok=True)
+                bam.write_text(text)
+                bam.with_suffix(".bam.bai").touch()
+        job, = _jobs(config, "PEAKS", engine)
+        done = run(root, bindir, job)
+        assert done.returncode == 0, done.stdout + done.stderr
+        left[engine] = _left(root)
+    assert sorted(left["nf"]) == sorted(left["smk"])
+    for name, content in left["smk"].items():
+        assert left["nf"][name] == content, name
+    for cond, bamtype, peaks in (("wt", "sorted", True), ("ko", "sorted", True), ("ko", "sorted_unique", False)):
+        for name in ("peak", "peak_seq", "peak_anno"):
+            assert bool(left["nf"][f"PEAKS/star/{tool}/{tas.ID}/{cond}/ip1_{name}_{bamtype}.bed.gz"]) == peaks, (cond, name, bamtype)
