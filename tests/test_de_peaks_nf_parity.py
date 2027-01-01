@@ -226,7 +226,8 @@ SCRIPTS = {
     ]),
     "create_summary_snippet": ("\\$(dirname ${oo}) ", "", [
         ("{params.bins}", "${BINS}"),
-        ("{params.abspathfiles}", "${fl}"),
+        ("{input}", "${results}"),
+        ("{combo}", "${SCOMBO}"),
         ("{output}", "${oo}"),
         ("{DEENV}", "${DEENV}"),
         ("{log}", "${ol}"),
@@ -521,40 +522,20 @@ def test_filter_reads_and_writes_the_tables_of_the_rule(tool):
 
 
 @pytest.mark.parametrize("tool", TOOLS)
-def test_snippet_names_the_inputs_of_the_rule(tool):
-    """The rule hands RmdCreator.py the absolute paths of its inputs, the results in the
-    run directory. The process names the same files where they are published and waits for
-    the tasks that write them."""
+def test_snippet_gets_the_results_and_the_filtered_tables(tool):
+    """The rule names its declared inputs, RmdCreator.py finds the other files the R script
+    wrote next to them. The process gets all of them, both name them below --dir."""
     name, _filtered = RUN[tool]
     rule = pk._smk_rule(_smk(tool), "create_summary_snippet")
     process = pk._nf_process(_nf(tool), "create_summary_snippet")
-    workflow = _workflow(tool)
-    inputs = []
-    for line in _section(rule, "input").splitlines():
-        line = line.strip().rstrip(",")
-        if not line or line.startswith("#"):
-            continue
-        found = re.fullmatch(r"rules\.(\w+)\.(?:output|input)\.(\w+)", line)
-        assert found, line
-        inputs.append(found.groups())
-    names = [x[1] for x in inputs]
-    assert names[-1 if tool == "deseq2" else -4] == "session"
-    assert {x[0] for x in inputs} == ({name, "themall"} if tool == "deseq2" else {name, "filter_significant"})
-    quoted = ", ".join(f"'{x}'" for x in names)
-    assert f"reported = de_target_files(targets, [{quoted}])" in workflow
-    assert "tuple([files: reported], found)" in workflow
-    if tool == "deseq2":
-        # the filtered tables are commented out in the rule
-        assert "# rules.filter_significant.output.sig," in rule
-        assert "create_summary_snippet(run_deseq2.out.declared.map{ found ->" in workflow
-    else:
-        assert ("create_summary_snippet(run_edger.out.declared.combine(filter_significant.out.sig.combine("
-                "filter_significant.out.sig_d).combine(filter_significant.out.sig_u)).map{ found ->") in workflow
-    assert "abspathfiles = lambda w, input: [os.path.abspath(x) for x in input]" in rule
-    assert "def top = workflow.workDir.parent" in process
-    assert "def fl = meta.files.collect{ entry -> \"${top}/${entry}\" }.join(' ')" in process
-    assert "tuple val(meta), path(results, stageAs: 'results/?/*')" in process
-    assert "return names.collect{ name -> targets[name] }.flatten()" in _function(tool, "def de_target_files(targets, names){")
+    given = re.findall(r"rules\.(\w+)\.(?:output|input)\.(\w+)", _section(rule, "input"))
+    assert {x for x in given if x[0] == "filter_significant"} == {("filter_significant", x) for x in ("sig", "sig_d", "sig_u")}
+    assert "session" in [x[1] for x in given]
+    assert "#" not in _section(rule, "input")
+    assert (f"create_summary_snippet({name}.out.tables.concat({name}.out.figures, {name}.out.session, "
+            + ", ".join(f"filter_significant.out.{x}" for x in ("sig", "sig_d", "sig_u")) + ").collect())") in _workflow(tool)
+    assert "--files {input} --dir DE/{combo} --output" in rule
+    assert "--files ${results} --dir DE/${SCOMBO} --output" in process
 
 
 # --------------------------------------------------------------------------- #
@@ -659,12 +640,12 @@ def test_settings_come_from_params_py(tool):
         "prepare_count_table": ["reps", "samples", "type"],
         "RUN": ["compare", "declared", "depara", "dir", RUN[tool][1], "type"],
         "filter_significant": ["lfc", "pv", "sig", "sig_d", "sig_u", "tbl"],
-        "create_summary_snippet": ["files"],
+        "create_summary_snippet": [],
     }
     for name in PROCESSES:
         process = pk._nf_process(_nf(tool), RUN[tool][0] if name == "RUN" else name)
         assert sorted(set(re.findall(r"\bmeta\.(\w+)", process))) == used[name], name
-        assert "val(meta)" in process, name
+        assert ("val(meta)" in process) == bool(used[name]), name
         for lookup in ("get_always", "de_peak_meta", "de_count_meta", "de_targets", "params."):
             assert lookup not in process, (name, lookup)
         assert not re.search(r"\bde\.", process), name

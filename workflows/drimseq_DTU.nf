@@ -28,7 +28,7 @@ PCOMBO = get_always('COMBO') ?: 'none'
 
 //DTU PROCESSES
 
-include { salmon_quant; decompress_annotation_dtu; decompress_genome_dtu; oarfish_dtu_quant; create_summary_snippet; terminus_collapse } from "dtu_base.nf"
+include { salmon_quant; decompress_annotation_dtu; decompress_genome_dtu; oarfish_dtu_quant; filter_significant_dtu; create_summary_snippet; terminus_collapse } from "dtu_base.nf"
 
 process salmon_idx{
     conda "$COUNTENV"+".yaml"
@@ -100,7 +100,7 @@ process run_drimseq{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf("_table") > 0)      "DTU/${SCOMBO}/Tables/${file(filename).getName()}"                
-        else if (filename.indexOf("_figure") > 0)      "DTU/${SCOMBO}/Figures/${file(filename).getName()}" 
+        else if (filename.indexOf("_figure") > 0 || filename.indexOf("_list_") > 0)      "DTU/${SCOMBO}/Figures/${file(filename).getName()}" 
         else if (filename.indexOf(".html") > 0)      "DTU/${SCOMBO}/drimseqReport_${COMBO}_${DTUCOMP}/${file(filename).getName()}"
         else if (filename.indexOf("SESSION") > 0)      "DTU/${SCOMBO}/${file(filename).getName()}"                     
         else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DTU/drimseq/run_drimseq.log"
@@ -114,6 +114,7 @@ process run_drimseq{
     output:
     path "*_table*", emit: tbls
     path "*_figure*", emit: figs, optional:true
+    path "*_list_*", emit: lists
     path "*.html", emit: html, optional:true
     path "*SESSION.gz", emit: session
     path "log", emit: log
@@ -201,11 +202,13 @@ workflow DTU{
         dtucounts = quantcounts
     }
     run_drimseq(dtucounts.collect(), prepare_dtu_annotation.out.anno, annofile)
-    create_summary_snippet(run_drimseq.out.tbls.concat(run_drimseq.out.figs.concat(run_drimseq.out.session)).collect())
+    filter_significant_dtu(run_drimseq.out.tbls, 'adj_pvalue')
+    create_summary_snippet(run_drimseq.out.tbls.concat(filter_significant_dtu.out.sigtbls, run_drimseq.out.figs, run_drimseq.out.lists, run_drimseq.out.session).collect())
     collect_drimseq(run_drimseq.out.tbls.collect().concat(create_summary_snippet.out.snps.collect()))
 
     emit:
     tbls = run_drimseq.out.tbls
+    sigtbls = filter_significant_dtu.out.sigtbls
     figs = run_drimseq.out.figs
     snps = create_summary_snippet.out.snps
 }

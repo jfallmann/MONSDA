@@ -948,40 +948,6 @@ def test_skipped_condition_is_named_once(tmp_path, monkeypatch, caplog):
 # --------------------------------------------------------------------------- #
 
 
-def test_summary_collects_the_snippets_in_a_fixed_order(tmp_path, monkeypatch):
-    """The snippets were taken in the order the file system lists them and each one was put
-    in front of the others of its step: the tabs of tools and sets came mixed, in an order
-    that could differ between two runs of the same config."""
-    monkeypatch.chdir(tmp_path)
-    names = {"star": ["edger_DE-tau", "deseq2_DE-sigma", "dexseq_DEU", "edger_DE-sigma", "deseq2_DE-tau"],
-             "hisat2": ["deseq2_DE-sigma"]}
-    for combo, snippets in names.items():
-        for name in snippets:
-            step = "Differential Exon Usage" if name.endswith("DEU") else "Differential Gene Expression"
-            snippet = tmp_path / "REPORTS/SUMMARY/RmdSnippets" / combo / f"{name}.Rmd"
-            snippet.parent.mkdir(parents=True, exist_ok=True)
-            snippet.write_text(f"# {step} {{.tabset}} \n\n## {name} {combo}\n\ntext of {name}\n")
-    # the Nextflow templates name their files without the directory, the rules with it
-    with open(tmp_path / "REPORTS/SUMMARY/RmdSnippets/star/dexseq_DEU.Rmd", "a") as snippet:
-        snippet.write("DEU_X_star_a-vs-b_table_results.tsv.gz\nfig.1 <- 'DEU_X_star_a-vs-b_figure_MA.png'\n"
-                      "fig.1 <- '/run/DEU/star/dexseq_DEU/Figures/DEU_X_star_a-vs-b_figure_MA.png'\n")
-    lines = "".join(mw._summary_snippets(["header\n"], ["star", "hisat2", "star"]))
-    assert lines.startswith("header\n")
-    headings = [x[2:].strip() for x in lines.splitlines() if x.startswith("# ") or x.startswith("## ")]
-    assert headings == [
-        "Differential Gene Expression {.tabset}", "deseq2_DE-sigma hisat2", "deseq2_DE-sigma star",
-        "deseq2_DE-tau star", "edger_DE-sigma star", "edger_DE-tau star",
-        "Differential Exon Usage {.tabset}", "dexseq_DEU star",
-    ]
-    assert lines.count("text of ") == 6
-    results = tmp_path / "DEU/star/dexseq_DEU"
-    assert lines.splitlines()[-3:] == [
-        f"{results}/Tables/DEU_X_star_a-vs-b_table_results.tsv.gz",
-        f"fig.1 <- '{results}/Figures/DEU_X_star_a-vs-b_figure_MA.png'",
-        "fig.1 <- '/run/DEU/star/dexseq_DEU/Figures/DEU_X_star_a-vs-b_figure_MA.png'",
-    ]
-
-
 def test_summary_snippet_of_every_template_lies_below_the_directory_of_the_set():
     """{combo} ends with <tool>-<set>, {scombo} is the same for all sets: a snippet path built
     from {scombo} is one file for all sets of a step (dexseq_DEU.smk did that)."""
@@ -996,7 +962,7 @@ def test_summary_snippet_of_every_template_lies_below_the_directory_of_the_set()
         assert len(lines) == 1 and '"REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd"' in lines[0], (name, lines)
 
 
-@pytest.mark.parametrize("name,heading", [("deseq2_DE-sigma", "## DESEQ2 sigma  {.tabset}"), ("deseq2_DE", "## DESEQ2  {.tabset}")])
+@pytest.mark.parametrize("name,heading", [("deseq2_DE-sigma", "## DESEQ2 sigma {.tabset}"), ("deseq2_DE", "## DESEQ2 {.tabset}")])
 def test_summary_snippet_names_the_set(tmp_path, name, heading):
     """The set is a heading of its own next to the tool: one report, a tab per set."""
     files = [
@@ -1006,36 +972,10 @@ def test_summary_snippet_names_the_set(tmp_path, name, heading):
     out = tmp_path / "RmdSnippets" / "star" / f"{name}.Rmd"
     script = REPO / "scripts" / "Analysis" / "RmdCreator.py"
     done = subprocess.run(
-        [sys.executable, str(script), "--files", *files, "--output", str(out), "--env", "deseq2_DE"],
+        [sys.executable, str(script), "--files", *files, "--dir", f"DE/star/{name}", "--output", str(out), "--env", "deseq2_DE"],
         cwd=tmp_path, capture_output=True, text=True,
     )
     assert done.returncode == 0 and out.is_file(), done.stderr
     lines = out.read_text().splitlines()
     assert heading in [x.rstrip() for x in lines], lines[:6]
     assert lines[0].startswith("# Differential Gene Expression")
-
-
-def test_summary_snippet_shows_the_full_result_table(tmp_path):
-    """The Sig, SigDOWN and SigUP tables of a comparison have the name of the full table
-    ("results"): the last file of --files won, the edgeR rule lists SigUP last."""
-    tables = "/x/DE/star/edger_DE/Tables"
-    name = "DE_EDGER_star_wt-vs-ko_table_results.tsv.gz"
-    files = [f"{tables}/{prefix}{name}" for prefix in ("", "Sig_", "SigDOWN_", "SigUP_")]
-    out = tmp_path / "RmdSnippets" / "star" / "edger_DE.Rmd"
-    script = REPO / "scripts" / "Analysis" / "RmdCreator.py"
-    for order in (files, files[::-1]):
-        done = subprocess.run(
-            [sys.executable, str(script), "--files", *order, "--output", str(out), "--env", "edger_DE"],
-            cwd=tmp_path, capture_output=True, text=True,
-        )
-        assert done.returncode == 0 and out.is_file(), done.stderr
-        listed = [x for x in out.read_text().splitlines() if x.endswith(".tsv.gz")]
-        assert listed == [f"{tables}/{name}"], listed
-    # without the full table the table of all significant features stands for it
-    figure = "/x/DE/star/edger_DE/Figures/DE_EDGER_star_wt-vs-ko_figure_MD.png"
-    done = subprocess.run(
-        [sys.executable, str(script), "--files", figure, *files[1:][::-1], "--output", str(out), "--env", "edger_DE"],
-        cwd=tmp_path, capture_output=True, text=True,
-    )
-    assert done.returncode == 0, done.stderr
-    assert [x for x in out.read_text().splitlines() if x.endswith(".tsv.gz")] == [f"{tables}/Sig_{name}"]

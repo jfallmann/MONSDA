@@ -75,7 +75,9 @@ handed on to Nextflow, the workflows are written again in any case.
    ```
    This writes the per-condition sub-workflows (`SubSnakes/*.smk` or
    `SubFlows/*.nf`) and the exact CLI invocations MONSDA would run into
-   `JOBS/MONSDA.commands`.
+   `JOBS/MONSDA.commands`, in the order they have to run. With DE, DEU, DAS or
+   DTU the last one writes the summary report `REPORTS/SUMMARY/SUMMARY.html`:
+   all figures (part of the file) and the path of every result table.
 3. Dry-run every generated sub-workflow using the commands recorded in
    `JOBS/MONSDA.commands`, adding `-n` (Snakemake) — e.g.:
    ```bash

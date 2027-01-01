@@ -261,7 +261,7 @@ process create_summary_snippet{
     inlist = de.toString()
     // inlist = de.toList()  // { $workflow.projectDir += "$it.code,"  }
     """
-    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --output out.Rmd --env $DASENV --loglevel DEBUG 2>> log
+    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --dir DAS/$SCOMBO --output out.Rmd --env $DASENV --loglevel DEBUG 2>> log
     """
 }
 

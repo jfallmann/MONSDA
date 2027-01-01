@@ -469,17 +469,17 @@ def test_track_hub_of_the_template_comes_from_the_parameters():
 
 SETS = {"sigma": ("wt", "ko"), "b": ("fnr", "inp")}
 BAMTYPE = "sorted_unique"
-FIGURE = re.compile(r"(?m)^fig\.\d+ <- '([^']+)'")
-# the rendering of the summary: every figure the report includes has to be a file where it
-# is rendered, as for knitr; the report lists what was staged for it
+# the rendering of the summary: every figure the report shows has to be a file below the run
+# directory (params$root), as for knitr; the report lists them and what was staged for it
 FAKE_SUMMARY = r"""#!/usr/bin/env bash
 if [[ "$1" == --vanilla && "$2" == -e ]]; then
     echo "Rscript $*" >> "$FAKE_CALLS"
-    while IFS= read -r fig; do
-        [[ -s "$fig" ]] || { echo "fake rmarkdown: cannot find the file $fig" >&2; exit 1; }
-    done < <(grep -oE "^fig\.[0-9]+ <- '[^']+'" summary.Rmd | sed -E "s/^fig\.[0-9]+ <- '//; s/'$//")
-    { grep -E "^#+ " summary.Rmd; find -L . -type f \( -name '*.png' -o -name '*.pdf' -o -name '*.tsv.gz' \) | sort; } > SUMMARY.html
-    mkdir SUMMARY_files; echo style > SUMMARY_files/report.css
+    rmd=$(sed -E "s/.*render\('([^']+)'.*/\1/" <<< "$3"); root=$(sed -E "s/.*root='([^']+)'.*/\1/" <<< "$3")
+    figures=$(sed -nE 's/^knitr::include_graphics\(file\.path\(params\$root, "([^"]+)"\).*/\1/p' "$rmd")
+    for fig in $figures; do
+        [[ -s "$root/$fig" ]] || { echo "fake rmarkdown: cannot find the file $fig" | tee /dev/stderr; exit 1; }
+    done
+    { grep -E "^#+ " "$rmd"; for fig in $figures; do echo "shown $fig"; done; if [[ -d figs ]]; then find -L figs -type f | sort; fi; } > "$(dirname "$rmd")/SUMMARY.html"
     exit 0
 fi
 """
@@ -575,8 +575,8 @@ def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypat
         table = published[f"DE/star/deseq2_DE-{setname}/Tables/star_COUNTS.gz"].splitlines()
         assert len(table) == peaks + 1, table
         snippet = published[f"REPORTS/SUMMARY/RmdSnippets/star/deseq2_DE-{setname}.Rmd"]
-        assert f"## DESEQ2 {setname}  {{.tabset}}" in snippet
-        assert f"<RUN>/DE/star/deseq2_DE-{setname}/Figures/DE_DESEQ2_star_wt-vs-ko_figure_MA.png" in snippet
+        assert f"## DESEQ2 {setname} {{.tabset}}" in snippet
+        assert f"\nDE/star/deseq2_DE-{setname}/Figures/DE_DESEQ2_star_wt-vs-ko_figure_MA.png\n" in snippet
         other = "b" if setname == "sigma" else "sigma"
         assert f"deseq2_DE-{other}" not in snippet
     calls = [x for x in dnr._nf_calls(nf) if x.startswith("featureCounts")]
@@ -586,60 +586,20 @@ def test_two_sets_run_side_by_side_with_both_engines(tmp_path, bindir, monkeypat
         assert f"-a PEAKS/star/macs3-{setname}/CONSENSUS/consensus_{BAMTYPE}.saf" in call, call
         assert f"PEAKS/star/macs3-{setname}/FILTERED/" in call and f"DE/star/deseq2_DE-{setname}/Featurecounts/" in call, call
 
-    # the summary of the Nextflow run: one report over both sets
-    monkeypatch.chdir(nf)
-    combos = mw.get_combo(mw.get_processes(config)[1], config, mp.get_conditions(config))
-    jobs = mw.nf_make_summary(config, "SubFlows", "INFO", combinations=combos)
-    assert jobs and len(jobs) == 1, jobs
-    rmd = (nf / "REPORTS/SUMMARY/summary.Rmd").read_text()
-    assert rmd.count("# Differential Gene Expression") == 1
-    assert "## DESEQ2 sigma  {.tabset}" in rmd and "## DESEQ2 b  {.tabset}" in rmd
-    done = dnr._nextflow(nf, bindir, jobs[0])
-    assert done.returncode == 0, done.stdout + done.stderr
-    report = (nf / "REPORTS/SUMMARY/SUMMARY.html").read_text().splitlines()
-    assert "## DESEQ2 sigma  {.tabset} " in report and "## DESEQ2 b  {.tabset} " in report
-    # the log of the rendering is published where the rule make_rmd of Snakemake writes it
-    assert (nf / "LOGS/REPORTS/SUMMARY/SUMMARY/summary/make_rmd.log").is_file()
-    # the figures the report names are staged and no other file, none replaces the one of the other set
-    named = [os.path.basename(x) for x in FIGURE.findall(rmd)]
-    assert sorted(os.path.basename(x) for x in report if x.startswith("./")) == sorted(named)
-    assert named.count("DE_DESEQ2_star_wt-vs-ko_figure_MA.png") == 2
-
-
-@pytest.mark.engine
-def test_summary_is_rendered_from_the_results_of_its_snippets(tmp_path, bindir, monkeypatch, tree_paths):
-    """A snippet of the Nextflow templates names its files without their directory. The report
-    shows those of its own analysis, whatever else is there, and is rendered without a figure
-    as well. A figure that is missing stops the run with its name."""
-    monkeypatch.chdir(tmp_path)
-    config = tas.with_de(tas.cfg(), counton=None)
-    tas._fastq(tmp_path, monkeypatch, config)
-    mp.create_skeleton("SubFlows", None)
-    combos = mw.get_combo(mw.get_processes(config)[1], config, mp.get_conditions(config))
-    snippet = tmp_path / "REPORTS/SUMMARY/RmdSnippets/star/deseq2_DE.Rmd"
-    snippet.parent.mkdir(parents=True)
-    figure, html = "DE_DESEQ2_star_wt-vs-ko_figure_MA.png", tmp_path / "REPORTS/SUMMARY/SUMMARY.html"
-
-    def report(*lines):
-        html.unlink(missing_ok=True)
-        snippet.write_text("\n".join(["# Differential Gene Expression", *lines, ""]))
-        jobs = mw.nf_make_summary(config, "SubFlows", "INFO", combinations=combos)
-        return dnr._nextflow(tmp_path, bindir, jobs[0])
-
-    done = report("DE_DESEQ2_star_wt-vs-ko_table_results.tsv.gz")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert html.read_text().splitlines() == ["# Differential Gene Expression"]
-    assert (tmp_path / "REPORTS/SUMMARY/SUMMARY_files/report.css").is_file()
-
-    done = report(f"fig.1 <- '{figure}'")
-    assert done.returncode != 0 and figure in done.stdout + done.stderr
-
-    for directory in ("star/deseq2_DE", "star/deseq2_DE-old", "star-picard/deseq2_DE"):
-        path = tmp_path / "DE" / directory / "Figures" / figure
-        path.parent.mkdir(parents=True)
-        path.write_text("picture\n")
-    done = report(f"fig.1 <- '{figure}'")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert [x for x in html.read_text().splitlines() if x.startswith("./")] == [f"./figs/1/{figure}"]
-    [named] = FIGURE.findall((tmp_path / "REPORTS/SUMMARY/summary.Rmd").read_text())
-    assert named == str(tmp_path / "DE/star/deseq2_DE/Figures" / figure)
+    # the summary: one report over both sets, the same with both engines
+    reports = {}
+    for root, make, run in ((nf, mw.nf_make_summary, dnr._nextflow), (smk, mw.make_summary, dnr._snakemake)):
+        monkeypatch.chdir(root)
+        combos = mw.get_combo(mw.get_processes(config)[1], config, mp.get_conditions(config))
+        [job] = make(config, "SubFlows" if root == nf else "SubSnakes", "INFO", combinations=combos)
+        done = run(root, bindir, job)
+        assert done.returncode == 0, done.stdout + done.stderr
+        reports[root] = (root / "REPORTS/SUMMARY/SUMMARY.html").read_text().splitlines()
+    assert (nf / "REPORTS/SUMMARY/summary.Rmd").read_bytes() == (smk / "REPORTS/SUMMARY/summary.Rmd").read_bytes()
+    assert [x for x in reports[nf] if not x.startswith("figs/")] == reports[smk]
+    assert [x for x in reports[smk] if re.match("##? ", x)] == [
+        "# Differential Gene Expression {.tabset}", "## DESEQ2 b {.tabset}", "## DESEQ2 sigma {.tabset}"]
+    # the figures the report shows are staged and no other file, none replaces the one of the other set
+    shown = [os.path.basename(x) for x in reports[nf] if x.startswith("shown ")]
+    assert sorted(os.path.basename(x) for x in reports[nf] if x.startswith("figs/")) == sorted(shown)
+    assert shown.count("DE_DESEQ2_star_wt-vs-ko_figure_MA.png") == 2

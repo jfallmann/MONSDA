@@ -137,6 +137,35 @@ process oarfish_dtu_quant{
     """
 }
 
+// The significant genes and transcripts, as the rules filter_significant_drimseq and
+// filter_significant_spit of Snakemake
+process filter_significant_dtu{
+    conda "$DTUENV"+".yaml"
+    container "oras://jfallmann/monsda:"+"$DTUENV"
+    cpus 1
+	cache 'lenient'
+    //validExitStatus 0,1
+
+    publishDir "${workflow.workDir}/../" , mode: 'link',
+    saveAs: {filename ->
+        if (filename == "log")        "LOGS/${SCOMBO}/DTU/"+"$DTUENV".split('_')[0]+"/filter_significant.log"
+        else                          "DTU/${SCOMBO}/Tables/${filename}"
+    }
+
+    input:
+    path tabs
+    val pcolumn
+
+    output:
+    path "Sig*_table_*", emit: sigtbls
+    path "log", emit: log
+
+    script:
+    """
+    shopt -s nullglob; for i in *_table_genes.tsv.gz *_table_transcripts.tsv.gz; do if [[ -s \"\${i}\" ]];then python3 $BINS/Analysis/filter_significant.py --effect-column lfc --adjusted-p-column $pcolumn --p-cutoff $PVAL --lfc-cutoff $LFC --input \"\${i}\" --output-sig Sig_\${i} --output-up SigUP_\${i} --output-down SigDOWN_\${i}; else touch Sig_\${i} SigUP_\${i} SigDOWN_\${i}; fi;done 2> log
+    """
+}
+
 process create_summary_snippet{
     conda "$DTUENV"+".yaml"
     container "oras://jfallmann/monsda:"+"$DTUENV"
@@ -161,7 +190,7 @@ process create_summary_snippet{
     inlist = de.toString()
     // inlist = de.toList()  // { $workflow.projectDir += "$it.code,"  }
     """
-    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --output out.Rmd --env $DTUENV --loglevel DEBUG 2>> log
+    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --dir DTU/$SCOMBO --output out.Rmd --env $DTUENV --loglevel DEBUG 2>> log
     """
 }
 

@@ -2659,105 +2659,26 @@ def _make_post_set(
     return jobs
 
 
-# a line of a snippet that names a figure or table without its directory
-_RESULT_NAME = re.compile(r"(fig\.\d+ <- ')?([^/'\s]+_(figure|table)_[^/'\s]+)('?\s*)")
-
-
-def _summary_snippets(lines, envlist):
-    """lines of the summary report with the snippets of all combinations
-
-    A snippet starts with the heading of its step (``# ...``). The snippets of
-    one step stand below one such heading, sorted by the name of the snippet
-    (tool and analysis set) and then by the combination: the tabs of the
-    report are grouped and the same for every run of a config. The steps come
-    in the order of their first snippet.
-
-    The snippets of the Nextflow templates name their files as they are called
-    in the directory of a task. They get the path where the files are published,
-    which the snippets of Snakemake have: <step>/<path of the snippet>/Figures or
-    Tables.
-
-    Parameters
-    ----------
-    lines : list
-        lines of the report so far (its header)
-    envlist : list
-        combinations (directories below REPORTS/SUMMARY/RmdSnippets) whose
-        snippets are collected, empty for the snippets of that directory itself
-
-    Returns
-    -------
-    list
-        the lines with those of the snippets added
-    """
-    logid = scriptname + ".Workflows_summary_snippets: "
-    snippets = set()
-    for scombo in sorted(set(str(x) for x in envlist)) or [""]:
-        snippath = str.join(os.sep, ["REPORTS", "SUMMARY", "RmdSnippets", scombo + os.sep + "*"])
-        snippets.update(x for x in glob.glob(snippath) if os.path.isfile(x))
-    snippets = sorted(snippets, key=lambda x: (os.path.basename(x), x))
-    log.debug(f"{logid} snippets found: {snippets}")
-
-    lines = list(lines)
-    sections = dict()
-    for snippet in snippets:
-        body = lines
-        run = os.path.splitext(os.path.relpath(snippet, "REPORTS/SUMMARY/RmdSnippets"))[0]
-        step = re.search(r"_(DE|DEU|DAS|DTU)(-[^/]*)?$", run)
-        with open(snippet, "r") as read_file:
-            for line in read_file.readlines():
-                named = _RESULT_NAME.fullmatch(line) if step else None
-                if named:
-                    path = os.path.abspath(
-                        os.path.join(step.group(1), run, named.group(3).capitalize() + "s", named.group(2))
-                    )
-                    line = (named.group(1) or "") + path + named.group(4)
-                if line.startswith("# "):
-                    body = sections.setdefault(line, list())
-                else:
-                    body.append(line)
-        if body and not body[-1].endswith("\n"):
-            body.append("\n")
-    for heading, body in sections.items():
-        lines.append(heading)
-        lines.extend(body)
-    return lines
+def _summary_subconf(config, combinations):
+    """Subconfig of the summary workflow. The snippets of the report lie below one directory
+    per mapping combination in REPORTS/SUMMARY/RmdSnippets, the workflow looks for them when
+    it runs."""
+    subconf = mu.NestedDefaultDict()
+    for key in ["MAXTHREADS", "SETTINGS"]:
+        subconf[key] = config[key]
+    subconf["BINS"] = config.get("BINS") or binpath
+    combname = mp.get_combo_name(combinations) if combinations else {}
+    subconf["SUMMARYCOMBOS"] = sorted({str(x) for cond in combname for x in combname[cond]["envs"]})
+    return subconf
 
 
 @check_run
 def make_summary(config, subdir, loglevel, combinations=None):
     logid = scriptname + ".Workflows_make_summary: "
 
-    output = "REPORTS/SUMMARY/summary.Rmd"
     jobs = list()
-    lines = list()
     condapath = re.compile(r'conda:\s+"')
     logfix = re.compile(r'loglevel="INFO"')
-
-    envlist = list()
-    if combinations:
-        combname = mp.get_combo_name(combinations)
-        for condition in combname:
-            envlist.extend(combname[condition]["envs"])
-    envlist = list(set(envlist))
-    # Add Header
-    sum_path = os.path.join(binpath, "Analysis", "SUMMARY")
-    rmd_header = os.path.abspath(os.path.join(sum_path, "header_summary.Rmd"))
-
-    with open(rmd_header, "r") as read_file:
-        for line in read_file.readlines():
-            lines.append(line)
-        lines.append("\n\n")
-
-    # Add rMarkdown snippets
-    lines = _summary_snippets(lines, envlist)
-
-    if os.path.exists(output):
-        os.rename(output, output + ".bak")
-    with open(output, "a") as writefile:
-        for line in lines:
-            writefile.write(line)
-        writefile.write("\n\n")
 
     subjobs = list()
 
@@ -2780,12 +2701,8 @@ def make_summary(config, subdir, loglevel, combinations=None):
     smko = os.path.abspath(os.path.join(subdir, "summary_subsnake.smk"))
     _write_workflow(smko, "".join(subjobs))
 
-    subconf = mu.NestedDefaultDict()
-    for key in ["BINS", "MAXTHREADS", "SETTINGS"]:
-        subconf[key] = config[key]
-
     confo = os.path.abspath(os.path.join(subdir, "summary_subconfig.json"))
-    dump_if_different(confo, subconf)
+    dump_if_different(confo, _summary_subconf(config, combinations))
 
     jobs.append([smko, confo])
 
@@ -5826,40 +5743,9 @@ def _nf_make_post_set(
 def nf_make_summary(config, subdir, loglevel, combinations=None):
     logid = scriptname + ".nf_make_summary: "
 
-    output = "REPORTS/SUMMARY/summary.Rmd"
     jobs = list()
-    lines = list()
     condapath = re.compile(r'conda\s+"')
-    includepath = re.compile(r'include:\s+"')
     logfix = re.compile(r'loglevel="INFO"')
-
-    envlist = list()
-    if combinations:
-        combname = mp.get_combo_name(combinations)
-        log.debug(f"{logid} COMBIS: {combname}")
-        for condition in combname:
-            envlist.extend(combname[condition]["envs"])
-    envlist = list(set(envlist))
-    log.debug(f"{logid} ENVS: {envlist}")
-
-    # Add Header
-    sum_path = os.path.join(binpath, "Analysis", "SUMMARY")
-    rmd_header = os.path.abspath(os.path.join(sum_path, "header_summary.Rmd"))
-
-    with open(rmd_header, "r") as read_file:
-        for line in read_file.readlines():
-            lines.append(line)
-        lines.append("\n\n")
-
-    # Add rMarkdown snippets
-    lines = _summary_snippets(lines, envlist)
-
-    if os.path.exists(output):
-        os.rename(output, output + ".bak")
-    with open(output, "a") as writefile:
-        for line in lines:
-            writefile.write(line)
-        writefile.write("\n\n")
 
     subjobs = list()
 
@@ -5874,14 +5760,13 @@ def nf_make_summary(config, subdir, loglevel, combinations=None):
     nfo = os.path.abspath(os.path.join(subdir, "summary_subflow.nf"))
     _write_workflow(nfo, "".join(subjobs))
 
-    subconf = mu.NestedDefaultDict()
-    for key in ["BINS", "MAXTHREADS", "SETTINGS"]:
-        subconf[key] = config[key]
-
+    subconf = _summary_subconf(config, combinations)
     confo = os.path.abspath(os.path.join(subdir, "summary_subconfig.json"))
     dump_if_different(confo, subconf)
 
     para = nf_fetch_params(confo)
+    if subconf["SUMMARYCOMBOS"]:
+        para["SUMMARYCOMBOS"] = ",".join(subconf["SUMMARYCOMBOS"])
 
     jobs.append([nfo, confo, str(), para])
 

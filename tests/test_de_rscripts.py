@@ -568,16 +568,15 @@ def test_marker_reaches_the_results_of_both_engines_and_is_no_table(tmp_path):
     process = _between((REPO / "workflows" / "edger_DE.nf").read_text(), "process run_edger{", "process filter_significant{")
     assert 'path "*_table*", emit: tbls' in process and fnmatch.fnmatchcase(name, "*_table*")
     assert 'if (filename.indexOf("_table") > 0)' in process and name.index("_table") > 0
-    assert 'path "*_table_results*.tsv.gz", emit: result_tbls' in process
-    assert not fnmatch.fnmatchcase(name, "*_table_results*.tsv.gz")
+    assert 'path "*_table_resultsPValueSorted{,_norm}.tsv.gz", emit: result_tbls' in process
     peaks = (REPO / "workflows" / "edger_DE_peaks.nf").read_text()
     assert 'path "DE/${SCOMBO}/Tables/DE_EDGER_*", emit: tables' in peaks and name.startswith("DE_EDGER_")
     # the Nextflow process hands every table it collected to the snippet: the
     # marker is not shown as a table of its comparison, the snippet marks the
     # comparison with it, wherever it stands among the files
-    tables = "/x/DE/star/edger_DE/Tables"
+    tables = "DE/star/edger_DE/Tables"
     table = f"{tables}/DE_EDGER_star_wt-vs-ko_table_results.tsv.gz"
-    figure = "/x/DE/star/edger_DE/Figures/DE_EDGER_star_wt-vs-ko_figure_MD.png"
+    figure = "DE/star/edger_DE/Figures/DE_EDGER_star_wt-vs-ko_figure_MD.png"
     snippets = [
         _snippet(tmp_path / str(i), files)
         for i, files in enumerate(([table, figure], [f"{tables}/{name}", table, figure], [table, figure, f"{tables}/{name}"]))
@@ -592,7 +591,7 @@ def _snippet(outdir, files):
 
     out = outdir / "edger_DE.Rmd"
     done = subprocess.run(
-        [sys.executable, str(ANALYSIS / "RmdCreator.py"), "--files", *[str(x) for x in files], "--output", str(out), "--env", "edger_DE"],
+        [sys.executable, str(ANALYSIS / "RmdCreator.py"), "--files", *[str(x) for x in files], "--dir", "DE/star/edger_DE", "--output", str(out), "--env", "edger_DE"],
         cwd=outdir.parent, capture_output=True, text=True,
     )
     assert done.returncode == 0 and out.is_file(), done.stderr
@@ -602,7 +601,7 @@ def _snippet(outdir, files):
 def _with_note(snippet, comparison, marker):
     """``snippet`` with the box on a test with a fixed BCV below the heading of
     ``comparison`` and nothing else changed"""
-    heading = f"#### {comparison}  {{.tabset}} \n\n"
+    heading = f"#### {comparison} {{.tabset}}\n\n"
     assert snippet.count(heading) == 1
     note = (
         '<div style="border: 2px solid #b22222; background-color: #fdf0ef; padding: 0.5em 1em; margin: 1em 0;">\n\n'
@@ -628,7 +627,7 @@ def test_summary_marks_a_comparison_whose_marker_lies_next_to_its_tables(tmp_pat
     marker = tables / f"DE_EDGER_star_c_vs_d_table_{MARKER}"
     marker.write_text("WARNING: DE without replicates, comparison c_vs_d\n")
     marked = _snippet(tmp_path / "marked", files)
-    assert marked == _with_note(plain, "c_vs_d", marker)
+    assert marked == _with_note(plain, "c_vs_d", marker.relative_to(tmp_path))
     # the other comparison of the run carries no note
     assert marked.count("NOT valid statistics") == 1
     # a marker of another run directory does not mark this one

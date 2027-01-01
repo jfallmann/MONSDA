@@ -110,7 +110,7 @@ process run_edger{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf("_table") > 0)      "DAS/${SCOMBO}/Tables/${file(filename).getName()}"                
-        else if (filename.indexOf("_figure") > 0)      "DAS/${SCOMBO}/Figures/${file(filename).getName()}"                
+        else if (filename.indexOf("_figure") > 0 || filename.indexOf("_list_") > 0)      "DAS/${SCOMBO}/Figures/${file(filename).getName()}"                
         else if (filename.indexOf("SESSION") > 0)      "DAS/${SCOMBO}/${file(filename).getName()}"                     
         else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DAS/edger/run_edger.log"
     }
@@ -126,6 +126,7 @@ process run_edger{
     path "*_table*", emit: tbls
     path "*_table_resultsDiffSpliceExonTest.tsv.gz", emit: result_tbls
     path "*_figure*", emit: figs
+    path "*_list_*", emit: lists
     path "*SESSION.gz", emit: session
     path "log", emit: log
 
@@ -188,7 +189,7 @@ process create_summary_snippet{
     inlist = de.toString()
     // inlist = de.toList()  // { $workflow.projectDir += "$it.code,"  }
     """
-    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --output out.Rmd --env $DASENV --loglevel DEBUG 2>> log
+    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --dir DAS/$SCOMBO --output out.Rmd --env $DASENV --loglevel DEBUG 2>> log
     """
 }
 
@@ -235,7 +236,7 @@ workflow DAS{
     prepare_count_table(featurecount_edger.out.fc_cts.collect())
     run_edger(prepare_count_table.out.counts, prepare_count_table.out.anno, annofile)
     filter_significant(run_edger.out.result_tbls)
-    create_summary_snippet(run_edger.out.tbls.concat(run_edger.out.figs.concat(run_edger.out.session)).collect())
+    create_summary_snippet(run_edger.out.tbls.concat(filter_significant.out.sigtbls, run_edger.out.figs, run_edger.out.lists, run_edger.out.session).collect())
     collect_edger(filter_significant.out.sigtbls.collect())
 
     emit:

@@ -181,18 +181,17 @@ rule create_summary_snippet:
             rules.run_deseq2.output.vst,
             rules.run_deseq2.output.heat,
             rules.run_deseq2.output.heats,
+            rules.filter_significant.output.sig,
+            rules.filter_significant.output.sig_d,
+            rules.filter_significant.output.sig_u,
             rules.themall.input.session
-            # rules.filter_significant.output.sig,
-            # rules.filter_significant.output.sig_d,
-            # rules.filter_significant.output.sig_u
     output: rules.themall.input.Rmd
     log:    expand("LOGS/{combo}/DE/deseq2/create_summary_snippet.log", combo=combo)
     conda:  ""+DEENV+".yaml"
     container: "oras://jfallmann/monsda:"+DEENV+""
     threads: int(MAXTHREAD-1) if int(MAXTHREAD-1) >= 1 else 1
-    params: bins = BINS,
-            abspathfiles = lambda w, input: [os.path.abspath(x) for x in input]
-    shell:  "python3 {params.bins}/Analysis/RmdCreator.py --files {params.abspathfiles} --output {output} --env {DEENV} --loglevel DEBUG 2>> {log}"
+    params: bins = BINS
+    shell:  "python3 {params.bins}/Analysis/RmdCreator.py --files {input} --dir DE/{combo} --output {output} --env {DEENV} --loglevel DEBUG 2>> {log}"
 
 if postde_enabled:
     rule postde:

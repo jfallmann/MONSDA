@@ -133,6 +133,7 @@ process run_edger{
     // and what the R script writes besides, Snakemake leaves it next to them
     path "DE/${SCOMBO}/Tables/DE_EDGER_*", emit: tables
     path "DE/${SCOMBO}/Figures/DE_EDGER_*", emit: figures
+    path "DE/${SCOMBO}/DE_EDGER_*_SESSION.gz", emit: session
     path "DE/${SCOMBO}/Rplots.pdf", optional: true, emit: rplots
     path "LOGS/${SCOMBO}/DE/edger/run_edger.log", emit: log
 
@@ -207,22 +208,18 @@ process create_summary_snippet{
     }
 
     input:
-    tuple val(meta), path(results, stageAs: 'results/?/*')
+    path results, stageAs: 'results/?/*'
 
     output:
     path "REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd", emit: snps
     path "LOGS/${SCOMBO}/DE/edger/create_summary_snippet.log", emit: log
 
     script:
-    // the snippet names the results where they are published, by their absolute paths as
-    // the rule does. The files themselves are not read, the task waits for them.
-    def top = workflow.workDir.parent
-    def fl = meta.files.collect{ entry -> "${top}/${entry}" }.join(' ')
     def oo = "REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd"
     def ol = "LOGS/${SCOMBO}/DE/edger/create_summary_snippet.log"
 
     """
-    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${oo}) \$(dirname ${ol}); python3 ${BINS}/Analysis/RmdCreator.py --files ${fl} --output ${oo} --env ${DEENV} --loglevel DEBUG 2>> ${ol}
+    set -o pipefail; trap 'rc=\$?; if [[ \$rc -ne 0 && -s ${ol} ]]; then cat ${ol} >&2; fi' EXIT; mkdir -p \$(dirname ${oo}) \$(dirname ${ol}); python3 ${BINS}/Analysis/RmdCreator.py --files ${results} --dir DE/${SCOMBO} --output ${oo} --env ${DEENV} --loglevel DEBUG 2>> ${ol}
     """
 }
 
@@ -350,12 +347,9 @@ workflow DE{
     filter_significant(run_edger.out.sort.map{ found ->
         tuple([tbl: targets.sort, sig: targets.sig, sig_d: targets.sig_d, sig_u: targets.sig_u, pv: de.pv, lfc: de.lfc], found)
     })
-    // the inputs of rule create_summary_snippet, in its order: the snippet waits for the
-    // filtered tables as well
-    reported = de_target_files(targets, ['allM', 'allBCV', 'allQLD', 'allCorr', 'MDplot', 'vulcan', 'allN', 'res', 'sort', 'session', 'sig', 'sig_d', 'sig_u'])
-    create_summary_snippet(run_edger.out.declared.combine(filter_significant.out.sig.combine(filter_significant.out.sig_d).combine(filter_significant.out.sig_u)).map{ found ->
-        tuple([files: reported], found)
-    })
+    // the results of the R script and the filtered tables: the rule finds those it does not
+    // declare next to its inputs
+    create_summary_snippet(run_edger.out.tables.concat(run_edger.out.figures, run_edger.out.session, filter_significant.out.sig, filter_significant.out.sig_d, filter_significant.out.sig_u).collect())
 
     emit:
     tbls = run_edger.out.tables

@@ -209,7 +209,7 @@ process run_deseq2{
 
     output:
     path "*_table*", emit: tbls
-    path "*_table_results*.tsv.gz", emit: result_tbls
+    path "*_table_results{,_norm}.tsv.gz", emit: result_tbls
     path "*_figure*", emit: figs
     path "*SESSION.gz", emit: session
     path "DE_deseq2_${PCOMBO_NORM}_postde.rds", emit: bundle, optional: !POSTDE_ENABLED
@@ -224,6 +224,8 @@ process run_deseq2{
     """
 }
 
+// The tables the rule filter_significant of Snakemake filters: with control genes for the
+// normalisation (spike) the normalised ones only
 process filter_significant{
     conda "$DEENV"+".yaml"
     container "oras://jfallmann/monsda:"+"$DEENV"
@@ -246,7 +248,7 @@ process filter_significant{
 
     script:  
     """
-    for i in $tabs; do if [[ -s \"\${i}\" ]];then python3 $BINS/Analysis/filter_significant.py --effect-column log2FoldChange --adjusted-p-column padj --p-cutoff $PVAL --lfc-cutoff $LFC --input \"\${i}\" --output-sig Sig_\${i} --output-up SigUP_\${i} --output-down SigDOWN_\${i}; else touch Sig_\${i} SigUP_\${i} SigDOWN_\${i}; fi;done 2> log
+    for i in $tabs; do if [[ -e \"\${i%.tsv.gz}_norm.tsv.gz\" ]]; then continue; fi; if [[ -s \"\${i}\" ]];then python3 $BINS/Analysis/filter_significant.py --effect-column log2FoldChange --adjusted-p-column padj --p-cutoff $PVAL --lfc-cutoff $LFC --input \"\${i}\" --output-sig Sig_\${i} --output-up SigUP_\${i} --output-down SigDOWN_\${i}; else touch Sig_\${i} SigUP_\${i} SigDOWN_\${i}; fi;done 2> log
     """
 }
 
@@ -273,7 +275,7 @@ process create_summary_snippet{
     script:
     inlist = de.toString()
     """
-    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --output out.Rmd --env $DEENV --loglevel DEBUG 2>> log
+    touch log; python3 $BINS/Analysis/RmdCreator.py --files $inlist --dir DE/$SCOMBO --output out.Rmd --env $DEENV --loglevel DEBUG 2>> log
     """
 }
 
@@ -361,7 +363,7 @@ workflow DE{
     prepare_count_table(countcts.collect())
     run_deseq2(prepare_count_table.out.counts, prepare_count_table.out.anno, annofile)
     filter_significant(run_deseq2.out.result_tbls)
-    create_summary_snippet(run_deseq2.out.tbls.concat(run_deseq2.out.figs.concat(run_deseq2.out.session)).collect())
+    create_summary_snippet(run_deseq2.out.tbls.concat(filter_significant.out.sigtbls, run_deseq2.out.figs, run_deseq2.out.session).collect())
     collect_deseq(filter_significant.out.sigtbls.collect())
 
     if (POSTDE_ENABLED) {
