@@ -1904,6 +1904,8 @@ Startup checks (see :ref:`config-startup-checks`):
 
 * A name in ``WORKFLOWS`` that is no step, a typo or ``UCSC`` for ``TRACKS``, stops MONSDA. Until
   now it was left out of the run without a message.
+* ``POSTDE`` at the top level of the config stops MONSDA and points to ``DE.POSTDE``. Until now
+  the block was ignored and PostDE did not run.
 
 .. Nextflow paths:
 

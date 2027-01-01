@@ -354,8 +354,15 @@ def load_postde_config(config):
     Returns None if the section is absent, else {"enabled": bool, "analysis":
     dict} where analysis holds the settings without enabled/comment. Relative
     resource paths are resolved against the run directory like all other
-    MONSDA paths.
+    MONSDA paths. POSTDE at the top level of the config is a ValueError,
+    nothing reads it there.
     """
+    if isinstance(config, dict) and "POSTDE" in config:
+        raise ValueError(
+            "POSTDE at the top level of the config is not read, PostDE is configured "
+            "as a key of DE. Please move the block to DE.POSTDE, with the settings in "
+            "the block itself and not in a file named by 'config'"
+        )
     section = get_postde_section(config)
     if section is None:
         return None
