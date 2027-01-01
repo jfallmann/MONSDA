@@ -559,12 +559,30 @@ def test_names_of_another_kind_need_an_option(demux_dir):
     _fails(check(), r"RAW/p_R1\S* and RAW/p_I2\S* do not have the same reads in the same order, read 2 is @r1 and @r2")
 
 
+# end of the log of fqtk 0.5.0 -> what the ERROR line has of it
+PANIC = "\nthread 'chunked_read_ahead_thread' (7) panicked at src/bin/commands/demux.rs:"
+NOTE = "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+FQTK_FAILURES = [
+    (101, PANIC + "738:17:\nRead r1 had too few bases to demux 0 vs. 1 needed in read structure +T.\n" + NOTE
+     + "[2027 INFO proglog] [fqtk] demultiplexed 4 records\n", "Read r1 had too few bases to demux 0 vs. 1 needed in read structure +T."),
+    # status 0 if it is the thread that reads an only input
+    (0, 2 * (PANIC + "724:35:\nUnexpected error parsing FASTQs: invalid gzip header\n") + "[2027 INFO demux] No records were skipped.\n",
+     "Unexpected error parsing FASTQs: invalid gzip header"),
+    (101, PANIC + "1:1:\nassertion `left == right` failed\n  left: 3\n right: 4\n" + NOTE, "assertion `left == right` failed   left: 3  right: 4"),
+    (1, "Error: Comment in did not have 4 segments: r1 a:b:c:d:e\n", "Error: Comment in did not have 4 segments: r1 a:b:c:d:e"),
+    (1, "Error: The following errors were detected:\nInputs failed validation!\n    - Invalid SegmentType: Q\n\n",
+     "Error: The following errors were detected: Inputs failed validation!     - Invalid SegmentType: Q"),
+    (2, "error: unexpected argument '--x' found\n\nUsage: fqtk demux\n\nFor more information, try '--help'.\n", "error: unexpected argument '--x' found"),
+    (3, "no space\n", "[2027 INFO demux] Created sample and unmatched writers. no space"),
+]
+
+
 def test_failed_tool_is_an_error(demux_dir):
     for path in INPUTS:
         _write(path, RECORDS)
-    _fails(_check_inputs(INPUTS, 'echo "Error: no space" >> $log; rc=3'), "demuxer ended with exit status 3: Error: no space")
-    # fqtk ends with 0 if the thread that reads an only input has panicked
-    _fails(_check_inputs(INPUTS, "echo \"thread 'x' panicked at y\" >> $log; rc=0"), "demuxer ended with exit status 0: .*panicked")
+    for rc, lines, reason in FQTK_FAILURES:
+        Path("tool.log").write_text("[2027 INFO demux] Created sample and unmatched writers.\n" + lines)
+        _fails(_check_inputs(INPUTS, f"cat tool.log >> $log; rc={rc}"), f"demuxer ended with exit status {rc}: {re.escape(reason)} *\n")
     # the index reads of a BAM come from the BC tag
     bam = {"input_type": "bam", "samples": {"a": {"tool_id": "S1"}}, "read_structures": ["+T", "8B"]}
     _write(INPUTS[1], RECORDS[:2])

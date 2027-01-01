@@ -846,6 +846,15 @@ check_line_ends() {
         if [ -n "$(unpack "$f" | tail -c 1)" ]; then pool_error "$f has no line end after its last line, fastq-multx needs one"; fi
     done
 }
+# what the log says about the failure: the lines after "panicked at" or from "Error:" on, else the last two
+reason() {
+    lines=$(awk '
+        n && /^(note: |\[|$)/ {exit}
+        !n && /panicked at/ {n = 3; next}
+        !n && /^([Ee]rror|fastq-multx): / {n = 3}
+        n {print; if (!--n) exit}' "$log")
+    echo "${lines:-$(grep -v "$(printf '\t')" "$log" | tail -n 2)}" | tr '\n' ' ' | cut -c 1-500
+}
 # finish_check <tool> <inputs>, with the exit status of the tool in $rc
 finish_check() {
     wait
@@ -871,7 +880,7 @@ finish_check() {
                 awk -F '\t' '$1 != $2 && !n {n = NR; print "read " n " is " $1 " and " $2}'
             ). If this is the same read, set IGNORE_NAMES in the OPTIONS of the pool"
     elif [ "$rc" -ne 0 ] || grep -q "panicked at" "$log"; then  # fqtk can end with 0 after that
-        pool_error "$tool ended with exit status $rc: $(grep -v "$(printf '\t')" "$log" | tail -n 2 | tr '\n' ' ' | cut -c 1-500)"
+        pool_error "$tool ended with exit status $rc: $(reason)"
         if [ "$tool" = fastq-multx ]; then check_line_ends "$@"; fi
     fi
     stop_if_failed
