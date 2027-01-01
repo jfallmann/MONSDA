@@ -294,7 +294,7 @@ def test_report_is_assembled_outside_of_the_containers(tmp_path, monkeypatch, tr
 
 
 def _call(root, bindir, call):
-    return subprocess.run(["bash", "-c", call.split(" --use-conda")[0] if "snakemake" in call else call],
+    return subprocess.run(["bash", "-c", call.split(" --use-conda")[0] if "snakemake" in call else f"{call} -c {dnr.small_machine(root)}"],
                           cwd=root, env=dnr._env(bindir, root / "calls.txt"), capture_output=True, text=True, timeout=600)
 
 
