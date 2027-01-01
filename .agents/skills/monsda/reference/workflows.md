@@ -305,6 +305,9 @@ its area.
   Nextflow; before below `DE/`. In an older run directory Snakemake counts
   once more and reruns the DEU or DAS analysis; the old count files below
   `DE/` are not read any more.
+- DAS with `diego` runs to its end. In v1.5.0 to v1.6.3 both engines stopped in
+  `run_diego` (`module 'numpy' has no attribute 'float'`, with Snakemake a
+  `MissingOutputException`).
 - Snakemake, DAS with DIEGO and DEDUP: `<combination>_samplemap.txt` and
   `<combination>_groupings.txt` in `DAS/<combination>/diego_DAS/Tables` hold
   the sample names, as without DEDUP (before: `None` in the grouping file,

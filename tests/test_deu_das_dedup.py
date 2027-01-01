@@ -212,3 +212,11 @@ def test_diego_count_file_has_one_of_the_two_names_of_the_message(name):
     for table in (mp.get_diego_samples, mp.get_diego_groups):
         with pytest.raises(ValueError, match=message):
             table([countfile], config, "DAS")
+
+
+def test_python_scripts_use_no_name_numpy_has_removed():
+    numpy = pytest.importorskip("numpy")
+    used = {(path.name, name) for path in (REPO / "scripts").rglob("*.py")
+            for name in re.findall(r"\bnp\.(\w+)", path.read_text())}
+    assert ("DIEGO.py", "zeros") in used
+    assert [x for x in sorted(used) if not hasattr(numpy, x[1])] == []
