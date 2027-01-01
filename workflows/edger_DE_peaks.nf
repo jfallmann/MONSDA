@@ -59,8 +59,7 @@ process featurecount_unique{
     def links = de_stage_links([ib, ia], [reads, anno])
     def quant = meta.quant ?: ''
     def paired = meta.paired ? '-p --countReadPairs' : ''
-    // get_sortmem of header.smk
-    def sortmem = Math.max((task.memory.toGiga() as int) - 2, 4)
+    def sortmem = get_sortmem(task.memory)
     def px = "DE/${SCOMBO}/Featurecounts/${sample}"
     // temp() of the rule, not published
     def ot = "${px}_tmp.counts"

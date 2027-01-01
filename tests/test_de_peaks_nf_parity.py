@@ -357,8 +357,7 @@ def test_count_paths_are_the_ones_of_the_rule(tool):
     assert "countb = COUNTBIN," in rule
     assert "stranded = lambda x: '-s 0 -F SAF' if DEONPEAKS else " in rule
     assert "sortmem = get_sortmem," in rule
-    assert "return max(int(mem_str) -2, 4)" in pk._read("header.smk")
-    assert "def sortmem = Math.max((task.memory.toGiga() as int) - 2, 4)" in process
+    assert "def sortmem = get_sortmem(task.memory)" in process
     assert "memory { 16.GB * (1 << ((task.attempt ?: 1) - 1)) }" in process
     assert "def quant = meta.quant ?: ''" in process
     assert "def paired = meta.paired ? '-p --countReadPairs' : ''" in process

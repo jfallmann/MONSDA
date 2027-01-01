@@ -45,7 +45,6 @@ process prepare_deu_annotation{
     ca = fn+"_fc_dexseq.gtf.gz"
     da = fn+"_dexseqflat.gtf.gz"
     ol = "featurecount_dexseq_annotation.log"
-    def sortmem = Math.ceil(task.memory.giga as double) as int 
     if (DEUSTRANDED == 'fr' || DEUSTRANDED == 'ISF'){
             stranded = '-s'
         }else if (DEUSTRANDED == 'rf' || DEUSTRANDED == 'ISR'){
@@ -88,7 +87,7 @@ process featurecount_dexseq{
     oc = fn+".counts.gz"
     os = fn+".counts.summary"
     ol = fn+".log"
-    def sortmem = Math.ceil(task.memory.giga as double) as int 
+    def sortmem = get_sortmem(task.memory)
     if (DEUPAIRED == 'paired'){
         pair = "-p --countReadPairs"
     }
@@ -103,7 +102,7 @@ process featurecount_dexseq{
             stranded = ''
     }
     """
-    mkdir -p TMP; $COUNTBIN -T ${task.cpus} $COUNTPARAMS $pair $stranded -a <(gzip -cdfq $fcanno) -o tmpcts $reads 2> $ol && head -n2 tmpcts |gzip > $oc && export LC_ALL=C; tail -n+3 tmpcts|sort --parallel=${task.cpus} -S $sortmem -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> $oc 2>> $ol && mv tmpcts.summary $os
+    mkdir -p TMP; $COUNTBIN -T ${task.cpus} $COUNTPARAMS $pair $stranded -a <(gzip -cdfq $fcanno) -o tmpcts $reads 2> $ol && head -n2 tmpcts |gzip > $oc && export LC_ALL=C; tail -n+3 tmpcts|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> $oc 2>> $ol && mv tmpcts.summary $os
     """
 }
 
