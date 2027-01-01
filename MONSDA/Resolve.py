@@ -476,7 +476,7 @@ def _effective(run: Run, engine: str, key: str, value, paired: bool = False):
         # the protocols with a rule of their own, scyphy has one for iCLIP and CLIP
         value = "iCLIP" if (run.tool, value) == ("scyphy", "CLIP") else value
         return value if value in ("iCLIP", "revCLIP") else None
-    if not key.startswith("options.") or isinstance(value, (dict, list)):
+    if not key.startswith("options."):
         return json.dumps(value or None, sort_keys=True)
     key = key.split(".", 1)[1]
     text = " ".join(str("" if value is None else value).split())

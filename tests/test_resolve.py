@@ -319,11 +319,12 @@ def test_the_mapper_is_named_where_it_makes_the_difference():
 
 
 def test_a_tool_without_a_row_takes_every_key_once():
-    config = two("paired", {"IP": "CLIP"}, "COUNTING", "newtool", options={"ko": {"QUANT": "-a"}})
+    config = two("paired", {"IP": "CLIP", "DECOY": {"newtool": "one"}}, "COUNTING", "newtool", options={"ko": {"QUANT": "-a"}})
     with pytest.raises(ConfigError) as err:
         resolve(config, "COUNTING")
     assert "newtool takes these values once" in str(err.value)
     assert "IP (T/ko: ''; T/wt: CLIP)" in str(err.value)
+    assert "DECOY (T/ko: not set; T/wt: one)" in str(err.value)
     assert "OPTIONS.QUANT (T/ko: -a; T/wt: not set)" in str(err.value)
 
 
@@ -441,6 +442,7 @@ MIXES = {
     "DE, counting tools": (lambda: de("paired", "paired", ("featureCounts", "oarfish")), "DE",
                            "OPTIONS.COUNTTOOL (T/ko: featureCounts; T/wt: oarfish)"),
     "DE without featureCounts reads no layout": (lambda: de("paired,rf", "single", ("oarfish", "oarfish")), "DE", None),
+    "DE, an empty COUNTTOOL is featureCounts": (lambda: de("paired", "single", ("", "")), "DE", "the read layout"),
     "DE, annotation": (lambda: changed(de("paired", "paired"), "DE", ID, "wt", "ANNOTATION", value="other.gtf"), "DE",
                        "ANNOTATION (T/ko: GENOMES/ref.gtf; T/wt: other.gtf)"),
     "DTU, R options": (lambda: two("paired", "paired", "DTU", "drimseq", options={"ko": {"DTU": "a"}, "wt": {"DTU": "b"}}),
@@ -527,6 +529,14 @@ def test_decoys_are_compared_where_the_tool_reads_one(step, tool, reads, engine)
         assert resolve(config, step, engine)["run"]["decoy"] == "two"
     else:
         assert "decoy" not in resolve(config, step, engine)["run"]
+
+
+@pytest.mark.parametrize("value, decoy", [("one", "one"), ("", "settings"), ({"salmon": "one"}, "settings")])
+def test_a_decoy_of_the_condition_comes_before_settings(value, decoy):
+    config = two(*[{"DECOY": {"salmon": "settings"}}] * 2, "COUNTING", "salmon")
+    for cond in ("ko", "wt"):
+        config["COUNTING"][ID][cond]["DECOY"] = value
+    assert resolve(config, "COUNTING")["run"]["decoy"] == decoy
 
 
 @pytest.mark.parametrize("step, tool, section, refused", [
