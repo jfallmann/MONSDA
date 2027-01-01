@@ -2972,18 +2972,19 @@ def _nf_index(config, step, tool, sample, reference, annotation, decoy, ending):
 
     <step>UIDX is the index the run reads: FINISHED_INDEX of the sub-config, which
     has to be there (<step>FINISHED), or the one the template builds if it is not
-    there. Its name is made of the text of the config, not of absolute paths: all
-    directories with the same GENOMES share it, and for COUNTING both engines.
+    there, named by what it is made of (Utils.path_for_name): all directories with
+    the same GENOMES share it, and for COUNTING both engines.
     <step>IDX is the link to the latest index that was built for the tool.
     """
     refdir = os.path.dirname(reference) if reference else ""
     keydict = mu.sub_dict(mp.tool_params(sample, None, config, step, tool)["OPTIONS"], ["INDEX"])
+    decoy = mu.path_for_name(decoy, reference)
     keydict.update({"REF": reference, "DECOY": decoy, "ENV": tool})
     if tool == "salmon" and decoy:
         # not the name of an index that was built without its decoys
         keydict["DECOY"] = f"-d {decoy}"
     if tool == "simpleaf":
-        keydict["ANNOTATION"] = annotation
+        keydict["ANNOTATION"] = mu.path_for_name(annotation, reference)
     name = f"{tool}_{mu.get_dict_hash(keydict)}"
     finished = config.get("FINISHED_INDEX")
     return {

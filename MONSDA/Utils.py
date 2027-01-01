@@ -1254,6 +1254,21 @@ def makelogdir(logdir:str) -> str:
     return logdir
 
 
+def path_for_name(path, reference):
+    """a file an index is made of, as the name of the index holds it
+
+    INDICES lies next to the reference, and GENOMES can be a link to the one of
+    another analysis directory. A file below the directory of the reference is
+    the same one there: the text of the config, as for the reference itself. Any
+    other can be another file in each directory: the absolute path. The paths are
+    compared as they are written, no link is followed.
+    """
+    if not path or not reference:
+        return path
+    refdir, full = os.path.dirname(os.path.abspath(reference)), os.path.abspath(path)
+    return path if os.path.commonpath([refdir, full]) == refdir else full
+
+
 @check_run
 def get_dict_hash(d:dict) -> str:
     """get hash of dictionary

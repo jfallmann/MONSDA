@@ -19,7 +19,7 @@ for x in cmd_subfolder:
 
 from MONSDA.Logger import makelogdir, setup_logger
 from MONSDA.Params import checkpaired, checkstranded, check_IP, sampleslong, basecall_samples, download_samples, env_bin_from_config, tool_params, samplecond, conditiononly, comparable_as_string, get_cutoff_as_string, get_reps, get_reps_file, get_diego_samples, get_diego_groups, get_pairing, set_pairing, get_samples_postprocess, fixRunParameters, resolve_sequencing, step_sequencing, carried_mapping_sequencing, sample_from_wildcard
-from MONSDA.Utils import get_dict_hash, sub_dict, makeoutdir, keysets_from_dict, dict_inst
+from MONSDA.Utils import get_dict_hash, path_for_name, sub_dict, makeoutdir, keysets_from_dict, dict_inst
 from MONSDA.Demux import demux_samples
 
 loglevel="INFO"
