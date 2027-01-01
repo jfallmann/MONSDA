@@ -2,8 +2,11 @@
 
 import gzip
 import re
+import subprocess
 
 import pytest
+
+from MONSDA.Workflows import nf_paramize
 
 pytest.importorskip("snakemake.utils")
 
@@ -11,6 +14,7 @@ import test_analysis_sets as tas  # noqa: E402
 import test_de_on_peaks as dep  # noqa: E402
 from test_analysis_sets_nf import _jobs  # noqa: E402
 from test_de_peaks_nf_run import _nextflow, bindir  # noqa: E402,F401
+from test_template_errors import WORKFLOWS  # noqa: E402
 
 # the lines of the summary of the counts: file of a sample and number of reads
 RAW = {"ip1_raw_fq.count": "2", "ip10_raw_fq.count": "2"}
@@ -71,3 +75,22 @@ def test_counts_of_single_end_reads_after_a_deduplication(
     done = _nextflow(tmp_path, bindir, job)
     assert done.returncode != 0
     assert "no file found for sample 'E/wt/ip10'" in done.stdout + done.stderr
+
+
+@pytest.mark.engine
+def test_simulated_trimming_after_a_deduplication_gives_the_names_of_a_trimming_tool(tmp_path, bindir):  # noqa: F811
+    """The mapping names its files after them."""
+    header, trim = ((WORKFLOWS / x).read_text() for x in ("header.nf", "simulatetrim.nf"))
+    (tmp_path / "trim.nf").write_text(nf_paramize(
+        "THREADS = 1\nCOMBO = 'star-umitools'\nCONDITION = 'A'\nPAIRED = 'paired'\nPREDEDUP = 'enabled'\n"
+        + header[header.index("def sort_reads("):header.index("def reads_for_mode(")]
+        + trim.split("workflow TRIMMING{")[0]
+        + "workflow {\n    trim(Channel.of([file('s_R1_dedup.fastq.gz'), file('s_R2_dedup.fastq.gz')]))\n"
+          "    trim.out.trim.flatten().view{ read -> 'name ' + read.name }\n}\n"))
+    for read in ("R1", "R2"):
+        (tmp_path / f"s_{read}_dedup.fastq.gz").write_bytes(gzip.compress(read.encode()))
+    done = subprocess.run(["nextflow", "run", "trim.nf", "-ansi-log", "false", "-work-dir", str(tmp_path / "work")],
+                          cwd=tmp_path, capture_output=True, text=True, timeout=600)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert sorted(re.findall(r"^name (.*)", done.stdout, flags=re.M)) == ["s_R1_trimmed.fastq.gz", "s_R2_trimmed.fastq.gz"]
+    assert gzip.decompress((tmp_path / "TRIMMED_FASTQ/star-umitools/A/s_R2_trimmed.fastq.gz").read_bytes()) == b"R2"
