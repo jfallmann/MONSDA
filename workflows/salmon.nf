@@ -11,7 +11,7 @@ COUNTPREFIX = get_always('COUNTINGPREFIX') ?: COUNTBIN.split(' ')[0]
 
 IDXPARAMS = get_always('salmon_params_INDEX') ?: ''
 COUNTPARAMS = get_always('salmon_params_QUANT') ?: ''
-BAMMODE = get_always('salmon_params_BAM') ?: ''
+BAMMODE = (get_always('salmon_params_BAM') ?: '').trim().toLowerCase()
 
 //COUNTING PROCESSES
 
@@ -166,6 +166,8 @@ process salmon_quant_bam{
 
     input:
     path bam
+    path ref
+    path anno
 
     output:
     path "*.gz", includeInputs:false, emit: counts
@@ -179,12 +181,14 @@ process salmon_quant_bam{
     oz = fn+"/quant.sf.gz"
     ol = fn+"_counts.gz"
     if (BAMMODE == 'genome'){
+        //salmon takes the format from the ending and does not know .gz
+        plain = "$fn/"+anno.getName().replaceAll(/\.gz$/,"")
         """
-        mkdir -p $fn; samtools collate -@ ${task.cpus} -o namecollated.bam $bam &>> $lf; $COUNTBIN quant -p ${task.cpus} -a namecollated.bam --annotation $COUNTANNO --genome $COUNTREF $COUNTPARAMS -o $fn &>> $lf && rm -f namecollated.bam && gzip $of && ln -fs $oz $ol
+        mkdir -p $fn; samtools collate -@ ${task.cpus} -o namecollated.bam $bam &>> $lf; zcat -f $anno > $plain; $COUNTBIN quant -p ${task.cpus} -a namecollated.bam --annotation $plain --genome $ref $COUNTPARAMS -o $fn &>> $lf && rm -f namecollated.bam $plain && gzip $of && ln -fs $oz $ol
         """
     }else{
         """
-        mkdir -p $fn; samtools collate -@ ${task.cpus} -o namecollated.bam $bam &>> $lf; $COUNTBIN quant -p ${task.cpus} -t $COUNTREF -a namecollated.bam --deterministic $COUNTPARAMS -o $fn &>> $lf && rm -f namecollated.bam && gzip $of && ln -fs $oz $ol
+        mkdir -p $fn; samtools collate -@ ${task.cpus} -o namecollated.bam $bam &>> $lf; $COUNTBIN quant -p ${task.cpus} -t $ref -a namecollated.bam --deterministic $COUNTPARAMS -o $fn &>> $lf && rm -f namecollated.bam && gzip $of && ln -fs $oz $ol
         """
     }
 }
@@ -201,7 +205,7 @@ workflow COUNTING{
 
         mapsamples_ch = Channel.fromPath(MAPPEDSAMPLES.sort())
 
-        salmon_quant_bam(mapsamples_ch.collate(1))
+        salmon_quant_bam(mapsamples_ch.collate(1), file(COUNTREF), BAMMODE == 'genome' ? file(COUNTANNO) : [])
         outcounts = salmon_quant_bam.out.counts
         outlogs = salmon_quant_bam.out.logs
     }

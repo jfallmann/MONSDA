@@ -5,7 +5,7 @@ keydict["DECOY"] = DECOY
 keydict["ENV"] = COUNTENV
 unik = get_dict_hash(keydict)
 
-bammode = tool_params(SAMPLES[0], None, config, 'COUNTING', COUNTENV)['OPTIONS'].get('BAM', "").lower()
+bammode = str(tool_params(SAMPLES[0], None, config, 'COUNTING', COUNTENV)['OPTIONS'].get('BAM') or "").strip().lower()
 
 rule themall:
     input:  expand("COUNTS/{combo}/{file}_counts.sf.gz", combo=combo, file=samplecond(SAMPLES, config))
@@ -56,8 +56,10 @@ elif bammode == 'genome':
         params: cpara = lambda wildcards: tool_params(wildcards.file, None, config, 'COUNTING', COUNTENV)['OPTIONS'].get('QUANT', ""),
                 mapp=COUNTBIN,
                 nbam = lambda wildcards, output: os.path.join(str(output.ctsdir), "namecollated.bam"),
+                # salmon takes the format from the ending and does not know .gz
+                anno = lambda wildcards, input, output: os.path.join(str(output.ctsdir), os.path.basename(str(input.anno)).removesuffix(".gz")),
                 linksf = lambda wildcards, output: str(os.path.abspath(output.ctsdir))
-        shell: "mkdir -p {output.ctsdir}; samtools collate -@ {threads} -o {params.nbam} {input.bam} &>> {log}; {params.mapp} quant -p {threads} -a {params.nbam} --annotation {input.anno} --genome {input.fa} {params.cpara} -o {output.ctsdir} &>> {log} && rm -f {params.nbam} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
+        shell: "mkdir -p {output.ctsdir}; samtools collate -@ {threads} -o {params.nbam} {input.bam} &>> {log}; zcat -f {input.anno} > {params.anno}; {params.mapp} quant -p {threads} -a {params.nbam} --annotation {params.anno} --genome {input.fa} {params.cpara} -o {output.ctsdir} &>> {log} && rm -f {params.nbam} {params.anno} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
 
 elif paired == 'paired':
     rule mapping:

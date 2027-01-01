@@ -324,9 +324,9 @@ MIXES = {
     "salmon on BAM files reads no layout and no index": (
         lambda: changed(on_bam({"SEQUENCING": "paired,rf", "DECOY": {"salmon": "one"}}, "single", INDEX="-k 25"),
                         "WORKFLOWS", value="TRIMMING,MAPPING,COUNTING"), "COUNTING", None),
-    "salmon without TRIMMING, Snakemake counts the FASTQ files": (
-        lambda: on_bam("paired,rf", "paired"), "COUNTING",
-        ("the strandedness of SETTINGS (T/ko: rf; T/wt: unstranded)", None)),
+    "salmon on BAM files without TRIMMING": (lambda: on_bam("paired,rf", "paired"), "COUNTING", None),
+    "salmon on BAM files, the mode in other letters": (
+        lambda: on_bam("paired", "paired", BAM=" Genome"), "COUNTING", None),
     "salmon, BAM next to FASTQ files": (
         lambda: two("paired", "single", "COUNTING", "salmon", options={"ko": {"BAM": "genome"}}), "COUNTING",
         "the read layout of SETTINGS (T/ko: paired; T/wt: single) and in OPTIONS.BAM (T/ko: genome; T/wt: not set)"),

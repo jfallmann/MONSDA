@@ -418,6 +418,18 @@ _SHARED_TEMPLATES = ("demux_common", "mapping", "multiqc")
 _UMI_TOOLS = ("umitools", "fgumi", "umicollapse")
 
 
+def _links_reads(config, step, tool, binary, conditions):
+    """True if the Snakemake rules of a quantifier link the raw reads, those of <tool>_trim.smk
+
+    salmon and kallisto in a run without TRIMMING, but not salmon on the BAM files
+    of the mapper (mp.salmon_bam) in the conditions.
+    """
+    if binary not in ("salmon", "kallisto") or "TRIMMING" in mp.workflow_steps(config):
+        return False
+    entries = [mu.get_from_dict(config.get(step, {}), [*x, tool]) for x in conditions]
+    return binary == "kallisto" or not any(mp.salmon_bam(x[0]) for x in entries if x)
+
+
 def tool_templates(config, step, tool, binary="", nextflow=False):
     """Names of the templates the generators of an engine read for a tool of a step.
 
@@ -454,9 +466,10 @@ def tool_templates(config, step, tool, binary="", nextflow=False):
     elif step in ("DE", "DEU", "DAS", "DTU") and binary not in ("deseq", "diego"):
         peaks = nextflow and step == "DE" and mp.de_counton(config) == "peaks"
         names = [f"{tool}_{step}" + ("_peaks" if peaks else "")]
-    elif step in mp.POST_STEPS and binary in ("salmon", "kallisto"):
-        if not nextflow and "TRIMMING" not in steps:
-            names = [tool + "_trim"]
+    elif step in mp.POST_STEPS and not nextflow and _links_reads(
+        config, step, tool, binary, mp.get_conditions(config)
+    ):
+        names = [tool + "_trim"]
     return [x + (".nf" if nextflow else ".smk") for x in names]
 
 
@@ -606,7 +619,9 @@ def _step_input(config, step, condition, nextflow=False):
         if "MAPPING" in steps or "TRIMMING" in steps:
             return trimmed
     if tools and all(x in _FASTQ_TOOLS.get(step, ()) for x in tools):
-        linked = not nextflow and all(x in _RAW_READ_TOOLS for x in tools)
+        salmon = mu.get_from_dict(config[step], [*condition, "salmon"])
+        on_bam = bool(salmon) and bool(mp.salmon_bam(salmon[0]))
+        linked = not nextflow and not on_bam and all(x in _RAW_READ_TOOLS for x in tools)
         if "TRIMMING" in steps or ("MAPPING" in steps and not linked):
             return trimmed + _MAPPED_FILES
         return ()
@@ -2490,10 +2505,7 @@ def _make_post_set(
                 subname = toolenv + ".smk"
                 smkf = os.path.abspath(os.path.join(workflowpath, subname))
 
-                if (
-                    toolbin in ["salmon", "kallisto"]
-                    and "TRIMMING" not in config["WORKFLOWS"]
-                ):
+                if _links_reads(config, postworkflow, toolenv, toolbin, toolconds):
                     log.debug(logid + "Simulated read trimming only!")
                     mu.makeoutdir("TRIMMED_FASTQ")
                     smkf = (
@@ -2636,10 +2648,7 @@ def _make_post_set(
             subname = toolenv + ".smk"
             smkf = os.path.abspath(os.path.join(workflowpath, subname))
 
-            if (
-                toolbin in ["salmon", "kallisto"]
-                and "TRIMMING" not in config["WORKFLOWS"]
-            ):
+            if _links_reads(config, subwork, toolenv, toolbin, toolconds):
                 log.debug(logid + "Simulated read trimming only!")
                 mu.makeoutdir("TRIMMED_FASTQ")
                 smkf = (

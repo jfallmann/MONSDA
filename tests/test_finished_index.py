@@ -60,14 +60,19 @@ def rundir(tmp_path, monkeypatch, tree_paths):
     return tmp_path
 
 
-def generate(conf, step, engine):
-    """the one job of the step as the generator of the engine returns it"""
+def jobs(conf, step, engine):
+    """the jobs of the step, one per SET, as the generator of the engine returns them"""
     conds = mp.get_conditions(conf)
     sub = mw.get_processes(conf)[1]
     combos = mw.get_combo(sub, conf, conds) if sub else None
     subdir, make = ("SubFlows", mw.nf_make_post) if engine == "nf" else ("SubSnakes", mw.make_post)
     mp.create_skeleton(subdir, None)
-    (job,) = make(step, conf, mp.get_samples_postprocess(conf, step), conds, subdir, "INFO", combinations=combos)
+    return make(step, conf, mp.get_samples_postprocess(conf, step), conds, subdir, "INFO", combinations=combos)
+
+
+def generate(conf, step, engine):
+    """the job of a step without SET"""
+    (job,) = jobs(conf, step, engine)
     return job
 
 
