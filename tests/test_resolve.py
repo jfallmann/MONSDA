@@ -384,8 +384,6 @@ def changed(config, *path, value):
 MIXES = {
     "countreads, single and paired": (lambda: two("paired", "single", "COUNTING", "countreads"), "COUNTING",
                                       "the read layout (T/ko: paired; T/wt: single)"),
-    "countreads, strandedness": (lambda: two("paired,rf", "paired", "COUNTING", "countreads"), "COUNTING",
-                                 "the strandedness (T/ko: rf; T/wt: unstranded)"),
     "countreads, features of the conditions": (
         lambda: changed(two("paired", "paired", "COUNTING", "countreads"), "COUNTING", ID, "ko", "FEATURES",
                         value={"exon": "gene_id"}), "COUNTING", 'FEATURES (T/ko: {"exon": "gene_id"}; T/wt: not set)'),
@@ -398,16 +396,10 @@ MIXES = {
     "salmon, BAM next to FASTQ files": (
         lambda: two("paired", "single", "COUNTING", "salmon", options={"ko": {"BAM": "genome"}}), "COUNTING",
         "the read layout of SETTINGS (T/ko: paired; T/wt: single) and in OPTIONS.BAM (T/ko: genome; T/wt: not set)"),
-    "oarfish reads no layout": (lambda: two("paired,rf", "single", "COUNTING", "oarfish"), "COUNTING", None),
     "ucsc, strandedness": (lambda: two("paired,rf", "paired,fr", "TRACKS", "ucsc"), "TRACKS",
                            "the strandedness (T/ko: rf; T/wt: fr)"),
     "ucsc, single and paired with an rf library": (
         lambda: two("paired,rf", "single,rf", "TRACKS", "ucsc"), "TRACKS", "the read layout (T/ko: paired; T/wt: single)"),
-    "ucsc, single and paired without": (lambda: two("paired,fr", "single,fr", "TRACKS", "ucsc"), "TRACKS", None),
-    "ucsc, fr is read as unstranded": (lambda: two("paired,fr", "paired", "TRACKS", "ucsc"), "TRACKS", None),
-    "piranha, fr is read as unstranded": (lambda: two("paired,fr", "paired", "PEAKS", "piranha"), "PEAKS", None),
-    "countreads, fr is not read as unstranded": (lambda: two("paired,fr", "paired", "COUNTING", "countreads"),
-                                                 "COUNTING", "the strandedness (T/ko: fr; T/wt: unstranded)"),
     "ucsc, options and annotation": (
         lambda: changed(two("paired", "paired", "TRACKS", "ucsc", options={"ko": {"UCSC": "-n a"}, "wt": {"TRACKS": "-n b"}}),
                         "SETTINGS", ID, "ko", "ANNOTATION", value={"GTF": "other.gtf"}), "TRACKS", None),
@@ -415,9 +407,6 @@ MIXES = {
                           "IP (T/ko: iCLIP; T/wt: revCLIP)"),
     "piranha, strandedness of SETTINGS": (lambda: two("paired,rf", "paired", "PEAKS", "piranha", SEQUENCING="paired,rf"),
                                           "PEAKS", "the strandedness of SETTINGS (T/ko: rf; T/wt: unstranded)"),
-    "piranha reads no read layout": (lambda: two("paired", "single", "PEAKS", "piranha"), "PEAKS", None),
-    "piranha, options": (lambda: two("paired", "paired", "PEAKS", "piranha", options={"ko": {"FINDPEAKS": "-b 20"}}),
-                         "PEAKS", (None, "OPTIONS.FINDPEAKS (T/ko: -b 20; T/wt: not set)")),
     "macs, layout and options per sample": (chip, "PEAKS", None),
     "macs, two genomes": (lambda: changed(chip(), "SETTINGS", ID, "ko", "REFERENCE", value="GENOMES/mm.fa"),
                           "PEAKS", "REFERENCE (T/ko: GENOMES/mm.fa; T/wt: GENOMES/ref.fa)"),
@@ -425,7 +414,6 @@ MIXES = {
     "DE on peaks, QUANT": (lambda: de_on_peaks({"ko": {"QUANT": "-Q 10"}, "wt": {"QUANT": "-Q 30"}}), "DE", None),
     "DE on peaks, R options": (lambda: de_on_peaks({"ko": {"DE": "a"}}), "DE", "OPTIONS.DE (T/ko: a; T/wt: not set)"),
     "DE on peaks, annotation": (lambda: changed(chip(), "DE", ID, "wt", "ANNOTATION", value="other.gtf"), "DE", None),
-    "DE, single and paired": (lambda: de("paired", "single"), "DE", "the read layout (T/ko: paired; T/wt: single)"),
     "DE, sequencing of one condition": (
         lambda: changed(de("paired,rf", "paired,rf"), "DE", ID, "wt", "SEQUENCING", value="paired,fr"), "DE",
         "the strandedness (T/ko: rf; T/wt: fr)"),
@@ -436,11 +424,13 @@ MIXES = {
                        "ANNOTATION (T/ko: GENOMES/ref.gtf; T/wt: other.gtf)"),
     "DTU, R options": (lambda: two("paired", "paired", "DTU", "drimseq", options={"ko": {"DTU": "a"}, "wt": {"DTU": "b"}}),
                        "DTU", "OPTIONS.DTU (T/ko: a; T/wt: b)"),
+    "DTU without salmon reads no decoy": (
+        lambda: two({"DECOY": {"spit": "one"}}, "paired", "DTU", "spit",
+                    options={x: {"COUNTTOOL": "oarfish"} for x in ("ko", "wt")}), "DTU", None),
     "simpleaf, an empty INDEX": (lambda: two("paired", "paired", "COUNTING", "simpleaf", options={"ko": {"INDEX": ""}}),
                                  "COUNTING", ("OPTIONS.INDEX (T/ko: ''; T/wt: not set)", None)),
     "DTU, an empty TERMINUS": (lambda: two("paired", "paired", "DTU", "spit", options={"ko": {"TERMINUS": ""}}), "DTU",
                                ("OPTIONS.TERMINUS (T/ko: ''; T/wt: not set)", None)),
-    "STAR-Fusion, junction mode": (lambda: two("paired", "single", "FUSIONS", "starfusion"), "FUSIONS", None),
     "STAR-Fusion, FASTQ mode": (
         lambda: two("paired", "single", "FUSIONS", "starfusion", options={x: {"FASTQ": "true"} for x in ("ko", "wt")}),
         "FUSIONS", "the read layout of SETTINGS (T/ko: paired; T/wt: single)"),
@@ -510,13 +500,6 @@ def test_indices_are_compared_where_the_header_looks_for_one(step, tool, section
 
 
 @pytest.mark.parametrize("engine", list(mr.ENGINES))
-def test_dtu_without_salmon_reads_no_decoy(engine):
-    config = two({"DECOY": {"spit": "one"}}, "paired", "DTU", "spit",
-                 options={x: {"COUNTTOOL": "oarfish"} for x in ("ko", "wt")})
-    assert "decoy" not in resolve(config, "DTU", engine)["run"]
-
-
-@pytest.mark.parametrize("engine", list(mr.ENGINES))
 def test_de_on_peaks_compares_the_conditions_with_a_de_sample(engine):
     config = chipseq()
     got = resolve(config, "DE", engine)
@@ -537,6 +520,17 @@ def test_a_control_of_another_set_is_compared_in_its_own():
         mr.resolve_run(config, mr.post_runs(config, "DE")[1], "star")
 
 
+def every_step():
+    """every step and tool for two organisms in two sets, paired rf next to single fr, two steps for one of them only"""
+    mouse = {"SET": "mouse", "SEQUENCING": "paired,rf"}
+    human = {"SET": "human", "SEQUENCING": "single,fr", "REFERENCE": "GENOMES/hs.fa", "ANNOTATION": {"GTF": "GENOMES/hs.gtf"}}
+    config = cfg({"ctl": mouse, "drug": mouse, "skin": human, "liver": human})
+    for step, tools in mr.TOOL_KEYS.items():
+        add_step(config, step, list(tools), conds={"PEAKS": ["skin", "liver"], "DTU": ["ctl", "drug"]}.get(step),
+                 options={x: {"QUANT": "-Q 20", step: "a"} for x in ("skin", "liver")})
+    return config
+
+
 def resolve_all(config, engine):
     """every run of every step of a config, {(step, tool, set)}"""
     runs = [x for step in mp.SET_STEPS for x in mr.post_runs(config, step)]
@@ -547,7 +541,11 @@ def resolve_all(config, engine):
 
 
 @pytest.mark.parametrize("engine", list(mr.ENGINES))
-def test_no_run_of_a_chipseq_experiment_is_refused(engine):
+def test_no_run_of_an_experiment_is_refused(engine):
+    assert resolve_all(every_step(), engine) == {
+        (*row, name) for row in ROWS for name in ("human", "mouse")
+        if (row[0], name) not in (("PEAKS", "mouse"), ("DTU", "human"))
+    }
     steps = {("TRACKS", "ucsc"), ("PEAKS", "macs3"), ("DE", "edger")}
     assert resolve_all(chipseq(), engine) == {(*x, None) for x in steps}
     assert resolve_all(chipseq(sets=True), engine) == {(*x, name) for x in steps for name in ("one", "two")}
@@ -566,6 +564,37 @@ def test_no_run_of_a_tutorial_is_refused(engine):
 # --------------------------------------------------------------------------- #
 
 ROWS = [(step, tool) for step, tools in mr.TOOL_KEYS.items() for tool in tools]
+
+
+# Two conditions that differ in one setting, a letter each for single next to paired, rf next to unstranded,
+# fr next to unstranded, IP, ANNOTATION and the option per sample: x refused, n refused under Nextflow only,
+# . resolved. Found with the commands of Snakemake dry runs and the parameters the Nextflow templates read.
+EVERY_TOOL = {
+    "xxx.xn": ["COUNTING countreads", "COUNTING salmon", "COUNTING kallisto", "COUNTING alevinfry", "DE deseq2", "DE edger",
+               "DEU dexseq", "DEU edger", "DAS diego", "DAS edger", "DTU dexseq", "DTU drimseq", "DTU spit"],
+    "x...xn": ["COUNTING simpleaf"],
+    "....xn": ["COUNTING oarfish", "CIRCS ciri2", "FUSIONS starfusion"],
+    ".x....": ["TRACKS ucsc"],
+    ".x.xxn": ["PEAKS peaks", "PEAKS piranha", "PEAKS scyphy"],
+    "....x.": ["PEAKS macs2", "PEAKS macs3"],
+}
+
+
+@pytest.mark.parametrize("step, tool", ROWS)
+def test_every_tool_on_conditions_that_differ_in_one_setting(step, tool):
+    option = {"TRACKS": "UCSC", "PEAKS": "FINDPEAKS", "CIRCS": "CIRC", "FUSIONS": "FUSION"}.get(step, "QUANT")
+    found = ""
+    for ko, wt, options in [("paired", "single", {}), ("paired,rf", "paired", {}), ("paired,fr", "paired", {}),
+                            ({"IP": "iCLIP"}, {"IP": "revCLIP"}, {}), ({"ANNOTATION": {"GTF": "a.gtf"}}, "paired", {}),
+                            ("paired", "paired", {"ko": {option: "-a"}})]:
+        config, refused = two(ko, wt, step, tool, options=options), []
+        for engine in mr.ENGINES:
+            try:
+                resolve(config, step, engine, None if step == "DTU" else "star")
+            except ConfigError:
+                refused.append(engine)
+        found += {"": ".", "smk nf": "x", "nf": "n"}[" ".join(refused)]
+    assert f"{step} {tool}" in EVERY_TOOL[found]
 
 
 def template(step, tool, engine):
