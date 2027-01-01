@@ -116,7 +116,7 @@ if PEAKCHIPQC:
         container: "oras://jfallmann/monsda:phantompeakqualtools"
         threads: 1
         params: cpara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'CROSSCORR')
-        shell:  "set +o pipefail; if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+        shell:  "first=$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __) || [[ -n $first ]]; if [[ -n $first ]]; then "
                 "if run_spp.R -c={input.bam} -savp={output.pdf} -out={output.spp} -tmpdir=TMP {params.cpara} > {log} 2>&1; then :; "
                 "elif grep -q -F -e 'crosscorr$rel.phantom.coeff' -e 'no lines available in input' {log}; then "
                 "echo \"run_spp.R failed for {input.bam}, writing empty files\" >> {log}; : > {output.spp}; : > {output.pdf}; "
@@ -132,7 +132,7 @@ if PEAKCHIPQC:
         container: "oras://jfallmann/monsda:deeptools"
         threads: MAXTHREAD
         params: pext = lambda wildcards: '--extendReads' if peak_sequencing(wildcards.file, config, PEAKENV, PEAKCONTROLPOOL) == 'paired' else ''
-        shell:  "set +o pipefail; if [[ -n \"$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __)\" ]]; then bamCoverage -b {input.bam} -o {output.bw} --normalizeUsing CPM {params.pext} -p {threads} > {log} 2>&1; else echo \"File {input.bam} empty\" > {log}; : > {output.bw}; fi"
+        shell:  "first=$(samtools view {input.bam} | head -c 1 | tr '\\0\\n' __) || [[ -n $first ]]; if [[ -n $first ]]; then bamCoverage -b {input.bam} -o {output.bw} --normalizeUsing CPM {params.pext} -p {threads} > {log} 2>&1; else echo \"File {input.bam} empty\" > {log}; : > {output.bw}; fi"
 
     rule PeakQC_fingerprint:
         input:  bams = expand("PEAKS/{combo}/FILTERED/{file}_mapped_{type}.bam", combo=combo, file=PEAKQCSAMPLES, type=PEAKQCTYPE),
@@ -147,8 +147,8 @@ if PEAKCHIPQC:
         params: labels = ' '.join(PEAKQCLABELS),
                 pext = PEAKQCEXTEND,
                 fpara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'FINGERPRINT')
-        shell:  "set +o pipefail; : > {log}; all=({params.labels}); bams=(); labels=(); i=0; "
-                "for f in {input.bams}; do if [[ -n \"$(samtools view $f | head -c 1 | tr '\\0\\n' __)\" ]]; then bams+=($f); labels+=(${{all[$i]}}); else echo \"File $f empty, left out\" >> {log}; fi; i=$((i+1)); done; "
+        shell:  ": > {log}; all=({params.labels}); bams=(); labels=(); i=0; "
+                "for f in {input.bams}; do first=$(samtools view $f | head -c 1 | tr '\\0\\n' __) || [[ -n $first ]]; if [[ -n $first ]]; then bams+=($f); labels+=(${{all[$i]}}); else echo \"File $f empty, left out\" >> {log}; fi; i=$((i+1)); done; "
                 "if [[ ${{#bams[@]}} -gt 0 ]]; then plotFingerprint -b ${{bams[@]}} --labels ${{labels[@]}} --outRawCounts {output.raw} --outQualityMetrics {output.metrics} --plotFile {output.pdf} {params.pext} -p {threads} {params.fpara} >> {log} 2>&1; "
                 "else echo \"no BAM with reads, nothing to plot\" >> {log}; : > {output.raw}; : > {output.metrics}; : > {output.pdf}; fi"
 
@@ -165,11 +165,11 @@ if PEAKCHIPQC:
         params: labels = ' '.join(PEAKQCLABELS),
                 cpara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'CORRELATION'),
                 ppara = peak_qc_run_option(PEAKQCSAMPLES, config, PEAKENV, 'CORRPLOT')
-        shell:  "set +o pipefail; : > {log}; all=({params.labels}); bams=(); labels=(); i=0; "
-                "for f in {input.bams}; do if [[ -n \"$(samtools view $f | head -c 1 | tr '\\0\\n' __)\" ]]; then bams+=($f); labels+=(${{all[$i]}}); else echo \"File $f empty, left out\" >> {log}; fi; i=$((i+1)); done; "
+        shell:  ": > {log}; all=({params.labels}); bams=(); labels=(); i=0; "
+                "for f in {input.bams}; do first=$(samtools view $f | head -c 1 | tr '\\0\\n' __) || [[ -n $first ]]; if [[ -n $first ]]; then bams+=($f); labels+=(${{all[$i]}}); else echo \"File $f empty, left out\" >> {log}; fi; i=$((i+1)); done; "
                 "if [[ ${{#bams[@]}} -gt 1 ]]; then multiBamSummary bins --bamfiles ${{bams[@]}} --labels ${{labels[@]}} --outFileName {output.npz} -p {threads} {params.cpara} >> {log} 2>&1; "
                 "if plotCorrelation --corData {output.npz} --corMethod spearman --whatToPlot heatmap --plotNumbers --skipZeros --plotFile {output.pdf} --outFileCorMatrix {output.tab} {params.ppara} >> {log} 2>&1; "
-                "then awk 'NR == 1 && $0 != \"#plotCorrelation --outFileCorMatrix\" {{print \"#plotCorrelation --outFileCorMatrix\"}} {{print}}' {output.tab} > {output.tab}.tmp && mv {output.tab}.tmp {output.tab}; "
+                "then awk 'NR == 1 && $0 != \"#plotCorrelation --outFileCorMatrix\" {{print \"#plotCorrelation --outFileCorMatrix\"}} {{print}}' {output.tab} > {output.tab}.tmp; mv {output.tab}.tmp {output.tab}; "
                 "elif grep -q 'must contain only finite values' {log}; then echo \"correlation is not defined for these BAMs (too few reads), no heatmap\" >> {log}; : > {output.tab}; : > {output.pdf}; "
                 "else exit 1; fi; "
                 "else echo \"fewer than two BAMs with reads, no correlation\" >> {log}; : > {output.npz}; : > {output.tab}; : > {output.pdf}; fi"
@@ -206,7 +206,7 @@ if PEAKCHIPQC:
                     fmt = PEAKQCANNOFMT,
                     fa = lambda wildcards, input: os.path.abspath(str(input.fa)),
                     apara = lambda wildcards: peak_qc_option(wildcards.file, config, PEAKENV, 'ANNOTATE')
-            shell:  "set +o pipefail; export LC_ALL=C; if [[ -n \"$(zcat {input.pk} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+            shell:  "export LC_ALL=C; first=$(zcat {input.pk} | head -c 1 | tr '\\0\\n' __) || [[ -n $first ]]; if [[ -n $first ]]; then "
                     "tmpd=$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
                     "zcat {input.pk} > \"$tmpd/peaks.bed\" 2> {log}; gzip -cdf {params.anno} > \"$tmpd/annotation\" 2>> {log}; "
                     "(cd \"$tmpd\" && annotatePeaks.pl peaks.bed {params.fa} {params.fmt} annotation {params.apara}) > {output.anno} 2>> {log}; "
@@ -225,7 +225,7 @@ if PEAKCHIPQC:
                     fmt = PEAKQCANNOFMT,
                     fa = lambda wildcards, input: os.path.abspath(str(input.fa)),
                     apara = peak_qc_run_option(PEAKIPS, config, PEAKENV, 'ANNOTATE')
-            shell:  "set +o pipefail; export LC_ALL=C; if [[ -n \"$(zcat {input.pk} | head -c 1 | tr '\\0\\n' __)\" ]]; then "
+            shell:  "export LC_ALL=C; first=$(zcat {input.pk} | head -c 1 | tr '\\0\\n' __) || [[ -n $first ]]; if [[ -n $first ]]; then "
                     "tmpd=$(mktemp -d -p TMP peakqc_annotate.XXXXXX); trap 'rm -rf \"$tmpd\"' EXIT; "
                     "zcat {input.pk} > \"$tmpd/peaks.bed\" 2> {log}; gzip -cdf {params.anno} > \"$tmpd/annotation\" 2>> {log}; "
                     "(cd \"$tmpd\" && annotatePeaks.pl peaks.bed {params.fa} {params.fmt} annotation {params.apara}) > {output.anno} 2>> {log}; "

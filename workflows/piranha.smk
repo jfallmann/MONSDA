@@ -148,11 +148,13 @@ rule PreprocessPeaks:
     threads: 1
     params:  bins = BINS,
              opts = lambda wildcards: tool_params(wildcards.file, None, config, "PEAKS", PEAKENV)['OPTIONS'].get('PREPROCESS', "")
-    shell:  "perl {params.bins}/Analysis/PreprocessPeaks.pl -p <(zcat {input.bedg}) {params.opts} | sort -t$'\t' -k1,1 -k3,3n -k2,2n -k6,6| gzip > {output.pre} 2> {log}"
+    shell:  "zcat {input.bedg} | perl {params.bins}/Analysis/PreprocessPeaks.pl -p /dev/stdin {params.opts} | sort -t$'\t' -k1,1 -k3,3n -k2,2n -k6,6| gzip > {output.pre} 2> {log}"
 
 rule FindPeaks:
     input:  pre = rules.PreprocessPeaks.output.pre
-    output: peak = "PEAKS/{combo}/{file}_peak_{type}.bed.gz"
+    output: peak = "PEAKS/{combo}/{file}_peak_{type}.bed.gz",
+            srt = temp("PEAKS/{combo}/{file}_piranhain_{type}.tmp"),
+            found = temp("PEAKS/{combo}/{file}_piranhaout_{type}.tmp")
     log:    "LOGS/{combo}/{file}/PEAKS/piranha/findpeaks_{type}.log"
     conda:  ""+PEAKENV+".yaml"
     container: "oras://jfallmann/monsda:"+PEAKENV+""
@@ -160,7 +162,7 @@ rule FindPeaks:
     params: ppara = lambda wildcards: tool_params(wildcards.file, None, config, "PEAKS", PEAKENV)['OPTIONS'].get('FINDPEAKS', ""),
             peak = PEAKBIN,
             sortmem = get_sortmem
-    shell:  "set +o pipefail; export LC_ALL=C; if [[ -n \"$(zcat {input.pre} | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then {params.peak} {params.ppara} <(zcat {input.pre}|sort -t$'\t' -k1,1 -k3,3n -k2,2n -k6,6) 2> {log}|tail -n+2| sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k1,1 -k2,2n |grep -v 'nan'| gzip > {output.peak} 2>> {log}; else gzip < /dev/null > {output.peak}; echo \"File {input.pre} empty\" >> {log}; fi"
+    shell:  "export LC_ALL=C; first=$(zcat {input.pre} | head -c 1 | tr '\\0\\n' __) || [[ -n $first ]]; if [[ -n $first ]] ;then zcat {input.pre} | sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k1,1 -k3,3n -k2,2n -k6,6 > {output.srt}; if {params.peak} {params.ppara} {output.srt} > {output.found} 2> {log}; then :; elif grep -q 'Failed to split responses' {log}; then echo \"WARNING: too few reads in {input.pre} for Piranha, no peaks\" | tee -a {log} >&2; : > {output.found}; else cat {log} >&2; exit 1; fi; tail -n+2 {output.found} | sed '/nan/d' | sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k1,1 -k2,2n |gzip > {output.peak} 2>> {log}; else touch {output.srt} {output.found}; gzip < /dev/null > {output.peak}; echo \"File {input.pre} empty\" >> {log}; fi"
 
 rule AddSequenceToPeak:
     input:  pk = rules.FindPeaks.output.peak,
@@ -175,7 +177,7 @@ rule AddSequenceToPeak:
     threads: 1
     params: bins=BINS,
             sortmem = get_sortmem
-    shell:  "set +o pipefail; export LC_ALL=C; if [[ -n \"$(zcat {input.pk} | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then export LC_ALL=C; python3 {params.bins}/Universal/PeakSequence.py prepare -b {input.pk} -f {input.fai} > {output.pt} 2> {log} && bedtools getfasta -fi {input.fa} -bed {output.pt} -name -tab -s -fo {output.ps} 2>> {log} && touch {output.ps} && python3 {params.bins}/Universal/PeakSequence.py merge -b {input.pk} -s {output.ps} --rna 2>> {log} |sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k1,1 -k2,2n |gzip  > {output.peak}; else gzip < /dev/null > {output.peak} && touch {output.pt} {output.ps}; fi"  # NEED TO GET RID OF SPACES AND WHATEVER IN HEADER
+    shell:  "export LC_ALL=C; first=$(zcat {input.pk} | head -c 1 | tr '\\0\\n' __) || [[ -n $first ]]; if [[ -n $first ]] ;then export LC_ALL=C; python3 {params.bins}/Universal/PeakSequence.py prepare -b {input.pk} -f {input.fai} > {output.pt} 2> {log} && bedtools getfasta -fi {input.fa} -bed {output.pt} -name -tab -s -fo {output.ps} 2>> {log} && touch {output.ps} && python3 {params.bins}/Universal/PeakSequence.py merge -b {input.pk} -s {output.ps} --rna 2>> {log} |sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k1,1 -k2,2n |gzip  > {output.peak}; else gzip < /dev/null > {output.peak} && touch {output.pt} {output.ps}; fi"  # NEED TO GET RID OF SPACES AND WHATEVER IN HEADER
 
 if ANNOPEAK is not None:
     rule AnnotatePeak:
@@ -187,7 +189,7 @@ if ANNOPEAK is not None:
         threads: 1
         params: bins = BINS,
                 anno = ANNOTATION
-        shell:  "perl {params.bins}/Universal/AnnotateBed.pl -b <(zcat {input}) -a {params.anno} 2> {log} |gzip > {output}"
+        shell:  "zcat {input} | perl {params.bins}/Universal/AnnotateBed.pl -b /dev/stdin -a {params.anno} 2> {log} |gzip > {output}"
 
     rule PeakToBedg:
         input:  pk = "PEAKS/{combo}/{file}_peak_{type}.bed.gz",
@@ -232,7 +234,7 @@ rule NormalizeBedg:
     container: "oras://jfallmann/monsda:perl"
     threads: 1
     params: sortmem = get_sortmem
-    shell: "set +o pipefail; export LC_ALL=C; if [[ -n \"$(zcat {input.fw} | head -c 1 | tr \'\\0\\n\' __)\" ]]; then scale=$(bc <<< \"scale=6;$(zcat {input.fw}|cut -f4|perl -wne '{{$x+=$_;}}END{{if ($x == 0){{$x=1}} print $x}}')/1000000\") perl -wlane '$sc=$ENV{{scale}};print join(\"\t\",@F[0..$#F-1]),\"\t\",$F[-1]/$sc' <(zcat {input.fw})| sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k1,1 -k2,2n |gzip > {output.fw} 2> {log}; else gzip < /dev/null > {output.fw}; echo \"File {input.fw} empty\" >> {log}; fi && if [[ -n \"$(zcat {input.re} | head -c 1 | tr \'\\0\\n\' __)\" ]]; then scale=$(bc <<< \"scale=6;$(zcat {input.re}|cut -f4|perl -wne '{{$x+=$_;}}END{{if ($x == 0){{$x=1}} print $x}}')/1000000\") perl -wlane '$sc=$ENV{{scale}};print join(\"\t\",@F[0..$#F-1]),\"\t\",$F[-1]/$sc' <(zcat {input.re})| sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k1,1 -k2,2n |gzip > {output.re} 2> {log}; else gzip < /dev/null > {output.re}; echo \"File {input.re} empty\" >> {log}; fi"
+    shell: "export LC_ALL=C; fwfirst=$(zcat {input.fw} | head -c 1 | tr '\\0\\n' __) || [[ -n $fwfirst ]]; refirst=$(zcat {input.re} | head -c 1 | tr '\\0\\n' __) || [[ -n $refirst ]]; if [[ -n $fwfirst ]]; then zcat {input.fw} | scale=$(bc <<< \"scale=6;$(zcat {input.fw}|cut -f4|perl -wne '{{$x+=$_;}}END{{if ($x == 0){{$x=1}} print $x}}')/1000000\") perl -wlane '$sc=$ENV{{scale}};print join(\"\t\",@F[0..$#F-1]),\"\t\",$F[-1]/$sc'| sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k1,1 -k2,2n |gzip > {output.fw} 2> {log}; else gzip < /dev/null > {output.fw}; echo \"File {input.fw} empty\" >> {log}; fi && if [[ -n $refirst ]]; then zcat {input.re} | scale=$(bc <<< \"scale=6;$(zcat {input.re}|cut -f4|perl -wne '{{$x+=$_;}}END{{if ($x == 0){{$x=1}} print $x}}')/1000000\") perl -wlane '$sc=$ENV{{scale}};print join(\"\t\",@F[0..$#F-1]),\"\t\",$F[-1]/$sc'| sort --parallel={threads} -S {params.sortmem}G -T TMP -t$'\t' -k1,1 -k2,2n |gzip > {output.re} 2> {log}; else gzip < /dev/null > {output.re}; echo \"File {input.re} empty\" >> {log}; fi"
 
 
 ### This step generates bigwig files for peaks which can then be copied to a web-browsable directory and uploaded to TRACKS via the track field

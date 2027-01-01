@@ -78,11 +78,11 @@ process BamToBed{
     if (TRACKSSTRANDED == 'rf' || TRACKSSTRANDED == 'ISR'){
         def flip = TRACKSPAIRED == 'paired' ? 'if(\$F[3]=~/\\/1\$/)' : 'if(1)'
         """
-        bedtools bamtobed -split -i $bam | sed 's/ /_/g' | perl -wl -a -F'\\t' -n -e '\$F[0] =~ s/\\s/_/g;$flip{{if (\$F[5] eq \"+\"){{\$F[5] = \"-\"}}elsif (\$F[5] eq \"-\"){{\$F[5] = \"+\"}}}} print join(\"\\t\",@F[0..\$#F])' | sort --parallel=${task.cpus} -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fo 2> $ol
+        set -o pipefail; bedtools bamtobed -split -i $bam | sed 's/ /_/g' | perl -wl -a -F'\\t' -n -e '\$F[0] =~ s/\\s/_/g;$flip{{if (\$F[5] eq \"+\"){{\$F[5] = \"-\"}}elsif (\$F[5] eq \"-\"){{\$F[5] = \"+\"}}}} print join(\"\\t\",@F[0..\$#F])' | sort --parallel=${task.cpus} -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fo 2> $ol
         """
     }else{
         """
-        bedtools bamtobed -split -i $bam | sed 's/ /_/g' | perl -wl -a -F'\\t' -n -e '\$F[0] =~ s/\\s/_/g;if(\$F[3]=~/\\/2\$/){{if (\$F[5] eq \"+\"){{\$F[5] = \"-\"}}elsif(\$F[5] eq \"-\"){{\$F[5] = \"+\"}}}} print join(\"\\t\",@F[0..\$#F])' | sort --parallel=${task.cpus} -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fo 2> $ol
+        set -o pipefail; bedtools bamtobed -split -i $bam | sed 's/ /_/g' | perl -wl -a -F'\\t' -n -e '\$F[0] =~ s/\\s/_/g;if(\$F[3]=~/\\/2\$/){{if (\$F[5] eq \"+\"){{\$F[5] = \"-\"}}elsif(\$F[5] eq \"-\"){{\$F[5] = \"+\"}}}} print join(\"\\t\",@F[0..\$#F])' | sort --parallel=${task.cpus} -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fo 2> $ol
         """
     }
 }
@@ -117,7 +117,7 @@ process BedToBedg{
     def sortmem = get_sortmem(task.memory)
 
     """
-    export LC_ALL=C; export LC_COLLATE=C; bedtools genomecov -i $bed -bg -split -strand + -g $sizes | sort --parallel=${task.cpus} -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol && bedtools genomecov -i $bed -bg -split -strand - -g $sizes |sort -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2>> $ol
+    set -o pipefail; export LC_ALL=C; export LC_COLLATE=C; bedtools genomecov -i $bed -bg -split -strand + -g $sizes | sort --parallel=${task.cpus} -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol && bedtools genomecov -i $bed -bg -split -strand - -g $sizes |sort -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2>> $ol
     """
 }
 
@@ -151,7 +151,7 @@ process NormalizeBedg{
     def sortmem = get_sortmem(task.memory)
 
     """
-    export LC_ALL=C; n=\$(zcat $bedf|cut -f4|sed 's/\\/[12]\$//'|sort -S ${sortmem}G -T . -u|wc -l); if [[ \$n -eq 0 ]]; then n=1; fi; export scale=\$(bc <<< \"scale=6;\$n/1000000\"); if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgf)| sort -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgr)| sort -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n|gzip > $fr 2> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
+    set -o pipefail; export LC_ALL=C; n=\$(zcat $bedf|cut -f4|sed 's/\\/[12]\$//'|sort -S ${sortmem}G -T . -u|wc -l); if [[ \$n -eq 0 ]]; then n=1; fi; export scale=\$(bc <<< \"scale=6;\$n/1000000\"); fwfirst=\$(zcat $bedgf | head -c 1 | tr '\\0\\n' __) || [[ -n \$fwfirst ]]; refirst=\$(zcat $bedgr | head -c 1 | tr '\\0\\n' __) || [[ -n \$refirst ]]; if [[ -n \$fwfirst ]] ;then zcat $bedgf | perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc'| sort -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \$refirst ]] ;then zcat $bedgr | perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc'| sort -S ${sortmem}G -T . -t\$'\\t' -k1,1 -k2,2n|gzip > $fr 2> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
     """
 }
 
@@ -183,7 +183,7 @@ process BedgToTRACKS{
     def ol = type+'_bedgtoucsc.log'
 
     """
-    export LC_ALL=C; if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat $bedgf > tmp && bedGraphToBigWig tmp $sizes $fw 2> $ol; else awk 'NR==1{print \$1\"\\t0\\t1\\t0\"}' $sizes > tmp && bedGraphToBigWig tmp $sizes $fw 2> $ol; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat $bedgr > tmp && bedGraphToBigWig tmp $sizes $fr 2>> $ol; else awk 'NR==1{print \$1\"\\t0\\t1\\t0\"}' $sizes > tmp && bedGraphToBigWig tmp $sizes $fr 2>> $ol; echo \"File $bedgr empty\" >> $ol; fi
+    set -o pipefail; export LC_ALL=C; fwfirst=\$(zcat $bedgf | head -c 1 | tr '\\0\\n' __) || [[ -n \$fwfirst ]]; refirst=\$(zcat $bedgr | head -c 1 | tr '\\0\\n' __) || [[ -n \$refirst ]]; if [[ -n \$fwfirst ]] ;then zcat $bedgf > tmp && bedGraphToBigWig tmp $sizes $fw 2> $ol; else awk 'NR==1{print \$1\"\\t0\\t1\\t0\"}' $sizes > tmp && bedGraphToBigWig tmp $sizes $fw 2> $ol && echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \$refirst ]] ;then zcat $bedgr > tmp && bedGraphToBigWig tmp $sizes $fr 2>> $ol; else awk 'NR==1{print \$1\"\\t0\\t1\\t0\"}' $sizes > tmp && bedGraphToBigWig tmp $sizes $fr 2>> $ol && echo \"File $bedgr empty\" >> $ol; fi
     """
 }
 

@@ -138,3 +138,30 @@ def test_killed_mapper_stops_the_nextflow_run(tmp_path, run):
     assert result.returncode == 0, result.stdout + result.stderr
     assert _gz(tmp_path / "MAPPED/map/A/s_mapped_sorted.sam.gz") == SAM
     assert _gz(tmp_path / "UNMAPPED/map/A/s_R1_unmapped.fastq.gz") == ""
+
+
+@pytest.mark.parametrize("error,stops", [
+    ("ERROR: Failed to split responses, smallest response accounts for more than 99% of the data", False),
+    ("ERROR: could not open file", True),
+    ("", None),
+])
+def test_piranha_with_a_few_reads_finds_no_peaks_and_any_other_error_stops(tmp_path, run, error, stops):
+    (tmp_path / "TMP").mkdir()
+    with gzip.open(tmp_path / "s_prepeak.bed.gz", "wt") as handle:
+        handle.write("chr1\t1\t2\tr1\t1\t+\n")
+    tool = tmp_path / "bin" / "Piranha"
+    tool.write_text("#!/usr/bin/env bash\n" + (
+        f"echo '{error}' >&2; exit 1\n" if error else "printf 'chr1\\t1\\t2\\tX\\t1\\t+\\t0.1\\nchr1\\t5\\t9\\tX\\t1\\t+\\t0.1\\n'\n"))
+    tool.chmod(0o755)
+    cmd = _smk_shell(
+        "piranha.smk", "FindPeaks", threads=1, log="log", input=SimpleNamespace(pre="s_prepeak.bed.gz"),
+        params=SimpleNamespace(peak="Piranha", ppara="-b 100", sortmem=1),
+        output=SimpleNamespace(peak="peak.bed.gz", srt="srt.tmp", found="found.tmp"))
+    result = run(cmd, "")
+    if stops:
+        assert result.returncode != 0 and error in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    warning = "WARNING: too few reads in s_prepeak.bed.gz for Piranha, no peaks"
+    assert (warning in (tmp_path / "log").read_text()) == (stops is False)
+    assert bool(_gz(tmp_path / "peak.bed.gz")) == (stops is None)

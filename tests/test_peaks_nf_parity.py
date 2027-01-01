@@ -318,8 +318,8 @@ FIND_MAP = [
     ("rm -f {params.outdir}/{params.outname}_peaks.* {params.outdir}/{params.outname}_summits.bed",
      "rm -f ${stale}_peaks.* ${stale}_summits.bed"),
     # the control: its staged file is read, the log names the filtered BAM as Snakemake does
-    ('[[ -n "{input.control}" && -z "$(samtools view $counted {input.control} ',
-     '[[ -n "$ctlbam" && -z "\\$(samtools view \\$counted $cb '),
+    ('[[ -n "{input.control}" ]]; then cfirst=$(samtools view $counted {input.control} ',
+     '[[ -n "$ctlbam" ]]; then cfirst=\\$(samtools view \\$counted $cb '),
     ("control {input.control} has no $what", "control $ctlbam has no \\$what"),
     # the messages name the filtered BAM of the IP, the path of the rule
     ("calling {input.bam} WITHOUT control", "calling $ipbam WITHOUT control"),
@@ -343,7 +343,9 @@ FIND_MAP = [
 @pytest.mark.parametrize("tool", ONE_TOOL)
 def test_findpeaks_script_is_the_shell_of_the_rule(tool):
     mapping = [x for x in FIND_MAP if tool == "macs3" or x[0] != "{threads}"]
-    assert _nf_script(f"{tool}.nf", "FindPeaks") == _translate(_smk_shell(f"{tool}.smk", "FindPeaks"), mapping)
+    # Snakemake runs a shell with pipefail, Nextflow does not
+    assert _nf_script(f"{tool}.nf", "FindPeaks") == "set -o pipefail; " + _translate(
+        _smk_shell(f"{tool}.smk", "FindPeaks"), mapping)
 
 
 @pytest.mark.parametrize("tool", ONE_TOOL)

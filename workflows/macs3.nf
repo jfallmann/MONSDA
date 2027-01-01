@@ -87,7 +87,7 @@ process FindPeaks{
     def pe = peakparams.tokenize().contains('--broad') ? 'broadPeak' : 'narrowPeak'
 
     """
-    set +o pipefail; export LC_ALL=C; export MACS3_NUM_THREADS=${task.cpus}; : > $ol; rm -f ${stale}_peaks.* ${stale}_summits.bed 2>> $ol; what=reads; counted=""; note=""; if [[ "$mapmode" == BAMPE ]]; then what=fragments; counted="-f 3 -F 2956"; note=" of fragments (first mates of proper pairs, the format is BAMPE)"; fi; if [[ -n "\$(samtools view \$counted $bam | head -c 1 | tr '\\0\\n' __)" ]]; then control="$bc"; if [[ -n "$ctlbam" && -z "\$(samtools view \$counted $cb | head -c 1 | tr '\\0\\n' __)" ]]; then echo "WARNING: control $ctlbam has no \$what, calling $ipbam WITHOUT control" | tee -a $ol >&2; control=""; fi; if $PEAKSBIN callpeak -t $bam \$control --outdir . -n $on -f $mapmode $peakparams 2>> $ol; then gzip -f ${on}_peaks.$pe 2>> $ol && ln -sfn ${on}_peaks.${pe}.gz $oz 2>> $ol || exit 1; else if grep -q 'Process for pairing-model is terminated' $ol; then echo "ERROR: $PEAKSBIN could not build its model for $ipbam, too few paired peaks (see above). Set the fragment size with --nomodel --extsize <n> in the tool option FINDPEAKS" | tee -a $ol >&2; fi; exit 1; fi; else gzip < /dev/null > $oz; echo "File $ipbam empty""\$note" >> $ol; fi
+    set -o pipefail; export LC_ALL=C; export MACS3_NUM_THREADS=${task.cpus}; : > $ol; rm -f ${stale}_peaks.* ${stale}_summits.bed 2>> $ol; what=reads; counted=""; note=""; if [[ "$mapmode" == BAMPE ]]; then what=fragments; counted="-f 3 -F 2956"; note=" of fragments (first mates of proper pairs, the format is BAMPE)"; fi; first=\$(samtools view \$counted $bam | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]]; then control="$bc"; if [[ -n "$ctlbam" ]]; then cfirst=\$(samtools view \$counted $cb | head -c 1 | tr '\\0\\n' __) || [[ -n \$cfirst ]]; if [[ -z \$cfirst ]]; then echo "WARNING: control $ctlbam has no \$what, calling $ipbam WITHOUT control" | tee -a $ol >&2; control=""; fi; fi; if $PEAKSBIN callpeak -t $bam \$control --outdir . -n $on -f $mapmode $peakparams 2>> $ol; then gzip -f ${on}_peaks.$pe 2>> $ol && ln -sfn ${on}_peaks.${pe}.gz $oz 2>> $ol || exit 1; else if grep -q 'Process for pairing-model is terminated' $ol; then echo "ERROR: $PEAKSBIN could not build its model for $ipbam, too few paired peaks (see above). Set the fragment size with --nomodel --extsize <n> in the tool option FINDPEAKS" | tee -a $ol >&2; fi; exit 1; fi; else gzip < /dev/null > $oz; echo "File $ipbam empty""\$note" >> $ol; fi
     """
 }
 
@@ -121,7 +121,7 @@ process AddSequenceToPeak{
     def sortmem = get_sortmem(task.memory)
 
     """
-    set +o pipefail; export LC_ALL=C; mkdir -p TMP; if [[ -n \"\$(zcat $pk | head -c 1 | tr '\\0\\n' __)\" ]] ;then python3 $BINS/Universal/PeakSequence.py prepare -b $pk -f $fai > $pt 2> $ol && bedtools getfasta -fi $fa -bed $pt -name -tab -s -fo $ps 2>> $ol && touch $ps && python3 $BINS/Universal/PeakSequence.py merge -b $pk -s $ps 2>> $ol |sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip  > $oz; else gzip < /dev/null > $oz && touch $pt $ps; fi
+    set -o pipefail; export LC_ALL=C; mkdir -p TMP; first=\$(zcat $pk | head -c 1 | tr '\\0\\n' __) || [[ -n \$first ]]; if [[ -n \$first ]] ;then python3 $BINS/Universal/PeakSequence.py prepare -b $pk -f $fai > $pt 2> $ol && bedtools getfasta -fi $fa -bed $pt -name -tab -s -fo $ps 2>> $ol && touch $ps && python3 $BINS/Universal/PeakSequence.py merge -b $pk -s $ps 2>> $ol |sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip  > $oz; else gzip < /dev/null > $oz && touch $pt $ps; fi
     """
 }
 
@@ -151,7 +151,7 @@ process AnnotatePeak{
     def ol = 'annotatepeaks_'+type+'.log'
 
     """
-    perl $BINS/Universal/AnnotateBed.pl -b $pk -a $PEAKANNO 2> $ol |gzip > $oz
+    set -o pipefail; perl $BINS/Universal/AnnotateBed.pl -b $pk -a $PEAKANNO 2> $ol |gzip > $oz
     """
 }
 
@@ -187,7 +187,7 @@ process PeakToBedg{
     def sortmem = get_sortmem(task.memory)
 
     """
-    mkdir -p TMP; perl $BINS/Universal/Bed2Bedgraph.pl -f $pk -c $sizes -p score -x $tfw -y $tre -a track 2>> $ol && zcat $tfw|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n  |gzip > $fw 2>> $ol &&  zcat $tre|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2>> $ol
+    set -o pipefail; mkdir -p TMP; perl $BINS/Universal/Bed2Bedgraph.pl -f $pk -c $sizes -p score -x $tfw -y $tre -a track 2>> $ol && zcat $tfw|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n  |gzip > $fw 2>> $ol &&  zcat $tre|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2>> $ol
     """
 }
 
@@ -221,7 +221,7 @@ process NormalizeBedg{
     def sortmem = get_sortmem(task.memory)
 
     """
-    set +o pipefail; export LC_ALL=C; mkdir -p TMP; if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then scale=\$(bc <<< \"scale=6;\$(zcat $bedgf|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgf) | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then scale=\$(bc <<< \"scale=6;\$(zcat $bedgr|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' <(zcat $bedgr) | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
+    set -o pipefail; export LC_ALL=C; mkdir -p TMP; fwfirst=\$(zcat $bedgf | head -c 1 | tr '\\0\\n' __) || [[ -n \$fwfirst ]]; refirst=\$(zcat $bedgr | head -c 1 | tr '\\0\\n' __) || [[ -n \$refirst ]]; if [[ -n \$fwfirst ]] ;then zcat $bedgf | scale=\$(bc <<< \"scale=6;\$(zcat $bedgf|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \$refirst ]] ;then zcat $bedgr | scale=\$(bc <<< \"scale=6;\$(zcat $bedgr|cut -f4|perl -wne '{\$x+=\$_;}END{if (\$x == 0){\$x=1} print \$x}')/1000000\") perl -wlane '\$sc=\$ENV{scale};print join(\"\\t\",@F[0..\$#F-1]),\"\\t\",\$F[-1]/\$sc' | sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -t\$'\\t' -k1,1 -k2,2n |gzip > $fr 2> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
     """
 }
 
@@ -253,7 +253,7 @@ process PeakToTRACKS{
     def ol = 'peak2ucsc_'+type+'.log'
 
     """
-    export LC_ALL=C; if [[ -n \"\$(zcat $bedgf | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat $bedgf > fw_tmp && bedGraphToBigWig fw_tmp $sizes $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \"\$(zcat $bedgr | head -c 1 | tr \'\\0\\n\' __)\" ]] ;then zcat $bedgr > re_tmp && bedGraphToBigWig re_tmp $sizes $fr 2>> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
+    set -o pipefail; export LC_ALL=C; fwfirst=\$(zcat $bedgf | head -c 1 | tr '\\0\\n' __) || [[ -n \$fwfirst ]]; refirst=\$(zcat $bedgr | head -c 1 | tr '\\0\\n' __) || [[ -n \$refirst ]]; if [[ -n \$fwfirst ]] ;then zcat $bedgf > fw_tmp && bedGraphToBigWig fw_tmp $sizes $fw 2> $ol; else gzip < /dev/null > $fw; echo \"File $bedgf empty\" >> $ol; fi && if [[ -n \$refirst ]] ;then zcat $bedgr > re_tmp && bedGraphToBigWig re_tmp $sizes $fr 2>> $ol; else gzip < /dev/null > $fr; echo \"File $bedgr empty\" >> $ol; fi
     """
 }
 
