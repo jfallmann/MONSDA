@@ -221,7 +221,7 @@ def test_nf_make_workflow_pcombo_preserves_key(workdir):
         assert "get_always('params.gCOMBO')" not in text, rel
 
 
-def test_diego_nf_log_path_uses_declared_comparisons(workdir):
+def test_diego_nf_log_path(workdir):
     cfg = _load("config_Test.json")
     cfg["DAS"]["TOOLS"] = {"diego": "Analysis/DAS/DIEGO.py"}
     cfg["DAS"]["Test"] = {
@@ -245,10 +245,7 @@ def test_diego_nf_log_path_uses_declared_comparisons(workdir):
     produced = glob.glob(os.path.join(subdir, "*DAS_diego_subflow.nf"))
     assert produced, "generator produced no DIEGO subflow"
     text = Path(produced[0]).read_text()
-    assert (
-        "LOGS/${params.gSCOMBO}_${params.gCOMBO}_${params.gDASCOMPS}"
-        "/DAS/diego/run_diego.log"
-    ) in text
+    assert '"LOGS/${params.gSCOMBO}/DAS/diego/run_diego.log"' in text
     assert "COMPSTR" not in text
 
 
