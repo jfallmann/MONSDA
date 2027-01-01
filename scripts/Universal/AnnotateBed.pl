@@ -194,7 +194,7 @@ foreach my $chroms (@chromlist){
 					my $fstr = join(/,/,@$fstrand);
 					$fstr = '.' if ($fstr =~ /u/ || ($fstr =~ /\-/ && $fstr =~ /\+/) || $fstr =~ /undef/ || $fstr =~ /\|/ || $fstr eq '');
 					(my $featurename = @{$fid}[$id]) =~ s/=/_/g;
-					my $featurestrand = @{$fstrand}[$id];
+					my $featurestrand = @{$fstrand}[$id] // $strand; #no feature: the strand of the entry
 					$featurestrand = '.' if ($featurestrand =~ /u/ || ($featurestrand =~ /\-/ && $featurestrand =~ /\+/) || $featurestrand =~ /undef/ || $featurestrand =~ /\|/ || $featurestrand eq '');
 					$tempbed.="\t$featurename\t$score\t$featurestrand";
 					$tempbed .= "\t$rest";
@@ -204,7 +204,7 @@ foreach my $chroms (@chromlist){
 				}
 			}
 			else{
-				my $fstr = join(/,/,@$fstrand);
+				my $fstr = @$fstrand ? join(/,/,@$fstrand) : $strand; #no feature: the strand of the entry
 				$fstr = '.' if ($fstr =~ /u/ || ($fstr =~ /\-/ && $fstr =~ /\+/) || $fstr =~ /undef/ || $fstr =~ /\|/ || $fstr eq '');
 				(my $featurename = join("|",grep(/ENS*G/,@{$fid}))) =~ s/=/_/g;
 				($featurename = join("|",@{$fid})) =~ s/=/_/g if ($featurename eq ''); #annotation without ENSEMBL gene ids
