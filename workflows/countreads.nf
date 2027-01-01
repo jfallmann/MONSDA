@@ -227,8 +227,9 @@ process featurecount{
         }else{
             stranded = ''
     }
+    // featureCounts does not count pairs in a file without reads, it stops
     """
-    set -o pipefail; mkdir -p TMP; gzip -cdfq $anno | $COUNTBIN -T ${task.cpus} $COUNTPARAMS $pair $stranded $COUNTMAP -a /dev/stdin -o tmpcts $reads 2> $ol && head -n2 tmpcts |gzip > $oc && export LC_ALL=C && tail -n+3 tmpcts|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> $oc 2>> $ol && mv tmpcts.summary $os
+    set -o pipefail; mkdir -p TMP; pair="$pair"; first=\$(samtools view $reads | head -c 1) || [[ -n \$first ]]; [[ -n \$first ]] || pair=""; gzip -cdfq $anno | $COUNTBIN -T ${task.cpus} $COUNTPARAMS \$pair $stranded $COUNTMAP -a /dev/stdin -o tmpcts $reads 2> $ol && head -n2 tmpcts |gzip > $oc && export LC_ALL=C && tail -n+3 tmpcts|sort --parallel=${task.cpus} -S ${sortmem}G -T TMP -k1,1 -k2,2n -k3,3n -u |gzip >> $oc 2>> $ol && mv tmpcts.summary $os
     """
 }
 
