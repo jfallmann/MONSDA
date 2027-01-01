@@ -159,12 +159,17 @@ def test_command_line_reports_missing_names_without_failing(tmp_path):
 
 
 SMK = ["macs2.smk", "macs3.smk", "peaks.smk", "piranha.smk", "scyphy.smk"]
-NF = ["macs2.nf", "macs3.nf", "scyphy.nf"]
+NF = ["macs2.nf", "macs3.nf"]
+# the processes of these are in clippeaks.nf
+CLIP = ["peaks.nf", "piranha.nf", "scyphy.nf"]
 
 
-@pytest.mark.parametrize("name", SMK + NF)
+@pytest.mark.parametrize("name", SMK + NF + CLIP)
 def test_templates_take_the_sequence_names_from_the_fasta_index(name):
     text = (WORKFLOWS / name).read_text()
+    if name in CLIP:
+        options = text.split("\nSEQPARAMS = '")[1].split("'")[0]
+        text = (WORKFLOWS / "clippeaks.nf").read_text().replace("$SEQPARAMS", options)
     marker = "rule AddSequenceToPeak:" if name.endswith(".smk") else "process AddSequenceToPeak{"
     body = text.split(marker)[1]
     body = re_split_next(body, name)
@@ -188,4 +193,4 @@ def test_only_the_known_templates_carry_the_step():
     carrying = sorted(
         p.name for p in WORKFLOWS.glob("*") if p.suffix in (".smk", ".nf") and "AddSequenceToPeak" in p.read_text()
     )
-    assert carrying == sorted(SMK + NF)
+    assert carrying == sorted(SMK + NF + ["clippeaks.nf"])

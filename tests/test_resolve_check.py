@@ -261,9 +261,10 @@ def test_the_words_of_a_tool_are_those_of_its_template(step, tool, engine):
 
 @BOTH
 def test_no_other_template_reads_the_strandedness(engine):
-    """annotatebed is a template no step uses, *_trim the one of Snakemake without TRIMMING"""
+    """annotatebed is a template no step uses, *_trim the one of Snakemake without TRIMMING, clippeaks
+    belongs to peaks, piranha and scyphy, see template()"""
     found = {x.stem for x in (REPO / "workflows").glob(f"*.{engine}") if re.search(r"['\"]rf['\"]", x.read_text())}
-    assert {x.replace("_trim", "") for x in found} - {"annotatebed", "dtu_base"} == {
+    assert {x.replace("_trim", "") for x in found} - {"annotatebed", "dtu_base", "clippeaks"} == {
         x for step, tool in STRANDED if step != "DTU" for x in (tool, f"{tool}_{step}") if x in found}
 
 
