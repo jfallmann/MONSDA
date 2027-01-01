@@ -1946,6 +1946,8 @@ DEMUX:
   are not made again. An older run of fastq-multx can be checked with its log: the ``total`` in
   ``LOGS/DEMUX/<pool>/multx.log`` (with an inline barcode the first one) has to be the number of
   reads in R1. For fqtk this is the sum of ``templates`` in ``DEMUX/<pool>/demux-metrics.txt``.
+  These numbers do not show another order of the reads, nor an unaligned BAM that is cut off:
+  check such a BAM with ``samtools quickcheck -u``.
 * fastq-multx with an inline barcode: unmatched reads with 0 or 1 base in R1, as in trimmed files,
   stay in the second pass. Until now they were lost, and in a paired-end pool all reads the second
   pass took after the first of them had wrong mates, in the files of the samples too. In the log of

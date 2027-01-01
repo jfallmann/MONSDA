@@ -327,7 +327,8 @@ paths. A list is added with its first entry, at the comment line of its area.
   mates (both: other order of the reads). Its FASTQs count as finished. To check
   an older run: number of reads in R1 = (first) `total` in
   `LOGS/DEMUX/<pool>/multx.log`, or the sum of `templates` in
-  `DEMUX/<pool>/demux-metrics.txt` for fqtk.
+  `DEMUX/<pool>/demux-metrics.txt` for fqtk. This does not show another order of
+  the reads, nor a BAM that is cut off (`samtools quickcheck -u <bam>` does).
 - fastq-multx with an inline barcode: unmatched reads with 0 or 1 base in R1 stay
   in the second pass. Before, they were lost and, paired-end, all reads the second
   pass took after the first of them had wrong mates, in the sample files too. To
