@@ -315,6 +315,15 @@ paths. A list is added with its first entry, at the comment line of its area.
   level of the step, of a condition and of a tool, and for the value the steps
   after MAPPING take from `MAPPING`. Before, a Snakemake run of TRACKS with
   such a value ended with a `MissingInputException` for the BED files.
+- PEAKS with `piranha` and `peaks` finds peaks again. Before, `piranha` in
+  v1.5.1 to v1.6.3 (both engines, wrong `bamtools` in its environment) and
+  `piranha` and `peaks` in v1.3.0 to v1.6.3 with Nextflow (the sort calls failed)
+  ended without an error and with empty peak files. Run PEAKS again if the
+  files `*_peak_*.bed.gz` of all samples are empty.
+- Nextflow, PEAKS with `piranha`: the tracks of the peaks hold the height of a
+  peak, as with Snakemake, and not 1 for every peak.
+- Snakemake, PEAKS with `piranha` or `scyphy` runs with an `ANNOTATION` in
+  `PEAKS`. Before, it stopped with `'OutputFiles' object has no attribute 'tre'`.
 
 <!-- DEMUX: -->
 

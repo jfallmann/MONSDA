@@ -1918,6 +1918,19 @@ Tracks and peaks:
   the level of the step, of a condition and of a tool, and for the value the steps after
   MAPPING take from ``MAPPING``. Until now a Snakemake run of TRACKS with such a value ended
   with a ``MissingInputException`` for the BED files.
+* PEAKS with ``piranha`` and ``peaks`` finds peaks again. Until now some runs ended without an
+  error and with empty peak files. **Run PEAKS again if the files** ``*_peak_*.bed.gz`` **of all
+  samples are empty**, after:
+
+  * ``piranha`` in v1.5.1 to v1.6.3, with Snakemake and with Nextflow. Its environment held a
+    version of ``bamtools`` that piranha can not run with.
+  * ``piranha`` or ``peaks`` in v1.3.0 to v1.6.3 with Nextflow. The sort calls failed, so the
+    peak caller got no data.
+
+* Nextflow, PEAKS with ``piranha``: the tracks of the peaks hold the height of a peak, as with
+  Snakemake, and not 1 for every peak.
+* Snakemake, PEAKS with ``piranha`` or ``scyphy`` runs with an ``ANNOTATION`` in ``PEAKS``.
+  Until now it stopped with ``'OutputFiles' object has no attribute 'tre'``.
 
 .. DEMUX:
 
