@@ -226,7 +226,7 @@ The ``ERROR`` line in the output of Snakemake or Nextflow and in ``LOGS/DEMUX/<p
 Outputs
 -------
 
-Besides the sample FASTQ files, side outputs go to ``DEMUX/<pool>/`` (unmatched or undetermined reads, metrics, the barcode files fqtk and fastq-multx read) and logs to ``LOGS/DEMUX/<pool>/<tool>.log``. The BCL sample sheets are written next to the generated workflows, see Inputs. A single sample without reads gets an empty gzip FASTQ and a WARNING in the log naming the sample, so later steps find their input. A pool in which no sample gets reads fails, usually a sign for wrong barcodes (i5 orientation), a wrong BC tag or a wrong ``READ_STRUCTURE``.
+Besides the sample FASTQ files, side outputs go to ``DEMUX/<pool>/`` (the reads without a sample, metrics, the barcode files fqtk and fastq-multx read) and logs to ``LOGS/DEMUX/<pool>/<tool>.log``. The BCL sample sheets are written next to the generated workflows, see Inputs. A single sample without reads gets an empty gzip FASTQ and a WARNING in the log naming the sample, so later steps find their input. fqtk and multx leave the reads without a sample as ``unmatched_R1.fastq.gz`` and, paired-end, ``unmatched_R2.fastq.gz``, the BCL tools as ``Undetermined_S0_*.fastq.gz``; no later step reads them. A pool in which no sample gets reads fails, usually a sign for wrong barcodes (i5 orientation), a wrong BC tag or a wrong ``READ_STRUCTURE``.
 
 Not yet supported
 -----------------
@@ -1943,6 +1943,9 @@ DEMUX:
   reads in R1. For fqtk this is the sum of ``templates`` in ``DEMUX/<pool>/demux-metrics.txt``.
 * fqtk and fastq-multx: a pool fails at once if its unaligned BAM is cut off. Until now
   ``samtools fastq`` either wrote the reads up to the cut without an error or did not end.
+* fqtk: the unmatched reads of a pool are in ``DEMUX/<pool>/unmatched_R1.fastq.gz`` and, paired-end,
+  ``unmatched_R2.fastq.gz``, as with fastq-multx. Until now the files had the names
+  ``unmatched.R1.fq.gz`` and ``unmatched.R2.fq.gz``, those of a finished pool keep them.
 
 Startup checks (see :ref:`config-startup-checks`):
 

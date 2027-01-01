@@ -330,6 +330,9 @@ paths. A list is added with its first entry, at the comment line of its area.
 - fqtk and fastq-multx: a pool fails at once if its unaligned BAM is cut off.
   Before, `samtools fastq` wrote the reads up to the cut without an error, or
   did not end.
+- fqtk: unmatched reads are in `DEMUX/<pool>/unmatched_R1.fastq.gz` (paired-end
+  also `_R2`), as with multx. Before: `unmatched.R1.fq.gz`, `unmatched.R2.fq.gz`;
+  a finished pool keeps these names.
 
 **Startup checks.**
 
@@ -411,7 +414,8 @@ tools), `READ_STRUCTURE`, `BARCODES` (dict or TSV `sample<TAB>barcode`),
   repaired or copied again; do not look for a tool option. Not visible to the
   check: changed bases in uncompressed files, reads missing in all files alike.
 - Outputs: `FASTQ/<cond>/<sample>_R1.fastq.gz` and `_R2` (paired) or
-  `<sample>.fastq.gz`; side outputs (unmatched reads, metrics, fqtk/multx
+  `<sample>.fastq.gz`; side outputs (reads without a sample: fqtk/multx
+  `unmatched_R<n>.fastq.gz`, BCL tools `Undetermined_S0_*`; metrics, fqtk/multx
   barcode files) in `DEMUX/<pool>/`, BCL sample sheets next to the generated
   workflows (`SubSnakes/`/`SubFlows/PreDEMUX_<pool>_SampleSheet.csv`), logs in
   `LOGS/DEMUX/<pool>/<tool>.log`. A sample without reads gets an empty FASTQ

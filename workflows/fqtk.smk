@@ -38,6 +38,7 @@ rule demux_fqtk:
         rc=0
         {params.fqtk} demux --inputs {params.inputs} --read-structures {params.structures} --sample-metadata "$out/samples.tsv" --output "$out" --max-mismatches {params.mm} --threads {params.fqthreads} {params.extra} >> "$log" 2>&1 || rc=$?
         finish_check fqtk {params.inputs}
+        keep_unmatched "$out"
         {params.finish}
         rm -rf "$fqdir"
         """

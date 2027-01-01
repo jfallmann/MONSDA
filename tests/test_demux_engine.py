@@ -39,15 +39,14 @@ nt = sum("T" in s for s in structures)
 skip = set(os.environ.get("STUB_FQTK_SKIP", "").split(","))
 rows = [line.rstrip("\n").split("\t") for line in open(opts["sample-metadata"][0])]
 assert rows[0] == ["sample_id", "barcode"], rows
-for sid, bc in rows[1:]:
+# the real one (0.5.0) has unmatched.R<n>.fq.gz next to the files of the samples, one per template read
+for sid, bc in rows[1:] + [["unmatched", "GGGGGGGG"]]:
     assert "-" not in bc, bc
     if sid in skip:
         continue
     for r in range(1, nt + 1):
         with gzip.open(os.path.join(out, f"{sid}.R{r}.fq.gz"), "wt") as f:
             f.write(f"@{sid}_{r}\n{bc}\n+\n{'I' * len(bc)}\n")
-with gzip.open(os.path.join(out, "unmatched.R1.fq.gz"), "wt") as f:
-    f.write("")
 with open(os.path.join(out, "demux-metrics.txt"), "w") as f:
     f.write("sample_id\ttemplates\n")
 print("stub fqtk done")
@@ -279,6 +278,12 @@ def test_fqtk_workflow(demux_dir, mw, engine):
         for read in ("R1", "R2"):
             text = _gz(demux_dir / "FASTQ" / "Test" / "WT" / f"{sample}_{read}.fastq.gz")
             assert text.splitlines()[1] == barcode, (sample, read, text)
+    # the unmatched reads have the name multx gives them and are no FASTQ of a sample
+    d = demux_dir / "DEMUX" / "lane1"
+    for n in (1, 2):
+        assert _gz(d / f"unmatched_R{n}.fastq.gz").startswith(f"@unmatched_{n}\n")
+    assert not list(d.glob("*.fq.gz")), os.listdir(d)
+    assert len(list(demux_dir.glob("FASTQ/**/*.gz"))) == 4 and not list(demux_dir.glob("FASTQ/**/unmatched*"))
     assert (demux_dir / "DEMUX" / "lane1" / "demux-metrics.txt").is_file()
     assert (demux_dir / "DEMUX" / "lane1" / "samples.tsv").is_file()
     assert (demux_dir / "LOGS" / "DEMUX" / "lane1" / "fqtk.log").is_file()
@@ -354,6 +359,8 @@ def test_all_samples_empty_fails(demux_dir, mw, monkeypatch, engine):
     if engine == "smk":
         logtext = (demux_dir / "LOGS" / "DEMUX" / "lane1" / "fqtk.log").read_text()
         assert msg in logtext and "WARNING: no reads for sample S1" in logtext, logtext
+        # all reads are there, to look up the barcodes in them
+        assert _gz(demux_dir / "DEMUX" / "lane1" / "unmatched_R1.fastq.gz")
     else:
         # nextflow shows the stderr of the failed task
         assert msg in result.stdout + result.stderr, result.stdout + result.stderr

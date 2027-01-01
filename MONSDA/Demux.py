@@ -782,8 +782,9 @@ def multx_barcodes(pool: dict) -> str:
     return "".join(f"{i['tool_id']}\t{i['barcode']}\n" for i in pool["samples"].values())
 
 
-# Shell functions that check the FASTQ inputs of fqtk and fastq-multx, see input_check. Each
-# input is read once more next to the demultiplexer, which is the slower one.
+# Shell functions that check the FASTQ inputs of fqtk and fastq-multx and name their unmatched
+# reads, see input_check. Each input is read once more next to the demultiplexer, which is the
+# slower one.
 _INPUT_CHECK = r"""
 unpack() { case "$1" in *.gz) gzip -cd "$1";; *) cat "$1";; esac; }
 # names of the reads without comment and mate number (/1 or .1); the file $2 gets the number
@@ -865,11 +866,17 @@ finish_check() {
     fi
     stop_if_failed
 }
+# keep_unmatched <directory the tool has written to>
+keep_unmatched() {
+    for r in 1 2; do
+        if [ -f "$1/unmatched.R$r.fq.gz" ]; then mv -f "$1/unmatched.R$r.fq.gz" "$out/unmatched_R$r.fastq.gz"; fi
+    done
+}
 """.strip()
 
 
 def input_check(pool: dict, name: str) -> str:
-    """Shell functions `start_check` and `finish_check` for the FASTQ inputs of the pool `name`.
+    """Shell functions `start_check`, `finish_check` and `keep_unmatched` for the pool `name`.
 
     Uses the shell variables `out` (pool directory) and `log`. A template calls
     `start_check` with the inputs, runs the tool with its exit status in `rc` and calls
@@ -887,6 +894,9 @@ def input_check(pool: dict, name: str) -> str:
     with the barcode) for the end of the pool and leaves out damaged records of an only input,
     fqtk 0.5.0 ends with status 0 after the first damaged record of an only input, and
     both ignore the read names.
+
+    `keep_unmatched` then renames the unmatched reads of both tools to
+    `$out/unmatched_R<n>.fastq.gz`.
     """
     ids = " ".join(i["tool_id"] for i in pool["samples"].values())
     with_tag = pool["input_type"] == "bam" and any(f.startswith("I") for f in bam_fastq_files(pool))
@@ -935,19 +945,13 @@ def multx_cmd(pool: dict, name: str) -> str:
             '$reads reads"; check_line_ends "$@"; stop_if_failed; fi',
         ]
 
-    def keep_unmatched(src):
-        return (
-            f'for r in {rlist}; do if [ -f "{src}/unmatched.R$r.fq.gz" ]; then '
-            f'mv -f "{src}/unmatched.R$r.fq.gz" "$out/unmatched_R$r.fastq.gz"; fi; done'
-        )
-
     head = [
         input_check(pool, name),
         'summary() { awk -v id="$1" \'$1 == id {n = $2} END {print n + 0}\' "$log"; }',
     ]
     files = [f'"${i + 1}"' for i in index + reads]
     if not inline:
-        return "\n".join(head + checked(files, "$out", len(index)) + [keep_unmatched("$out")])
+        return "\n".join(head + checked(files, "$out", len(index)) + ['keep_unmatched "$out"'])
 
     p1, p2 = "$out/pass1", "$out/pass2"
     files2 = [f'"{p2}/trimmed.R1.fq.gz"'] + [f'"{p1}/unmatched.R{n}.fq.gz"' for n in nreads if n > 1]
@@ -974,7 +978,7 @@ def multx_cmd(pool: dict, name: str) -> str:
         + [
             f'src="{p2}"',
             "fi",
-            keep_unmatched("$src"),
+            'keep_unmatched "$src"',
             f'for id in $ids; do for r in {rlist}; do rm -f "$out/$id.R$r.fq.gz"; '
             f'for p in "{p1}" "{p2}"; do if [ -f "$p/$id.R$r.fq.gz" ]; then '
             'cat "$p/$id.R$r.fq.gz" >> "$out/$id.R$r.fq.gz"; fi; done; done; done',
