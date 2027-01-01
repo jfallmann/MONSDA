@@ -2,7 +2,7 @@ FETCHBIN, FETCHENV = env_bin_from_config(config,'FETCH')
 
 KFDEFAULT = "-m ena-ftp aws-http prefetch"
 
-if paired == 'paired':
+if paired in ('paired', 'singlecell'):
     log.info('Downloading paired fastq files with kingfisher')
     rule themall:
         input: expand("FASTQ/{srafile}_{read}.fastq.gz", srafile=SAMPLES, read=['R1','R2'])

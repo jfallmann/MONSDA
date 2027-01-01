@@ -15,6 +15,7 @@ process trim{
     saveAs: {filename ->
         if (filename.indexOf("_trimmed.fastq.gz") > 0)     "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName().replaceAll(/_val_\d{1}|_trimmed|_dedup/,"")}_trimmed.fastq.gz"
         else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName().replaceAll(/.fastq.gz/,"")}_trimming_report.txt"
+        else if (filename ==~ /.*_fastp\.(json|html)/)     "TRIMMED_FASTQ/${COMBO}/${CONDITION}/$filename"
         else if (filename.indexOf(".log") >0)              "LOGS/${COMBO}/${CONDITION}/TRIMMING/fastp/${file(filename).getSimpleName()}.log"
         else null
     }
@@ -24,7 +25,7 @@ process trim{
 
     output:
     path "*_trimmed.fastq.gz", emit: trim
-    path "*trimming_report.txt", emit: rep
+    path "*{trimming_report.txt,_fastp.json,_fastp.html}", emit: rep
 
     script:
     if (TRIMMINGPAIRED == 'paired'){
@@ -34,15 +35,18 @@ process trim{
         o = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
         p = file(r2).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
         r = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimming_report.txt"
+        j = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/_R1$/,"")+"_fastp"
         """
-        $TRIMBIN $TRIMPARAMS --thread ${task.cpus} --in1 $r1 --in2 $r2 --out1 $o --out2 $p &> $r 
+        $TRIMBIN $TRIMPARAMS --thread ${task.cpus} --in1 $r1 --in2 $r2 --out1 $o --out2 $p --json ${j}.json --html ${j}.html &> $r 
         """
     }
     else{
-        o = file(reads).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"        
-        r = file(reads).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimming_report.txt"
+        r1 = reads instanceof Collection ? reads[0] : reads
+        o = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
+        r = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimming_report.txt"
+        j = file(r1).getSimpleName().replaceAll(/_dedup/,"")+"_fastp"
         """
-        $TRIMBIN $TRIMPARAMS --threads ${task.cpus} --i $r1 --o $o &> $r 
+        $TRIMBIN $TRIMPARAMS --thread ${task.cpus} -i $r1 -o $o --json ${j}.json --html ${j}.html &> $r
         """
     }
 }

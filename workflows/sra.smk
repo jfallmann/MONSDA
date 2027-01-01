@@ -1,6 +1,6 @@
 FETCHBIN, FETCHENV = env_bin_from_config(config,'FETCH')
 
-if paired == 'paired':
+if paired in ('paired', 'singlecell'):
     log.info('Downloading paired fastq files from SRA')
     rule themall:
         input: expand("FASTQ/{srafile}_{read}.fastq.gz", srafile=SAMPLES, read=['R1','R2'])
