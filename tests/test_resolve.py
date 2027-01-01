@@ -435,9 +435,18 @@ MIXES = {
                        "ANNOTATION (T/ko: GENOMES/ref.gtf; T/wt: other.gtf)"),
     "DTU, R options": (lambda: two("paired", "paired", "DTU", "drimseq", options={"ko": {"DTU": "a"}, "wt": {"DTU": "b"}}),
                        "DTU", "OPTIONS.DTU (T/ko: a; T/wt: b)"),
-    "DTU without salmon reads no layout and no decoy": (
-        lambda: two({"SEQUENCING": "single,rf", "DECOY": {"spit": "one"}}, "paired", "DTU", "spit",
-                    options={x: {"COUNTTOOL": "oarfish"} for x in ("ko", "wt")}), "DTU", None),
+    "DTU without salmon reads no layout, decoy, index and TERMINUS": (
+        lambda: two({"SEQUENCING": "single,rf", "DECOY": {"spit": "one"}}, "paired", "DTU", "spit", options={
+            "ko": {"COUNTTOOL": "oarfish", "INDEX": "-k 25", "TERMINUS": ""}, "wt": {"COUNTTOOL": "oarfish"}}), "DTU", None),
+    "DTU with salmon reads no DTU_IMPORT": (
+        lambda: two("paired", "paired", "DTU", "drimseq", options={"ko": {"DTU_IMPORT": "scaledTPM"}}), "DTU", None),
+    "DTU without salmon reads DTU_IMPORT": (
+        lambda: two("paired", "paired", "DTU", "dexseq", options={"ko": {"COUNTTOOL": "oarfish", "DTU_IMPORT": "scaledTPM"},
+                                                                  "wt": {"COUNTTOOL": "oarfish"}}),
+        "DTU", "OPTIONS.DTU_IMPORT (T/ko: scaledTPM; T/wt: not set)"),
+    "spit reads no DTU_IMPORT": (
+        lambda: two("paired", "paired", "DTU", "spit", options={
+            "ko": {"COUNTTOOL": "oarfish", "DTU_IMPORT": "no"}, "wt": {"COUNTTOOL": "oarfish"}}), "DTU", None),
     "simpleaf, an empty INDEX": (lambda: two("paired", "paired", "COUNTING", "simpleaf", options={"ko": {"INDEX": ""}}),
                                  "COUNTING", ("OPTIONS.INDEX (T/ko: ''; T/wt: not set)", None)),
     "DTU, an empty TERMINUS": (lambda: two("paired", "paired", "DTU", "spit", options={"ko": {"TERMINUS": ""}}), "DTU",
