@@ -529,6 +529,14 @@ def test_de_on_peaks_compares_the_conditions_with_a_de_sample(engine):
     assert resolve(config, "DE", engine)["run"]["options"] == {"DE": "a"}
 
 
+def test_a_control_of_another_set_is_compared_in_its_own():
+    config = cfg({"a": {"SET": "one"}, "b": {"SET": "two"}, "c": {"SET": "two"}})
+    add_step(config, "PEAKS", ["macs3"], COMPARABLE={"a1": "b1", "a2": "b2"})
+    add_step(config, "DE", ["edger"], COUNTON="peaks", options={"b": {"DE": "x"}})
+    with pytest.raises(ConfigError, match=r"set 'two' .* OPTIONS.DE \(T/b: x; T/c: not set\)"):
+        mr.resolve_run(config, mr.post_runs(config, "DE")[1], "star")
+
+
 def resolve_all(config, engine):
     """every run of every step of a config, {(step, tool, set)}"""
     runs = [x for step in mp.SET_STEPS for x in mr.post_runs(config, step)]
