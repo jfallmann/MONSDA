@@ -18,6 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from MONSDA.Versions import multiqc_module
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / "workflows"
 
@@ -40,6 +42,11 @@ echo report > "$out/$name"; echo data > "$out/$data.zip"
 """
 
 
+def test_module_of_trim_galore():
+    # Trim Galore 2 is no wrapper of cutadapt, MultiQC has a module for its JSON reports
+    assert multiqc_module("trimgalore") == multiqc_module("trim-galore") == "trim_galore"
+
+
 def _shell():
     [line] = re.findall(r'^ +shell: +(".*")$', (WORKFLOWS / "multiqc.smk").read_text(), re.M)
     return ast.literal_eval(line)
@@ -56,7 +63,7 @@ def test_report_keeps_its_name(tmp_path, mpara, modules):
     out = f"QC/Multi/{combo}/{condition}/multiqc_report.html"
     log = f"LOGS/{combo}/MULTIQC/multiqc/{condition}_multiqc.log"
     versions = tmp_path / "LOGS/versions.txt"
-    for path in (tmp_path / log, tmp_path / f"QC/{combo}/{condition}/x"):
+    for path in (tmp_path / log, *(tmp_path / x / combo / condition / "x" for x in ("QC", "TRIMMED_FASTQ"))):
         path.parent.mkdir(parents=True, exist_ok=True)
     versions.write_text("#tool\tversion\tmodule\n" + "".join(f"tool\t1\t{x}\n" for x in modules))
     cmd = smk_utils.format(
@@ -76,6 +83,7 @@ def test_report_keeps_its_name(tmp_path, mpara, modules):
     call, cleaned = re.subn(r"--cl-config fn_clean_trim: \[('[^']+'(, )?)+\] ", "", call)
     assert cleaned == 1
     assert call.split() == (f"multiqc -f {mpara} {wanted}-n multiqc_report.html --cl-config data_dir_name: multiqc_data "
-                            f"-k json -z -o QC/Multi/{combo}/{condition} QC/{combo}/{condition}").split()
+                            f"-k json -z -o QC/Multi/{combo}/{condition} TRIMMED_FASTQ/{combo}/{condition} "
+                            f"QC/{combo}/{condition}").split()
     written = sorted(x.name for x in (tmp_path / out).parent.iterdir())
     assert written == ["multiqc_data.zip", "multiqc_report.html", "versions.txt"]

@@ -5,8 +5,8 @@ MQCPARAMS = get_always('fastqc_params_MULTI') ?: get_always('rastqc_params_MULTI
 
 // The names of the report and of its data are set after the tool option MULTI, as in the
 // Snakemake rule: with a title MultiQC would put it in front of the file name.
-// fn_clean_trim is the list of MultiQC without '_trimmed'. With it raw and trimmed reads have
-// one name, and only one of their FastQC results is in the report.
+// fn_clean_trim is the list of MultiQC without '_trimmed' and '.trimmed'. With them raw and
+// trimmed reads have one name, and only one of their FastQC results is in the report.
 process mqc{
     conda "$MQCENV"+".yaml"
     container "oras://jfallmann/monsda:"+"$MQCENV"
