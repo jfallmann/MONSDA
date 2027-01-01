@@ -281,6 +281,19 @@ def _counts_with_featurecounts(run: Run, options: dict) -> bool:
     )
 
 
+def _check_sequencing(config: dict, step: str, condition, tool) -> None:
+    """ConfigError for a SEQUENCING that is no text: a list is read as none or as '['paired''"""
+    tools = [tool] + post_mappers(config, step)
+    for section in ("SETTINGS", "MAPPING", step):
+        for keys in [(), tuple(condition)] + [(*condition, x) for x in tools]:
+            value = _node(config, section, keys).get("SEQUENCING")
+            if value and not isinstance(value, str):
+                raise mu.ConfigError(
+                    f"{section}: SEQUENCING of the condition {condition_name(condition)} "
+                    + f"has to be text, e.g. 'paired,rf', got {value!r}"
+                )
+
+
 def _condition(config: dict, run: Run, condition, mapper) -> dict:
     """what a run takes for one of its conditions, see resolve_run for the keys"""
     step, tool = run.step, run.tool
@@ -289,6 +302,7 @@ def _condition(config: dict, run: Run, condition, mapper) -> dict:
         # the BAM files of the PEAKS run are counted: single-end or paired-end
         # is what PEAKS resolves for the condition, not what DE says
         step, tool = "PEAKS", mp.resolve_peak_env(config)
+    _check_sequencing(config, step, condition, tool)
     paired, stranded = mp.step_layout(config, step, condition, tool, mapper)
     paired, stranded = paired or "", _strand(stranded)
     rawpaired, rawstranded = mp._settings_layout(config, condition)
@@ -311,7 +325,7 @@ def resolve_conditions(config: dict, run: Run, mapper: str = None) -> dict:
     """what a run takes for each of its conditions: ``cond`` of resolve_run
 
     Without the comparison of the values the run takes once, so also for a
-    run that resolve_run refuses.
+    run that resolve_run refuses for a difference.
     """
     return {condition_name(x): _condition(config, run, x, mapper) for x in run.conditions}
 
@@ -527,7 +541,8 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
     ConfigError
         if the conditions of the run differ in a key that the tool takes once
         (tool_keys), naming step, tool, keys, conditions and values. For DE on
-        consensus peaks a condition without a DE sample is not compared
+        consensus peaks a condition without a DE sample is not compared.
+        Also for a SEQUENCING that is no text
     """
     cond = resolve_conditions(config, run, mapper)
     once = _once(config, run, cond, engine)
