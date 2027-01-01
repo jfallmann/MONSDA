@@ -315,13 +315,18 @@ def test_without_set_nothing_changes(tmp_path, monkeypatch):
     assert all(x["COMBO"] == "star" for x in names.values())
 
 
-def test_without_set_and_combination_the_parameters_are_as_before(tmp_path, monkeypatch):
-    config = tas.cfg(workflows="PEAKS")
+@pytest.mark.parametrize("step,tools", [
+    ("PEAKS", ["macs3"]), ("DE", ["deseq2", "edger"]), ("DEU", ["dexseq", "edger"]), ("DAS", ["edger", "diego"]), ("DTU", ["dexseq", "drimseq", "spit"])])
+def test_without_set_and_combination_the_results_lie_below_the_tool(tmp_path, monkeypatch, step, tools):
+    """Each tool has its own directory and its own snippet of the summary report."""
+    config = tas.with_de(tas.cfg(workflows="PEAKS"), counton=None)
     del config["MAPPING"]
-    nf = _nf(config, "PEAKS", tmp_path, monkeypatch, combinations=False)
-    assert list(nf) == ["allconditions_PEAKS_macs3_subflow.nf"]
-    para = nf["allconditions_PEAKS_macs3_subflow.nf"][2]
-    assert "SCOMBO" not in para and "COMBO" not in para
+    if step not in config:
+        config[step] = dict(config["DE"], TOOLS={x: f"Analysis/{step}/{x.upper()}" for x in tools}, **{ID: {c: {x: {"OPTIONS": {}} for x in tools} for c in ("wt", "ko")}})
+    nf = _nf(config, step, tmp_path, monkeypatch, combinations=False)
+    assert sorted(nf) == sorted(f"allconditions_{step}_{x}_subflow.nf" for x in tools)
+    assert sorted(x[2]["SCOMBO"].split("_")[0] for x in nf.values()) == sorted(tools)
+    _same_directories(nf, _smk(config, step, combinations=False))
 
 
 # --------------------------------------------------------------------------- #
