@@ -121,9 +121,9 @@ _CLIP = ("options.FINDPEAKS", "options.PREPROCESS")
 # tools that count with featureCounts or quantify for a model of all samples
 _MODEL = _row(smk=_QUANT, unread=RAWLAYOUT + ("ip",))
 _DTU = _row(smk=_QUANT, unread=RAWLAYOUT + ("ip",), index=_INDEX)
-# the MACS chain resolves layout and options per sample: macs2.nf and macs3.nf read
-# the options of the condition (sample_params), the other templates of the chain
-# (filter, QC, consensus, IDR, summary) get theirs per sample in their own parameters
+# the MACS chain resolves layout and options per sample, but not all: CONSENSUS and the
+# options of the QC plots (mp.PEAK_RUN_OPTIONS) are one value per run. Conditions that
+# differ there are stopped by the checks of PEAKS (mp.check_peak_options), not by this row
 _MACS = _row(smk=(ALL,), nf=(ALL,))
 _CLIPCALLER = _row(smk=_CLIP, unread=LAYOUT + ("rawpaired",))
 
@@ -158,6 +158,8 @@ TOOL_KEYS = {
     # ucsc.nf gets the options of the condition of a sample in TRACKMETA
     "TRACKS": {"ucsc": _row(smk=_UCSC, nf=_UCSC, unread=RAWLAYOUT + ("ip", "annotation"))},
     "PEAKS": {
+        # an ANNOTATION in PEAKS for one condition has the peaks of all annotated: no
+        # difference here if it is the one of SETTINGS
         "macs2": _MACS,
         "macs3": _MACS,
         # the strandedness of SETTINGS picks the rule that makes the BED, IP the protocol
@@ -458,8 +460,10 @@ def _effective(run: Run, engine: str, key: str, value, paired: bool = False):
 
     An option without a value is the default of the tool, whether the key is
     missing or empty, and white space in an option is collapsed. Snakemake
-    tells missing from empty in two options: INDEX of simpleaf (empty: not the
-    default) and TERMINUS (empty: terminus runs).
+    tells missing from empty in three options: INDEX of simpleaf (empty: not
+    the default), TERMINUS (empty: terminus runs) and COUNTTOOL. An empty
+    COUNTTOOL is the default here all the same: its templates look for a tool
+    without a name then, also when all conditions agree.
     """
     if key in ("stranded", "rawstranded"):
         if run.tool in _FLIPPING:
