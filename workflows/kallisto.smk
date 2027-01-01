@@ -8,19 +8,20 @@ unik = get_dict_hash(keydict)
 rule themall:
     input:  expand("COUNTS/{combo}/{file}_counts.gz", combo=combo, file=samplecond(SAMPLES, config))
 
-rule kallisto_index:
-    input:  fa = REFERENCE
-    output: idx = INDEX,
-            uidx = expand("{refd}/INDICES/{mape}_{unikey}.idx", refd=REFDIR, mape=COUNTENV, unikey=unik)
-    log:    expand("LOGS/{sets}/COUNTING/{cape}/idx.log", sets=SETS, cape=COUNTENV)
-    conda:  ""+COUNTENV+".yaml"
-    container: "oras://jfallmann/monsda:"+COUNTENV+""
-    threads: MAXTHREAD
-    params: mapp = COUNTBIN,
-            ipara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'COUNTING', COUNTENV)['OPTIONS'].get('INDEX', ""),
-            decoy = f"-d {os.path.abspath(DECOY)}" if DECOY else '',
-            linkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0]))
-    shell:  "{params.mapp} index {params.ipara} {params.decoy} -t {threads} -i {output.uidx} {input.fa} &>> {log} && ln -fs {params.linkidx} {output.idx}"
+if not FINISHED_INDEX:
+    rule kallisto_index:
+        input:  fa = REFERENCE
+        output: idx = INDEX,
+                uidx = expand("{refd}/INDICES/{mape}_{unikey}.idx", refd=REFDIR, mape=COUNTENV, unikey=unik)
+        log:    expand("LOGS/{sets}/COUNTING/{cape}/idx.log", sets=SETS, cape=COUNTENV)
+        conda:  ""+COUNTENV+".yaml"
+        container: "oras://jfallmann/monsda:"+COUNTENV+""
+        threads: MAXTHREAD
+        params: mapp = COUNTBIN,
+                ipara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'COUNTING', COUNTENV)['OPTIONS'].get('INDEX', ""),
+                decoy = f"-d {os.path.abspath(DECOY)}" if DECOY else '',
+                linkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0]))
+        shell:  "{params.mapp} index {params.ipara} {params.decoy} -t {threads} -i {output.uidx} {input.fa} &>> {log} && ln -fs {params.linkidx} {output.idx}"
 
 
 if paired == 'paired':

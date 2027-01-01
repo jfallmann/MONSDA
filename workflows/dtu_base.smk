@@ -1,17 +1,18 @@
 if COUNTTOOL == 'salmon':
-    rule salmon_index:
-        input:  fa = REFERENCE
-        output: idx = directory(INDEX),
-                uidx = directory(expand("{refd}/INDICES/{mape}_{unikey}", refd=REFDIR, mape=COUNTENV, unikey=unik))
-        log:    expand("LOGS/{sets}/DTU/{cape}/idx.log", sets=SETS, cape=COUNTENV)
-        conda:  ""+COUNTENV+".yaml"
-        container: "oras://jfallmann/monsda:"+COUNTENV+""
-        threads: MAXTHREAD
-        params: mapp = COUNTBIN,
-                ipara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'DTU', DTUENV)['OPTIONS'].get('INDEX', ""),
-                decoy = f"-d {os.path.abspath(DECOY)}" if DECOY else '',
-                linkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0]))
-        shell:  "{params.mapp} index {params.ipara} {params.decoy} -p {threads} -t {input.fa} -i {output.uidx} &>> {log} && ln -fs {params.linkidx} {output.idx}"
+    if not FINISHED_INDEX:
+        rule salmon_index:
+            input:  fa = REFERENCE
+            output: idx = directory(INDEX),
+                    uidx = directory(expand("{refd}/INDICES/{mape}_{unikey}", refd=REFDIR, mape=COUNTENV, unikey=unik))
+            log:    expand("LOGS/{sets}/DTU/{cape}/idx.log", sets=SETS, cape=COUNTENV)
+            conda:  ""+COUNTENV+".yaml"
+            container: "oras://jfallmann/monsda:"+COUNTENV+""
+            threads: MAXTHREAD
+            params: mapp = COUNTBIN,
+                    ipara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'DTU', DTUENV)['OPTIONS'].get('INDEX', ""),
+                    decoy = f"-d {os.path.abspath(DECOY)}" if DECOY else '',
+                    linkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0]))
+            shell:  "{params.mapp} index {params.ipara} {params.decoy} -p {threads} -t {input.fa} -i {output.uidx} &>> {log} && ln -fs {params.linkidx} {output.idx}"
 
     if DTU_PAIRED == 'paired':
         rule simulate_trim:
