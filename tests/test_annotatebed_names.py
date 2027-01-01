@@ -89,3 +89,22 @@ def test_annotatebed_prints_each_record_once(tmp_path):
     assert sorted(line[0] for line in lines) == ['1', '10', '2', 'NC_000913.3']
     annotated = {line[0] for line in lines if 'geneA' in line}
     assert annotated == {'1', '2'}
+
+
+@pytest.mark.parametrize('coords', [[], ['-w', '1']])
+def test_a_peak_without_annotation_keeps_its_strand(tmp_path, coords):
+    """Column 6 is the strand of the feature, and that of the peak where there is none."""
+    perl = _perl()
+    bed = tmp_path / 'peaks.bed.gz'
+    with gzip.open(bed, 'wt') as fh:
+        fh.write(''.join(f'1\t{start}\t{start + 50}\tX\t10\t{strand}\t0.01\n'
+                         for start, strand in ((120, '+'), (130, '-'), (5000, '+'), (6000, '-'), (7000, '.'))))
+    anno = tmp_path / 'anno.gtf'
+    anno.write_text(GTF.format(chrom='1') + GTF.format(chrom='1').replace('\t+\t', '\t-\t').replace('101\t200', '901\t950'))
+
+    run = subprocess.run([perl, str(SCRIPT), '-b', str(bed), '-a', str(anno), *coords],
+                         capture_output=True, text=True, cwd=tmp_path)
+    assert run.returncode == 0, run.stderr
+    lines = [line.split('\t') for line in run.stdout.splitlines()]
+    assert {(x[1], x[3], x[5]) for x in lines} == {
+        ('120', 'geneA', '+'), ('130', 'X', '-'), ('5000', 'X', '+'), ('6000', 'X', '-'), ('7000', 'X', '.')}
