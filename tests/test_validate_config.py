@@ -6,6 +6,7 @@ test names a ConfigError of MONSDA, the same config is given to MONSDA's
 check as well: the script must not be stricter than MONSDA.
 """
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -397,6 +398,97 @@ def test_step_that_is_not_verified_with_sets_is_a_warning(tmp_path, rundir):
     config = _base(SETS_EXAMPLE)
     mutate(config)
     assert _monsda_error(config) is None
+
+
+# --- read layout of the conditions a step analyses together ------------------
+
+
+def _layouts(wt, ko, **keys):
+    """DE on genes and TRACKS of a single-end and a paired-end condition"""
+    def mutate(config):
+        config["WORKFLOWS"] = "MAPPING,DE,TRACKS"
+        config["DE"]["COUNTON"] = "genes"
+        config["TRACKS"] = {"TOOLS": {"ucsc": "ucsc"}, "Ecoli": {
+            x: {"ucsc": {"OPTIONS": {"UCSC": ""}}} for x in ("WT", "KO")}}
+        for condition, layout in (("WT", wt), ("KO", ko)):
+            config["SETTINGS"]["Ecoli"][condition]["SEQUENCING"] = layout
+        config["SETTINGS"]["Ecoli"].update(keys.get("settings", {}))
+        config["MAPPING"]["Ecoli"]["WT"].update(keys.get("mapping", {}))
+        for tool in keys.get("counttool", ()):
+            for condition in ("WT", "KO"):
+                config["DE"]["Ecoli"][condition][tool]["OPTIONS"]["COUNTTOOL"] = "salmon"
+    return mutate
+
+
+@pytest.mark.parametrize("mutate,message", [
+    (_layouts("single", "paired"), "DE: the conditions without SET (they are analysed together) "
+     "differ in the read layout (Ecoli/WT: single; Ecoli/KO: paired). deseq2 takes"),
+    (_layouts("single,rf", "paired,rf", counttool=("deseq2", "edger")), "TRACKS: the conditions without SET"),
+    (_layouts("single", "single,rf", settings={"SET": "K12"}), "DE: the analysis set 'K12' mixes conditions"),
+    (_layouts("single", "single", mapping={"SEQUENCING": "paired"}), "(Ecoli/WT: paired; Ecoli/KO: single)"),
+], ids=["de", "tracks-rf", "set", "mapping"])
+def test_a_mixed_read_layout_is_the_error_of_monsda(tmp_path, rundir, mutate, message):
+    code, out = _run(tmp_path, rundir, mutate)
+    assert code == 1, out
+    config = _base()
+    mutate(config)
+    assert message in _monsda_error(config) and _monsda_error(config) in out
+
+
+def test_a_layout_no_tool_takes_once_is_no_error(tmp_path, rundir):
+    for mutate in (
+        _layouts("single", "paired", counttool=("deseq2", "edger")),
+        _layouts("single", "single,rf"),
+        lambda c: c["SETTINGS"]["Ecoli"]["KO"].update(SEQUENCING="paired"),  # DE on peaks
+    ):
+        code, out = _run(tmp_path, rundir, mutate)
+        assert code == 0, out
+        config = _base()
+        mutate(config)
+        assert _monsda_error(config) is None
+        assert ("differ in strandedness (Ecoli/WT: unstranded; Ecoli/KO: rf)" in out) == (
+            config["SETTINGS"]["Ecoli"]["KO"]["SEQUENCING"] == "single,rf")
+
+
+# --- a config with comments --------------------------------------------------
+
+
+def _validate_text(tmp_path, rundir, text, **env):
+    (tmp_path / "config.json").write_text(text)
+    result = subprocess.run(
+        [sys.executable, str(VALIDATOR), str(tmp_path / "config.json"), "--base", str(rundir)],
+        capture_output=True, text=True, env={**os.environ, **env},
+    )
+    return result.returncode, result.stdout + result.stderr
+
+
+def _commented(config):
+    return json.dumps(config, indent=1).replace('"WORKFLOWS":', '# the steps\n "WORKFLOWS":', 1)
+
+
+def test_a_config_with_comments_is_read_as_monsda_reads_it(tmp_path, rundir):
+    pytest.importorskip("yaml")
+    code, out = _validate_text(tmp_path, rundir, _commented(_base()))
+    assert code == 0, out
+    assert "Note: the file is not valid JSON, it was read as YAML" in out
+    load = pytest.importorskip("snakemake.common.configfile").load_configfile
+    assert load(str(tmp_path / "config.json")) == _base()
+    # its content is checked
+    code, out = _validate_text(tmp_path, rundir, _commented({**_base(), "WORKFLOWS": "MAPPNG"}))
+    assert code == 1 and "WORKFLOWS lists MAPPNG" in out
+
+
+def test_a_config_the_validator_cannot_read_says_why(tmp_path, rundir):
+    (tmp_path / "noyaml").mkdir()
+    (tmp_path / "noyaml" / "yaml.py").write_text("raise ImportError('no yaml')")
+    code, out = _validate_text(
+        tmp_path, rundir, _commented(_base()), PYTHONPATH=str(tmp_path / "noyaml"))
+    assert code == 2 and "This Python has no PyYAML, so the config was not checked" in out
+    assert "Traceback" not in out
+    pytest.importorskip("yaml")
+    for text, message in (('{"WORKFLOWS": "QC"', "It is no valid YAML either"), ("QC", "holds no object")):
+        code, out = _validate_text(tmp_path, rundir, text)
+        assert code == 2 and message in out and "Traceback" not in out
 
 
 # --- keys of the ChIP part of PEAKS at a level where nothing reads them ------

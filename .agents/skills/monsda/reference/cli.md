@@ -51,13 +51,14 @@ everything downstream without removing it from `WORKFLOWS`), `--profile
 
 1. Run the repo's lightweight structural check first:
    `python scripts/validate_config.py CONFIG.json` (see this skill's
-   `scripts/` directory) — catches invalid JSON, missing step blocks, a
-   `VERSION` mismatch, and `SETTINGS`/`REFERENCE`/`ANNOTATION` paths that
-   don't exist on disk, before anything talks to Snakemake/Nextflow. It also
+   `scripts/` directory) — catches a file MONSDA cannot read, missing step
+   blocks, a `VERSION` mismatch, and `SETTINGS`/`REFERENCE`/`ANNOTATION` paths
+   that don't exist on disk, before anything talks to Snakemake/Nextflow. It also
    checks, as MONSDA does at startup and for both engines, the ChIP-seq keys
    of `PEAKS` and `DE` (`COUNTON`, `PEAKTOOL`, `BLACKLIST`, `FILTER`, `IDR`,
    `CHIPQC`, ... and keys at a level where nothing reads them), the analysis
-   sets (`SET` in `SETTINGS`), `MAPPING.UNIQUEPAIRS` and `DE.EXCLUDE`.
+   sets (`SET` in `SETTINGS`), single-end next to paired-end conditions in one
+   run of a step, `MAPPING.UNIQUEPAIRS` and `DE.EXCLUDE`.
 2. Generate without executing:
    ```bash
    monsda -c CONFIG.json -d DIRECTORY -j 2 --save
