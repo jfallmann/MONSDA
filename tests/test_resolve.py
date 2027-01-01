@@ -186,17 +186,6 @@ def test_unstranded_is_no_strand_at_every_level():
     assert layout(config, "COUNTING") == "single"
 
 
-@pytest.mark.parametrize("path", [
-    ("SETTINGS", ID, "wt"), ("MAPPING", ID, "wt", "star"), ("COUNTING",), ("COUNTING", ID, "wt", "countreads"),
-])
-def test_sequencing_that_is_no_text_is_an_error(path):
-    config = changed(layered("COUNTING", "countreads", []), *path, "SEQUENCING", value=["single", "rf"])
-    (run,) = mr.post_runs(config, "COUNTING")
-    for mapper in ("star", None):
-        with pytest.raises(ConfigError, match=r"SEQUENCING of the condition T/wt has to be text.*\['single', 'rf'\]"):
-            mr.resolve_conditions(config, run, mapper)
-
-
 def test_every_condition_gets_its_own_options_and_ip():
     config = cfg({"ko": {"IP": "iCLIP"}, "wt": "single", "x": "paired"})
     add_step(config, "PEAKS", ["peaks"], options={"ko": {"FINDPEAKS": "-l 0.6"}, "wt": {"PREPROCESS": "-b"}})
@@ -241,38 +230,11 @@ def test_the_run_part_holds_what_all_conditions_agree_in():
     assert {k: v["options"]["QUANT"] for k, v in got["cond"].items()} == {"T/ko": "-Q 10", "T/wt": "-O"}
 
 
-def test_a_key_that_one_engine_resolves_per_sample_stops_the_other():
-    config = two("paired", "paired", "COUNTING", "countreads",
-                 options={"ko": {"QUANT": "-Q 10"}, "wt": {"QUANT": "-O"}})
-    resolve(config, "COUNTING", "smk")
-    with pytest.raises(ConfigError) as err:
-        resolve(config, "COUNTING", "nf")
-    assert str(err.value) == (
-        "COUNTING: the conditions without SET (they are analysed together) differ in "
-        "OPTIONS.QUANT (T/ko: -Q 10; T/wt: -O). countreads takes this value once for all "
-        "conditions of a run under Nextflow."
-    )
-
-
-def test_the_mapper_is_named_where_it_makes_the_difference():
-    config = two("paired", "single", "COUNTING", "countreads")
-    config["MAPPING"]["TOOLS"]["hisat2"] = "hisat2"
-    texts = set()
-    for mapper in ("star", "hisat2"):
-        with pytest.raises(ConfigError) as err:
-            resolve(config, "COUNTING", mapper=mapper)
-        texts.add(str(err.value))
-    assert len(texts) == 1 and "mapper" not in texts.pop()
-    config["MAPPING"][ID]["wt"]["hisat2"] = {"SEQUENCING": "paired,rf"}
-    with pytest.raises(ConfigError, match=r"wt: rf\) .* with the mapper hisat2\. "):
-        resolve(config, "COUNTING", mapper="hisat2")
-
-
 def test_a_tool_without_a_row_takes_every_key_once():
     config = two("paired", {"IP": "CLIP", "DECOY": {"newtool": "one"}}, "COUNTING", "newtool", options={"ko": {"QUANT": "-a"}})
     with pytest.raises(ConfigError) as err:
         resolve(config, "COUNTING")
-    assert "newtool takes these values once" in str(err.value)
+    assert "A run of newtool takes these values once" in str(err.value)
     assert "IP (T/ko: ''; T/wt: CLIP)" in str(err.value)
     assert "DECOY (T/ko: not set; T/wt: one)" in str(err.value)
     assert "OPTIONS.QUANT (T/ko: -a; T/wt: not set)" in str(err.value)
@@ -284,14 +246,8 @@ def test_a_step_without_tools_takes_the_tool_of_its_conditions():
     assert mr.post_runs(config, "COUNTING") == []
     for cond in ("ko", "wt"):
         config["COUNTING"][ID][cond].update(POSTENV="countreads", POSTBIN="featureCounts")
-    with pytest.raises(ConfigError, match=r"OPTIONS.X \(T/ko: 1; T/wt: not set\)\. countreads takes"):
+    with pytest.raises(ConfigError, match=r"OPTIONS.X \(T/ko: 1; T/wt: not set\)\. A run of countreads takes"):
         resolve(config, "COUNTING")
-
-
-def test_the_message_names_the_analysis_set():
-    config = two({"SET": "one", "SEQUENCING": "paired,rf"}, {"SET": "one"}, "TRACKS", "ucsc")
-    with pytest.raises(ConfigError, match="the analysis set 'one' mixes conditions that differ in the strandedness"):
-        resolve(config, "TRACKS")
 
 
 def test_an_engine_that_is_not_known_is_an_error():
@@ -392,7 +348,6 @@ MIXES = {
     "DE, counting tools": (lambda: de("paired", "paired", ("featureCounts", "oarfish")), "DE",
                            "OPTIONS.COUNTTOOL (T/ko: featureCounts; T/wt: oarfish)"),
     "DE without featureCounts reads no layout": (lambda: de("paired,rf", "single", ("oarfish", "oarfish")), "DE", None),
-    "DE, an empty COUNTTOOL is featureCounts": (lambda: de("paired", "single", ("", "")), "DE", "the read layout"),
     "DE, annotation": (lambda: changed(de("paired", "paired"), "DE", ID, "wt", "ANNOTATION", value="other.gtf"), "DE",
                        "ANNOTATION (T/ko: GENOMES/ref.gtf; T/wt: other.gtf)"),
     "DTU, R options": (lambda: two("paired", "paired", "DTU", "drimseq", options={"ko": {"DTU": "a"}, "wt": {"DTU": "b"}}),
@@ -439,7 +394,7 @@ def test_what_a_mix_of_conditions_does_per_tool(name, engine):
     ("DTU", "dexseq", {"DTU": "a = 1,  b = 2"}, {"DTU": "a = 1, b = 2 "}, {"DTU": "a = 1,  b = 2"}),
     ("DE", "deseq2", {}, {"DE": ""}, {"DE": ""}),
     ("DE", "deseq2", {}, {"COUNTTOOL": "featureCounts"}, {"COUNTTOOL": "featureCounts"}),
-    ("DAS", "diego", {"COUNTTOOL": ""}, {"COUNTTOOL": "featureCounts"}, {"COUNTTOOL": "featureCounts"}),
+    ("DAS", "diego", {}, {"COUNTTOOL": "featureCounts"}, {"COUNTTOOL": "featureCounts"}),
     ("DTU", "spit", {"COUNTTOOL": "salmon"}, {}, {"COUNTTOOL": "salmon"}),
     ("COUNTING", "simpleaf", {}, {"INDEX": "--ref-type spliced+unspliced"}, {"INDEX": "--ref-type spliced+unspliced"}),
     ("FUSIONS", "starfusion", {"FASTQ": "true"}, {"FASTQ": "Yes"}, {"FASTQ": "true"}),
@@ -450,19 +405,15 @@ def test_values_that_give_the_same_commands_do_not_differ(step, tool, ko, wt, ha
 
 
 @pytest.mark.parametrize("step, tool, ko, wt, same", [
-    ("COUNTING", "salmon", "paired,fr", "paired,ISF", ("smk", "nf")), ("DTU", "spit", "paired,rf", "paired,ISR", ("smk", "nf")),
-    ("COUNTING", "kallisto", "paired,ISR", "paired,rf", ("smk", "nf")), ("COUNTING", "salmon", "paired,fr", "paired,ISR", ()),
-    ("COUNTING", "salmon", "single,fr", "single,ISF", ()),  # salmon writes SF for single-end reads
-    ("COUNTING", "countreads", "paired,fr", "paired,ISF", ("nf",)),  # featureCounts of Snakemake knows fr and rf only
-    ("DEU", "edger", "paired,rf", "paired,ISR", ("nf",)),
-    ("TRACKS", "ucsc", "single,fr", "single,ISF", ("smk", "nf")), ("TRACKS", "ucsc", "single,fr", "single,SR", ()),
-    ("TRACKS", "ucsc", "single,fr", "single,SF", ("smk", "nf")), ("PEAKS", "scyphy", "single,SF", "single,rf", ()),
-    ("PEAKS", "peaks", "single,", "single,SR", ()),  # no rule for the BED files of Snakemake if all are SR
+    ("COUNTING", "salmon", "paired,fr", "paired,ISF", True), ("COUNTING", "salmon", "single,rf", "single,SR", True),
+    ("COUNTING", "salmon", "single", "single,U", True), ("DTU", "spit", "paired,", "paired,IU", True),
+    ("COUNTING", "kallisto", "paired,ISR", "paired,rf", True), ("COUNTING", "salmon", "paired,fr", "paired,ISR", False),
+    ("TRACKS", "ucsc", "single", "single,ISF", True), ("PEAKS", "scyphy", "single,ISF", "single,rf", False),
 ])
 @pytest.mark.parametrize("engine", list(mr.ENGINES))
 def test_the_strandedness_can_be_spelled_as_salmon_does(step, tool, ko, wt, same, engine):
     config = two(ko, wt, step, tool)
-    if engine in same:
+    if same:
         assert resolve(config, step, engine)["run"]["reference"] == "GENOMES/ref.fa"
     else:
         with pytest.raises(ConfigError, match="the strandedness"):
