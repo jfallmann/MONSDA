@@ -62,7 +62,12 @@ make test-cov        # Run with coverage report
 Tests that start a workflow engine for a real run (every test that calls
 `nextflow run`) carry the pytest marker `engine`. They take most of the run time
 of the suite, so `pytest` leaves them out unless `--engine` is given or `-m`
-names the marker. The job runs `pytest tests/ -m engine`.
+names the marker. They run in three jobs at the same time as the unit tests, each
+with `pytest tests/ -m engine --part K/3`: `--part K/N` takes every N-th of the
+selected tests from the K-th on, so all parts together run each test once.
+
+Set the label on pull requests that change workflow templates or how MONSDA
+generates the workflows.
 
 **Trigger conditions:**
 - Manual workflow dispatch with `run_engine_tests=true`
@@ -72,6 +77,7 @@ Run locally:
 ```bash
 pytest tests/ --engine      # everything
 pytest tests/ -m engine     # only the engine tests
+pytest tests/ -m engine --part 1/3   # a third of them
 ```
 
 `tests/run_installed_tests.sh` (the run before a release) passes `--engine` and

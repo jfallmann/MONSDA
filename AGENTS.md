@@ -67,8 +67,10 @@ A test that starts a workflow engine for a real run (today: every test that call
 `pytest.param("nf", marks=pytest.mark.engine)`. A plain `pytest` and the CI on push
 and pull request leave these tests out; `--engine` runs them as well, `-m engine`
 only them, the CI with the label `engine-tests` on a pull request or the manual
-dispatch input `run_engine_tests`. The installed-wheel run passes `--engine`, so it
-still runs everything (`MONSDA_TEST_ENGINE=0` leaves them out).
+dispatch input `run_engine_tests`. The CI divides them over three jobs with `--part
+K/3`. Set the label on a pull request that changes workflow templates or how the
+workflows are generated. The installed-wheel run passes `--engine`, so it still runs
+everything (`MONSDA_TEST_ENGINE=0` leaves them out).
 
 The Perl scripts need the modules of `envs/perl.yaml`, which cannot be installed
 next to the Perl of the test env. The script therefore creates a second env from
