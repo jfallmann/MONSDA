@@ -23,7 +23,7 @@ process trim{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("_trimmed.fastq.gz") > 0)     "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.fastq.gz"
+        if (filename.indexOf("_trimmed.fastq.gz") > 0)     "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${filename}"
         else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${COMBO}/${CONDITION}/Trimming_report.txt"
         else null
     }
@@ -124,7 +124,7 @@ process salmon_quant{
         rs = sort_reads(reads[1..2])
         r1 = rs[0]
         r2 = rs[1]
-        fn = file(r1).getSimpleName().replaceAll(/\Q_R1_trimmed\E/,"")
+        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
         lf = "salmon_"+fn+".log"
         of = fn+"/quant.sf"
         oz = fn+"/quant.sf.gz"
@@ -141,7 +141,7 @@ process salmon_quant{
             stranded = '-l U'
         }
         read = reads[1]
-        fn = file(reads[1]).getSimpleName().replaceAll(/\Q_trimmed\E/,"")
+        fn = file_stem(reads[1]).replaceAll(/_trimmed$/,"")
         lf = "salmon_"+fn+".log"
         of = fn+"/quant.sf"
         oz = fn+"/quant.sf.gz"
@@ -175,7 +175,7 @@ process salmon_quant_bam{
     path "*", includeInputs:false, emit: rest
 
     script:
-    fn = file(bam).getSimpleName().replaceAll(/\Q_mapped_sorted\E/,"")
+    fn = file_stem(bam).replaceAll(/\Q_mapped_sorted\E/,"")
     lf = "salmon_"+fn+".log"
     of = fn+"/quant.sf"
     oz = fn+"/quant.sf.gz"

@@ -11,8 +11,8 @@ process qc_raw{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("zip") > 0)          "QC/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.zip"
-        else if (filename.indexOf("html") > 0)    "QC/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.html"
+        if (filename.indexOf("zip") > 0)          "QC/${COMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf("html") > 0)    "QC/${COMBO}/${CONDITION}/${filename}"
         else null
     }
 

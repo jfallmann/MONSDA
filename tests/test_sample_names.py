@@ -1,0 +1,188 @@
+"""Samples with a dot in their name: 'x' and 'x.1' of one condition are two samples in every step."""
+
+import gzip
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+pytest.importorskip("snakemake")
+
+from test_lane_samples import STUB_FASTQC, STUB_MULTIQC  # noqa: E402
+from test_qc_combinations import REPO, _commands, _step, root  # noqa: E402,F401
+
+import MONSDA.Params as mp  # noqa: E402
+from MONSDA.Workflows import nf_paramize  # noqa: E402
+
+SAMPLES = {"x": 2, "x.1": 3}
+
+# A read keeps its name from the FASTQ to the BAM file, which is text here
+STUBS = {
+    "fastqc": STUB_FASTQC,
+    "multiqc": STUB_MULTIQC,
+    "cutadapt": "#!/usr/bin/env bash\nwhile [[ $# -gt 2 ]]; do case $1 in -o) o=$2;; -p) p=$2;; esac; shift; done\n"
+                'if [[ -n $p ]]; then cp "$1" "$o"; cp "$2" "$p"; else cp "$2" "$o"; fi; echo report\n',
+    "rename": "#!/usr/bin/env perl\n$e = shift; for (@ARGV) { $old = $_; eval $e; rename $old, $_ }\n",
+    "pigz": "#!/usr/bin/env bash\nexec gzip\n",
+    "bc": "#!/usr/bin/env bash\necho 1\n",
+    "umi_tools": """#!/usr/bin/env python3
+import shutil, sys
+args = dict(x.split("=", 1) for x in sys.argv if "=" in x)
+open(args["--log"], "w").close()
+for read, out in (("--stdin", "--stdout"), ("--read2-in", "--read2-out")):
+    if read in args:
+        shutil.copy(args[read], args[out])
+""",
+    "bowtie2-build": '#!/usr/bin/env bash\ntouch "${@: -1}.1.bt2"\n',
+    "bowtie2": """#!/usr/bin/env python3
+import gzip, sys
+args = dict(zip(sys.argv[1:], sys.argv[2:]))
+with open(args["-S"], "w") as out:
+    print("@HD\\tVN:1.6", "@SQ\\tSN:chr1\\tLN:1000", "@PG\\tID:bowtie2\\tPN:bowtie2", sep="\\n", file=out)
+    for i, line in enumerate(gzip.open(args.get("-1") or args["-U"], "rt")):
+        for flag in ((99, 147) if "-1" in args else (0,)) if i % 4 == 0 else ():
+            print(line[1:].strip(), flag, "chr1", 11, 60, "20M", "*", 0, 0, "A" * 20, "I" * 20, "AS:i:0", "NH:i:1", sep="\\t", file=out)
+""",
+    "samtools": """#!/usr/bin/env python3
+import gzip, sys
+tool, args = sys.argv[1], sys.argv[2:]
+def lines(name):
+    data = sys.stdin.buffer.read() if name == "-" else open(name, "rb").read()
+    return (gzip.decompress(data) if data[:2] == b"\\x1f\\x8b" else data).decode().splitlines(True)
+if tool == "index":
+    open(args[0] + ".bai", "w").close()
+elif tool == "sort":
+    open(args[args.index("-o") + 1], "w").writelines(lines("-"))
+elif tool == "faidx":
+    open(args[0] + ".fai", "w").write("chr1\\t1000\\t6\\t1000\\t1001\\n")
+else:
+    flags = [x for x in args if x.startswith("-") and x != "-"]
+    header = None if {"-h", "-bS", "-b"} & set(flags) else "-H" in flags
+    sys.stdout.writelines(x for x in lines(args[-1]) if header is None or x.startswith("@") == header)
+""",
+    "featureCounts": """#!/usr/bin/env python3
+import os, sys
+args, bam = dict(zip(sys.argv[1:], sys.argv[2:])), os.path.basename(sys.argv[-1])
+n = sum(not x.startswith("@") for x in open(sys.argv[-1]))
+print("# featureCounts", "Geneid\\tChr\\tStart\\tEnd\\tStrand\\tLength\\t" + bam, f"g1\\tchr1\\t11\\t60\\t+\\t50\\t{n}", sep="\\n", file=open(args["-o"], "w"))
+print(f"Assigned\\t{n}", file=open(args["-o"] + ".summary", "w"))
+""",
+    "Rscript": '#!/usr/bin/env bash\ntouch "$3" "$4"\n',
+    "bedtools": """#!/usr/bin/env python3
+import gzip, sys
+args = dict(zip(sys.argv[2:], sys.argv[3:]))
+if sys.argv[1] == "bamtobed":
+    for line in open(args["-i"]):
+        if not line.startswith("@"):
+            print("chr1", 10, 30, line.split()[0], 60, "+", sep="\\t")
+elif args["-strand"] == "+":
+    print("chr1", 10, 30, len(gzip.open(args["-i"], "rt").readlines()), sep="\\t")
+""",
+    "bedGraphToBigWig": '#!/usr/bin/env bash\ncp "$1" "$3"\n',
+}
+
+
+def _left(root):
+    """What a run leaves without logs and indices: path -> text, of the same reads in any order."""
+    found = {}
+    for top in ("QC", "DEDUP_FASTQ", "TRIMMED_FASTQ", "MAPPED", "UNMAPPED", "COUNTS", "BED", "TRACKS"):
+        for path in (x for x in (root / top).rglob("*") if x.is_file()):
+            data = path.read_bytes()
+            text = (gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data).decode()
+            found[str(path.relative_to(root))] = sorted(text.splitlines())
+    return found
+
+
+@pytest.mark.engine
+@pytest.mark.parametrize("sequencing", ["paired", "single"])
+def test_both_engines_keep_the_whole_name(root, sequencing, monkeypatch):  # noqa: F811
+    bindir = root / "bin"
+    bindir.mkdir()
+    for name, text in STUBS.items():
+        (bindir / name).write_text(text)
+        (bindir / name).chmod(0o755)
+    left = {}
+    for engine in ("smk", "nf"):
+        top = root / engine
+        top.mkdir()
+        monkeypatch.chdir(top)
+        commands = _commands(
+            top, engine, "QC,TRIMMING,DEDUP,MAPPING,COUNTING,TRACKS", "fastqc", "umitools", sequencing, samples=list(SAMPLES),
+            BINS=str(REPO / "scripts"), DEDUP={**_step("umitools", EXTRACT="--extract-method=string", DEDUP=""), "TOOLS": {"umitools": "umi_tools"}},
+            TRACKS=_step("ucsc", UCSC=""),
+            COUNTING={**_step("countreads", QUANT=""), "TOOLS": {"countreads": "featureCounts"}, "FEATURES": {"gene": "gene_id"}})
+        for sample, reads in SAMPLES.items():
+            for path in (top / "FASTQ/Test").glob(f"{sample}[_.][Rf]*"):
+                path.write_bytes(gzip.compress(b"".join(b"@%s:r%d\nA\n+\nI\n" % (sample.encode(), i) for i in range(reads))))
+        for name, text in (("g.fa.gz", b">chr1\nACGT\n"), ("g.gtf.gz", b"chr1\tx\tgene\t11\t60\t.\t+\t.\tgene_id \"g1\";\n")):
+            (top / "GENOMES" / name).write_bytes(gzip.compress(text))
+        for command in commands:
+            command = re.sub(r" --(conda-frontend|software-deployment-method) conda", "", command)
+            done = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=600, env={
+                **os.environ, "PATH": os.pathsep.join([str(bindir), os.path.dirname(sys.executable), os.environ["PATH"]]),
+                "NXF_OFFLINE": "true", "MQC_ARGV_LOG": str(root / "argv")})
+            assert done.returncode == 0, command + done.stdout[-3000:] + done.stderr[-3000:]
+        left[engine] = _left(top)
+        # each file of one sample has its counterpart
+        own = {sample: {re.sub(rf"(^|/){sample}(?!\.1)", r"\1NAME", x) for x in left[engine]} for sample in SAMPLES}
+        named = [{x for x in names if "NAME" in x} for names in own.values()]
+        assert named[0] == named[1] and len(named[0]) > 50
+    # the hub has the label of the track that was written last, the versions the time of the run
+    for name in (x for x in left["smk"].keys() & left["nf"].keys() if not x.endswith(("hub.txt", "versions.txt"))):
+        assert left["nf"][name] == left["smk"][name], name
+    # the files with the counts of a sample are named differently
+    single = {x for x in left["smk"].keys() ^ left["nf"].keys() if not x.startswith("COUNTS/")}
+    assert not {x for x in single if not re.search("_dummy_whitelist$|_trimming_report.txt$|/fastqc_data.txt$", x)}
+
+
+@pytest.mark.engine
+def test_the_helpers_of_the_templates_read_the_whole_name(tmp_path):
+    header = (REPO / "workflows/header.nf").read_text()
+    (tmp_path / "names.nf").write_text(nf_paramize("PAIRED = 'paired'\n" + header[
+        header.index("def sort_reads("):header.index("//build_count_table.py zips")] + """
+workflow {
+    Channel.of('x.1_R1.fastq.gz', 'a/x.1_mapped.sam.gz', 'x.1.bam', 'x.1', 'x.sorted.1.log', 'g.2.fa.gz', 'g.2.gtf.gz').map{ name -> 'STEM ' + file_stem(name) }.view()
+    Channel.fromPath(fastq_patterns(['x', 'x_R1.2'], 'single')).map{ read -> 'FOUND ' + read.name }.view()
+    reads_for_mode(Channel.of([file('x_R1.2_R2_dedup.fastq.gz'), file('x_R1.2_R1_dedup.fastq.gz')]), 'single').map{ read -> 'READ ' + read.name }.view()
+}
+"""))
+    (tmp_path / "FASTQ").mkdir()
+    for name in ("x", "x.1", "x_R1.2"):
+        for read in ("R1", "R2"):
+            (tmp_path / f"FASTQ/{name}_{read}.fastq.gz").touch()
+    done = subprocess.run(["nextflow", "run", "names.nf", "-ansi-log", "false", "-work-dir", str(tmp_path / "work")],
+                          cwd=tmp_path, capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, done.stdout + done.stderr
+    found = {x: re.findall(rf"^{x} (.*)", done.stdout, re.M) for x in ("STEM", "FOUND", "READ")}
+    assert found["STEM"] == ["x.1_R1", "x.1_mapped", "x.1", "x.1", "x.sorted.1", "g.2", "g.2"]
+    assert sorted(found["FOUND"]) == ["x_R1.2_R1.fastq.gz", "x_R1.fastq.gz"] and found["READ"] == ["x_R1.2_R1_dedup.fastq.gz"]
+
+
+def test_no_template_cuts_a_file_name_at_its_first_dot():
+    """file_stem of header.nf takes the ending of a file off"""
+    assert not [x.name for x in (REPO / "workflows").glob("*.nf") if "getSimpleName" in x.read_text()]
+
+
+@pytest.mark.parametrize("sample,track", [("x", "x"), ("x.1", "x_1"), ("KO.rep1", "KO_rep1"), ("a-b", "a_b")])
+@pytest.mark.parametrize("header", ["1", ""])
+def test_a_track_has_the_name_of_its_sample(tmp_path, sample, track, header):
+    """Letters, digits and "_" at UCSC. The strand is the one of the ending, not a part of the name."""
+    files = [f"TRACKS/c/Test/{sample}_mapped_sorted.{strand}.bw" for strand in ("fw", "re")]
+    subprocess.run([sys.executable, str(REPO / "scripts/Analysis/GenerateTrackDb.py"), "-i", "t", "-f", "STDIN", "-u", "", "-g", "g",
+                    "-b", "h"] + ["-e", header] * bool(header), input="\n".join(files), cwd=tmp_path, text=True, check=True)
+    lines = (tmp_path / "ttrackdb.txt").read_text().splitlines()
+    number = ("", "") if header else ("1", "2")
+    name = f"{track}_mapped_sorted"
+    assert [x.split()[1] for x in lines if x.startswith("track ")] == [name] * bool(header) + [name + "_fw" + number[0], name + "_re" + number[1]]
+    assert [x.split()[0] for x in lines if "negateValues" in x] == ["#negateValues", "negateValues"]
+    assert {x.split()[1] for x in lines if x.startswith("shortLabel ")} == {f"{sample}_mapped_sorted{i}" for i in number}
+
+
+@pytest.mark.parametrize("sequencing", ["single", "paired"])
+def test_samplecond_keeps_the_name(sequencing):
+    names = ["WT_R1.2", "x.1", "x"]
+    config = {"SETTINGS": {"Test": {"SAMPLES": names, "SEQUENCING": sequencing}}}
+    assert mp.samplecond([f"Test/{x}" for x in names], config) == [f"Test/{x}" for x in names]

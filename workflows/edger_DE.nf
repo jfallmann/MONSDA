@@ -62,7 +62,7 @@ process featurecount_edger{
     saveAs: {filename ->
         if (filename.indexOf(".counts.gz") > 0)      "DE/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"
         else if (filename.indexOf(".counts.summary") > 0)      "DE/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"               
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file(filename).getSimpleName()}/DE/edger/featurecounts_edger_unique.log"
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file_stem(filename)}/DE/edger/featurecounts_edger_unique.log"
     }
 
     input:
@@ -76,7 +76,7 @@ process featurecount_edger{
     script: 
     anno = fls[0]
     reads = fls[1]       
-    fn = file(reads).getSimpleName()
+    fn = file_stem(reads)
     oc = fn+".counts.gz"
     os = fn+".counts.summary"
     ol = fn+".log"
@@ -128,7 +128,7 @@ process oarfish_gene_count{
     saveAs: {filename ->
         if (filename.indexOf(".counts.gz") > 0)      "DE/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"
         else if (filename.indexOf(".counts.summary") > 0)      "DE/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file(filename).getSimpleName()}/DE/edger/"+"${COUNTENV}"+"_edger_unique.log"
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file_stem(filename)}/DE/edger/"+"${COUNTENV}"+"_edger_unique.log"
     }
 
     input:
@@ -143,7 +143,7 @@ process oarfish_gene_count{
     anno = fls[0]
     genomefa = fls[1]
     bam = fls[2]
-    fn = file(bam).getSimpleName().replaceAll(/\Q_mapped_sorted\E/,"")
+    fn = file_stem(bam).replaceAll(/\Q_mapped_sorted\E/,"")
     oc = fn+".counts.gz"
     os = fn+".counts.summary"
     ol = fn+".log"

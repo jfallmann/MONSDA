@@ -15,7 +15,7 @@ process kingfisher_get{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".fastq.gz") > 0)                "FASTQ/$CONDITION/${file(filename).getSimpleName()}.fastq.gz"
+        if (filename.indexOf(".fastq.gz") > 0)                "FASTQ/$CONDITION/${filename}"
         else if (filename.indexOf(".log") >0)              "LOGS/$CONDITION/FETCH/kingfisher/Kingfisher.log"
         else null
     }

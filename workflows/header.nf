@@ -26,20 +26,25 @@ def reads_for_mode(reads, mode){
     if (mode == 'paired' || !(PAIRED in ['paired', 'singlecell'])) return reads
     return reads.map{ item ->
         def files = (item instanceof Collection) ? item.toList() : [item]
-        def read1 = files.find{ read ->
-            read.toString().contains('_R1.') || read.toString().contains('_R1_')
-        }
+        def read1 = files.find{ read -> file_stem(read) =~ /_R1(_dedup|_trimmed)*$/ }
         if (read1 == null) throw new Exception("reads_for_mode: no R1 found in "+item)
         return read1
     }
 }
 
+//The whole name up to the ending: a glob behind it would also match the sample 'x.1' for 'x'
 def fastq_patterns(samples, mode){
     return samples.collect{ sample ->
-        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.*fastq.gz"
-        if (PAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.*fastq.gz"
-        return "${workflow.workDir}/../FASTQ/"+sample+".*fastq.gz"
+        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.fastq.gz"
+        if (PAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.fastq.gz"
+        return "${workflow.workDir}/../FASTQ/"+sample+".fastq.gz"
     }
+}
+
+//Name of a file without its directory and the ending of its format. The simple name Nextflow has
+//for a file ends at the first dot, and the name of a sample can have one.
+def file_stem(f){
+    return f.toString().split('/')[-1].replaceFirst(/\.(fastq|sam|bam|log|junction|fa|fasta|fna|gtf|gff|gff3)(\.b?gz)?$/, '')
 }
 
 //build_count_table.py zips the '-r' list positionally with '-c'/'-t'/'-b', so the replicate

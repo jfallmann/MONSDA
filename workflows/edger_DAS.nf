@@ -31,7 +31,7 @@ process featurecount_edger{
     saveAs: {filename ->
         if (filename.indexOf(".counts.gz") > 0)      "DAS/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"
         else if (filename.indexOf(".counts.summary") > 0)      "DAS/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"               
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file(filename).getSimpleName()}/DAS/edger/featurecounts_edger_unique.log"
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file_stem(filename)}/DAS/edger/featurecounts_edger_unique.log"
     }
 
     input:
@@ -45,7 +45,7 @@ process featurecount_edger{
     script: 
     anno = fls[0]
     reads = fls[1]       
-    fn = file(reads).getSimpleName()
+    fn = file_stem(reads)
     oc = fn+".counts.gz"
     os = fn+".counts.summary"
     ol = fn+".log"

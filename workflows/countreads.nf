@@ -23,8 +23,8 @@ process count_fastq{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".count") > 0)      "COUNTS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}.count"   
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}/COUNTING/countreads/countfastq.log"
+        if (filename.indexOf(".count") > 0)      "COUNTS/${SCOMBO}/${CONDITION}/${filename}"   
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file_stem(filename)}/COUNTING/countreads/countfastq.log"
     }
 
     input:
@@ -39,9 +39,9 @@ process count_fastq{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        fn = file(r1).getSimpleName().replaceAll(/\Q_R1\E/,"")    
+        fn = file_stem(r1).replaceAll(/_R1$/,"")    
         oo = fn+"_raw_R1_fq.count"        
-        ft = file(r2).getSimpleName().replaceAll(/\Q_R2\E/,"")    
+        ft = file_stem(r2).replaceAll(/_R2$/,"")    
         ot = ft+"_raw_R2_fq.count"
         ol = fn+".log"
         """
@@ -50,7 +50,7 @@ process count_fastq{
         a=\$(zcat $r2|wc -l ); echo \$((a/4)) > $ot 2>> $ol
         """
     }else{
-        fn = file(reads[0]).getSimpleName().replaceAll(/\Q\E/,"")    
+        fn = file_stem(reads[0])    
         oc = fn+"_raw_fq.count"
         ol = fn+".log"
         """
@@ -68,8 +68,8 @@ process count_trimmed_fastq{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".count") > 0)      "COUNTS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}.count"   
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}/COUNTING/countreads/count_trimmedreads.log"
+        if (filename.indexOf(".count") > 0)      "COUNTS/${SCOMBO}/${CONDITION}/${filename}"   
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file_stem(filename)}/COUNTING/countreads/count_trimmedreads.log"
     }
 
     input:
@@ -84,9 +84,9 @@ process count_trimmed_fastq{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        fn = file(r1).getSimpleName().replaceAll(/\Q_R1_trimmed\E/,"")    
+        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")    
         oo = fn+"_trimmed_R1_fq.count"        
-        ft = file(r2).getSimpleName().replaceAll(/\Q_R2_trimmed\E/,"")    
+        ft = file_stem(r2).replaceAll(/_R2_trimmed$/,"")    
         ot = ft+"_trimmed_R2_fq.count"
         ol = fn+".log"
         """
@@ -95,7 +95,7 @@ process count_trimmed_fastq{
         a=\$(zcat $r2|wc -l ); echo \$((a/4)) > $ot 2>> $ol
         """
     }else{
-        fn = file(reads[0]).getSimpleName().replaceAll(/\Q_trimmed\E/,"")    
+        fn = file_stem(reads[0]).replaceAll(/_trimmed$/,"")    
         oc = fn+"_trimmed_fq.count"
         ol = fn+".log"
         """
@@ -113,8 +113,8 @@ process count_dedup_fastq{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".count") > 0)      "COUNTS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}.count"   
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}/COUNTING/countreads/count_dedupreads.log"
+        if (filename.indexOf(".count") > 0)      "COUNTS/${SCOMBO}/${CONDITION}/${filename}"   
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file_stem(filename)}/COUNTING/countreads/count_dedupreads.log"
     }
 
     input:
@@ -129,9 +129,9 @@ process count_dedup_fastq{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        fn = file(r1).getSimpleName().replaceAll(/\Q_R1_dedup\E/,"")    
+        fn = file_stem(r1).replaceAll(/_R1_dedup$/,"")    
         oo = fn+"_dedup_R1_fq.count"        
-        ft = file(r2).getSimpleName().replaceAll(/\Q_R2_dedup\E/,"")    
+        ft = file_stem(r2).replaceAll(/_R2_dedup$/,"")    
         ot = ft+"_dedup_R2_fq.count"
         ol = fn+".log"
         """
@@ -140,7 +140,7 @@ process count_dedup_fastq{
         a=\$(zcat $r2|wc -l ); echo \$((a/4)) > $ot 2>> $ol
         """
     }else{
-        fn = file(reads[0]).getSimpleName().replaceAll(/\Q_dedup\E/,"")    
+        fn = file_stem(reads[0]).replaceAll(/_dedup$/,"")    
         oc = fn+"_dedup_fq.count"
         ol = fn+".log"
         """
@@ -159,8 +159,8 @@ process count_mappers{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".count") > 0)      "COUNTS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}.count"        
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}/COUNTING/countreads/count_mappers.log"
+        if (filename.indexOf(".count") > 0)      "COUNTS/${SCOMBO}/${CONDITION}/${filename}"        
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file_stem(filename)}/COUNTING/countreads/count_mappers.log"
 
     }
 
@@ -171,7 +171,7 @@ process count_mappers{
     path "*.count", emit: map_cts
 
     script:        
-    fn = file(reads).getSimpleName()
+    fn = file_stem(reads)
     oc = fn+".count"
     ol = fn+".log"
     def sortmem = get_sortmem(task.memory)
@@ -190,9 +190,9 @@ process featurecount{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.endsWith(".counts.gz"))      "COUNTS/Featurecounts_${FEAT}s/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}.counts.gz"        
-        else if (filename.indexOf(".summary") > 0)      "COUNTS/Featurecounts_${FEAT}s/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}.counts.summary"        
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}/COUNTING/countreads/featurecount_${FEAT}s.log"
+        if (filename.endsWith(".counts.gz"))      "COUNTS/Featurecounts_${FEAT}s/${SCOMBO}/${CONDITION}/${filename}"        
+        else if (filename.indexOf(".summary") > 0)      "COUNTS/Featurecounts_${FEAT}s/${SCOMBO}/${CONDITION}/${filename}"        
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/${file_stem(filename)}/COUNTING/countreads/featurecount_${FEAT}s.log"
 
     }
 
@@ -209,7 +209,7 @@ process featurecount{
     script:
     anno = fls[0]
     reads = fls[1]        
-    fn = file(reads).getSimpleName()
+    fn = file_stem(reads)
     oc = fn+".counts.gz"
     os = fn+".counts.summary"
     ol = fn+".log"

@@ -13,7 +13,7 @@ process whitelist{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("_whitelist") > 0)         "DEDUP_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}_whitelist"
+        if (filename.indexOf("_whitelist") > 0)         "DEDUP_FASTQ/${COMBO}/${CONDITION}/${filename}"
         else if (filename.indexOf("log") > 0)           "LOGS/${COMBO}/${CONDITION}/DEDUP/umitools/whitelist.log"
         else null
     }
@@ -27,7 +27,7 @@ process whitelist{
     script:    
     if (WHITELISTPARAMS == ''){    
         smpls = sort_reads(samples)
-        outf = smpls[0].getSimpleName().replace("_R1","")+"_dummy_whitelist"
+        outf = file_stem(smpls[0]).replaceAll(/_R1$/,"")+"_dummy_whitelist"
         """
         touch $outf
         """
@@ -36,13 +36,13 @@ process whitelist{
             smpls = sort_reads(samples)
             r1 = smpls[0]
             r2 = smpls[1]
-            outf = smpls[0].getSimpleName().replace("_R1","")+"_whitelist"
+            outf = file_stem(smpls[0]).replaceAll(/_R1$/,"")+"_whitelist"
             """
                 mkdir tmp && $DEDUPBIN whitelist $WHITELISTPARAMS --temp-dir tmp --log=wl.log --stdin=$r1 --read2-in=$r2 --stdout=$outf
             """
         }
         else{
-            outf = samples.getSimpleName()+"_whitelist"
+            outf = file_stem(samples)+"_whitelist"
             """
                 mkdir tmp && $DEDUPBIN whitelist $WHITELISTPARAMS --temp-dir tmp --log=wl.log --stdin=$samples --stdout=$outf
             """
@@ -59,7 +59,7 @@ process extract_fq{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("_dedup.fastq.gz") > 0)      "DEDUP_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.fastq.gz"
+        if (filename.indexOf("_dedup.fastq.gz") > 0)      "DEDUP_FASTQ/${COMBO}/${CONDITION}/${filename}"
         else if (filename.indexOf("log") > 0)             "LOGS/${COMBO}/${CONDITION}/DEDUP/umitools/extract.log"
         else null
     }
@@ -78,8 +78,8 @@ process extract_fq{
             smpls = sort_reads(samples)
             r1 = smpls[0]
             r2 = smpls[1]
-            outf = smpls[0].getSimpleName()+"_dedup.fastq.gz"
-            outf2 = smpls[1].getSimpleName()+"_dedup.fastq.gz"
+            outf = file_stem(smpls[0])+"_dedup.fastq.gz"
+            outf2 = file_stem(smpls[1])+"_dedup.fastq.gz"
             """
                 echo 'EXTRACT unset, linking input fastq(s) as-is' > ex.log
                 ln -sf \$(readlink -f $r1) $outf
@@ -87,7 +87,7 @@ process extract_fq{
             """
         }
         else{
-            outf = samples.getSimpleName()+"_dedup.fastq.gz"
+            outf = file_stem(samples)+"_dedup.fastq.gz"
             """
                 echo 'EXTRACT unset, linking input fastq(s) as-is' > ex.log
                 ln -sf \$(readlink -f $samples) $outf
@@ -98,8 +98,8 @@ process extract_fq{
         smpls = sort_reads(samples)
         r1 = smpls[0]
         r2 = smpls[1]
-        outf = smpls[0].getSimpleName()+"_dedup.fastq.gz"
-        outf2 = smpls[1].getSimpleName()+"_dedup.fastq.gz"
+        outf = file_stem(smpls[0])+"_dedup.fastq.gz"
+        outf2 = file_stem(smpls[1])+"_dedup.fastq.gz"
         if (!!(wl =~ /dummy_whitelist/)){
             """
                 mkdir tmp && $DEDUPBIN extract $EXTRACTPARAMS --temp-dir tmp --log=ex.log --stdin=$r1 --read2-in=$r2 --stdout=$outf --read2-out=$outf2
@@ -112,7 +112,7 @@ process extract_fq{
         }
     }
     else{
-        outf = samples.getSimpleName()+"_dedup.fastq.gz"
+        outf = file_stem(samples)+"_dedup.fastq.gz"
         if (!!(wl =~ /dummy_whitelist/)){
             """
                 mkdir tmp && $DEDUPBIN extract $EXTRACTPARAMS --temp-dir tmp --log=ex.log --stdin=$samples --stdout=$outf

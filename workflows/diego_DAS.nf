@@ -33,7 +33,7 @@ process featurecount_diego{
     saveAs: {filename ->
         if (filename.indexOf(".counts.gz") > 0)      "DAS/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"
         else if (filename.indexOf(".counts.summary") > 0)      "DAS/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"               
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file(filename).getSimpleName()}/DAS/diego/featurecounts_diego_unique.log"
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file_stem(filename)}/DAS/diego/featurecounts_diego_unique.log"
     }
 
     input:
@@ -47,7 +47,7 @@ process featurecount_diego{
     script: 
     anno = fls[0]
     reads = fls[1]       
-    fn = file(reads).getSimpleName()
+    fn = file_stem(reads)
     oc = fn+".counts.gz"
     os = fn+".counts.summary"
     ol = fn+".log"

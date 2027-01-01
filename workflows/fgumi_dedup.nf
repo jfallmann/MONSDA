@@ -29,8 +29,8 @@ process dedup_bam{
 
     script:
     bams = mapped_bam
-    outf = bams.getSimpleName()+"_dedup.bam"
-    outl = bams.getSimpleName()+"_dedup.log"
+    outf = file_stem(bams)+"_dedup.bam"
+    outl = file_stem(bams)+"_dedup.log"
     """
     set -o pipefail
     mkdir -p TMP

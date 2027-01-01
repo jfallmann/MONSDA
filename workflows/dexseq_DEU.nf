@@ -41,7 +41,7 @@ process prepare_deu_annotation{
     path "*.log", emit: log
 
     script:     
-    fn = file(anno).getSimpleName()
+    fn = file_stem(anno)
     ca = fn+"_fc_dexseq.gtf.gz"
     da = fn+"_dexseqflat.gtf.gz"
     ol = "featurecount_dexseq_annotation.log"
@@ -69,7 +69,7 @@ process featurecount_dexseq{
     saveAs: {filename ->
         if (filename.indexOf(".counts.gz") > 0)      "DEU/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"
         else if (filename.indexOf(".counts.summary") > 0)      "DEU/${SCOMBO}/Featurecounts/${CONDITION}/${file(filename).getName()}"                
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file(filename).getSimpleName()}/DEU/dexseq/featurecounts_dexseq_unique.log"
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${file_stem(filename)}/DEU/dexseq/featurecounts_dexseq_unique.log"
     }
 
     input:
@@ -83,7 +83,7 @@ process featurecount_dexseq{
     script: 
     fcanno = fls[0]
     reads = fls[1]       
-    fn = file(reads).getSimpleName()
+    fn = file_stem(reads)
     oc = fn+".counts.gz"
     os = fn+".counts.summary"
     ol = fn+".log"

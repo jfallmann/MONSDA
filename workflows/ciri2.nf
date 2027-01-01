@@ -17,8 +17,8 @@ process ciri2{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("_circs") > 0)      "CIRCS/${SCOMBO}/${CONDITION}/${file(filename).getSimpleName()}"        
-        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/CIRCS/ciri2/${file(filename).getSimpleName()}"
+        if (filename.indexOf("_circs") > 0)      "CIRCS/${SCOMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf(".log") > 0)        "LOGS/${SCOMBO}/${CONDITION}/CIRCS/ciri2/${filename}"
     }
 
     input:
@@ -32,7 +32,7 @@ process ciri2{
     ref = fls[0]
     anno = fls[1]
     reads = fls[2]        
-    fn = file(reads).getSimpleName()
+    fn = file_stem(reads).replaceAll(/_mapped_sorted$/,"")
     oc = fn+"_circs"
     ol = fn+".log"
     

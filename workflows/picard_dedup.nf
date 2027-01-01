@@ -34,12 +34,12 @@ process dedup_bam{
     script:
     bams = todedup[0]
     bais = todedup[1]
-    outf = bams.getSimpleName()+"_dedup.bam"
-    outl = bams.getSimpleName()+"_dedup.log"
-    outm = bams.getSimpleName()+"_dedup_metrix.txt"
-    rgf = bams.getSimpleName()+"_rg.bam"
+    outf = file_stem(bams)+"_dedup.bam"
+    outl = file_stem(bams)+"_dedup.log"
+    outm = file_stem(bams)+"_dedup_metrix.txt"
+    rgf = file_stem(bams)+"_rg.bam"
     """
-    set -o pipefail; mkdir -p TMP; : > $outl; if samtools view -H $bams | grep -c '^@RG' >/dev/null; then ln -sf $bams $rgf; else $DEDUPBIN $JAVAPARAMS AddOrReplaceReadGroups --INPUT $bams --OUTPUT $rgf --RGID ${bams.getSimpleName()} --RGLB MONSDA --RGPL ILLUMINA --RGPU ${bams.getSimpleName()} --RGSM ${bams.getSimpleName()} &>> $outl; fi && $DEDUPBIN $JAVAPARAMS MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR TMP --INPUT $rgf --OUTPUT $outf --METRICS_FILE $outm $DEDUPPARAMS &>> $outl && rm -f $rgf && samtools index $outf &>> $outl
+    set -o pipefail; mkdir -p TMP; : > $outl; if samtools view -H $bams | grep -c '^@RG' >/dev/null; then ln -sf $bams $rgf; else $DEDUPBIN $JAVAPARAMS AddOrReplaceReadGroups --INPUT $bams --OUTPUT $rgf --RGID ${file_stem(bams)} --RGLB MONSDA --RGPL ILLUMINA --RGPU ${file_stem(bams)} --RGSM ${file_stem(bams)} &>> $outl; fi && $DEDUPBIN $JAVAPARAMS MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR TMP --INPUT $rgf --OUTPUT $outf --METRICS_FILE $outm $DEDUPPARAMS &>> $outl && rm -f $rgf && samtools index $outf &>> $outl
     """
 }
 

@@ -13,9 +13,9 @@ process trim{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("_trimmed.fastq.gz") > 0)                "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName().replaceAll(/_val_\d{1}|_trimmed|_dedup/,"")}_trimmed.fastq.gz"
-        else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}"
-        else if (filename.indexOf(".log") >0)              "LOGS/${COMBO}/${CONDITION}/TRIMMING/cutadapt/${file(filename).getSimpleName()}.log"
+        if (filename.indexOf("_trimmed.fastq.gz") > 0)                "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf(".log") >0)              "LOGS/${COMBO}/${CONDITION}/TRIMMING/cutadapt/${filename}"
         else null
     }
 
@@ -31,16 +31,16 @@ process trim{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        o = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
-        p = file(r2).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
-        r = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimming_report.txt"
+        o = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
+        p = file_stem(r2).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
+        r = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimming_report.txt"
         """
         $TRIMBIN --cores ${task.cpus} $TRIMPARAMS -o $o -p $p $r1 $r2 &> $r
         """
     }
     else{
-        o = file(reads).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
-        r = file(reads).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimming_report.txt"
+        o = file_stem(reads).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
+        r = file_stem(reads).replaceAll(/_dedup$/,"")+"_trimming_report.txt"
         """
         $TRIMBIN --cores ${task.cpus} $TRIMPARAMS -o $o $reads &> $r
         """

@@ -36,7 +36,7 @@ process starfusion{
     ref = fls[0]
     anno = fls[1]
     junction = fls[2]        
-    fn = file(junction).getSimpleName()
+    fn = file_stem(junction).replaceAll(/\.Chimeric\.out$/,"")
     od = fn+"_starfusion"
     ol = fn+".log"
     
@@ -70,10 +70,10 @@ process starfusion_fastq{
     if (PAIRED == 'paired'){
         rs = sort_reads(fls[2..3])
         reads = "--left_fq "+rs[0]+" --right_fq "+rs[1]
-        fn = file(rs[0]).getSimpleName().replaceAll(/_R[12]_trimmed/, "")
+        fn = file_stem(rs[0]).replaceAll(/_R[12]_trimmed$/,"")
     } else{
         reads = "--left_fq "+fls[2]
-        fn = file(fls[2]).getSimpleName().replaceAll(/_trimmed/, "")
+        fn = file_stem(fls[2]).replaceAll(/_trimmed$/,"")
     }
     od = fn+"_starfusion"
     ol = fn+".log"
