@@ -186,17 +186,22 @@ def _snakemake(root, bindir, job, extra=None):
         cwd=root, env=_env(bindir, root / "calls.txt", extra), capture_output=True, text=True, timeout=600)
 
 
+def small_machine(root):
+    """The tasks of the counting ask for 16 GB, which the machine of the tests may not have: 15 GB
+    is what the one of the CI has."""
+    path = root / "test.config"
+    path.write_text("executor.memory = '15 GB'\nprocess { withName: 'featurecount.*|count_mappers' { memory = '1 GB' } }\n")
+    return path
+
+
 def _nextflow(root, bindir, job, extra=None, resume=False, drop=None):
-    """The call of JOBS/MONSDA.commands. The tasks of the counting ask for 16 GB, which the
-    machine of the tests may not have: 15 GB is what the one of the CI has."""
+    """The call of JOBS/MONSDA.commands."""
     nfo, _confo, tpl, para = job
     para = {key: val for key, val in para.items() if key != drop}
     pars = " ".join("--{!s} {!s}".format(key, val) for (key, val) in para.items())
-    (root / "test.config").write_text(
-        "executor.memory = '15 GB'\nprocess { withName: 'featurecount.*|count_mappers' { memory = '1 GB' } }\n")
     env = _env(bindir, "calls.txt", extra)
     env["JAVA_TOOL_OPTIONS"] = "-XX:-UseContainerSupport"
-    cmd = (f"nextflow run {nfo} -w {root}/work -ansi-log false -c {root}/test.config "
+    cmd = (f"nextflow run {nfo} -w {root}/work -ansi-log false -c {small_machine(root)} "
            + ("-resume " if resume else "") + f"{pars} {tpl}")
     return subprocess.run(["bash", "-c", cmd], cwd=root, env=env, capture_output=True, text=True, timeout=900)
 
