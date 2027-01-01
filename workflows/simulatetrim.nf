@@ -22,19 +22,21 @@ process trim{
     path "Trimming_report.txt", emit: rep
 
     script:
+    // the names a trimming tool gives, also to the reads of an extraction of UMIs
+    ending = PREDEDUP == 'enabled' ? /(_dedup)?\.fastq\.gz$/ : /\.fastq\.gz$/
     if (PAIRED == 'paired' || PAIRED == 'singlecell'){
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
         a="Trimming_report.txt"
-        b=file(r1).getName().replace(".fastq.gz", "_trimmed.fastq.gz")
-        c=file(r2).getName().replace(".fastq.gz", "_trimmed.fastq.gz")
+        b=file(r1).getName().replaceAll(ending, "_trimmed.fastq.gz")
+        c=file(r2).getName().replaceAll(ending, "_trimmed.fastq.gz")
         """
         ln -sf $r1 $b ; ln -sf $r2 $c; echo "simulated $r1 $r2 trimming" > $a
         """
     }else{
         a="Trimming_report.txt"
-        b=file(reads).getName().replace(".fastq.gz", "_trimmed.fastq.gz")
+        b=file(reads).getName().replaceAll(ending, "_trimmed.fastq.gz")
         """
         ln -sf $reads $b ; echo "simulated $reads trimming" > $a
         """
