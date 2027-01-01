@@ -341,30 +341,34 @@ def resolve_conditions(config: dict, run: Run, mapper: str = None) -> dict:
     return {condition_name(x): _condition(config, run, x, mapper) for x in run.conditions}
 
 
-def _compared(config: dict, run: Run) -> tuple:
-    """the conditions whose values a run uses: for DE on peaks those with a DE sample
+def _compared(config: dict, run: Run) -> list:
+    """the conditions whose values a run uses
 
-    The controls of the peak calling and the samples in DE.EXCLUDE are not
-    counted. The samples are those of SETTINGS, no FASTQ file is looked for.
+    DE takes none from a condition that has no sample to count: the samples in
+    DE.EXCLUDE and, on consensus peaks, the controls of the peak calling are
+    left out. The first condition of a run always counts in gene mode, the
+    generators read from it what they take once. The samples are those of
+    SETTINGS, no FASTQ file is looked for.
     """
-    if not _on_peaks(config, run):
-        return run.conditions
-    names = mp.check_set_names(config) if run.setname else {}
-    called = mp._de_peak_called(
-        config,
-        mp.resolve_peak_env(config),
-        mp._settings_samples,
-        [list(x) for x, name in names.items() if name == run.setname] or None,
-    )
-    pool = mp._settings_samples(config, mp.sequencing_keysets(config), "PEAKS")
-    try:
+    if run.step != "DE":
+        return list(run.conditions)
+    controls, first = set(), run.conditions[:1]
+    if _on_peaks(config, run):
+        names = mp.check_set_names(config) if run.setname else {}
+        called = mp._de_peak_called(
+            config,
+            mp.resolve_peak_env(config),
+            mp._settings_samples,
+            [list(x) for x, name in names.items() if name == run.setname] or None,
+        )
+        pool = mp._settings_samples(config, mp.sequencing_keysets(config), "PEAKS")
         controls = {mp.resolve_peak_control(x, config, pool, quiet=True) for x in called}
-    except mu.ConfigError:
-        controls = set()  # reported by the checks of PEAKS
-    counted = [
-        x for x in run.conditions if set(mp._settings_samples(config, [x], "DE")) - controls
+        first = ()
+    return [
+        x
+        for x in run.conditions
+        if x in first or set(mp._settings_samples(config, [x], "DE")) - controls
     ]
-    return tuple(counted) or run.conditions
 
 
 def _features(config: dict, condition):
@@ -565,8 +569,8 @@ def resolve_run(config: dict, run: Run, mapper: str = None, engine: str = "smk")
     ConfigError
         if the conditions of the run differ in a key that the tool takes once
         (tool_keys), naming step, tool, keys, conditions and values, and for a
-        SEQUENCING that is no text. For DE on consensus peaks a condition
-        without a DE sample is not compared
+        SEQUENCING that is no text. What DE does not count is not compared,
+        see _compared
     """
     cond = resolve_conditions(config, run, mapper)
     once = _once(config, run, cond, engine)
