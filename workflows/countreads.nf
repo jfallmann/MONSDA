@@ -298,53 +298,32 @@ process summarize_counts{
     """
 }
 
+// The FASTQ files of each sample, counted for the summary only: a sample whose files are no longer
+// there is named and left out
+def fastq_files(samples, folder, step){
+    return Channel.fromList(samples as List).map{ sample ->
+        return (PAIRED == 'paired' ? ['_R1', '_R2'] : ['']).collect{ read -> file("${workflow.workDir}/../${folder}/${sample}${read}${step}.fastq.gz") }
+    }.filter{ reads ->
+        def gone = reads.findAll{ read -> !read.exists() }
+        gone.each{ read -> log.warn("${read.normalize()} does not exist, its reads are missing in the summary of the counts") }
+        return !gone
+    }
+}
+
 workflow COUNTING{ 
     take: collection
 
     main:
-
-    if (PAIRED == 'paired'){
-        RAWSAMPLES = SAMPLES.collect{
-            element -> return "${workflow.workDir}/../FASTQ/"+element+"_{R1,R2}.*fastq.gz"
-        }
-        TRIMSAMPLES = LONGSAMPLES.collect{
-            element -> return "${workflow.workDir}/../TRIMMED_FASTQ/${COMBO}/"+element+"_{R1,R2}*.fastq.gz"
-        }
-        DEDUPSAMPLES = LONGSAMPLES.collect{
-            element -> return "${workflow.workDir}/../DEDUP_FASTQ/${COMBO}/"+element+"_{R1,R2}*.fastq.gz"
-        }
-    }else{
-        RAWSAMPLES = SAMPLES.collect{
-            element -> return "${workflow.workDir}/../FASTQ/"+element+".*fastq.gz"
-        }
-        TRIMSAMPLES = LONGSAMPLES.collect{
-            element -> return "${workflow.workDir}/../TRIMMED_FASTQ/${COMBO}/"+element+"_trimmed.fastq.gz"
-        }
-        DEDUPSAMPLES = LONGSAMPLES.collect{
-            element -> return "${workflow.workDir}/../DEDUP_FASTQ/${COMBO}/"+element+"_dedup.fastq.gz"
-        }
-    }
-    MAPPEDSAMPLES = LONGSAMPLES.collect{
-        element -> return "${workflow.workDir}/../MAPPED/${COMBO}/"+element+"_mapped_sorted{,_*}.bam"
-    }
-
-    rawsamples_ch = Channel.fromPath(RAWSAMPLES.sort())
-    trimsamples_ch = Channel.fromPath(TRIMSAMPLES.sort())
-    dedupsamples_ch = Channel.fromPath(DEDUPSAMPLES.sort())
-    mapsamples_ch = Channel.fromPath(MAPPEDSAMPLES.sort())  
+    mapsamples_ch = Channel.fromList(LONGSAMPLES as List).map{ sample -> sample_files("MAPPED/${COMBO}", sample, "_mapped_sorted{,_*}.bam") }.flatten()
     annofile = Channel.fromPath(COUNTANNO)
     //annofile.subscribe {  println "ANNO: $it \t COMBO: ${COMBO} SCOMBO: ${SCOMBO} LONG: ${LONGSAMPLES}"  }
 
 
-    if (PAIRED == 'paired'){
-        count_fastq(rawsamples_ch.collate(2))
-        count_trimmed_fastq(trimsamples_ch.collate(2))
-        count_dedup_fastq(dedupsamples_ch.collate(2))
-    } else{
-        count_fastq(rawsamples_ch.collate(1))
-        count_trimmed_fastq(trimsamples_ch.collate(1))
-        count_dedup_fastq(dedupsamples_ch.collate(1))
-    }        
+    count_fastq(fastq_files(SAMPLES, "FASTQ", ""))
+    count_trimmed_fastq(fastq_files(LONGSAMPLES, "TRIMMED_FASTQ/${COMBO}", "_trimmed"))
+    // picard finds duplicates in the BAM file and writes no FASTQ files
+    def dedupfastq = RUNDEDUP == 'enabled' && !COMBO.tokenize('-').contains('picard')
+    count_dedup_fastq(dedupfastq ? fastq_files(LONGSAMPLES, "DEDUP_FASTQ/${COMBO}", "_dedup") : Channel.empty())
     count_mappers(mapsamples_ch.collate(1))
     featurecount(annofile.combine(mapsamples_ch.collate(1)))
     prepare_count_table(featurecount.out.fc_cts.collect())
