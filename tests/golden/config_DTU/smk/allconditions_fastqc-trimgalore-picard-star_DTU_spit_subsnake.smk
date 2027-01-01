@@ -248,6 +248,9 @@ if 'PEAKS' in config:
     if not IP:
         IP = check_IP(SAMPLES, config)
     log.info(logid+'Running Peak finding for '+IP+' protocol')
+# The finished index a quantifier of COUNTING or DTU is given (Params.step_index), used as it is.
+# Without one the rule of the template builds it and links it as INDEX
+FINISHED_INDEX = os.path.abspath(config['FINISHED_INDEX']) if config.get('FINISHED_INDEX') else None
 # TRACKS/COUNTING Variables
 for x in ['TRACKS', 'COUNTING']:
     if x in config:
@@ -275,19 +278,7 @@ for x in ['TRACKS', 'COUNTING']:
             REFERENCE = REF
             REFDIR = str(os.path.dirname(REFERENCE))
         if XENV in ["salmon", "kallisto"]:
-            IDX = XCONF.get('INDEX')
-            if IDX:
-                INDEX = IDX
-            if not INDEX:
-                INDEX = str.join(os.sep, [REFDIR, 'INDICES', XENV])+'.idx'
-                keydict = sub_dict(tool_params(SAMPLES[0], None, config, x, XENV)['OPTIONS'], ['INDEX'])
-                keydict["REF"] = REFERENCE
-                keydict["DECOY"] = DECOY
-                keydict["ENV"] = XENV
-                unik = get_dict_hash(keydict)
-                UIDX = expand("{refd}/INDICES/{xe}/{unikey}.idx", refd=REFDIR, xe=XENV, unikey=unik)
-            INDICES = INDEX.split(',') if INDEX else list(UIDX)
-            INDEX = str(os.path.abspath(INDICES[0])) if str(os.path.abspath(INDICES[0])) not in UIDX else str(os.path.abspath(INDICES[0]))+'_idx'
+            INDEX = os.path.abspath(str.join(os.sep, [REFDIR, 'INDICES', XENV])+'.idx')
 # DE/DEU/DAS/DTU Variables
 for x in ['DE', 'DEU', 'DAS', 'DTU']:
     if x in config:
@@ -321,19 +312,7 @@ for x in ['DE', 'DEU', 'DAS', 'DTU']:
         if x == 'DTU':
             COUNTTOOL = tool_params(SAMPLES[0], None, config, x, XENV)['OPTIONS'].get('COUNTTOOL', 'salmon')
             if COUNTTOOL == 'salmon':
-                IDX = XCONF.get('INDEX')
-                if IDX:
-                    INDEX = IDX
-                if not INDEX:
-                    INDEX = str.join(os.sep, [REFDIR, 'INDICES', XENV])+'.idx'
-                    keydict = sub_dict(tool_params(SAMPLES[0], None, config, x, XENV)['OPTIONS'], ['INDEX'])
-                    keydict["REF"] = REFERENCE
-                    keydict["DECOY"] = DECOY
-                    keydict["ENV"] = XENV
-                    unik = get_dict_hash(keydict)
-                    UIDX = expand("{refd}/INDICES/{xe}/{unikey}.idx", refd=REFDIR, xe=COUNTTOOL, unikey=unik)
-                INDICES = INDEX.split(',') if INDEX else list(UIDX)
-                INDEX = str(os.path.abspath(INDICES[0])) if str(os.path.abspath(INDICES[0])) not in UIDX else str(os.path.abspath(INDICES[0]))+'_idx'
+                INDEX = os.path.abspath(str.join(os.sep, [REFDIR, 'INDICES', XENV])+'.idx')
             else:
                 # Long-read quantifiers (e.g. oarfish) quantify directly from
                 # the genome-mapped BAM, no transcript index is built.
@@ -426,19 +405,20 @@ rule themall:
             sig_ug   = expand("DTU/{combo}/Tables/SigUP_DTU_SPIT_{scombo}_{comparison}_table_genes.tsv.gz", combo=combo, comparison=compstr, scombo=scombo),
             Rmd = expand("REPORTS/SUMMARY/RmdSnippets/{combo}.Rmd", combo=combo)
 if COUNTTOOL == 'salmon':
-    rule salmon_index:
-        input:  fa = REFERENCE
-        output: idx = directory(INDEX),
-                uidx = directory(expand("{refd}/INDICES/{mape}_{unikey}", refd=REFDIR, mape=COUNTENV, unikey=unik))
-        log:    expand("LOGS/{sets}/DTU/{cape}/idx.log", sets=SETS, cape=COUNTENV)
-        conda:  "<REPO>/envs/"+COUNTENV+".yaml"
-        container: "oras://ghcr.io/jfallmann/monsda:"+COUNTENV+""+"-VERSION"
-        threads: MAXTHREAD
-        params: mapp = COUNTBIN,
-                ipara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'DTU', DTUENV)['OPTIONS'].get('INDEX', ""),
-                decoy = f"-d {os.path.abspath(DECOY)}" if DECOY else '',
-                linkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0]))
-        shell:  "{params.mapp} index {params.ipara} {params.decoy} -p {threads} -t {input.fa} -i {output.uidx} &>> {log} && ln -fs {params.linkidx} {output.idx}"
+    if not FINISHED_INDEX:
+        rule salmon_index:
+            input:  fa = REFERENCE
+            output: idx = directory(INDEX),
+                    uidx = directory(expand("{refd}/INDICES/{mape}_{unikey}", refd=REFDIR, mape=COUNTENV, unikey=unik))
+            log:    expand("LOGS/{sets}/DTU/{cape}/idx.log", sets=SETS, cape=COUNTENV)
+            conda:  "<REPO>/envs/"+COUNTENV+".yaml"
+            container: "oras://ghcr.io/jfallmann/monsda:"+COUNTENV+""+"-VERSION"
+            threads: MAXTHREAD
+            params: mapp = COUNTBIN,
+                    ipara = lambda wildcards, input: tool_params(SAMPLES[0], None, config, 'DTU', DTUENV)['OPTIONS'].get('INDEX', ""),
+                    decoy = f"-d {os.path.abspath(DECOY)}" if DECOY else '',
+                    linkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0]))
+            shell:  "{params.mapp} index {params.ipara} {params.decoy} -p {threads} -t {input.fa} -i {output.uidx} &>> {log} && ln -fs {params.linkidx} {output.idx}"
     if DTU_PAIRED == 'paired':
         rule simulate_trim:
             input:  r1 = lambda wildcards: "FASTQ/{rawfile}_R1.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not usededup else "DEDUP_FASTQ/{scombo}/{file}_R1_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file),
@@ -460,8 +440,7 @@ if COUNTTOOL == 'salmon':
         rule mapping:
             input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R1_trimmed.fastq.gz", scombo=scombo),
                     r2 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R2_trimmed.fastq.gz", scombo=scombo),
-                    index = rules.salmon_index.output.idx,
-                    uix = rules.salmon_index.output.uidx
+                    uidx = FINISHED_INDEX or rules.salmon_index.output.uidx[0]
             output: cnts = report("DTU/{combo}/salmon/{file}_counts.sf.gz", category="COUNTING"),
                     ctsdir = report(directory("DTU/{combo}/salmon/{file}"), category="COUNTING")
             log:    "LOGS/{combo}/{file}/DTU/salmon/salmonquant.log"
@@ -472,12 +451,11 @@ if COUNTTOOL == 'salmon':
                     mapp=COUNTBIN,
                     stranded = lambda x: '-l ISF' if (DTU_STRANDED == 'fr' or DTU_STRANDED == 'ISF') else '-l ISR' if (DTU_STRANDED == 'rf' or DTU_STRANDED == 'ISR') else '-l IU',
                     linksf = lambda wildcards, output: str(os.path.abspath(output.ctsdir))
-            shell: "{params.mapp} quant -p {threads} -i {input.index} {params.stranded} {params.cpara} -o {output.ctsdir} -1 {input.r1} -2 {input.r2} &>> {log} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
+            shell: "{params.mapp} quant -p {threads} -i {input.uidx} {params.stranded} {params.cpara} -o {output.ctsdir} -1 {input.r1} -2 {input.r2} &>> {log} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
     else:
         rule mapping:
             input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_trimmed.fastq.gz", scombo=scombo),
-                    index = rules.salmon_index.output.idx,
-                    uix = rules.salmon_index.output.uidx
+                    uidx = FINISHED_INDEX or rules.salmon_index.output.uidx[0]
             output: cnts = report("DTU/{combo}/salmon/{file}_counts.sf.gz", category="COUNTING"),
                     ctsdir = report(directory("DTU/{combo}/salmon/{file}"), category="COUNTING")
             log:    "LOGS/{combo}/{file}/DTU/salmon/salmonquant.log"
@@ -488,7 +466,7 @@ if COUNTTOOL == 'salmon':
                     mapp=COUNTBIN,
                     stranded = lambda x: '-l SF' if (DTU_STRANDED == 'fr' or DTU_STRANDED == 'SF') else '-l SR' if (DTU_STRANDED == 'rf' or DTU_STRANDED == 'SR') else '-l U',
                     linksf = lambda wildcards, output: str(os.path.abspath(output.ctsdir))
-            shell: "{params.mapp} quant -p {threads} -i {input.index} {params.stranded} {params.cpara} -o {output.ctsdir} -r {input.r1} &>> {log} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
+            shell: "{params.mapp} quant -p {threads} -i {input.uidx} {params.stranded} {params.cpara} -o {output.ctsdir} -r {input.r1} &>> {log} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
 else:
     # Long-read quantifier path (e.g. oarfish): quantify directly from the
     # already generated genome-mapped, sorted BAM. No trimming/index step

@@ -41,6 +41,7 @@
   },
   "DTUBIN": "Analysis/DTU/DEXSEQ.R",
   "DTUENV": "dexseq_DTU",
+  "FINISHED_INDEX": "",
   "MAXTHREADS": "4",
   "RUNDEDUP": "enabled",
   "SAMPLES": [

@@ -41,6 +41,7 @@
   },
   "DTUBIN": "Analysis/DTU/SPIT.py",
   "DTUENV": "spit_DTU",
+  "FINISHED_INDEX": "",
   "MAXTHREADS": "4",
   "RUNDEDUP": "enabled",
   "SAMPLES": [
