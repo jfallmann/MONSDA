@@ -16,6 +16,8 @@ import test_summary_report as tsr  # noqa: E402
 from test_analysis_sets_nf import FAKE_SUMMARY, bindir  # noqa: E402,F401
 from test_de_on_peaks import FAKE_FC  # noqa: E402
 
+import MONSDA.Params as mp  # noqa: E402
+
 ANALYSIS = REPO / "scripts" / "Analysis"
 COMP = tsr.COMP
 
@@ -49,6 +51,12 @@ mkdir -p "$out/aux_info"; cat "$index/decoy" > "$out/quant.sf"; zcat "${reads[@]
 FAKE_OARFISH = r"""#!/usr/bin/env bash
 while (( $# )); do case "$1" in --genome-alignments) bam=$2 ;; --output) out=$2 ;; esac; shift; done
 printf 'tname\tlen\tnum_reads\n%s\t100\t5\n' "$(cat "$bam")" > "$out.quant"
+"""
+FAKE_KALLISTO = r"""#!/usr/bin/env bash
+mode=$1; reads=()
+while (( $# )); do case "$1" in -i) index=$2 ;; -o) out=$2 ;; *_trimmed.fastq.gz) reads+=("$1") ;; esac; shift; done
+if [[ $mode == index ]]; then echo index > "$index"; exit; fi
+mkdir -p "$out"; zcat "${reads[@]}" > "$out/abundance.tsv"
 """
 # all files of tsr.WRITTEN; a row of a table is a sample with its group and its quantification
 FAKE_DTU = r"""
@@ -102,7 +110,7 @@ def _dtu(root, bindir, tool, layout="paired", before=None, reads="FASTQ", names=
     shutil.copytree(REPO / "scripts", root / "bins")
     for name in SCRIPTS.values():
         (root / "bins/Analysis/DTU" / name).write_text(FAKE_DTU)
-    for name, text in (("salmon", FAKE_SALMON), ("oarfish", FAKE_OARFISH), ("samtools", '#!/bin/bash\ncp "$6" "$5"\n'), ("Rscript", FAKE_SUMMARY + 'while [[ "$1" == --* ]]; do shift; done; exec python3 "$@"\n')):
+    for name, text in (("salmon", FAKE_SALMON), ("kallisto", FAKE_KALLISTO), ("oarfish", FAKE_OARFISH), ("samtools", '#!/bin/bash\ncp "$6" "$5"\n'), ("Rscript", FAKE_SUMMARY + 'while [[ "$1" == --* ]]; do shift; done; exec python3 "$@"\n')):
         (bindir / name).write_text(text)
         (bindir / name).chmod(0o755)
     return config
@@ -156,6 +164,68 @@ def test_samples_of_two_conditions_can_have_the_same_name_with_snakemake(tmp_pat
     done, found = _run(config, tmp_path, bindir, monkeypatch, "smk")
     assert done.returncode == 0, done.stdout + done.stderr
     assert [found[f"dexseq_DTU/salmon/E/{x}/quant.sf.gz"] for x in ("a/s1", "b/s1")] == ["a/s1 of FASTQ\n", "b/s1 of FASTQ\n"]
+
+
+@pytest.mark.parametrize("before,reads", [
+    (None, "FASTQ"), ({"DEDUP": "umitools"}, "DEDUP_FASTQ/umitools"), ({"DEDUP": "umitools", "MAPPING": "hisat2"}, "TRIMMED_FASTQ/umitools-hisat2"),
+    ({"TRIMMING": "cutadapt"}, "TRIMMED_FASTQ/cutadapt")], ids=["no step", "DEDUP", "DEDUP and MAPPING", "TRIMMING"])
+@pytest.mark.parametrize("tool,layout", [("salmon", "paired"), ("kallisto", "single")])
+def test_counting_and_dtu_of_one_run_quantify_the_same_reads(tmp_path, bindir, monkeypatch, tree_paths, tool, layout, before, reads):
+    """Snakemake: neither replaces the reads the other one takes, and the same calls again have nothing to do."""
+    config = _dtu(tmp_path, bindir, "dexseq", layout, before, reads)
+    config["WORKFLOWS"] = ",".join([*(before or {}), "COUNTING", "DTU"])
+    config["COUNTING"] = {"TOOLS": {tool: tool}, "E": {x: {tool: {"OPTIONS": {}}} for x in "ab"}}
+    monkeypatch.setattr(tsr.tas, "_fastq", lambda *_: None)
+    calls = [x for x in tsr._save(config, tmp_path, monkeypatch, "smk") if "_COUNTING_" in x or "_DTU_" in x]
+    assert len(calls) == 2
+    for again in (False, True):
+        for call in calls:
+            done = tsr._call(tmp_path, bindir, call)
+            assert done.returncode == 0, done.stdout + done.stderr
+            assert ("Nothing to be done" in done.stdout + done.stderr) == again, done.stdout + done.stderr
+    ends = ["_R1", "_R2"] if layout == "paired" else [""]
+    for name in ("a1", "a2", "b1", "b2"):
+        found = [x for step in ("COUNTS", "DTU") for x in (tmp_path / step).rglob(f"{name}_counts*.gz")]
+        assert len(found) == 2
+        assert {gzip.decompress(x.read_bytes()).decode() for x in found} == {"".join(f"{name[0]}/{name}{end} of {reads}\n" for end in ends)}
+
+
+@pytest.mark.parametrize("before,folder", [({"MAPPING": "star"}, "FASTQ"), ({"DEDUP": "umitools", "MAPPING": "star"}, "DEDUP_FASTQ/umitools-star")], ids=["reads", "UMIs extracted"])
+@pytest.mark.parametrize("step", ["COUNTING", "DTU"])
+def test_reads_without_a_link_of_the_mapping_are_linked_by_the_quantifier(tmp_path, bindir, monkeypatch, tree_paths, step, before, folder):
+    """Snakemake: a condition that is not mapped, and a mapped sample whose link is not there. Links of the mapping stay."""
+    links = f"TRIMMED_FASTQ/{'-'.join(before.values())}"
+    config = _dtu(tmp_path, bindir, "dexseq", "paired", before, links)
+    config["WORKFLOWS"] = ",".join([*before, step])
+    config["COUNTING"] = {"TOOLS": {"salmon": "salmon"}, "E": {x: {"salmon": {"OPTIONS": {}}} for x in "ab"}}
+    for x in before:
+        del config[x]["E"]["b"]
+    for path in [*(tmp_path / links / "E/b").iterdir(), tmp_path / links / "E/a/a2_R2_trimmed.fastq.gz"]:
+        path.unlink()
+    if "DEDUP" in before:
+        (tmp_path / folder / "E/a").mkdir(parents=True)
+        for end in ("_R1", "_R2"):
+            (tmp_path / folder / f"E/a/a2{end}_dedup.fastq.gz").write_bytes(gzip.compress(f"a/a2{end} of {folder}\n".encode()))
+    kept = tmp_path / links / "E/a/a1_R1_trimmed.fastq.gz"
+    time = kept.stat().st_mtime_ns
+    monkeypatch.setattr(tsr.tas, "_fastq", lambda *_: None)
+    [call] = [x for x in tsr._save(config, tmp_path, monkeypatch, "smk") if f"_{step}_" in x]
+    for again in (False, True):
+        done = tsr._call(tmp_path, bindir, call)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert ("Nothing to be done" in done.stdout + done.stderr) == again, done.stdout + done.stderr
+    assert not kept.is_symlink() and kept.stat().st_mtime_ns == time
+    for name, reads in {"a1": links, "a2": folder, "b1": "FASTQ", "b2": "FASTQ"}.items():
+        [found] = (tmp_path / step.replace("COUNTING", "COUNTS")).rglob(f"{name}_counts*.gz")
+        assert gzip.decompress(found.read_bytes()).decode() == "".join(f"{name[0]}/{name}{x} of {reads}\n" for x in ("_R1", "_R2"))
+
+
+def test_comparisons_of_all_groups_have_one_order():
+    """Without COMPARABLE: the order is part of the calls, another one would run the analysis again."""
+    groups = ["d", "b", "e", "a", "c"]
+    config = {"SETTINGS": {"E": {x: {"SAMPLES": [x], "GROUPS": [x]} for x in groups}}, "DTU": {"COMPARABLE": {}}}
+    pairs = [f"{x}-vs-{y}" for x in sorted(groups) for y in sorted(groups) if x != y]
+    assert mp.comparable_as_string(config, "DTU") == ",".join(f"{x}:{x}" for x in pairs)
 
 
 @pytest.mark.engine
