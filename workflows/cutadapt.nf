@@ -31,16 +31,16 @@ process trim{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        o = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
-        p = file_stem(r2).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
-        r = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimming_report.txt"
+        o = trim_stem(r1)+"_trimmed.fastq.gz"
+        p = trim_stem(r2)+"_trimmed.fastq.gz"
+        r = trim_stem(r1)+"_trimming_report.txt"
         """
         $TRIMBIN --cores ${task.cpus} $TRIMPARAMS -o $o -p $p $r1 $r2 &> $r
         """
     }
     else{
-        o = file_stem(reads).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
-        r = file_stem(reads).replaceAll(/_dedup$/,"")+"_trimming_report.txt"
+        o = trim_stem(reads)+"_trimmed.fastq.gz"
+        r = trim_stem(reads)+"_trimming_report.txt"
         """
         $TRIMBIN --cores ${task.cpus} $TRIMPARAMS -o $o $reads &> $r
         """

@@ -47,6 +47,17 @@ def file_stem(f){
     return f.toString().split('/')[-1].replaceFirst(/\.(fastq|sam|bam|log|junction|fa|fasta|fna|gtf|gff|gff3)(\.b?gz)?$/, '')
 }
 
+//The name a trimming tool builds its files from: '_dedup' behind the name of a sample is
+//from the extraction of UMIs, without one it belongs to the name
+def trim_stem(f){
+    return PREDEDUP == 'enabled' ? file_stem(f).replaceFirst(/_dedup$/, '') : file_stem(f)
+}
+
+//Name of a BAM or count file without the '_mapped_sorted' behind the name of its sample
+def unsorted_stem(f){
+    return file_stem(f).replaceFirst(/^(.*)_mapped_sorted/, '$1')
+}
+
 //build_count_table.py zips the '-r' list positionally with '-c'/'-t'/'-b', so the replicate
 //order must always follow the config derived REPS list and must never be taken from the
 //order in which staged files arrive on a channel. This rewrites the '-r' list in place with

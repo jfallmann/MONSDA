@@ -102,6 +102,12 @@ def fastq_patterns(samples, mode){
 def file_stem(f){
     return f.toString().split('/')[-1].replaceFirst(/\.(fastq|sam|bam|log|junction|fa|fasta|fna|gtf|gff|gff3)(\.b?gz)?$/, '')
 }
+def trim_stem(f){
+    return params.gPREDEDUP == 'enabled' ? file_stem(f).replaceFirst(/_dedup$/, '') : file_stem(f)
+}
+def unsorted_stem(f){
+    return file_stem(f).replaceFirst(/^(.*)_mapped_sorted/, '$1')
+}
 def rep_basename(f){
     return f.toString().split('/')[-1]
 }
@@ -307,17 +313,18 @@ process trim{
     path "*_trimmed.fastq.gz", emit: trim
     path "*trimming_report.{txt,json}", emit: rep
     script:
+    undedup = params.gPREDEDUP == 'enabled' ? "rename 's/_dedup(_trimmed|_val_[12])[.]/\\1./' *.fq.gz && " : ''
     if (params.gTRIMMINGPAIRED == 'paired'){
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
         """
-        ${params.gTRIMBIN} --cores ${task.cpus} --paired --gzip ${params.gTRIMPARAMS} $r1 $r2 &> trim.log && rename 's/_dedup(_trimmed|_val_[12])[.]/\\1./' *.fq.gz && rename 's/_R([1|2])_val_([1|2]).fq.gz/_R\\1_trimmed.fastq.gz/g' *.fq.gz && rename 's/.fastq.gz_trimming/_trimming/g' *.txt
+        ${params.gTRIMBIN} --cores ${task.cpus} --paired --gzip ${params.gTRIMPARAMS} $r1 $r2 &> trim.log && ${undedup}rename 's/_R([1|2])_val_([1|2]).fq.gz/_R\\1_trimmed.fastq.gz/g' *.fq.gz && rename 's/.fastq.gz_trimming/_trimming/g' *.txt
         """
     }
     else{
         """
-        ${params.gTRIMBIN} --cores ${task.cpus} --gzip ${params.gTRIMPARAMS} $reads &> trim.log && rename 's/_dedup(_trimmed|_val_[12])[.]/\\1./' *.fq.gz && rename 's/.fq.gz/.fastq.gz/g' *.fq.gz && rename 's/.fastq.gz_trimming/_trimming/g' *.txt
+        ${params.gTRIMBIN} --cores ${task.cpus} --gzip ${params.gTRIMPARAMS} $reads &> trim.log && ${undedup}rename 's/.fq.gz/.fastq.gz/g' *.fq.gz && rename 's/.fastq.gz_trimming/_trimming/g' *.txt
         """
     }
 }
@@ -446,7 +453,7 @@ process bwa_mapping{
         rds = sort_reads(reads[1..2])
         r1 = rds[0]
         r2 = rds[1]
-        fn = file_stem(r1).replaceAll(/_R1(_dedup)?_trimmed$/,"")
+        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
         pf = fn+"_mapped.sam.gz"
         uf1 = fn+"_R1_unmapped.fastq.gz"
         uf2 = fn+"_R2_unmapped.fastq.gz"
@@ -456,7 +463,7 @@ process bwa_mapping{
         """
     }else{
         read = reads[1]
-        fn = file_stem(reads[1]).replaceAll(/(_dedup)?_trimmed$/,"")
+        fn = file_stem(reads[1]).replaceAll(/_trimmed$/,"")
         pf = fn+"_mapped.sam.gz"
         uf = fn+"_unmapped.fastq.gz"
         lf = "bwa_"+fn+".log"

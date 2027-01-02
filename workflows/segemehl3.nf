@@ -69,8 +69,8 @@ process segemehl3_mapping{
     publishDir "${workflow.workDir}/../" , mode: 'link',
         saveAs: {filename ->
         if (filename.indexOf("_unmapped.fastq.gz") > 0)   "UNMAPPED/${COMBO}/${CONDITION}/${file(filename).getName()}"
-        else if (filename.indexOf(".bed") >0)          "MAPPED/${COMBO}/${CONDITION}/${filename.replaceFirst(/(_R1)?_trimmed\.fastq(?=\.)/,"")}"
-        else if (filename.indexOf(".txt") >0)          "MAPPED/${COMBO}/${CONDITION}/${filename.replaceFirst(/(_R1)?_trimmed\.fastq(?=\.)/,"")}"
+        else if (filename.indexOf(".bed") >0)          "MAPPED/${COMBO}/${CONDITION}/${filename.replaceFirst(MAPPINGPAIRED == 'paired' ? /_R1_trimmed\.fastq(?=\.)/ : /_trimmed\.fastq(?=\.)/, "")}"
+        else if (filename.indexOf(".txt") >0)          "MAPPED/${COMBO}/${CONDITION}/${filename.replaceFirst(MAPPINGPAIRED == 'paired' ? /_R1_trimmed\.fastq(?=\.)/ : /_trimmed\.fastq(?=\.)/, "")}"
         else if (filename.indexOf(".log") >0)          "LOGS/${COMBO}/${CONDITION}/MAPPING/segemehl3/${file(filename).getName()}"
         else null
     }

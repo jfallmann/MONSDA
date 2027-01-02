@@ -18,6 +18,8 @@ import MONSDA.Params as mp  # noqa: E402
 from MONSDA.Workflows import nf_paramize  # noqa: E402
 
 SAMPLES = {"x": 2, "x.1": 3}
+# the end of these names is also one a step puts behind a name
+ENDINGS = {"y_dedup": 4, "w_mapped_sorted": 5, "z_R1": 6}
 
 # A read keeps its name from the FASTQ to the BAM file, which is text here
 STUBS = {
@@ -121,11 +123,11 @@ def test_both_engines_keep_the_whole_name(root, sequencing, dedup, monkeypatch):
         top.mkdir()
         monkeypatch.chdir(top)
         commands = _commands(
-            top, engine, "QC,TRIMMING,DEDUP,MAPPING,COUNTING,TRACKS", "fastqc", dedup, sequencing, samples=list(SAMPLES), BINS=str(REPO / "scripts"),
+            top, engine, "QC,TRIMMING,DEDUP,MAPPING,COUNTING,TRACKS", "fastqc", dedup, sequencing, samples=[*SAMPLES, *ENDINGS], BINS=str(REPO / "scripts"),
             DEDUP={**_step(dedup, EXTRACT="--extract-method=string", DEDUP=""), "TOOLS": {dedup: {"umitools": "umi_tools"}.get(dedup, dedup)}},
             TRACKS=_step("ucsc", UCSC=""),
             COUNTING={**_step("countreads", QUANT=""), "TOOLS": {"countreads": "featureCounts"}, "FEATURES": {"gene": "gene_id"}})
-        for sample, reads in SAMPLES.items():
+        for sample, reads in {**SAMPLES, **ENDINGS}.items():
             for path in (top / "FASTQ/Test").glob(f"{sample}[_.][Rf]*"):
                 path.write_bytes(gzip.compress(b"".join(b"@%s:r%d\nA\n+\nI\n" % (sample.encode(), i) for i in range(reads))))
         for name, text in (("g.fa.gz", b">chr1\nACGT\n"), ("g.gtf.gz", b"chr1\tx\tgene\t11\t60\t.\t+\t.\tgene_id \"g1\";\n")):
@@ -154,12 +156,21 @@ def test_both_engines_keep_the_whole_name(root, sequencing, dedup, monkeypatch):
 @pytest.mark.engine
 def test_the_helpers_of_the_templates_read_the_whole_name(tmp_path):
     header = (REPO / "workflows/header.nf").read_text()
-    (tmp_path / "names.nf").write_text(nf_paramize("PAIRED = 'paired'\n" + header[
+    # fgumi joins the alignments of a sample and its reads with the UMIs
+    join = re.search(r"    mapped_ch = .*?paired_ch = .*?\n", (REPO / "workflows/fgumi_dedup.nf").read_text(), re.S)[0]
+    (tmp_path / "names.nf").write_text(nf_paramize("PAIRED = 'paired'\nPREDEDUP = 'enabled'\n" + header[
         header.index("def sort_reads("):header.index("//build_count_table.py zips")] + """
 workflow {
     Channel.of('x.1_R1.fastq.gz', 'a/x.1_mapped.sam.gz', 'x.1.bam', 'x.1', 'x.sorted.1.log', 'g.2.fa.gz', 'g.2.gtf.gz').map{ name -> 'STEM ' + file_stem(name) }.view()
     Channel.fromPath(fastq_patterns(['x', 'x_R1.2'], 'single')).map{ read -> 'FOUND ' + read.name }.view()
+    Channel.of('y_dedup_dedup.fastq.gz', 'x_dedup.1.fastq.gz').map{ name -> 'TRIM ' + trim_stem(name) }.view()
+    Channel.of('d_mapped_sorted_mapped_sorted_unique.bam', 'x_mapped_sorted_dedup.bam').map{ name -> 'BAM ' + unsorted_stem(name) }.view()
     reads_for_mode(Channel.of([file('x_R1.2_R2_dedup.fastq.gz'), file('x_R1.2_R1_dedup.fastq.gz')]), 'single').map{ read -> 'READ ' + read.name }.view()
+    map = Channel.of('z_R1_mapped_sorted.bam', 'z_mapped_sorted.bam')
+    mapu = Channel.of('b_trimmed_mapped_sorted_unique.bam')
+    ubam = Channel.of('z_R1_fgumi_extract.bam', 'b_trimmed_fgumi_extract.bam', 'z_fgumi_extract.bam')
+""" + join + """
+    paired_ch.map{ key, bam, reads -> 'JOIN ' + key + ' ' + bam + ' ' + reads }.view()
 }
 """))
     (tmp_path / "FASTQ").mkdir()
@@ -169,30 +180,39 @@ workflow {
     done = subprocess.run(["nextflow", "run", "names.nf", "-ansi-log", "false", "-work-dir", str(tmp_path / "work")],
                           cwd=tmp_path, capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stdout + done.stderr
-    found = {x: re.findall(rf"^{x} (.*)", done.stdout, re.M) for x in ("STEM", "FOUND", "READ")}
+    found = {x: re.findall(rf"^{x} (.*)", done.stdout, re.M) for x in ("STEM", "FOUND", "READ", "TRIM", "BAM", "JOIN")}
     assert found["STEM"] == ["x.1_R1", "x.1_mapped", "x.1", "x.1", "x.sorted.1", "g.2", "g.2"]
     assert sorted(found["FOUND"]) == ["x_R1.2_R1.fastq.gz", "x_R1.fastq.gz"] and found["READ"] == ["x_R1.2_R1_dedup.fastq.gz"]
+    assert found["TRIM"] == ["y_dedup", "x_dedup.1"] and found["BAM"] == ["d_mapped_sorted_unique", "x_dedup"]
+    assert sorted(found["JOIN"]) == [f"{x} {x}_mapped_sorted{u}.bam {x}_fgumi_extract.bam" for x, u in (("b_trimmed", "_unique"), ("z", ""), ("z_R1", ""))]
 
 
 def test_no_template_cuts_a_file_name_at_its_first_dot():
     """file_stem of header.nf takes the ending of a file off"""
-    assert not [x.name for x in (REPO / "workflows").glob("*.nf") if "getSimpleName" in x.read_text()]
+    cuts = re.compile(r"""simpleName|getSimpleName|split\(\s*['"/]\\+\.|tokenize\(\s*['"]\.|%%\.|cut -d ?['"]?\.""")
+    assert not [x.name for x in (REPO / "workflows").glob("*.nf") if cuts.search(x.read_text())]
+    for cut in ("f.getSimpleName()", "f.simpleName", "f.name.split('\\\\.')[0]", "f.split(/\\./)[0]", "f.tokenize('.')[0]", "${f%%.*}", "cut -d. -f1", "cut -d '.' -f1"):
+        assert cuts.search(cut), cut
 
 
+@pytest.mark.parametrize("extracted", [True, False])
 @pytest.mark.parametrize("mode", ["paired", "single"])
-def test_trimgalore_keeps_a_dedup_inside_the_name(tmp_path, mode):
-    """The commands of the template rename what Trim Galore writes"""
-    line = [x for x in (REPO / "workflows/trimgalore.nf").read_text().splitlines() if "rename" in x][mode == "single"]
+def test_trimgalore_keeps_a_dedup_of_the_name(tmp_path, mode, extracted):
+    """The commands of the template rename what Trim Galore writes. Behind the name "_dedup" is from the extraction of UMIs."""
+    text = (REPO / "workflows/trimgalore.nf").read_text()
+    undedup = re.search(r"""undedup = PREDEDUP == 'enabled' \? "(.*)" : ''""", text)[1]
+    line = [x for x in text.splitlines() if "&> trim.log" in x][mode == "single"].replace("${undedup}", undedup if extracted else "")
     (tmp_path / "rename").write_text(STUBS["rename"])
     (tmp_path / "rename").chmod(0o755)
-    for sample in ("x", "x_dedup.1"):
-        for name in [f"{sample}_R{i}_dedup_val_{i}" for i in (1, 2)] if mode == "paired" else [f"{sample}_dedup_trimmed"]:
+    samples, end = ("x", "x_dedup.1", "y_dedup"), "_dedup" if extracted else ""
+    for sample in samples:
+        for name in [f"{sample}_R{i}{end}_val_{i}" for i in (1, 2)] if mode == "paired" else [f"{sample}{end}_trimmed"]:
             (tmp_path / f"{name}.fq.gz").touch()
             (tmp_path / f"{name}.fastq.gz_trimming_report.txt").touch()
     subprocess.run(line.split("&> trim.log && ")[1].replace("\\\\", "\\"), shell=True, check=True, cwd=tmp_path,
                    env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
     reads = ("_R1", "_R2") if mode == "paired" else ("",)
-    assert {x.name for x in tmp_path.glob("*.gz")} == {f"{x}{i}_trimmed.fastq.gz" for x in ("x", "x_dedup.1") for i in reads}
+    assert {x.name for x in tmp_path.glob("*.gz")} == {f"{x}{i}_trimmed.fastq.gz" for x in samples for i in reads}
 
 
 @pytest.mark.parametrize("sample,track", [("x", "x"), ("x.1", "x_1"), ("KO.rep1", "KO_rep1"), ("a-b", "a_b")])

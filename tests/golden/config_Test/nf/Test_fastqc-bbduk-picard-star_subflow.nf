@@ -101,6 +101,12 @@ def fastq_patterns(samples, mode){
 def file_stem(f){
     return f.toString().split('/')[-1].replaceFirst(/\.(fastq|sam|bam|log|junction|fa|fasta|fna|gtf|gff|gff3)(\.b?gz)?$/, '')
 }
+def trim_stem(f){
+    return params.gPREDEDUP == 'enabled' ? file_stem(f).replaceFirst(/_dedup$/, '') : file_stem(f)
+}
+def unsorted_stem(f){
+    return file_stem(f).replaceFirst(/^(.*)_mapped_sorted/, '$1')
+}
 def rep_basename(f){
     return f.toString().split('/')[-1]
 }
@@ -309,17 +315,17 @@ process trim{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        o = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
-        p = file_stem(r2).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
-        r = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimming_report.txt"
+        o = trim_stem(r1)+"_trimmed.fastq.gz"
+        p = trim_stem(r2)+"_trimmed.fastq.gz"
+        r = trim_stem(r1)+"_trimming_report.txt"
         """
         ${params.gTRIMBIN} ${params.gTRIMPARAMS} t=${task.cpus} in1=$r1 in2=$r2 out1=$o out2=$p &> $r 
         """
     }
     else{
         r1 = reads instanceof Collection ? reads[0] : reads
-        o = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
-        r = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimming_report.txt"
+        o = trim_stem(r1)+"_trimmed.fastq.gz"
+        r = trim_stem(r1)+"_trimming_report.txt"
         """
         ${params.gTRIMBIN} ${params.gTRIMPARAMS} t=${task.cpus} in=$r1 out=$o &> $r
         """
@@ -460,7 +466,7 @@ process star_mapping{
         r1 = rds[0]
         r2 = rds[1]
         a = "Trimming_report.txt"
-        fn = file_stem(r1).replaceAll(/_R1(_dedup)?_trimmed$/,"")
+        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
         of = fn+'.Aligned.out.sam'
         gf = of.replaceAll(/\Q.Aligned.out.sam\E/,"_mapped.sam.gz")
         """
@@ -470,7 +476,7 @@ process star_mapping{
     else{
         if (params.gMAPPINGPAIRED != 'singlecell'){
             read = reads[1]
-            fn = file_stem(reads[1]).replaceAll(/(_dedup)?_trimmed$/,"")+"."
+            fn = file_stem(reads[1]).replaceAll(/_trimmed$/,"")+"."
             of = fn+'Aligned.out.sam'
             gf = of.replaceAll(/\Q.Aligned.out.sam\E/,"_mapped.sam.gz")
             """
@@ -487,7 +493,7 @@ process star_mapping{
                 stranded = '--soloStrand Unstranded'
             }
             r1 = rds[0]
-            fn = file_stem(r1).replaceAll(/_R1(_dedup)?_trimmed$/,"")
+            fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
             r2 = "${workflow.workDir}/../FASTQ/${params.gCONDITION}/"+file_stem(rds[1]).replaceAll(/\QR2_trimmed\E/,"R2.fastq.gz")
             if (params.gMAPPARAMS.contains('--soloBarcodeMate 1')){
                 t = r2

@@ -106,7 +106,7 @@ process hisat2_mapping{
 
         r1 = rds[0]
         r2 = rds[1]
-        fn = file_stem(r1).replaceAll(/_R1(_dedup)?_trimmed$/,"")
+        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
         pf = fn+"_mapped.sam"
         ufo = fn+"_R1_unmapped.fastq.gz"
         uft = fn+"_R2_unmapped.fastq.gz"
@@ -123,7 +123,7 @@ process hisat2_mapping{
             stranded = ''
         }
         read = reads[1]
-        fn = file_stem(reads[1]).replaceAll(/(_dedup)?_trimmed$/,"")
+        fn = file_stem(reads[1]).replaceAll(/_trimmed$/,"")
         pf = fn+"_mapped.sam"
         uf = fn+"_unmapped.fastq.gz"
         lf = "hisat2_"+fn+".log"

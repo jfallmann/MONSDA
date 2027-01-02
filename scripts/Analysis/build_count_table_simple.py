@@ -92,7 +92,7 @@ def prepare_table(replicates, table, anno, log):
         myMatrix.append(["ID"])  # header row
         myMatrix[0].append("Length")
         for idx, rep in enumerate(replist):
-            rep_name = os.path.basename(rep).split("_mapped")[0]
+            rep_name = os.path.basename(rep).rsplit("_mapped", 1)[0]
             myMatrix[0].append(rep_name)
             if ".gz" in rep:
                 myInput = gzip.open(rep, "rt")

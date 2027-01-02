@@ -175,7 +175,7 @@ process salmon_quant_bam{
     path "*", includeInputs:false, emit: rest
 
     script:
-    fn = file_stem(bam).replaceAll(/\Q_mapped_sorted\E/,"")
+    fn = unsorted_stem(bam)
     lf = "salmon_"+fn+".log"
     of = fn+"/quant.sf"
     oz = fn+"/quant.sf.gz"

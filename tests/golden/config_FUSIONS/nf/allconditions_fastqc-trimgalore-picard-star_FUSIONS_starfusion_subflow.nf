@@ -87,6 +87,12 @@ def fastq_patterns(samples, mode){
 def file_stem(f){
     return f.toString().split('/')[-1].replaceFirst(/\.(fastq|sam|bam|log|junction|fa|fasta|fna|gtf|gff|gff3)(\.b?gz)?$/, '')
 }
+def trim_stem(f){
+    return params.gPREDEDUP == 'enabled' ? file_stem(f).replaceFirst(/_dedup$/, '') : file_stem(f)
+}
+def unsorted_stem(f){
+    return file_stem(f).replaceFirst(/^(.*)_mapped_sorted/, '$1')
+}
 def rep_basename(f){
     return f.toString().split('/')[-1]
 }

@@ -28,17 +28,18 @@ process trim{
     path "*trimming_report.{txt,json}", emit: rep
 
     script:
+    undedup = PREDEDUP == 'enabled' ? "rename 's/_dedup(_trimmed|_val_[12])[.]/\\1./' *.fq.gz && " : ''
     if (TRIMMINGPAIRED == 'paired'){
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
         """
-        $TRIMBIN --cores ${task.cpus} --paired --gzip $TRIMPARAMS $r1 $r2 &> trim.log && rename 's/_dedup(_trimmed|_val_[12])[.]/\\1./' *.fq.gz && rename 's/_R([1|2])_val_([1|2]).fq.gz/_R\\1_trimmed.fastq.gz/g' *.fq.gz && rename 's/.fastq.gz_trimming/_trimming/g' *.txt
+        $TRIMBIN --cores ${task.cpus} --paired --gzip $TRIMPARAMS $r1 $r2 &> trim.log && ${undedup}rename 's/_R([1|2])_val_([1|2]).fq.gz/_R\\1_trimmed.fastq.gz/g' *.fq.gz && rename 's/.fastq.gz_trimming/_trimming/g' *.txt
         """
     }
     else{
         """
-        $TRIMBIN --cores ${task.cpus} --gzip $TRIMPARAMS $reads &> trim.log && rename 's/_dedup(_trimmed|_val_[12])[.]/\\1./' *.fq.gz && rename 's/.fq.gz/.fastq.gz/g' *.fq.gz && rename 's/.fastq.gz_trimming/_trimming/g' *.txt
+        $TRIMBIN --cores ${task.cpus} --gzip $TRIMPARAMS $reads &> trim.log && ${undedup}rename 's/.fq.gz/.fastq.gz/g' *.fq.gz && rename 's/.fastq.gz_trimming/_trimming/g' *.txt
         """
     }
 }

@@ -143,7 +143,7 @@ process oarfish_gene_count{
     anno = fls[0]
     genomefa = fls[1]
     bam = fls[2]
-    fn = file_stem(bam).replaceAll(/\Q_mapped_sorted\E/,"")
+    fn = unsorted_stem(bam)
     oc = fn+".counts.gz"
     os = fn+".counts.summary"
     ol = fn+".log"

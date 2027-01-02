@@ -97,7 +97,7 @@ process star_mapping{
         r1 = rds[0]
         r2 = rds[1]
         a = "Trimming_report.txt"
-        fn = file_stem(r1).replaceAll(/_R1(_dedup)?_trimmed$/,"")
+        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
         of = fn+'.Aligned.out.sam'
         gf = of.replaceAll(/\Q.Aligned.out.sam\E/,"_mapped.sam.gz")
         """
@@ -107,7 +107,7 @@ process star_mapping{
     else{
         if (MAPPINGPAIRED != 'singlecell'){
             read = reads[1]
-            fn = file_stem(reads[1]).replaceAll(/(_dedup)?_trimmed$/,"")+"."
+            fn = file_stem(reads[1]).replaceAll(/_trimmed$/,"")+"."
             of = fn+'Aligned.out.sam'
             gf = of.replaceAll(/\Q.Aligned.out.sam\E/,"_mapped.sam.gz")
             """
@@ -124,7 +124,7 @@ process star_mapping{
                 stranded = '--soloStrand Unstranded'
             }
             r1 = rds[0]
-            fn = file_stem(r1).replaceAll(/_R1(_dedup)?_trimmed$/,"")
+            fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
             r2 = "${workflow.workDir}/../FASTQ/${CONDITION}/"+file_stem(rds[1]).replaceAll(/\QR2_trimmed\E/,"R2.fastq.gz")
             if (MAPPARAMS.contains('--soloBarcodeMate 1')){
                 t = r2

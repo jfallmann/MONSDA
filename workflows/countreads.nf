@@ -260,7 +260,7 @@ process prepare_count_table{
     // same script as in the snakemake workflow, one table per counting variant
     // (mapped, mapped_unique, mapped_dedup, ...), sample order is the sorted file name
     def stagedlist = (reps instanceof Collection) ? reps.toList() : [reps]
-    def variants = stagedlist.groupBy{ f -> f.getName().replaceFirst(/^.*?_mapped_sorted/, '').replaceFirst(/\.counts\.gz$/, '') }
+    def variants = stagedlist.groupBy{ f -> f.getName().replaceFirst(/^.*_mapped_sorted/, '').replaceFirst(/\.counts\.gz$/, '') }
     def cmds = variants.collect{ v, files ->
         def tag = "_mapped"+v
         def names = files.collect{ it.getName() }.sort().join(',')

@@ -31,17 +31,17 @@ process trim{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        o = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
-        p = file_stem(r2).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
-        r = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimming_report.txt"
+        o = trim_stem(r1)+"_trimmed.fastq.gz"
+        p = trim_stem(r2)+"_trimmed.fastq.gz"
+        r = trim_stem(r1)+"_trimming_report.txt"
         """
         $TRIMBIN $TRIMPARAMS t=${task.cpus} in1=$r1 in2=$r2 out1=$o out2=$p &> $r 
         """
     }
     else{
         r1 = reads instanceof Collection ? reads[0] : reads
-        o = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimmed.fastq.gz"
-        r = file_stem(r1).replaceAll(/_dedup$/,"")+"_trimming_report.txt"
+        o = trim_stem(r1)+"_trimmed.fastq.gz"
+        r = trim_stem(r1)+"_trimming_report.txt"
         """
         $TRIMBIN $TRIMPARAMS t=${task.cpus} in=$r1 out=$o &> $r
         """
