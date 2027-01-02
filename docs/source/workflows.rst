@@ -177,7 +177,7 @@ Pool keys
 * ``LANES``: run folder pools only, lane numbers separated by commas, empty for all lanes. On a FASTQ or BAM pool it is ignored with a warning.
 * ``OPTIONS``: ``MISMATCHES`` (``"auto"`` or a non-negative integer, at most 2 for bcl-convert and bcl2fastq), ``EXTRA`` (string appended to the tool call) and, for fqtk and multx, ``IGNORE_NAMES`` (``"True"`` leaves out the comparison of the read names, see `Check of the inputs`_).
 
-Pool names may only contain letters, digits, ``.``, ``_`` and ``-`` and must not start with ``.`` or ``-``. A sample belongs to exactly one pool. Samples of ``SETTINGS`` that are in no pool and have no FASTQ file yet are listed in a warning before the demux starts, usually they lack a barcode.
+Pool names may only contain letters, digits, ``.``, ``_`` and ``-`` and must not start with ``.`` or ``-``. A sample belongs to exactly one pool. Samples of ``SETTINGS`` that are in no pool and have no FASTQ file yet are listed in a warning before the demux starts, usually they lack a barcode. If a later step reads them, the run stops after the demux (see :ref:`config-file`).
 
 Sample names are resolved against ``SETTINGS``: a plain name works when it is unique across the condition tree, otherwise use the full ``condition/path/sample`` key. A name that is not found or ambiguous stops MONSDA with an error before any job runs, as does a pool whose pairedness does not match the ``SEQUENCING`` of the condition of its samples.
 
@@ -1731,15 +1731,13 @@ for the samples that use it: the tool option ``IDR`` of a condition is read once
 samples is part of a replicate pair.
 
 The controls are resolved at startup with the samples ``SETTINGS`` lists, without a look at the
-files: the samples of a run are those of ``SETTINGS`` that have FASTQ files, so a key or control
-that matches none of the listed samples matches none of the run either. This also holds for a
-run that still has to fetch, basecall or demultiplex its reads, and for ``--save``. A bare
-control name that fits several other conditions stops MONSDA here even if only one of these
-samples has FASTQ files: please qualify the name. What only the files can show is checked once
-more before the first step that reads them, after FETCH, BASECALL and DEMUX: a control or key
-that names a sample of ``SETTINGS`` without FASTQ files. The message is the one of the table,
-followed by ``This is the result with the samples found in FASTQ: a sample that SETTINGS lists
-and that has no FASTQ file is not part of the run.`` See :ref:`config-file` for ``COMPARABLE``.
+files. This also holds for a run that still has to fetch, basecall or demultiplex its reads, and
+for ``--save``. A bare control name that fits several other conditions stops MONSDA here even if
+only one of these samples has FASTQ files: please qualify the name. A run stops if a sample of
+``SETTINGS`` has no FASTQ file (see :ref:`config-file`). With ``--save`` a control or key that names
+such a sample stops MONSDA with the message of the table, followed by ``This is the result with
+the samples found in FASTQ: a sample that SETTINGS lists and that has no FASTQ file is not part of
+the run.`` See :ref:`config-file` for ``COMPARABLE``.
 
 Two keys are read at fewer levels than their place in the config suggests. ``ANNOTATION`` and
 ``REFERENCE`` of ``PEAKS`` are read in the entry of a condition and in that of its tool,

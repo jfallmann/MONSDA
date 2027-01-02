@@ -2601,4 +2601,4 @@ def test_startup_calls_the_peak_check():
     # and once more with the samples found in FASTQ, before the first step of both engines
     for run in (mr.run_snakemake, mr.run_nextflow):
         text = inspect.getsource(run)
-        assert text.index("_check_peak_samples(config, postprocess, save)") < text.index("STARTING PREPROCESSING")
+        assert text.index("_check_peak_samples(config, postprocess, no_step)") < text.index("STARTING PREPROCESSING")

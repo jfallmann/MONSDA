@@ -4,6 +4,7 @@ Each check is called on a config derived from the shipped ChIP-seq example, and 
 through ``main()`` of MONSDA with the engine call replaced, so that the test also holds
 for the place the check is called from and for ``--save``.
 """
+import contextlib
 import json
 import subprocess
 import sys
@@ -1363,3 +1364,101 @@ def test_a_log_file_that_cannot_be_written_is_named(tmp_path):
     run = subprocess.run([sys.executable, "-c", "import MONSDA.Workflows"], cwd=tmp_path, capture_output=True, text=True)
     assert run.returncode == 1
     assert run.stderr.rstrip().splitlines()[-1].startswith("IsADirectoryError: ") and "MONSDA.log" in run.stderr
+
+
+# --- a sample of SETTINGS without a FASTQ file ---------------------------------
+
+
+def _reads(config, without=(), ends=("",)):
+    for condition, leaf in config["SETTINGS"]["Ecoli"].items():
+        _touch(Path("."), *(
+            f"FASTQ/Ecoli/{condition}/{x}{end}.fastq.gz"
+            for x in leaf["SAMPLES"] if x not in without for end in ends
+        ))
+
+
+@pytest.mark.parametrize("engine", ["run_snakemake", "run_nextflow"])
+@pytest.mark.parametrize("save", [None, True], ids=["run", "save"])
+def test_a_sample_without_reads_stops_a_run_and_is_a_warning_with_save(rundir, monkeypatch, caplog, engine, save):
+    """through the function that runs an engine, up to the place where it merges lanes and collects the samples"""
+    import MONSDA.RunMONSDA as mr
+
+    config = _config()
+    _reads(config, without=["KO_ip2"])
+    Path("config.json").write_text(json.dumps(config))
+    reached = []
+
+    def merge(_config):
+        reached.append(True)
+        raise SystemExit("lanes are merged")
+
+    monkeypatch.setattr(mr.mp, "prepare_lane_split_fastqs", merge)
+    monkeypatch.setattr(mr, "runjob", lambda job: pytest.fail("a job was started: " + job))
+    with caplog.at_level("WARNING"), pytest.raises(SystemExit) as stop:
+        getattr(mr, engine)("config.json", str(rundir), False, 1, None, "INFO", save=save, optionalargs=[])
+    text = "SAMPLES in SETTINGS lists samples without a file in FASTQ: Ecoli/KO/KO_ip2 (read by MAPPING, DEDUP, PEAKS, DE)"
+    assert len(_records(caplog, "WARNING" if save else "ERROR", text)) == 1
+    assert bool(reached) == bool(save) and (save or text in str(stop.value.code))
+
+
+@pytest.mark.parametrize("options,stops", [
+    ([], True), (["--rerun-incomplete"], True), (["-name", "x"], True),
+    (["-n"], False), (["-np"], False), (["--dry-run"], False), (["--conda-create-envs-only"], False), (["-preview"], False),
+])
+def test_a_call_that_runs_no_job_is_not_stopped(rundir, options, stops):
+    import MONSDA.RunMONSDA as mr
+
+    config = _config()
+    _reads(config, without=["KO_ip2"])
+    with pytest.raises(SystemExit) if stops else contextlib.nullcontext():
+        mr._check_samples_without_reads(config, mr._runs_no_step(None, options))
+
+
+def test_the_reads_can_be_in_a_linked_directory(rundir):
+    import MONSDA.RunMONSDA as mr
+
+    config = _config()
+    _reads(config, without=["KO_ip2"])
+    Path("FASTQ/Ecoli").rename("reads")
+    Path("FASTQ/Ecoli").symlink_to(Path("reads").resolve())
+    with pytest.raises(SystemExit, match="Ecoli/KO/KO_ip2 "):
+        mr._check_samples_without_reads(config)
+
+
+def test_only_samples_that_a_step_would_read_need_a_file(rundir, monkeypatch):
+    import MONSDA.RunMONSDA as mr
+
+    config = _config()
+    _reads(config, without=["KO_ip2", "WT_input1"])
+    every = ["MAPPING", "DEDUP", "PEAKS", "DE"]
+    assert mp.samples_without_reads(config) == {"Ecoli/KO/KO_ip2": every, "Ecoli/WT/WT_input1": every}
+    # EXCLUDE is for the steps across conditions, and a condition without an entry is not read
+    config["MAPPING"]["EXCLUDE"] = ["KO_ip2"]
+    config["PEAKS"]["EXCLUDE"] = ["KO_ip2"]
+    config["DE"]["EXCLUDE"] = ["Ecoli/KO/KO_ip2"]
+    for step in ("MAPPING", "DEDUP", "PEAKS", "DE"):
+        del config[step]["Ecoli"]["WT"]
+    assert mp.samples_without_reads(config) == {"Ecoli/KO/KO_ip2": ["MAPPING", "DEDUP"]}
+    config["WORKFLOWS"] = "PEAKS,DE"
+    assert mp.samples_without_reads(config) == {}
+    # a run that writes the files is checked after it has done so, --save cannot know them
+    config["WORKFLOWS"], config["FETCH"] = "FETCH,MAPPING,MAPPING", {"TOOLS": {"sra": "fasterq-dump"}}
+    assert mr._check_samples_without_reads(config, save=True) is None
+    with pytest.raises(SystemExit, match="Ecoli/KO/KO_ip2 .read by MAPPING."):
+        mr._check_samples_without_reads(config)
+
+
+@pytest.mark.parametrize("files,missing", [
+    (["a_R1", "a_R2", "a_b_R1", "a_b_R2"], []),
+    (["a_b_R1", "a_b_R2"], ["a"]),  # a name that starts like another one
+    (["a_L001_R1_001", "a_L001_R2_001", "a_b_R1", "a_b_R2"], []),  # files of a lane
+    (["c_R1", "c_R2"], ["a", "a_b"]),  # no sample of the condition at all
+    (["a_R1", "a_b_R1", "a_b_R2"], ["a_R2"]),  # one file of a pair
+])
+def test_the_files_of_a_sample_are_found_as_the_steps_find_them(rundir, files, missing):
+    config = {
+        "WORKFLOWS": "MAPPING", "MAPPING": {"TOOLS": {"star": "STAR"}, "E": {"x": {"star": {"OPTIONS": {}}}}},
+        "SETTINGS": {"E": {"x": {"SAMPLES": ["a", "a_b"], "GROUPS": ["g", "g"], "SEQUENCING": "paired"}}},
+    }
+    _touch(rundir, *(f"FASTQ/E/x/{x}.fastq.gz" for x in files))
+    assert mp.samples_without_reads(config) == {f"E/x/{x}": ["MAPPING"] for x in missing}
