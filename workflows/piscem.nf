@@ -86,7 +86,7 @@ process piscem_mapping{
     rds = sort_reads(reads[1..2])
     r1 = rds[0]
     r2 = rds[1]
-    fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
+    fn = sample_stem(r1, '_trimmed')
     of = fn+"_map"   // directory for map-sc, file stem for map-bulk
     lf = "piscem_"+fn+".log"
     """

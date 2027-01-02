@@ -30,7 +30,7 @@ process extract_fq{
         reads = sort_reads(samples)
         r1 = reads[0]
         r2 = reads[1]
-        sn = file_stem(reads[0]).replaceAll(/_R1$/,"")
+        sn = sample_stem(reads[0], '')
         ubam = sn+"_fgumi_extract.bam"
         outf = file_stem(reads[0])+"_dedup.fastq.gz"
         outf2 = file_stem(reads[1])+"_dedup.fastq.gz"

@@ -93,7 +93,7 @@ process bwameth_mapping{
         rds = sort_reads(reads[1..2])
         r1 = rds[0]
         r2 = rds[1]
-        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
+        fn = sample_stem(r1, '_trimmed')
         pf = fn+"_mapped.sam.gz"
         uf1 = fn+"_R1_unmapped.fastq.gz"
         uf2 = fn+"_R2_unmapped.fastq.gz"
@@ -103,7 +103,7 @@ process bwameth_mapping{
         """
     }else{
         read = reads[1]
-        fn = file_stem(reads[1]).replaceAll(/_trimmed$/,"")
+        fn = sample_stem(reads[1], '_trimmed')
         pf = fn+"_mapped.sam.gz"
         uf = fn+"_unmapped.fastq.gz"
         lf = "bwameth_"+fn+".log"

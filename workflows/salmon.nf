@@ -124,7 +124,7 @@ process salmon_quant{
         rs = sort_reads(reads[1..2])
         r1 = rs[0]
         r2 = rs[1]
-        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
+        fn = sample_stem(r1, '_trimmed')
         lf = "salmon_"+fn+".log"
         of = fn+"/quant.sf"
         oz = fn+"/quant.sf.gz"
@@ -141,7 +141,7 @@ process salmon_quant{
             stranded = '-l U'
         }
         read = reads[1]
-        fn = file_stem(reads[1]).replaceAll(/_trimmed$/,"")
+        fn = sample_stem(reads[1], '_trimmed')
         lf = "salmon_"+fn+".log"
         of = fn+"/quant.sf"
         oz = fn+"/quant.sf.gz"

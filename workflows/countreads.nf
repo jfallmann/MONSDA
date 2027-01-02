@@ -84,7 +84,7 @@ process count_trimmed_fastq{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")    
+        fn = sample_stem(r1, '_trimmed')    
         oo = fn+"_trimmed_R1_fq.count"        
         ft = file_stem(r2).replaceAll(/_R2_trimmed$/,"")    
         ot = ft+"_trimmed_R2_fq.count"
@@ -95,7 +95,7 @@ process count_trimmed_fastq{
         a=\$(zcat $r2|wc -l ); echo \$((a/4)) > $ot 2>> $ol
         """
     }else{
-        fn = file_stem(reads[0]).replaceAll(/_trimmed$/,"")    
+        fn = sample_stem(reads[0], '_trimmed')    
         oc = fn+"_trimmed_fq.count"
         ol = fn+".log"
         """

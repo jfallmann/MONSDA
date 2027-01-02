@@ -96,7 +96,7 @@ process bowtie2_mapping{
         rds = sort_reads(reads[1..2])
         r1 = rds[0]
         r2 = rds[1]
-        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
+        fn = sample_stem(r1, '_trimmed')
         pf = fn+"_mapped.sam"
         ufo = fn+"_R1_unmapped.fastq.gz"
         uft = fn+"_R2_unmapped.fastq.gz"
@@ -106,7 +106,7 @@ process bowtie2_mapping{
         """
     }else{
         read = reads[1]
-        fn = file_stem(reads[1]).replaceAll(/_trimmed$/,"")
+        fn = sample_stem(reads[1], '_trimmed')
         pf = fn+"_mapped.sam"
         uf = fn+"_unmapped.fastq.gz"
         lf = "bowtie2_"+fn+".log"

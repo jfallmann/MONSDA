@@ -53,6 +53,14 @@ def trim_stem(f){
     return PREDEDUP == 'enabled' ? file_stem(f).replaceFirst(/_dedup$/, '') : file_stem(f)
 }
 
+//Name of the sample of a FASTQ file, without the ending of the step that wrote it. A step can read
+//only the first of two reads, '_R1' belongs to the name of the sample if the data have one read.
+def sample_stem(f, step){
+    def name = file_stem(f)
+    if (step != '' && name.endsWith(step)) name = name.substring(0, name.size() - step.size())
+    return PAIRED in ['paired', 'singlecell'] ? name.replaceFirst(/_R1$/, '') : name
+}
+
 //Name of a BAM or count file without the '_mapped_sorted' behind the name of its sample
 def unsorted_stem(f){
     return file_stem(f).replaceFirst(/^(.*)_mapped_sorted/, '$1')

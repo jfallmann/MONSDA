@@ -95,7 +95,7 @@ process segemehl3_mapping{
         rds = sort_reads(reads[2..3])
         r1 = rds[0]
         r2 = rds[1]
-        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
+        fn = sample_stem(r1, '_trimmed')
         pf = fn+"_mapped.sam.gz"
         uf1 = fn+"_R1_unmapped.fastq.gz"
         uf2 = fn+"_R2_unmapped.fastq.gz"
@@ -104,7 +104,7 @@ process segemehl3_mapping{
         set -o pipefail; $MAPBIN $MAPPARAMS --threads ${task.cpus} -i $idx -d $gen -q $r1 -p $r2  2> $lf | samtools view -h -F 4 -U unmapped.bam - | gzip > $pf && samtools collate -u -O unmapped.bam | samtools fastq -n -c 6 -1 $uf1 -2 $uf2 && rm -f unmapped.bam
         """
     }else{
-        fn = file_stem(reads[2]).replaceAll(/_trimmed$/,"")
+        fn = sample_stem(reads[2], '_trimmed')
         read = reads[2]
         pf = fn+"_mapped.sam.gz"
         uf = fn+"_unmapped.fastq.gz"
