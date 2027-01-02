@@ -7351,7 +7351,7 @@ def comparable_as_string(config: dict, subwork: str, samples: list = None) -> st
                 set(val for sublist in groups_by_condition for val in sublist)
             )
             log.debug(logid + "Flattened groups: " + str(flattened))
-            combined = list(set(itertools.permutations(flattened, 2)))
+            combined = list(itertools.permutations(flattened, 2))
         log.debug(logid + "Combined groups: " + str(combined))
         complist = []
         for key, value in combined:
