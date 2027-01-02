@@ -2161,7 +2161,8 @@ def reads_to_link(files: list, scombo: str, ends: list, config: dict) -> dict:
     Parameters
     ----------
     files : list
-        samples with their condition path, as returned by samplecond
+        samples with the directory of their reads below FASTQ, which can be one above the
+        condition
     scombo : str
         combination of the tools before the quantifier, the directory below TRIMMED_FASTQ
     ends : list
@@ -2172,17 +2173,17 @@ def reads_to_link(files: list, scombo: str, ends: list, config: dict) -> dict:
     Returns
     -------
     dict
-        sample -> paths of its reads, one per entry of ends
+        sample with its condition path -> paths of its reads, one per entry of ends
     """
     links = {}
-    for name in files:
+    for raw, name in zip(files, samplecond(files, config)):
         folder, mapped = config["UNTRIMMED"].get(os.path.dirname(name), ("", False))
         made = [f"TRIMMED_FASTQ/{scombo}/{name}{x}_trimmed.fastq.gz" for x in ends]
         if folder and not (mapped and all(os.path.exists(x) for x in made)):
             links[name] = [
                 f"{folder}/{scombo}/{name}{x}_dedup.fastq.gz"
                 if folder == "DEDUP_FASTQ"
-                else f"{folder}/{name}{x}.fastq.gz"
+                else f"{folder}/{raw}{x}.fastq.gz"
                 for x in ends
             ]
     return links
@@ -2223,11 +2224,7 @@ def samplecond(sample: str, config: dict) -> list:
         paired = checkpaired([s], config)
         if any(p in paired for p in ["paired", "singlecell"]):
             s = re.sub(r"_[r|R|][1|2]\.", "", s)
-        r = os.sep.join(tmplist)
-        if r not in s:
-            ret.append(os.sep.join([r, os.path.basename(s)]))
-        else:
-            ret.append(os.sep.join([os.path.dirname(s), os.path.basename(s)]))
+        ret.append(os.sep.join([*tmplist, os.path.basename(s)]))
     log.debug(logid + "RETURN: " + str(ret))
     return ret
 

@@ -190,6 +190,24 @@ def test_counting_and_dtu_of_one_run_quantify_the_same_reads(tmp_path, bindir, m
         assert {gzip.decompress(x.read_bytes()).decode() for x in found} == {"".join(f"{name[0]}/{name}{end} of {reads}\n" for end in ends)}
 
 
+@pytest.mark.parametrize("engine", ["smk", pytest.param("nf", marks=pytest.mark.engine)])
+@pytest.mark.parametrize("step", ["COUNTING", "DTU"])
+@pytest.mark.parametrize("layout", ["paired", "single"])
+def test_the_reads_can_be_in_the_directory_above_the_condition(tmp_path, bindir, monkeypatch, tree_paths, layout, step, engine):
+    config = _dtu(tmp_path, bindir, "dexseq", layout)
+    config["WORKFLOWS"] = step
+    config["COUNTING"] = {"TOOLS": {"salmon": "salmon"}, "E": {x: {"salmon": {"OPTIONS": {}}} for x in "ab"}}
+    for path in list((tmp_path / "FASTQ/E").glob("*/*")):
+        path.rename(tmp_path / "FASTQ/E" / path.name)
+    monkeypatch.setattr(tsr.tas, "_fastq", lambda *_: None)
+    for call in (x for x in tsr._save(config, tmp_path, monkeypatch, engine) if f"_{step}_" in x):
+        done = tsr._call(tmp_path, bindir, call)
+        assert done.returncode == 0, done.stdout + done.stderr
+    for name in ("a1", "a2", "b1", "b2"):
+        [found] = (tmp_path / step.replace("COUNTING", "COUNTS")).rglob(f"{name}_counts*.gz")
+        assert gzip.decompress(found.read_bytes()).decode() == "".join(f"{name[0]}/{name}{x} of FASTQ\n" for x in (("_R1", "_R2") if layout == "paired" else ("",)))
+
+
 @pytest.mark.parametrize("before,folder", [({"MAPPING": "star"}, "FASTQ"), ({"DEDUP": "umitools", "MAPPING": "star"}, "DEDUP_FASTQ/umitools-star")], ids=["reads", "UMIs extracted"])
 @pytest.mark.parametrize("step", ["COUNTING", "DTU"])
 def test_reads_without_a_link_of_the_mapping_are_linked_by_the_quantifier(tmp_path, bindir, monkeypatch, tree_paths, step, before, folder):

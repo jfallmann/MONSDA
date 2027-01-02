@@ -18,7 +18,7 @@ if COUNTTOOL == 'salmon':
     read1 = '_R1' if paired == 'paired' else ''
 
     # links to the reads that no step before DTU has written to TRIMMED_FASTQ
-    untrimmed = reads_to_link(samplecond(SAMPLES, config), scombo, ['_R1', '_R2'] if DTU_PAIRED == 'paired' else [read1], config)
+    untrimmed = reads_to_link(SAMPLES, scombo, ['_R1', '_R2'] if DTU_PAIRED == 'paired' else [read1], config)
 
     if untrimmed and DTU_PAIRED == 'paired':
         rule simulate_trim:

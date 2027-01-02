@@ -10,7 +10,7 @@ rule themall:
 
 # links to the reads that no step before COUNTING has written to TRIMMED_FASTQ. The rules are
 # those of dtu_base.smk, so that COUNTING and DTU of one run take the links of each other
-untrimmed = reads_to_link(samplecond(SAMPLES, config), scombo, ['_R1', '_R2'] if paired == 'paired' else [''], config)
+untrimmed = reads_to_link(SAMPLES, scombo, ['_R1', '_R2'] if paired == 'paired' else [''], config)
 
 if untrimmed and paired == 'paired':
     rule simulate_trim:
