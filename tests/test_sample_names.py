@@ -130,6 +130,8 @@ def test_both_engines_keep_the_whole_name(root, sequencing, dedup, monkeypatch):
                 path.write_bytes(gzip.compress(b"".join(b"@%s:r%d\nA\n+\nI\n" % (sample.encode(), i) for i in range(reads))))
         for name, text in (("g.fa.gz", b">chr1\nACGT\n"), ("g.gtf.gz", b"chr1\tx\tgene\t11\t60\t.\t+\t.\tgene_id \"g1\";\n")):
             (top / "GENOMES" / name).write_bytes(gzip.compress(text))
+        # a task asks for 16 GB, which the machine of the tests may not have
+        (top / "nextflow.config").write_text("executor.memory = '32 GB'\n")
         for command in commands:
             command = re.sub(r" --(conda-frontend|software-deployment-method) conda", "", command)
             done = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=600, env={

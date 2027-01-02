@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -190,6 +191,7 @@ def test_nextflow_gate(tmp_path, monkeypatch, fake_rustqc, mismatch):
         f'STRANDED = {json.dumps("rf" if mismatch else "fr")}\n'
         "PAIRED = 'paired'\nQCPAIRED = PAIRED\nQCSTRANDED = STRANDED\n"
         "THREADS = 1\nCOMBO = 'combo'\nCONDITION = 'condition'\n"
+        + re.search(r'^def file_stem\(.*?^\}\n', (ROOT / 'workflows/header.nf').read_text(), re.S | re.M).group(0)
     )
     suffix = '''
 process downstream {
