@@ -30,10 +30,17 @@ STUBS = {
     "rename": "#!/usr/bin/env perl\n$e = shift; for (@ARGV) { $old = $_; eval $e; rename $old, $_ }\n",
     "pigz": "#!/usr/bin/env bash\nexec gzip\n",
     "bc": "#!/usr/bin/env bash\necho 1\n",
+    # a whitelist is the name of a read, and the first one is the last to be ready
     "umi_tools": """#!/usr/bin/env python3
-import shutil, sys
+import gzip, shutil, sys, time
 args = dict(x.split("=", 1) for x in sys.argv if "=" in x)
 open(args["--log"], "w").close()
+read = gzip.open(args["--stdin"], "rt").readline() if sys.argv[1] != "dedup" else ""
+if sys.argv[1] == "whitelist":
+    time.sleep(3 * ("x:" in read))
+    sys.exit(open(args["--stdout"], "w").write(read) * 0)
+if "--whitelist" in args and ("--error-correct-cell" not in sys.argv or open(args["--whitelist"]).read() != read):
+    sys.exit("the whitelist of another sample")
 for read, out in (("--stdin", "--stdout"), ("--read2-in", "--read2-out")):
     if read in args:
         shutil.copy(args[read], args[out])
@@ -110,8 +117,9 @@ def _left(root):
 
 
 @pytest.mark.engine
-@pytest.mark.parametrize("sequencing,dedup", [("paired", "umitools"), ("single", "picard")])
-def test_both_engines_keep_the_whole_name(root, sequencing, dedup, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("sequencing,mapped,dedup", [("paired", "paired", "umitools"), ("paired", "single", "umitools"), ("single", "single", "picard")])
+def test_both_engines_keep_the_whole_name(root, sequencing, mapped, dedup, monkeypatch):  # noqa: F811
+    """Also if only the first of two reads is mapped"""
     bindir = root / "bin"
     bindir.mkdir()
     for name, text in STUBS.items():
@@ -124,8 +132,9 @@ def test_both_engines_keep_the_whole_name(root, sequencing, dedup, monkeypatch):
         monkeypatch.chdir(top)
         commands = _commands(
             top, engine, "QC,TRIMMING,DEDUP,MAPPING,COUNTING,TRACKS", "fastqc", dedup, sequencing, samples=[*SAMPLES, *ENDINGS], BINS=str(REPO / "scripts"),
-            DEDUP={**_step(dedup, EXTRACT="--extract-method=string", DEDUP=""), "TOOLS": {dedup: {"umitools": "umi_tools"}.get(dedup, dedup)}},
+            DEDUP={**_step(dedup, WHITELIST="--set-cell-number=1", EXTRACT="--extract-method=string", DEDUP=""), "TOOLS": {dedup: {"umitools": "umi_tools"}.get(dedup, dedup)}},
             TRACKS=_step("ucsc", UCSC=""),
+            MAPPING={**_step("bowtie2", INDEX="", MAP="", EXTENSION=""), "SEQUENCING": mapped},
             COUNTING={**_step("countreads", QUANT=""), "TOOLS": {"countreads": "featureCounts"}, "FEATURES": {"gene": "gene_id"}})
         for sample, reads in {**SAMPLES, **ENDINGS}.items():
             for path in (top / "FASTQ/Test").glob(f"{sample}[_.][Rf]*"):
@@ -150,7 +159,7 @@ def test_both_engines_keep_the_whole_name(root, sequencing, dedup, monkeypatch):
         assert left["nf"][name] == left["smk"][name], name
     # the files with the counts of a sample are named differently
     single = {x for x in left["smk"].keys() ^ left["nf"].keys() if not x.startswith("COUNTS/")}
-    assert not {x for x in single if not re.search("_dummy_whitelist$|_trimming_report.txt$|/fastqc_data.txt$", x)}
+    assert not {x for x in single if not re.search("_trimming_report.txt$|/fastqc_data.txt$", x)}
 
 
 @pytest.mark.engine

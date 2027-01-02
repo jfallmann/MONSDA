@@ -109,6 +109,11 @@ def file_stem(f){
 def trim_stem(f){
     return params.gPREDEDUP == 'enabled' ? file_stem(f).replaceFirst(/_dedup$/, '') : file_stem(f)
 }
+def sample_stem(f, step){
+    def name = file_stem(f)
+    if (step != '' && name.endsWith(step)) name = name.substring(0, name.size() - step.size())
+    return params.gPAIRED in ['paired', 'singlecell'] ? name.replaceFirst(/_R1$/, '') : name
+}
 def unsorted_stem(f){
     return file_stem(f).replaceFirst(/^(.*)_mapped_sorted/, '$1')
 }

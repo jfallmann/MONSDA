@@ -22,34 +22,26 @@ process whitelist{
     }
 
     input:
-    path samples
-        
-    output:
-    path "*_whitelist", emit: wl
+    tuple val(name), path(samples)
 
-    script:    
-    if (WHITELISTPARAMS == ''){    
+    output:
+    tuple val(name), path("*_whitelist"), emit: wl
+
+    script:
+    if (DEDUPPAIRED == 'paired'){
         smpls = sort_reads(samples)
-        outf = file_stem(smpls[0]).replaceAll(/_R1$/,"")+"_dummy_whitelist"
+        r1 = smpls[0]
+        r2 = smpls[1]
+        outf = name+"_whitelist"
         """
-        touch $outf
+            mkdir tmp && umi_tools whitelist $WHITELISTPARAMS --temp-dir tmp --log=wl.log --stdin=$r1 --read2-in=$r2 --stdout=$outf
         """
-    } else {
-        if (DEDUPPAIRED == 'paired'){
-            smpls = sort_reads(samples)
-            r1 = smpls[0]
-            r2 = smpls[1]
-            outf = file_stem(smpls[0]).replaceAll(/_R1$/,"")+"_whitelist"
-            """
-                mkdir tmp && umi_tools whitelist $WHITELISTPARAMS --temp-dir tmp --log=wl.log --stdin=$r1 --read2-in=$r2 --stdout=$outf
-            """
-        }
-        else{
-            outf = file_stem(samples)+"_whitelist"
-            """
-                mkdir tmp && umi_tools whitelist $WHITELISTPARAMS --temp-dir tmp --log=wl.log --stdin=$samples --stdout=$outf
-            """
-        }
+    }
+    else{
+        outf = name+"_whitelist"
+        """
+            mkdir tmp && umi_tools whitelist $WHITELISTPARAMS --temp-dir tmp --log=wl.log --stdin=$samples --stdout=$outf
+        """
     }
 }
 
@@ -68,8 +60,7 @@ process extract_fq{
     }
 
     input:
-    path wl
-    path samples
+    tuple val(name), path(wl), path(samples)
         
     output:
     path "*_dedup.fastq.gz", emit: extract
@@ -82,27 +73,27 @@ process extract_fq{
         r2 = smpls[1]
         outf = file_stem(smpls[0])+"_dedup.fastq.gz"
         outf2 = file_stem(smpls[1])+"_dedup.fastq.gz"
-        if (!!(wl =~ /dummy_whitelist/)){
+        if (!wl){
             """
                 mkdir tmp && umi_tools extract $EXTRACTPARAMS --temp-dir tmp --log=ex.log --stdin=$r1 --read2-in=$r2 --stdout=$outf --read2-out=$outf2
             """
         }
         else{
             """
-                mkdir tmp && umi_tools extract $EXTRACTPARAMS --whitelist=$wl --temp-dir tmp --log=ex.log --stdin=$r1 --read2-in=$r2 --stdout=$outf --read2-out=$outf2
+                mkdir tmp && umi_tools extract $EXTRACTPARAMS --error-correct-cell --whitelist=$wl --temp-dir tmp --log=ex.log --stdin=$r1 --read2-in=$r2 --stdout=$outf --read2-out=$outf2
             """
         }
     }
     else{
         outf = file_stem(samples)+"_dedup.fastq.gz"
-        if (!!(wl =~ /dummy_whitelist/)){
+        if (!wl){
             """
                 mkdir tmp && umi_tools extract $EXTRACTPARAMS --temp-dir tmp --log=ex.log --stdin=$samples --stdout=$outf
             """
         }
         else{        
             """
-                mkdir tmp && umi_tools extract $EXTRACTPARAMS --whitelist=$wl --temp-dir tmp --log=ex.log --stdin=$samples --stdout=$outf
+                mkdir tmp && umi_tools extract $EXTRACTPARAMS --error-correct-cell --whitelist=$wl --temp-dir tmp --log=ex.log --stdin=$samples --stdout=$outf
             """
         }
     }
@@ -113,23 +104,14 @@ workflow DEDUPEXTRACT{
     collection
 
     main:
-    //SAMPLE CHANNELS
-    if ( PREDEDUP == 'enabled' ){ 
-        if (DEDUPPAIRED == 'paired'){
-            whitelist(reads_for_mode(samples_ch, DEDUPPAIRED).collate( 2 ))
-            extract_fq(whitelist.out.wl, reads_for_mode(samples_ch, DEDUPPAIRED).collate( 2 ))
-        } else{                
-            whitelist(reads_for_mode(samples_ch, DEDUPPAIRED).collate( 1 ))
-            extract_fq(whitelist.out.wl, reads_for_mode(samples_ch, DEDUPPAIRED).collate( 1 ))
-        }
-    }else{
-        if (DEDUPPAIRED == 'paired'){
-            whitelist(reads_for_mode(collection, DEDUPPAIRED).collate(2))
-            extract_fq(whitelist.out.wl, reads_for_mode(collection, DEDUPPAIRED).collate( 2 ))
-        } else{
-            whitelist(reads_for_mode(collection, DEDUPPAIRED).collate( 1 ))
-            extract_fq(whitelist.out.wl, reads_for_mode(collection, DEDUPPAIRED).collate( 1 ))
-        }
+    reads = reads_for_mode(PREDEDUP == 'enabled' ? samples_ch : collection, DEDUPPAIRED).collate(DEDUPPAIRED == 'paired' ? 2 : 1)
+        .map{ rds -> tuple(sample_stem(sort_reads(rds)[0], ''), rds) }
+    if (WHITELISTPARAMS == ''){
+        extract_fq(reads.map{ name, rds -> tuple(name, [], rds) })
+    } else{
+        // the tasks end in any order, the name joins the whitelist and the reads of a sample
+        whitelist(reads)
+        extract_fq(whitelist.out.wl.join(reads))
     }
 
     emit:    

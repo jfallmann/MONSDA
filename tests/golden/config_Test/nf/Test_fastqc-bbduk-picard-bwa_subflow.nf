@@ -105,6 +105,11 @@ def file_stem(f){
 def trim_stem(f){
     return params.gPREDEDUP == 'enabled' ? file_stem(f).replaceFirst(/_dedup$/, '') : file_stem(f)
 }
+def sample_stem(f, step){
+    def name = file_stem(f)
+    if (step != '' && name.endsWith(step)) name = name.substring(0, name.size() - step.size())
+    return params.gPAIRED in ['paired', 'singlecell'] ? name.replaceFirst(/_R1$/, '') : name
+}
 def unsorted_stem(f){
     return file_stem(f).replaceFirst(/^(.*)_mapped_sorted/, '$1')
 }
@@ -457,7 +462,7 @@ process bwa_mapping{
         rds = sort_reads(reads[1..2])
         r1 = rds[0]
         r2 = rds[1]
-        fn = file_stem(r1).replaceAll(/_R1_trimmed$/,"")
+        fn = sample_stem(r1, '_trimmed')
         pf = fn+"_mapped.sam.gz"
         uf1 = fn+"_R1_unmapped.fastq.gz"
         uf2 = fn+"_R2_unmapped.fastq.gz"
@@ -467,7 +472,7 @@ process bwa_mapping{
         """
     }else{
         read = reads[1]
-        fn = file_stem(reads[1]).replaceAll(/_trimmed$/,"")
+        fn = sample_stem(reads[1], '_trimmed')
         pf = fn+"_mapped.sam.gz"
         uf = fn+"_unmapped.fastq.gz"
         lf = "bwa_"+fn+".log"
