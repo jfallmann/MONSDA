@@ -36,6 +36,17 @@ for read, out in (("--stdin", "--stdout"), ("--read2-in", "--read2-out")):
     if read in args:
         shutil.copy(args[read], args[out])
 """,
+    # the read group is the one of the sample
+    "picard": """#!/usr/bin/env python3
+import sys
+args = dict(zip(sys.argv[2:], sys.argv[3:]))
+with open(args["--OUTPUT"], "w") as out:
+    if "--RGSM" in args:
+        print("@RG", "ID:" + args["--RGID"], "SM:" + args["--RGSM"], sep="\\t", file=out)
+    out.write(open(args["--INPUT"]).read())
+if "--METRICS_FILE" in args:
+    open(args["--METRICS_FILE"], "w").close()
+""",
     "bowtie2-build": '#!/usr/bin/env bash\ntouch "${@: -1}.1.bt2"\n',
     "bowtie2": """#!/usr/bin/env python3
 import gzip, sys
@@ -97,8 +108,8 @@ def _left(root):
 
 
 @pytest.mark.engine
-@pytest.mark.parametrize("sequencing", ["paired", "single"])
-def test_both_engines_keep_the_whole_name(root, sequencing, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("sequencing,dedup", [("paired", "umitools"), ("single", "picard")])
+def test_both_engines_keep_the_whole_name(root, sequencing, dedup, monkeypatch):  # noqa: F811
     bindir = root / "bin"
     bindir.mkdir()
     for name, text in STUBS.items():
@@ -110,8 +121,8 @@ def test_both_engines_keep_the_whole_name(root, sequencing, monkeypatch):  # noq
         top.mkdir()
         monkeypatch.chdir(top)
         commands = _commands(
-            top, engine, "QC,TRIMMING,DEDUP,MAPPING,COUNTING,TRACKS", "fastqc", "umitools", sequencing, samples=list(SAMPLES),
-            BINS=str(REPO / "scripts"), DEDUP={**_step("umitools", EXTRACT="--extract-method=string", DEDUP=""), "TOOLS": {"umitools": "umi_tools"}},
+            top, engine, "QC,TRIMMING,DEDUP,MAPPING,COUNTING,TRACKS", "fastqc", dedup, sequencing, samples=list(SAMPLES), BINS=str(REPO / "scripts"),
+            DEDUP={**_step(dedup, EXTRACT="--extract-method=string", DEDUP=""), "TOOLS": {dedup: {"umitools": "umi_tools"}.get(dedup, dedup)}},
             TRACKS=_step("ucsc", UCSC=""),
             COUNTING={**_step("countreads", QUANT=""), "TOOLS": {"countreads": "featureCounts"}, "FEATURES": {"gene": "gene_id"}})
         for sample, reads in SAMPLES.items():
