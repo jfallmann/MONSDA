@@ -3,6 +3,7 @@ import gzip
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -141,7 +142,8 @@ def _nf(tmp_path, stranded, paired, memory=None, meta=None, work='work'):
         meta = {x: {'options': track_options(config, f'combo/{x}'), 'done': track_done_flag(config, f'combo/{x}')}
                 for x in ('sample', 'empty')}
     header = (WORKFLOWS / 'header.nf').read_text()
-    helpers = header[header.index('//Post-processing sub-workflows run once'):header.index('//Params from CL')]
+    helpers = re.search(r'^def file_stem\(.*?^\}\n', header, re.S | re.M).group(0) + header[
+        header.index('//Post-processing sub-workflows run once'):header.index('//Params from CL')]
     prefix = (
         'def get_always(key) {\n    return params.containsKey(key) ? params[key] : null\n}\n'
         + helpers +
