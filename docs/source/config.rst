@@ -103,6 +103,13 @@ The checks of single steps are described with the step (:ref:`config-sets`, :ref
   Blanks and empty entries, for example of a comma at the end, are no names. A step from 'QC' on
   without a section of its name, for example because the section is misspelled, stops MONSDA as
   well, and so does a postprocessing step whose section has an entry for no condition.
+* A sample in ``SAMPLES`` without a file in ``FASTQ`` stops a run, with ``Config invalid: SAMPLES in
+  SETTINGS lists samples without a file in FASTQ: <condition>/<sample> (read by <steps>), ...``. For
+  paired-end and single-cell data both files are needed, a missing one is listed with its end,
+  ``<sample>_R2``. The check comes after FETCH, BASECALL and DEMUX and before every other step. With
+  ``--save`` and in a dry run it is a ``WARNING``, and it is left out as long as FETCH, BASECALL or
+  DEMUX have files to write. Not checked are conditions without an entry in any step, and samples of
+  postprocessing steps that all list them in ``EXCLUDE``.
 * ``POSTDE`` at the top level of the config, its place up to 1.5, stops MONSDA, in a run and with
   ``--save``, with ``DE.POSTDE config invalid: POSTDE at the top level of the config is not read,
   ...``. The block belongs to ``DE.POSTDE``, with the settings in the block itself.

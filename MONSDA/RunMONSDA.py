@@ -188,6 +188,10 @@ def parseargs():
 CONTAINER_BINS = "/opt/MONSDA/scripts"
 
 
+# options of Snakemake and Nextflow with which no job of a step runs
+_NO_JOB_OPTIONS = {"-n", "-np", "--dry-run", "--dryrun", "--conda-create-envs-only", "-preview"}
+
+
 def _engine_options(optionalargs) -> dict:
     """{option: its values} of what is handed on to the engine, as '-option value' or '-option=value'"""
     ret, option = dict(), None
@@ -244,10 +248,45 @@ def _fastq_available() -> bool:
     FETCH, BASECALL and DEMUX write the FASTQ files, before those steps have
     run (e.g. with --save) there are none.
     """
-    for root, _dirs, files in os.walk("FASTQ"):
+    for root, _dirs, files in os.walk("FASTQ", followlinks=True):
         if any(name.endswith(".fastq.gz") for name in files):
             return True
     return False
+
+
+def _runs_no_step(save, optionalargs) -> bool:
+    """True with --save and if the engine is told to run no job (dry run, environments only)"""
+    return bool(save) or not _NO_JOB_OPTIONS.isdisjoint(_engine_options(optionalargs))
+
+
+def _reads_to_come(config, save) -> bool:
+    """True with --save if FETCH, BASECALL or DEMUX has files left to write: FASTQ says nothing yet."""
+    return bool(save) and bool(mw.pending_samples(config))
+
+
+def _check_samples_without_reads(config, save=None) -> None:
+    """Stop before the steps run if a sample of SETTINGS has no FASTQ file, with --save a warning.
+
+    The steps take the samples that have files, one without would be missing in all results.
+    Called once FETCH, BASECALL and DEMUX have run, before lanes are merged and the samples are
+    collected. save is also true for a dry run (_runs_no_step).
+    """
+    if not _fastq_available() or _reads_to_come(config, save):
+        return
+    missing = mp.samples_without_reads(config)
+    if not missing:
+        return
+    text = (
+        "Config invalid: SAMPLES in SETTINGS lists samples without a file in FASTQ: "
+        + ", ".join(f"{x} (read by {', '.join(steps)})" for x, steps in missing.items())
+        + ". The files of a sample are FASTQ/<condition>/<sample>.fastq.gz, for paired-end and"
+        + " single-cell data <sample>_R1.fastq.gz and <sample>_R2.fastq.gz. Check the names and"
+        + " the files, or take the samples out of SAMPLES and their entries out of GROUPS."
+    )
+    if not save:
+        log.error(f"{scriptname}: {text}")
+        sys.exit(text)
+    log.warning(f"{scriptname}: {text} A run stops here, the workflows of this call do not contain the samples.")
 
 
 def _check_de_peak_samples(config, postprocess) -> None:
@@ -271,13 +310,12 @@ def _check_peak_samples(config, postprocess, save=None) -> None:
     The check at startup resolved the controls with the samples SETTINGS lists. A PEAKS
     run works on the samples that have FASTQ files, and a control without them stops its
     sub-workflow, after the mapping. Called once FETCH, BASECALL and DEMUX have run. With
-    --save they have not: if one of them is part of the run, the files in place say
+    --save they have not: if one of them has files left to write, the files in place say
     nothing yet and the check is left to the PEAKS step.
     """
     if "PEAKS" not in (postprocess or []) or not _fastq_available():
         return
-    workflows = [x.strip() for x in str(config.get("WORKFLOWS", "")).split(",")]
-    if save and any(x in workflows and config.get(x) for x in ("FETCH", "BASECALL", "DEMUX")):
+    if _reads_to_come(config, save):
         return
     try:
         mp.check_peak_samples(config)
@@ -491,6 +529,7 @@ def run_snakemake(
             optionalargs = [
                 x for x in optionalargs if x != "--apptainer-create-envs-only"
             ]
+        no_step = pull_apptainer_only or _runs_no_step(save, optionalargs)
         if container:
             config["BINS"] = CONTAINER_BINS
         elif useconda:
@@ -634,6 +673,7 @@ def run_snakemake(
         """
         mu.makeoutdir("TMP")
         if _fastq_steps(preprocess, subworkflows, postprocess):
+            _check_samples_without_reads(config, no_step)
             merged_lane_fastqs = mp.prepare_lane_split_fastqs(config)
             if merged_lane_fastqs:
                 log.info(
@@ -646,7 +686,7 @@ def run_snakemake(
             log.info(logid + "Only table based steps configured, no FASTQ samples needed")
             SAMPLES = []
         log.info(logid + "SAMPLES: " + str(SAMPLES))
-        _check_peak_samples(config, postprocess, save)
+        _check_peak_samples(config, postprocess, no_step)
         _check_de_peak_samples(config, postprocess)
 
         if preprocess:
@@ -873,6 +913,7 @@ def run_nextflow(
         argslist = list()
         config = mu.link_bgz_to_gz(mu.without_comments(load_configfile(configfile)))
         options = _engine_options(optionalargs)
+        no_step = _runs_no_step(save, optionalargs)
         if _runs_in_container(options):
             config["BINS"] = CONTAINER_BINS
         elif useconda and not any(x in options for x in ("-with-conda", "-without-conda")):
@@ -1003,6 +1044,7 @@ def run_nextflow(
         """
         mu.makeoutdir("TMP")
         if _fastq_steps(preprocess, subworkflows, postprocess):
+            _check_samples_without_reads(config, no_step)
             merged_lane_fastqs = mp.prepare_lane_split_fastqs(config)
             if merged_lane_fastqs:
                 log.info(
@@ -1015,7 +1057,7 @@ def run_nextflow(
             log.info(logid + "Only table based steps configured, no FASTQ samples needed")
             SAMPLES = []
         log.info(logid + "SAMPLES: " + str(SAMPLES))
-        _check_peak_samples(config, postprocess, save)
+        _check_peak_samples(config, postprocess, no_step)
         _check_de_peak_samples(config, postprocess)
         conditions = mp.get_conditions(config)
         log.info(logid + "CONDITIONS: " + str(conditions))

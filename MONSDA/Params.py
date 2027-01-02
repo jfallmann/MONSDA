@@ -1115,6 +1115,12 @@ def get_condition_samples(config: dict, conditions: list, subwork: str = None) -
     return ret
 
 
+def _mates(config: dict, search) -> set:
+    """the reads every sample of a condition has files of, empty for single-end data"""
+    sequencing = str(mu.sub_dict(config["SETTINGS"], search).get("SEQUENCING") or "")
+    return {1, 2} if sequencing.split(",")[0] in ("paired", "singlecell") else set()
+
+
 @check_run
 def check_samples(config: dict) -> bool:
     """Check if all samples are available in FASTQ folder, with both reads if they have two
@@ -1142,11 +1148,49 @@ def check_samples(config: dict) -> bool:
         for path, sample in matched.items():
             if os.path.exists(path) and os.path.getsize(path):
                 found[sample].add(_parse_fastq_name(path, sample).read)
-        sequencing = str(mu.sub_dict(config["SETTINGS"], search).get("SEQUENCING") or "")
-        mates = {1, 2} if sequencing.split(",")[0] in ("paired", "singlecell") else set()
+        mates = _mates(config, search)
         if any(not found[sample] or not mates <= found[sample] for sample in samples):
             return False
     return True
+
+
+def samples_without_reads(config: dict) -> dict:
+    """Samples of SETTINGS that have no FASTQ file, which every step leaves out
+
+    Parameters
+    ----------
+    config : dict
+        config json file parsed by snakemake.common.configfile
+
+    Returns
+    -------
+    dict
+        sample with its condition path -> steps of WORKFLOWS with an entry for its condition
+        that would read it. A sample that lacks one file of a pair is listed with the end of
+        this file (_R1 or _R2)
+    """
+    steps = [x for x in SUB_STEPS + POST_STEPS if x in workflow_steps(config)]
+    cache, missing = {}, {}
+    for search in sequencing_keysets(config):
+        entries = [x for x in steps if _step_has_entry(config, x, search)]
+        if not entries:
+            continue
+        try:
+            samples, matched = _discover_condition(search, config, None, cache)
+        except ValueError:  # files of other samples only
+            samples, matched = _configured_samples(search, config), {}
+        mates = _mates(config, search)
+        for sample in samples:
+            name = os.sep.join([*search, sample])
+            found = {_parse_fastq_name(x, sample).read for x in matched if matched[x] == sample}
+            # only the steps that work across conditions read EXCLUDE
+            readers = [x for x in entries if x in SUB_STEPS or not _excluded(config, x, sample, name)]
+            # without a read in its name the file is the sample itself, as with a_R1 in SAMPLES
+            if not readers or None in found or found and mates <= found:
+                continue
+            for lost in [f"{name}_R{x}" for x in sorted(mates - found)] if mates & found else [name]:
+                missing[lost] = readers
+    return missing
 
 
 @check_run
