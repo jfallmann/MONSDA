@@ -67,7 +67,7 @@ process simpleaf_quant{
     rs = sort_reads(reads[1..2])
     r1 = rs[0]
     r2 = rs[1]
-    fn = file(r1).getSimpleName().replaceAll(/\Q_R1_trimmed\E/,"")
+    fn = sample_stem(r1, '_trimmed')
     qd = fn+"_afquant"
     lf = "simpleaf_"+fn+".log"
     """

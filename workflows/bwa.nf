@@ -94,7 +94,7 @@ process bwa_mapping{
         rds = sort_reads(reads[1..2])
         r1 = rds[0]
         r2 = rds[1]
-        fn = file(r1).getSimpleName().replaceAll(/_R1(_dedup)?_trimmed$/,"")
+        fn = sample_stem(r1, '_trimmed')
         pf = fn+"_mapped.sam.gz"
         uf1 = fn+"_R1_unmapped.fastq.gz"
         uf2 = fn+"_R2_unmapped.fastq.gz"
@@ -104,7 +104,7 @@ process bwa_mapping{
         """
     }else{
         read = reads[1]
-        fn = file(reads[1]).getSimpleName().replaceAll(/(_dedup)?_trimmed$/,"")
+        fn = sample_stem(reads[1], '_trimmed')
         pf = fn+"_mapped.sam.gz"
         uf = fn+"_unmapped.fastq.gz"
         lf = "bwa_"+fn+".log"

@@ -30,8 +30,8 @@ process dedup_bam{
     script:
     bams = todedup[0]
     bais = todedup[1]
-    outf = bams.getSimpleName()+"_dedup.bam"
-    outl = bams.getSimpleName()+"_dedup.log"
+    outf = file_stem(bams)+"_dedup.bam"
+    outl = file_stem(bams)+"_dedup.log"
     if (DEDUPPAIRED == 'paired'){
         """
             mkdir tmp && $DEDUPBIN dedup $DEDUPPARAMS --temp-dir tmp --log=$outl --paired --stdin=$bams --stdout=$outf && samtools index $outf >> $outl

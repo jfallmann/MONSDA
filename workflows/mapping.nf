@@ -18,7 +18,7 @@ process sortsam{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".sam.gz") > 0)     "MAPPED/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.sam.gz"
+        if (filename.indexOf(".sam.gz") > 0)     "MAPPED/${COMBO}/${CONDITION}/${filename}"
         else null
     }
 
@@ -29,7 +29,7 @@ process sortsam{
     path "*_mapped_sorted.sam.gz", includeInputs:false, emit: sam
 
     script:
-    fn = file(map[0]).getSimpleName()
+    fn = file_stem(map[0])
     sorted = fn+'_sorted.sam.gz'
     //No Maxthread in nextflow 
     def sortmem = get_sortmem(task.memory)
@@ -48,9 +48,9 @@ process sam2bam{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.endsWith(".bam"))       "MAPPED/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.bam"
-        else if (filename.indexOf(".bai") > 0)  "MAPPED/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.bam.bai"
-        else if (filename.indexOf(".log") > 0)  "LOGS/${COMBO}/${CONDITION}/MAPPING/samtools/${file(filename).getSimpleName()}.log"
+        if (filename.endsWith(".bam"))       "MAPPED/${COMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf(".bai") > 0)  "MAPPED/${COMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf(".log") > 0)  "LOGS/${COMBO}/${CONDITION}/MAPPING/samtools/${filename}"
         else null
     }
 
@@ -63,7 +63,7 @@ process sam2bam{
     path "*.log", emit: logs
 
     script:
-    fn = file(sam[0]).getSimpleName()
+    fn = file_stem(sam[0])
     bam = fn+".bam"
     """
     set -o pipefail; zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> sam2bam.log
@@ -80,8 +80,8 @@ process uniqsam{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("unique.sam.gz") > 0)   "MAPPED/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.sam.gz"
-        else if (filename.indexOf(".log") > 0)       "LOGS/${COMBO}/${CONDITION}/MAPPING/samtools/${file(filename).getSimpleName()}.log"
+        if (filename.indexOf("unique.sam.gz") > 0)   "MAPPED/${COMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf(".log") > 0)       "LOGS/${COMBO}/${CONDITION}/MAPPING/samtools/${filename}"
         else null
     }
 
@@ -93,7 +93,7 @@ process uniqsam{
     path "*.log", emit: logs
 
     script:
-    fn = file(sam[0]).getSimpleName()
+    fn = file_stem(sam[0])
     uniq = fn+'_unique.sam.gz'
     // The script picks the filter for unique reads by mapper (bwa, minimap, bowtie2, NH:i:1
     // for all others) and gets its name, {params.mapper} of the Snakemake rule; the staged
@@ -114,9 +114,9 @@ process sam2bamuniq{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.endsWith(".bam"))       "MAPPED/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.bam"
-        else if (filename.indexOf(".bai") > 0)  "MAPPED/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.bam.bai"
-        else if (filename.indexOf(".log") > 0)  "LOGS/${COMBO}/${CONDITION}/MAPPING/samtools/${file(filename).getSimpleName()}.log"
+        if (filename.endsWith(".bam"))       "MAPPED/${COMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf(".bai") > 0)  "MAPPED/${COMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf(".log") > 0)  "LOGS/${COMBO}/${CONDITION}/MAPPING/samtools/${filename}"
         else null
     }
 
@@ -129,7 +129,7 @@ process sam2bamuniq{
     path "*.log", emit: logs
 
     script:
-    fn = file(sam[0]).getSimpleName()
+    fn = file_stem(sam[0])
     bam = fn+'.bam'
     """
     set -o pipefail; zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> uniquebam.log

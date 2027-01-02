@@ -50,7 +50,7 @@ process alevinfry_quant{
     script:
     t2g = reads[0]
     raddir = reads[1]
-    fn = file(raddir).getSimpleName().replaceAll(/\Q_map\E/,"")
+    fn = file_stem(raddir).replaceAll(/_map$/,"")
     qd = fn+"_afquant"
     lf = "alevinfry_"+fn+".log"
     """

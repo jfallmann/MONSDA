@@ -87,19 +87,31 @@ def reads_for_mode(reads, mode){
     if (mode == 'paired' || !(params.gPAIRED in ['paired', 'singlecell'])) return reads
     return reads.map{ item ->
         def files = (item instanceof Collection) ? item.toList() : [item]
-        def read1 = files.find{ read ->
-            read.toString().contains('_R1.') || read.toString().contains('_R1_')
-        }
+        def read1 = files.find{ read -> file_stem(read) =~ /_R1(_dedup|_trimmed)*$/ }
         if (read1 == null) throw new Exception("reads_for_mode: no R1 found in "+item)
         return read1
     }
 }
 def fastq_patterns(samples, mode){
     return samples.collect{ sample ->
-        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.*fastq.gz"
-        if (params.gPAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.*fastq.gz"
-        return "${workflow.workDir}/../FASTQ/"+sample+".*fastq.gz"
+        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.fastq.gz"
+        if (params.gPAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.fastq.gz"
+        return "${workflow.workDir}/../FASTQ/"+sample+".fastq.gz"
     }
+}
+def file_stem(f){
+    return f.toString().split('/')[-1].replaceFirst(/\.(fastq|sam|bam|log|junction|fa|fasta|fna|gtf|gff|gff3)(\.b?gz)?$/, '')
+}
+def trim_stem(f){
+    return params.gPREDEDUP == 'enabled' ? file_stem(f).replaceFirst(/_dedup$/, '') : file_stem(f)
+}
+def sample_stem(f, step){
+    def name = file_stem(f)
+    if (step != '' && name.endsWith(step)) name = name.substring(0, name.size() - step.size())
+    return params.gPAIRED in ['paired', 'singlecell'] ? name.replaceFirst(/_R1$/, '') : name
+}
+def unsorted_stem(f){
+    return file_stem(f).replaceFirst(/^(.*)_mapped_sorted/, '$1')
 }
 def rep_basename(f){
     return f.toString().split('/')[-1]
@@ -184,8 +196,8 @@ process qc_raw{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("zip") > 0)          "QC/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.zip"
-        else if (filename.indexOf("html") > 0)    "QC/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.html"
+        if (filename.indexOf("zip") > 0)          "QC/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf("html") > 0)    "QC/${params.gCOMBO}/${params.gCONDITION}/${filename}"
         else null
     }
     input:
@@ -212,8 +224,8 @@ process qc_trimmed{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("zip") > 0)          "QC/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.zip"
-        else if (filename.indexOf("html") > 0)    "QC/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.html"
+        if (filename.indexOf("zip") > 0)          "QC/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf("html") > 0)    "QC/${params.gCOMBO}/${params.gCONDITION}/${filename}"
         else null
     }
     input:
@@ -239,8 +251,8 @@ process qc_mapped{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("zip") > 0)          "QC/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.zip"
-        else if (filename.indexOf("html") > 0)    "QC/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.html"
+        if (filename.indexOf("zip") > 0)          "QC/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf("html") > 0)    "QC/${params.gCOMBO}/${params.gCONDITION}/${filename}"
         else null
     }
     input:
@@ -266,8 +278,8 @@ process qc_dedup{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("zip") > 0)          "QC/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.zip"
-        else if (filename.indexOf("html") > 0)    "QC/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.html"
+        if (filename.indexOf("zip") > 0)          "QC/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf("html") > 0)    "QC/${params.gCOMBO}/${params.gCONDITION}/${filename}"
         else null
     }
     input:
@@ -294,9 +306,9 @@ process trim{
     cpus 4
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("_trimmed.fastq.gz") > 0)     "TRIMMED_FASTQ/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName().replaceAll(/_val_\d{1}|_trimmed|_dedup/,"")}_trimmed.fastq.gz"
-        else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName().replaceAll(/.fastq.gz/,"")}_trimming_report.txt"
-        else if (filename.indexOf(".log") >0)              "LOGS/${params.gCOMBO}/${params.gCONDITION}/TRIMMING/bbduk/${file(filename).getSimpleName()}.log"
+        if (filename.indexOf("_trimmed.fastq.gz") > 0)     "TRIMMED_FASTQ/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf(".log") >0)              "LOGS/${params.gCOMBO}/${params.gCONDITION}/TRIMMING/bbduk/${filename}"
         else null
     }
     input:
@@ -309,17 +321,17 @@ process trim{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        o = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
-        p = file(r2).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
-        r = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimming_report.txt"
+        o = trim_stem(r1)+"_trimmed.fastq.gz"
+        p = trim_stem(r2)+"_trimmed.fastq.gz"
+        r = trim_stem(r1)+"_trimming_report.txt"
         """
         ${params.gTRIMBIN} ${params.gTRIMPARAMS} t=${task.cpus} in1=$r1 in2=$r2 out1=$o out2=$p &> $r 
         """
     }
     else{
         r1 = reads instanceof Collection ? reads[0] : reads
-        o = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
-        r = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimming_report.txt"
+        o = trim_stem(r1)+"_trimmed.fastq.gz"
+        r = trim_stem(r1)+"_trimming_report.txt"
         """
         ${params.gTRIMBIN} ${params.gTRIMPARAMS} t=${task.cpus} in=$r1 out=$o &> $r
         """
@@ -354,10 +366,10 @@ process dedup_bam{
         if (filename.endsWith("_dedup.bam"))              "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getName()}"
         else if (filename.indexOf("_dedup.bam.bai") > 0)  "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getName()}"
         else if (filename.indexOf("dedup.log") > 0)       "LOGS/${params.gCOMBO}/${params.gCONDITION}/DEDUP/picard/${file(filename).getName()}"
-        else if (filename.indexOf("metrix.txt") > 0)      "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getName()}"
+        else if (filename.indexOf("metrics.txt") > 0)     "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getName()}"
         else null
     }
-    publishDir "${workflow.workDir}/../LOGS/${params.gCOMBO}/${params.gCONDITION}/DEDUP/picard" , mode: 'copy', pattern: "*_dedup_metrix.txt"
+    publishDir "${workflow.workDir}/../LOGS/${params.gCOMBO}/${params.gCONDITION}/DEDUP/picard" , mode: 'copy', pattern: "*_dedup_metrics.txt"
     input:
     path todedup
     path bami
@@ -365,16 +377,17 @@ process dedup_bam{
     path "*_dedup.bam", emit: bam
     path "*_dedup.bam.bai", emit: bai
     path "*_dedup.log", emit: logs
-    path "*_dedup_metrix.txt", emit: metrics
+    path "*_dedup_metrics.txt", emit: metrics
     script:
     bams = todedup[0]
     bais = todedup[1]
-    outf = bams.getSimpleName()+"_dedup.bam"
-    outl = bams.getSimpleName()+"_dedup.log"
-    outm = bams.getSimpleName()+"_dedup_metrix.txt"
-    rgf = bams.getSimpleName()+"_rg.bam"
+    outf = file_stem(bams)+"_dedup.bam"
+    outl = file_stem(bams)+"_dedup.log"
+    outm = file_stem(bams)+"_dedup_metrics.txt"
+    rgf = file_stem(bams)+"_rg.bam"
+    fn = file_stem(bams).replaceAll(/_mapped_sorted(_unique)?$/,"")
     """
-    set -o pipefail; mkdir -p TMP; : > $outl; if samtools view -H $bams | grep -c '^@RG' >/dev/null; then ln -sf $bams $rgf; else ${params.gDEDUPBIN} ${params.gJAVAPARAMS} AddOrReplaceReadGroups --INPUT $bams --OUTPUT $rgf --RGID ${bams.getSimpleName()} --RGLB MONSDA --RGPL ILLUMINA --RGPU ${bams.getSimpleName()} --RGSM ${bams.getSimpleName()} &>> $outl; fi && ${params.gDEDUPBIN} ${params.gJAVAPARAMS} MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR TMP --INPUT $rgf --OUTPUT $outf --METRICS_FILE $outm ${params.gDEDUPPARAMS} &>> $outl && rm -f $rgf && samtools index $outf &>> $outl
+    set -o pipefail; mkdir -p TMP; : > $outl; if samtools view -H $bams | grep -c '^@RG' >/dev/null; then ln -sf $bams $rgf; else ${params.gDEDUPBIN} ${params.gJAVAPARAMS} AddOrReplaceReadGroups --INPUT $bams --OUTPUT $rgf --RGID $fn --RGLB MONSDA --RGPL ILLUMINA --RGPU $fn --RGSM $fn &>> $outl; fi && ${params.gDEDUPBIN} ${params.gJAVAPARAMS} MarkDuplicates --REMOVE_DUPLICATES true --ASSUME_SORT_ORDER coordinate --TMP_DIR TMP --INPUT $rgf --OUTPUT $outf --METRICS_FILE $outm ${params.gDEDUPPARAMS} &>> $outl && rm -f $rgf && samtools index $outf &>> $outl
     """
 }
 workflow DEDUPBAM{
@@ -449,7 +462,7 @@ process bwa_mapping{
         rds = sort_reads(reads[1..2])
         r1 = rds[0]
         r2 = rds[1]
-        fn = file(r1).getSimpleName().replaceAll(/_R1(_dedup)?_trimmed$/,"")
+        fn = sample_stem(r1, '_trimmed')
         pf = fn+"_mapped.sam.gz"
         uf1 = fn+"_R1_unmapped.fastq.gz"
         uf2 = fn+"_R2_unmapped.fastq.gz"
@@ -459,7 +472,7 @@ process bwa_mapping{
         """
     }else{
         read = reads[1]
-        fn = file(reads[1]).getSimpleName().replaceAll(/(_dedup)?_trimmed$/,"")
+        fn = sample_stem(reads[1], '_trimmed')
         pf = fn+"_mapped.sam.gz"
         uf = fn+"_unmapped.fastq.gz"
         lf = "bwa_"+fn+".log"
@@ -496,7 +509,7 @@ process sortsam{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf(".sam.gz") > 0)     "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.sam.gz"
+        if (filename.indexOf(".sam.gz") > 0)     "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${filename}"
         else null
     }
     input:
@@ -504,7 +517,7 @@ process sortsam{
     output:
     path "*_mapped_sorted.sam.gz", includeInputs:false, emit: sam
     script:
-    fn = file(map[0]).getSimpleName()
+    fn = file_stem(map[0])
     sorted = fn+'_sorted.sam.gz'
     def sortmem = get_sortmem(task.memory)
     """
@@ -519,9 +532,9 @@ process sam2bam{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.endsWith(".bam"))       "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.bam"
-        else if (filename.indexOf(".bai") > 0)  "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.bam.bai"
-        else if (filename.indexOf(".log") > 0)  "LOGS/${params.gCOMBO}/${params.gCONDITION}/MAPPING/samtools/${file(filename).getSimpleName()}.log"
+        if (filename.endsWith(".bam"))       "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf(".bai") > 0)  "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf(".log") > 0)  "LOGS/${params.gCOMBO}/${params.gCONDITION}/MAPPING/samtools/${filename}"
         else null
     }
     input:
@@ -531,7 +544,7 @@ process sam2bam{
     path "*.bai", emit: bai
     path "*.log", emit: logs
     script:
-    fn = file(sam[0]).getSimpleName()
+    fn = file_stem(sam[0])
     bam = fn+".bam"
     """
     set -o pipefail; zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> sam2bam.log
@@ -545,8 +558,8 @@ process uniqsam{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("unique.sam.gz") > 0)   "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.sam.gz"
-        else if (filename.indexOf(".log") > 0)       "LOGS/${params.gCOMBO}/${params.gCONDITION}/MAPPING/samtools/${file(filename).getSimpleName()}.log"
+        if (filename.indexOf("unique.sam.gz") > 0)   "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf(".log") > 0)       "LOGS/${params.gCOMBO}/${params.gCONDITION}/MAPPING/samtools/${filename}"
         else null
     }
     input:
@@ -555,7 +568,7 @@ process uniqsam{
     path "*_unique.sam.gz", includeInputs:false, emit: sam
     path "*.log", emit: logs
     script:
-    fn = file(sam[0]).getSimpleName()
+    fn = file_stem(sam[0])
     uniq = fn+'_unique.sam.gz'
     def mapper = get_always('MAPPINGENV') ?: ''
     """
@@ -570,9 +583,9 @@ process sam2bamuniq{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.endsWith(".bam"))       "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.bam"
-        else if (filename.indexOf(".bai") > 0)  "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.bam.bai"
-        else if (filename.indexOf(".log") > 0)  "LOGS/${params.gCOMBO}/${params.gCONDITION}/MAPPING/samtools/${file(filename).getSimpleName()}.log"
+        if (filename.endsWith(".bam"))       "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf(".bai") > 0)  "MAPPED/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf(".log") > 0)  "LOGS/${params.gCOMBO}/${params.gCONDITION}/MAPPING/samtools/${filename}"
         else null
     }
     input:
@@ -582,7 +595,7 @@ process sam2bamuniq{
     path "*.bai", emit: bai
     path "*.log", emit: logs
     script:
-    fn = file(sam[0]).getSimpleName()
+    fn = file_stem(sam[0])
     bam = fn+'.bam'
     """
     set -o pipefail; zcat $sam | samtools view -bS - | samtools sort -T $fn -o $bam --threads ${task.cpus} && samtools index $bam 2> uniquebam.log
@@ -610,8 +623,8 @@ process mqc{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("zip") > 0)          "QC/Multi/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.zip"
-        else if (filename.indexOf("html") > 0)    "QC/Multi/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getSimpleName()}.html"
+        if (filename.indexOf("zip") > 0)          "QC/Multi/${params.gCOMBO}/${params.gCONDITION}/${filename}"
+        else if (filename.indexOf("html") > 0)    "QC/Multi/${params.gCOMBO}/${params.gCONDITION}/${filename}"
         else "QC/Multi/${params.gCOMBO}/${params.gCONDITION}/${file(filename).getName()}"
     }
     input:

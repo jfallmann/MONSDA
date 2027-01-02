@@ -12,7 +12,7 @@ process extract_fq{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("_dedup.fastq.gz") > 0)      "DEDUP_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName()}.fastq.gz"
+        if (filename.indexOf("_dedup.fastq.gz") > 0)      "DEDUP_FASTQ/${COMBO}/${CONDITION}/${filename}"
         else if (filename.indexOf("log") > 0)             "LOGS/${COMBO}/${CONDITION}/DEDUP/fgumi/extract.log"
         else null
     }
@@ -30,19 +30,19 @@ process extract_fq{
         reads = sort_reads(samples)
         r1 = reads[0]
         r2 = reads[1]
-        sn = reads[0].getSimpleName().replace("_R1","")
+        sn = sample_stem(reads[0], '')
         ubam = sn+"_fgumi_extract.bam"
-        outf = reads[0].getSimpleName()+"_dedup.fastq.gz"
-        outf2 = reads[1].getSimpleName()+"_dedup.fastq.gz"
+        outf = file_stem(reads[0])+"_dedup.fastq.gz"
+        outf2 = file_stem(reads[1])+"_dedup.fastq.gz"
         """
             mkdir -p tmp && $DEDUPBIN extract $EXTRACTPARAMS --inputs $r1 $r2 --sample $sn --library $sn --output $ubam > ex.log 2>&1 && samtools fastq -n -1 $outf -2 $outf2 -0 /dev/null -s /dev/null $ubam >> ex.log 2>&1
         """
     }
     else{
         r1 = samples[0]
-        sn = samples[0].getSimpleName().replace(".fastq.gz","")
+        sn = file_stem(samples[0])
         ubam = sn+"_fgumi_extract.bam"
-        outf = samples[0].getSimpleName()+"_dedup.fastq.gz"
+        outf = file_stem(samples[0])+"_dedup.fastq.gz"
         """
             set -o pipefail; mkdir -p tmp && $DEDUPBIN extract $EXTRACTPARAMS --inputs $r1 --sample $sn --library $sn --output $ubam > ex.log 2>&1 && samtools fastq -n $ubam | gzip -c > $outf && echo done >> ex.log
         """

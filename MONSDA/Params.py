@@ -2265,9 +2265,6 @@ def samplecond(sample: str, config: dict) -> list:
                 if sname in mu.get_from_dict(config["SETTINGS"], tmp)[0].get("SAMPLES"):
                     tmplist.append(r)
         log.debug(logid + "TMPLIST: " + str(tmplist))
-        paired = checkpaired([s], config)
-        if any(p in paired for p in ["paired", "singlecell"]):
-            s = re.sub(r"_[r|R|][1|2]\.", "", s)
         ret.append(os.sep.join([*tmplist, os.path.basename(s)]))
     log.debug(logid + "RETURN: " + str(ret))
     return ret

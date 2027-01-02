@@ -76,7 +76,7 @@ process oarfish_quant{
     anno = fls[0]
     genomefa = fls[1]
     bam = fls[2]
-    fn = file(bam).getSimpleName().replaceAll(/\Q_mapped_sorted\E/,"")
+    fn = unsorted_stem(bam)
     lf = "oarfish_"+fn+".log"
     oz = fn+"/quant.sf.gz"
     ol = fn+"_counts.gz"

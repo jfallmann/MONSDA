@@ -32,8 +32,8 @@ process dedup_bam{
     script:
     bams = todedup[0]
     bais = todedup[1]
-    outf = bams.getSimpleName()+"_dedup.bam"
-    outl = bams.getSimpleName()+"_dedup.log"
+    outf = file_stem(bams)+"_dedup.bam"
+    outl = file_stem(bams)+"_dedup.log"
     if (DEDUPPAIRED == 'paired'){
         """
             mkdir -p TMP && $DEDUPBIN bam -i $bams -o TMP/dedup.unsorted.bam --paired $DEDUPPARAMS > $outl 2>&1 && samtools sort -@ ${task.cpus} -o $outf TMP/dedup.unsorted.bam >> $outl 2>&1 && samtools index $outf >> $outl 2>&1

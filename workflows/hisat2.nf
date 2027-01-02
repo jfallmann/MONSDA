@@ -71,7 +71,7 @@ process hisat2_mapping{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf("_unmapped.fastq.gz") > 0)     "UNMAPPED/${COMBO}/${CONDITION}/"+"${file(filename).getName()}"
-        else if (filename.indexOf(".summary") >0)            "MAPPED/${COMBO}/${CONDITION}/"+"${filename.replaceAll(/trimmed./,"")}"
+        else if (filename.indexOf(".summary") >0)            "MAPPED/${COMBO}/${CONDITION}/"+"${filename}"
         else if (filename.indexOf(".log") >0)               "LOGS/${COMBO}/${CONDITION}/MAPPING/hisat2/${file(filename).getName()}"
         else null
     }
@@ -106,7 +106,7 @@ process hisat2_mapping{
 
         r1 = rds[0]
         r2 = rds[1]
-        fn = file(r1).getSimpleName().replaceAll(/_R1(_dedup)?_trimmed$/,"")
+        fn = sample_stem(r1, '_trimmed')
         pf = fn+"_mapped.sam"
         ufo = fn+"_R1_unmapped.fastq.gz"
         uft = fn+"_R2_unmapped.fastq.gz"
@@ -123,7 +123,7 @@ process hisat2_mapping{
             stranded = ''
         }
         read = reads[1]
-        fn = file(reads[1]).getSimpleName().replaceAll(/(_dedup)?_trimmed$/,"")
+        fn = sample_stem(reads[1], '_trimmed')
         pf = fn+"_mapped.sam"
         uf = fn+"_unmapped.fastq.gz"
         lf = "hisat2_"+fn+".log"

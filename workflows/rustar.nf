@@ -97,7 +97,7 @@ process rustar_mapping{
         r1 = rds[0]
         r2 = rds[1]
         a = "Trimming_report.txt"
-        fn = file(r1).getSimpleName().replaceAll(/_R1(_dedup)?_trimmed$/,"")
+        fn = sample_stem(r1, '_trimmed')
         of = fn+'.Aligned.out.sam'
         gf = of.replaceAll(/\Q.Aligned.out.sam\E/,"_mapped.sam.gz")
         """
@@ -107,7 +107,7 @@ process rustar_mapping{
     else{
         if (MAPPINGPAIRED != 'singlecell'){
             read = reads[1]
-            fn = file(reads[1]).getSimpleName().replaceAll(/(_dedup)?_trimmed$/,"")+"."
+            fn = sample_stem(reads[1], '_trimmed')+"."
             of = fn+'Aligned.out.sam'
             gf = of.replaceAll(/\Q.Aligned.out.sam\E/,"_mapped.sam.gz")
             """
@@ -124,8 +124,8 @@ process rustar_mapping{
             }
             rds = sort_reads(reads[1..2])
             r1 = rds[0]
-            fn = file(r1).getSimpleName().replaceAll(/_R1(_dedup)?_trimmed$/,"")
-            r2 = "${workflow.workDir}/../FASTQ/${CONDITION}/"+file(rds[1]).getSimpleName().replaceAll(/\QR2_trimmed\E/,"R2.fastq.gz")
+            fn = sample_stem(r1, '_trimmed')
+            r2 = "${workflow.workDir}/../FASTQ/${CONDITION}/"+file_stem(rds[1]).replaceAll(/\QR2_trimmed\E/,"R2.fastq.gz")
             if (MAPPARAMS.contains('--soloBarcodeMate 1')){
                 t = r2
                 r2 = r1

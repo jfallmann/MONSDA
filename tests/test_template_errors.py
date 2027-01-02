@@ -173,9 +173,9 @@ def _nf_mapping():
     sort_reads = header[header.index("def sort_reads("):]
     return nf_paramize(
         "def get_always(parameter){\n    return params.containsKey(parameter) ? params[parameter] : null\n}\n"
-        "THREADS = 1\nCOMBO = 'map'\nCONDITION = 'A'\nMAPPINGPAIRED = 'paired'\n"
+        "THREADS = 1\nCOMBO = 'map'\nCONDITION = 'A'\nPAIRED = 'paired'\nMAPPINGPAIRED = 'paired'\n"
         + sort_reads[:sort_reads.index("\n}\n") + 3]
-        + re.search(r"^def get_sortmem\(.*?^\}\n", header, flags=re.S | re.M).group(0)
+        + "".join(re.search(rf"^def {x}\(.*?^\}}\n", header, flags=re.S | re.M).group(0) for x in ("file_stem", "sample_stem", "get_sortmem"))
         + bwa.split("workflow MAPPING{")[0] + mapping.split("process sam2bam{")[0]
         + "\nworkflow {\n    bwa_mapping(Channel.of([file('idx'), file('s_R1_trimmed.fastq.gz'), "
           "file('s_R2_trimmed.fastq.gz')]))\n    sortsam(bwa_mapping.out.maps)\n}\n")

@@ -29,8 +29,8 @@ process dedup_bam{
 
     script:
     bams = mapped_bam
-    outf = bams.getSimpleName()+"_dedup.bam"
-    outl = bams.getSimpleName()+"_dedup.log"
+    outf = file_stem(bams)+"_dedup.bam"
+    outl = file_stem(bams)+"_dedup.log"
     """
     set -o pipefail
     mkdir -p TMP
@@ -56,22 +56,11 @@ workflow DEDUPBAM{
 
     main:
     mapped_ch = map.concat(mapu).map { b ->
-        def n = file(b).getName()
-        def key = n
-            .replaceFirst(/_mapped_sorted_unique\.bam$/, '')
-            .replaceFirst(/_mapped_sorted\.bam$/, '')
-            .replaceFirst(/_R1_dedup_trimmed$/, '')
-            .replaceFirst(/_dedup_trimmed$/, '')
-            .replaceFirst(/_R1_trimmed$/, '')
-            .replaceFirst(/_trimmed$/, '')
+        def key = file(b).getName().replaceFirst(/_mapped_sorted(_unique)?\.bam$/, '')
         tuple(key, b)
     }
     ubam_ch = ubam.map { u ->
-        def n = file(u).getName()
-        def key = n
-            .replaceFirst(/_fgumi_extract\.bam$/, '')
-            .replaceFirst(/_extracted\.bam$/, '')
-            .replaceFirst(/_R[12]$/, '')
+        def key = file(u).getName().replaceFirst(/_fgumi_extract\.bam$/, '')
         tuple(key, u)
     }
     paired_ch = mapped_ch.combine(ubam_ch, by: 0).map { key, mb, ub -> tuple(key, mb, ub) }

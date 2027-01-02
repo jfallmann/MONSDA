@@ -13,10 +13,10 @@ process trim{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("_trimmed.fastq.gz") > 0)     "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName().replaceAll(/_val_\d{1}|_trimmed|_dedup/,"")}_trimmed.fastq.gz"
-        else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${file(filename).getSimpleName().replaceAll(/.fastq.gz/,"")}_trimming_report.txt"
+        if (filename.indexOf("_trimmed.fastq.gz") > 0)     "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${filename}"
+        else if (filename.indexOf("report.txt") >0)        "TRIMMED_FASTQ/${COMBO}/${CONDITION}/${filename}"
         else if (filename ==~ /.*_fastp\.(json|html)/)     "TRIMMED_FASTQ/${COMBO}/${CONDITION}/$filename"
-        else if (filename.indexOf(".log") >0)              "LOGS/${COMBO}/${CONDITION}/TRIMMING/fastp/${file(filename).getSimpleName()}.log"
+        else if (filename.indexOf(".log") >0)              "LOGS/${COMBO}/${CONDITION}/TRIMMING/fastp/${filename}"
         else null
     }
 
@@ -32,19 +32,19 @@ process trim{
         rds = sort_reads(reads)
         r1 = rds[0]
         r2 = rds[1]
-        o = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
-        p = file(r2).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
-        r = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimming_report.txt"
-        j = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/_R1$/,"")+"_fastp"
+        o = trim_stem(r1)+"_trimmed.fastq.gz"
+        p = trim_stem(r2)+"_trimmed.fastq.gz"
+        r = trim_stem(r1)+"_trimming_report.txt"
+        j = trim_stem(r1).replaceAll(/_R1$/,"")+"_fastp"
         """
         $TRIMBIN $TRIMPARAMS --thread ${task.cpus} --in1 $r1 --in2 $r2 --out1 $o --out2 $p --json ${j}.json --html ${j}.html &> $r 
         """
     }
     else{
         r1 = reads instanceof Collection ? reads[0] : reads
-        o = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimmed.fastq.gz"
-        r = file(r1).getSimpleName().replaceAll(/_dedup/,"").replaceAll(/.fastq.gz/,"")+"_trimming_report.txt"
-        j = file(r1).getSimpleName().replaceAll(/_dedup/,"")+"_fastp"
+        o = trim_stem(r1)+"_trimmed.fastq.gz"
+        r = trim_stem(r1)+"_trimming_report.txt"
+        j = trim_stem(r1)+"_fastp"
         """
         $TRIMBIN $TRIMPARAMS --thread ${task.cpus} -i $r1 -o $o --json ${j}.json --html ${j}.html &> $r
         """

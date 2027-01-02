@@ -26,20 +26,44 @@ def reads_for_mode(reads, mode){
     if (mode == 'paired' || !(PAIRED in ['paired', 'singlecell'])) return reads
     return reads.map{ item ->
         def files = (item instanceof Collection) ? item.toList() : [item]
-        def read1 = files.find{ read ->
-            read.toString().contains('_R1.') || read.toString().contains('_R1_')
-        }
+        def read1 = files.find{ read -> file_stem(read) =~ /_R1(_dedup|_trimmed)*$/ }
         if (read1 == null) throw new Exception("reads_for_mode: no R1 found in "+item)
         return read1
     }
 }
 
+//The whole name up to the ending: a glob behind it would also match the sample 'x.1' for 'x'
 def fastq_patterns(samples, mode){
     return samples.collect{ sample ->
-        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.*fastq.gz"
-        if (PAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.*fastq.gz"
-        return "${workflow.workDir}/../FASTQ/"+sample+".*fastq.gz"
+        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.fastq.gz"
+        if (PAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.fastq.gz"
+        return "${workflow.workDir}/../FASTQ/"+sample+".fastq.gz"
     }
+}
+
+//Name of a file without its directory and the ending of its format. The simple name Nextflow has
+//for a file ends at the first dot, and the name of a sample can have one.
+def file_stem(f){
+    return f.toString().split('/')[-1].replaceFirst(/\.(fastq|sam|bam|log|junction|fa|fasta|fna|gtf|gff|gff3)(\.b?gz)?$/, '')
+}
+
+//The name a trimming tool builds its files from: '_dedup' behind the name of a sample is
+//from the extraction of UMIs, without one it belongs to the name
+def trim_stem(f){
+    return PREDEDUP == 'enabled' ? file_stem(f).replaceFirst(/_dedup$/, '') : file_stem(f)
+}
+
+//Name of the sample of a FASTQ file, without the ending of the step that wrote it. A step can read
+//only the first of two reads, '_R1' belongs to the name of the sample if the data have one read.
+def sample_stem(f, step){
+    def name = file_stem(f)
+    if (step != '' && name.endsWith(step)) name = name.substring(0, name.size() - step.size())
+    return PAIRED in ['paired', 'singlecell'] ? name.replaceFirst(/_R1$/, '') : name
+}
+
+//Name of a BAM or count file without the '_mapped_sorted' behind the name of its sample
+def unsorted_stem(f){
+    return file_stem(f).replaceFirst(/^(.*)_mapped_sorted/, '$1')
 }
 
 //build_count_table.py zips the '-r' list positionally with '-c'/'-t'/'-b', so the replicate

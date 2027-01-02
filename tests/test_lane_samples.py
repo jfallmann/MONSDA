@@ -1462,7 +1462,7 @@ out=.; prev=""
 for f in "$@"; do
   case "$prev" in -o|--outdir) out=$f;; esac
   case "$f" in
-    *.fastq.gz) b="$out/$(basename "$f" .fastq.gz)_fastqc"; mkdir "$b"; echo zip > "$b.zip"; echo html > "$b.html"
+    *.fastq.gz|*.bam) b=$(basename "$f" .bam); b="$out/${b%.fastq.gz}_fastqc"; mkdir "$b"; echo zip > "$b.zip"; echo html > "$b.html"
       printf '>>Basic Statistics\\tPASS\\n' > "$b/fastqc_data.txt";;
   esac
   prev="$f"

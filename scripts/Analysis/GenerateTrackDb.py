@@ -55,6 +55,7 @@ import gzip
 import string
 import argparse
 import random
+import re
 import traceback as tb
 import inspect
 import logging
@@ -290,23 +291,22 @@ def main(
         idx = 1
 
         for content in bigwigs:
-            bw = content
-            sample = os.path.split(bw)[1].split(".")[0]
+            # "bigwig<TAB>name": the name is used for the track and its short label,
+            # for bigwigs with the same file name in several directories
+            bw, _, shortlabel = content.partition("\t")
             colorfw = "128,0,0"  # random_color()
             colorre = "0,128,0"
-            shortlabel = sample
-            longlabel = bw.split(".bw", 2)[0]
-
-            if "\t" in bw:
-                # "bigwig<TAB>name": the name is used for the track and its short label,
-                # for bigwigs with the same file name in several directories
-                bw, sample = content.split("\t", 2)
-                shortlabel = sample
+            longlabel = re.sub(r"\.bw$", "", bw)
+            reverse = longlabel.endswith(".re")
+            if not shortlabel:
+                shortlabel = re.sub(r"\.(fw|re)$", "", os.path.basename(longlabel))
+            # a track is named with letters, digits and "_"
+            sample = re.sub(r"[^A-Za-z0-9_]", "_", shortlabel)
 
             bwurl = url.rstrip("/") + "/" + bw if url else bw
 
             if header:
-                if not splitbw and ".re" in longlabel:
+                if not splitbw and reverse:
                     content = "\n".join(
                         [
                             "track " + sample + "_re",
@@ -319,7 +319,7 @@ def main(
                             "color {5}",
                         ]
                     ).format(bw, url, shortlabel, longlabel, sample, colorre)
-                elif not splitbw and not ".re" in longlabel:
+                elif not splitbw:
                     head = "\n".join(
                         [
                             "# TrackDb_generated_by_GenerateTrackDb.txt",
@@ -356,7 +356,7 @@ def main(
                         ]
                     ).format(bw, url, shortlabel, longlabel, sample, colorfw)
             else:
-                if not splitbw and ".re" in longlabel:
+                if not splitbw and reverse:
                     content = "\n".join(
                         [
                             "track " + sample + "_re" + str(idx),
@@ -383,9 +383,9 @@ def main(
 
             idx += 1
 
-            if splitbw and ".re" in longlabel:
+            if splitbw and reverse:
                 retracks.append(content)
-            elif ".re" in longlabel:
+            elif reverse:
                 fwtracks.append(content)
             else:
                 fwtracks.append(head + "\n\n" + content)

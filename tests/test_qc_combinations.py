@@ -46,21 +46,22 @@ def _step(tool, **options):
     return {"TOOLS": {tool: tool}, "Test": {tool: {"OPTIONS": options}}}
 
 
-def _commands(root, engine, steps, qc, dedup, sequencing, trimming="cutadapt", trim=""):
+def _commands(root, engine, steps, qc, dedup, sequencing, trimming="cutadapt", trim="", samples=("S1", "S2"), **more):
     """The calls MONSDA writes for the steps, for two samples without content."""
     reads = ["_R1", "_R2"] if sequencing == "paired" else [""]
-    for name in [f"FASTQ/Test/{s}{r}.fastq.gz" for s in ("S1", "S2") for r in reads] + ["g.fa.gz", "g.gtf.gz"]:
+    for name in [f"FASTQ/Test/{s}{r}.fastq.gz" for s in samples for r in reads] + ["GENOMES/g.fa.gz", "GENOMES/g.gtf.gz"]:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).touch()
     config = {
         "WORKFLOWS": steps, "BINS": "", "MAXTHREADS": "2", "VERSION": MONSDA.__version__,
-        "SETTINGS": {"Test": {"SAMPLES": ["S1", "S2"], "GROUPS": ["a", "b"], "SEQUENCING": sequencing,
-                              "REFERENCE": "g.fa.gz", "INDEX": "", "PREFIX": "",
-                              "ANNOTATION": {"GTF": "g.gtf.gz", "GFF": "g.gtf.gz"}}},
+        "SETTINGS": {"Test": {"SAMPLES": list(samples), "GROUPS": ["a", "b"], "SEQUENCING": sequencing,
+                              "REFERENCE": "GENOMES/g.fa.gz", "INDEX": "", "PREFIX": "",
+                              "ANNOTATION": {"GTF": "GENOMES/g.gtf.gz", "GFF": "GENOMES/g.gtf.gz"}}},
         "TRIMMING": _step(trimming, TRIM=trim), "MAPPING": _step("bowtie2", INDEX="", MAP="", EXTENSION=""),
         "DEDUP": _step(dedup, EXTRACT="", DEDUP=""),
         "QC": {"TOOLS": {x: x for x in qc.split("+")},
                "Test": {x: {"OPTIONS": {"QC": f"--of_{x}", "MULTI": f"--title {x}"}} for x in qc.split("+")}},
+        **more,
     }
     for step in ("TRIMMING", "DEDUP", "MAPPING"):
         if step not in steps.split(","):
