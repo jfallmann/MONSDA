@@ -86,6 +86,7 @@ else:
     "featureCounts": """#!/usr/bin/env python3
 import os, sys
 args, bam = dict(zip(sys.argv[1:], sys.argv[2:])), os.path.basename(sys.argv[-1])
+open(args["-a"], "rb").read()
 n = sum(not x.startswith("@") for x in open(sys.argv[-1]))
 print("# featureCounts", "Geneid\\tChr\\tStart\\tEnd\\tStrand\\tLength\\t" + bam, f"g1\\tchr1\\t11\\t60\\t+\\t50\\t{n}", sep="\\n", file=open(args["-o"], "w"))
 print(f"Assigned\\t{n}", file=open(args["-o"] + ".summary", "w"))
