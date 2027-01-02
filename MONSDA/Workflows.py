@@ -3598,9 +3598,9 @@ def nf_fetch_params(
                 else:
                     # Long-read quantifiers (e.g. oarfish) quantify directly
                     # from the genome-mapped BAM, no transcript index needed.
-                    retconf[x + "IDX"] = ""
-                    retconf[x + "UIDX"] = ""
-                    retconf[x + "UIDXNAME"] = ""
+                    # Nextflow reads an empty parameter as true, 25.10 as a Boolean.
+                    for y in ("IDX", "UIDX", "UIDXNAME"):
+                        retconf[x + y] = "None"
             elif x == "DE":
                 retconf[x + "COUNTTOOL"] = mp.tool_params(
                     SAMPLES[0], None, config, x, XENV
