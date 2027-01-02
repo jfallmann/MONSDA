@@ -17,18 +17,14 @@ if COUNTTOOL == 'salmon':
     # of paired-end reads that are quantified as single-end reads, read 1
     read1 = '_R1' if paired == 'paired' else ''
 
-    # without a step before DTU that writes TRIMMED_FASTQ, links to the reads
-    def untrimmed(read):
-        if config["DTUREADS"] == "DEDUP_FASTQ":
-            return lambda wildcards: f"DEDUP_FASTQ/{scombo}/{wildcards.file}{read}_dedup.fastq.gz"
-        return lambda wildcards: f"FASTQ/{sample_from_wildcard(wildcards.file, SAMPLES)}{read}.fastq.gz"
+    # links to the reads that no step before DTU has written to TRIMMED_FASTQ
+    untrimmed = reads_to_link(samplecond(SAMPLES, config), scombo, ['_R1', '_R2'] if DTU_PAIRED == 'paired' else [read1], config)
 
-    if config["DTUREADS"] == "TRIMMED_FASTQ":
-        pass
-    elif DTU_PAIRED == 'paired':
+    if untrimmed and DTU_PAIRED == 'paired':
         rule simulate_trim:
-            input:  r1 = untrimmed("_R1"),
-                    r2 = untrimmed("_R2")
+            wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+            input:  r1 = lambda wildcards: untrimmed[wildcards.file][0],
+                    r2 = lambda wildcards: untrimmed[wildcards.file][1]
             output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R1_trimmed.fastq.gz", scombo=scombo),
                     r2 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R2_trimmed.fastq.gz", scombo=scombo)
             threads: 1
@@ -36,9 +32,10 @@ if COUNTTOOL == 'salmon':
                     filetolink2 = lambda w, input: "{r}".format(r=os.path.abspath(input.r2))
             shell:  "ln -s {params.filetolink} {output.r1} && ln -s {params.filetolink2} {output.r2}"
 
-    else:
+    elif untrimmed:
         rule simulate_trim:
-            input:  r1 = untrimmed(read1)
+            wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+            input:  r1 = lambda wildcards: untrimmed[wildcards.file][0]
             output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}{read1}_trimmed.fastq.gz", scombo=scombo, read1=read1)
             threads: 1
             params: filetolink = lambda w, input: "{r}".format(r=os.path.abspath(input.r1))

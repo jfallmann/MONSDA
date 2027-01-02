@@ -16,7 +16,7 @@ for x in cmd_subfolder:
     if x not in sys.path:
         sys.path.insert(0, x)
 from MONSDA.Logger import makelogdir, setup_logger
-from MONSDA.Params import checkpaired, checkstranded, check_IP, sampleslong, basecall_samples, download_samples, env_bin_from_config, tool_params, samplecond, conditiononly, comparable_as_string, get_cutoff_as_string, get_reps, get_reps_file, get_diego_samples, get_diego_groups, get_pairing, set_pairing, get_samples_postprocess, fixRunParameters, resolve_sequencing, step_sequencing, carried_mapping_sequencing, sample_from_wildcard
+from MONSDA.Params import checkpaired, checkstranded, check_IP, sampleslong, basecall_samples, download_samples, env_bin_from_config, tool_params, samplecond, conditiononly, comparable_as_string, get_cutoff_as_string, get_reps, get_reps_file, get_diego_samples, get_diego_groups, get_pairing, set_pairing, get_samples_postprocess, fixRunParameters, resolve_sequencing, step_sequencing, carried_mapping_sequencing, sample_from_wildcard, reads_to_link
 from MONSDA.Utils import get_dict_hash, path_for_name, sub_dict, makeoutdir, keysets_from_dict, dict_inst
 from MONSDA.Demux import demux_samples
 loglevel='INFO'
@@ -425,26 +425,23 @@ if COUNTTOOL == 'salmon':
             shell:  "{params.mapp} index {params.ipara} {params.decoy} -p {threads} -t {input.fa} -i {output.uidx} &>> {log} && ln -fs {params.linkidx} {output.idx}"
     # of paired-end reads that are quantified as single-end reads, read 1
     read1 = '_R1' if paired == 'paired' else ''
-    # without a step before DTU that writes TRIMMED_FASTQ, links to the reads
-    def untrimmed(read):
-        if config["DTUREADS"] == "DEDUP_FASTQ":
-            return lambda wildcards: f"DEDUP_FASTQ/{scombo}/{wildcards.file}{read}_dedup.fastq.gz"
-        return lambda wildcards: f"FASTQ/{sample_from_wildcard(wildcards.file, SAMPLES)}{read}.fastq.gz"
-    if config["DTUREADS"] == "TRIMMED_FASTQ":
-        pass
-    elif DTU_PAIRED == 'paired':
+    # links to the reads that no step before DTU has written to TRIMMED_FASTQ
+    untrimmed = reads_to_link(samplecond(SAMPLES, config), scombo, ['_R1', '_R2'] if DTU_PAIRED == 'paired' else [read1], config)
+    if untrimmed and DTU_PAIRED == 'paired':
         rule simulate_trim:
-            input:  r1 = untrimmed("_R1"),
-                    r2 = untrimmed("_R2")
+            wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+            input:  r1 = lambda wildcards: untrimmed[wildcards.file][0],
+                    r2 = lambda wildcards: untrimmed[wildcards.file][1]
             output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R1_trimmed.fastq.gz", scombo=scombo),
                     r2 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R2_trimmed.fastq.gz", scombo=scombo)
             threads: 1
             params: filetolink = lambda w, input: "{r}".format(r=os.path.abspath(input.r1)),
                     filetolink2 = lambda w, input: "{r}".format(r=os.path.abspath(input.r2))
             shell:  "ln -s {params.filetolink} {output.r1} && ln -s {params.filetolink2} {output.r2}"
-    else:
+    elif untrimmed:
         rule simulate_trim:
-            input:  r1 = untrimmed(read1)
+            wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+            input:  r1 = lambda wildcards: untrimmed[wildcards.file][0]
             output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}{read1}_trimmed.fastq.gz", scombo=scombo, read1=read1)
             threads: 1
             params: filetolink = lambda w, input: "{r}".format(r=os.path.abspath(input.r1))

@@ -2152,6 +2152,42 @@ def runstate_from_sample(sample: list, config: dict) -> list:
 
 
 @check_run
+def reads_to_link(files: list, scombo: str, ends: list, config: dict) -> dict:
+    """Reads that a quantifier links below TRIMMED_FASTQ, in the Snakemake rules without TRIMMING
+
+    Of a condition that is mapped only those without such a link: a new one in place of
+    that of the mapping would be newer than the BAM file, which was then made again.
+
+    Parameters
+    ----------
+    files : list
+        samples with their condition path, as returned by samplecond
+    scombo : str
+        combination of the tools before the quantifier, the directory below TRIMMED_FASTQ
+    ends : list
+        what follows the name of the sample in its files: _R1 and _R2, or an empty string
+    config : dict
+        config of the sub-workflow, UNTRIMMED is the one of _untrimmed_reads of Workflows.py
+
+    Returns
+    -------
+    dict
+        sample -> paths of its reads, one per entry of ends
+    """
+    links = {}
+    for name in files:
+        folder, mapped = config["UNTRIMMED"].get(os.path.dirname(name), ("", False))
+        made = [f"TRIMMED_FASTQ/{scombo}/{name}{x}_trimmed.fastq.gz" for x in ends]
+        if folder and not (mapped and all(os.path.exists(x) for x in made)):
+            links[name] = [
+                f"{folder}/{scombo}/{name}{x}_dedup.fastq.gz"
+                if folder == "DEDUP_FASTQ"
+                else f"{folder}/{name}{x}.fastq.gz"
+                for x in ends
+            ]
+    return links
+
+
 def samplecond(sample: str, config: dict) -> list:
     """condition for sample based on config
 

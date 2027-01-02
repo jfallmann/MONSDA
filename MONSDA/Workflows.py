@@ -419,7 +419,7 @@ _UMI_TOOLS = ("umitools", "fgumi", "umicollapse")
 
 
 def _links_reads(config, step, tool, binary, conditions):
-    """True if the Snakemake rules of a quantifier link the raw reads, those of <tool>_trim.smk
+    """True if the Snakemake rules of a quantifier are those of <tool>_trim.smk, which can link the reads
 
     salmon and kallisto in a run without TRIMMING, but not salmon on the BAM files
     of the mapper (mp.salmon_bam) in the conditions.
@@ -428,6 +428,26 @@ def _links_reads(config, step, tool, binary, conditions):
         return False
     entries = [mu.get_from_dict(config.get(step, {}), [*x, tool]) for x in conditions]
     return binary == "kallisto" or not any(mp.salmon_bam(x[0]) for x in entries if x)
+
+
+def _untrimmed_reads(config, conditions, scombo):
+    """the reads that the Snakemake rules of a quantifier can link below TRIMMED_FASTQ, for mp.reads_to_link
+
+    {condition as path: [directory of its reads, True if a mapping links them as well]},
+    empty after TRIMMING. The directory is DEDUP_FASTQ for a condition whose UMIs a tool of
+    the combination extracts, otherwise FASTQ.
+    """
+    steps = mp.workflow_steps(config)
+    if "TRIMMING" in steps:
+        return {}
+    umis = "DEDUP" in steps and any(x in _UMI_TOOLS for x in scombo.split("-"))
+    return {
+        os.sep.join(x): [
+            "DEDUP_FASTQ" if umis and mp._step_has_entry(config, "DEDUP", x) else "FASTQ",
+            "MAPPING" in steps and mp._step_has_entry(config, "MAPPING", x),
+        ]
+        for x in conditions
+    }
 
 
 def tool_templates(config, step, tool, binary="", nextflow=False):
@@ -1233,9 +1253,9 @@ def create_subworkflow(
                             # finds for SETTINGS (mp.without_excluded)
                             tempconf[subwork]["EXCLUDE"] = config[subwork]["EXCLUDE"]
                         if subwork == "DTU":
-                            # the directory of the reads that salmon quantifies, a mapping
-                            # without TRIMMING writes TRIMMED_FASTQ as well
-                            before = config.get("WORKFLOWS", "")
+                            # the directory of the reads that salmon quantifies with Nextflow,
+                            # a mapping without TRIMMING writes TRIMMED_FASTQ as well
+                            before = mp.workflow_steps(config)
                             tempconf["DTUREADS"] = "FASTQ"
                             if "DEDUP" in before:
                                 tempconf["DTUREADS"] = "DEDUP_FASTQ"
@@ -2519,7 +2539,11 @@ def _make_post_set(
                 subname = toolenv + ".smk"
                 smkf = os.path.abspath(os.path.join(workflowpath, subname))
 
-                if _links_reads(config, postworkflow, toolenv, toolbin, toolconds):
+                subconf.pop("UNTRIMMED", None)
+                links_reads = _links_reads(config, postworkflow, toolenv, toolbin, toolconds)
+                if links_reads or postworkflow == "DTU":
+                    subconf["UNTRIMMED"] = _untrimmed_reads(config, toolconds, scombo)
+                if links_reads:
                     log.debug(logid + "Simulated read trimming only!")
                     mu.makeoutdir("TRIMMED_FASTQ")
                     smkf = (
@@ -2662,7 +2686,11 @@ def _make_post_set(
             subname = toolenv + ".smk"
             smkf = os.path.abspath(os.path.join(workflowpath, subname))
 
-            if _links_reads(config, subwork, toolenv, toolbin, toolconds):
+            subconf.pop("UNTRIMMED", None)
+            links_reads = _links_reads(config, subwork, toolenv, toolbin, toolconds)
+            if links_reads or subwork == "DTU":
+                subconf["UNTRIMMED"] = _untrimmed_reads(config, toolconds, scombo)
+            if links_reads:
                 log.debug(logid + "Simulated read trimming only!")
                 mu.makeoutdir("TRIMMED_FASTQ")
                 smkf = (
