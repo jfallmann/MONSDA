@@ -177,6 +177,22 @@ def test_no_template_cuts_a_file_name_at_its_first_dot():
     assert not [x.name for x in (REPO / "workflows").glob("*.nf") if "getSimpleName" in x.read_text()]
 
 
+@pytest.mark.parametrize("mode", ["paired", "single"])
+def test_trimgalore_keeps_a_dedup_inside_the_name(tmp_path, mode):
+    """The commands of the template rename what Trim Galore writes"""
+    line = [x for x in (REPO / "workflows/trimgalore.nf").read_text().splitlines() if "rename" in x][mode == "single"]
+    (tmp_path / "rename").write_text(STUBS["rename"])
+    (tmp_path / "rename").chmod(0o755)
+    for sample in ("x", "x_dedup.1"):
+        for name in [f"{sample}_R{i}_dedup_val_{i}" for i in (1, 2)] if mode == "paired" else [f"{sample}_dedup_trimmed"]:
+            (tmp_path / f"{name}.fq.gz").touch()
+            (tmp_path / f"{name}.fastq.gz_trimming_report.txt").touch()
+    subprocess.run(line.split("&> trim.log && ")[1].replace("\\\\", "\\"), shell=True, check=True, cwd=tmp_path,
+                   env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    reads = ("_R1", "_R2") if mode == "paired" else ("",)
+    assert {x.name for x in tmp_path.glob("*.gz")} == {f"{x}{i}_trimmed.fastq.gz" for x in ("x", "x_dedup.1") for i in reads}
+
+
 @pytest.mark.parametrize("sample,track", [("x", "x"), ("x.1", "x_1"), ("KO.rep1", "KO_rep1"), ("a-b", "a_b")])
 @pytest.mark.parametrize("header", ["1", ""])
 def test_a_track_has_the_name_of_its_sample(tmp_path, sample, track, header):
