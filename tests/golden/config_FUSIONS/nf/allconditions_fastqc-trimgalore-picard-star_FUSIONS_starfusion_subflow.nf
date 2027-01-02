@@ -72,19 +72,20 @@ def reads_for_mode(reads, mode){
     if (mode == 'paired' || !(params.gPAIRED in ['paired', 'singlecell'])) return reads
     return reads.map{ item ->
         def files = (item instanceof Collection) ? item.toList() : [item]
-        def read1 = files.find{ read ->
-            read.toString().contains('_R1.') || read.toString().contains('_R1_')
-        }
+        def read1 = files.find{ read -> file_stem(read) =~ /_R1(_dedup|_trimmed)*$/ }
         if (read1 == null) throw new Exception("reads_for_mode: no R1 found in "+item)
         return read1
     }
 }
 def fastq_patterns(samples, mode){
     return samples.collect{ sample ->
-        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.*fastq.gz"
-        if (params.gPAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.*fastq.gz"
-        return "${workflow.workDir}/../FASTQ/"+sample+".*fastq.gz"
+        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.fastq.gz"
+        if (params.gPAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.fastq.gz"
+        return "${workflow.workDir}/../FASTQ/"+sample+".fastq.gz"
     }
+}
+def file_stem(f){
+    return f.toString().split('/')[-1].replaceFirst(/\.(fastq|sam|bam|log|junction|fa|fasta|fna|gtf|gff|gff3)(\.b?gz)?$/, '')
 }
 def rep_basename(f){
     return f.toString().split('/')[-1]
@@ -181,7 +182,7 @@ process starfusion{
     ref = fls[0]
     anno = fls[1]
     junction = fls[2]        
-    fn = file(junction).getSimpleName()
+    fn = file_stem(junction).replaceAll(/\.Chimeric\.out$/,"")
     od = fn+"_starfusion"
     ol = fn+".log"
     """
@@ -209,10 +210,10 @@ process starfusion_fastq{
     if (params.gPAIRED == 'paired'){
         rs = sort_reads(fls[2..3])
         reads = "--left_fq "+rs[0]+" --right_fq "+rs[1]
-        fn = file(rs[0]).getSimpleName().replaceAll(/_R[12]_trimmed/, "")
+        fn = file_stem(rs[0]).replaceAll(/_R[12]_trimmed$/,"")
     } else{
         reads = "--left_fq "+fls[2]
-        fn = file(fls[2]).getSimpleName().replaceAll(/_trimmed/, "")
+        fn = file_stem(fls[2]).replaceAll(/_trimmed$/,"")
     }
     od = fn+"_starfusion"
     ol = fn+".log"

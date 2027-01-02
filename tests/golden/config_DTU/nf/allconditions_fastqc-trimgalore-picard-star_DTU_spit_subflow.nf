@@ -91,19 +91,20 @@ def reads_for_mode(reads, mode){
     if (mode == 'paired' || !(params.gPAIRED in ['paired', 'singlecell'])) return reads
     return reads.map{ item ->
         def files = (item instanceof Collection) ? item.toList() : [item]
-        def read1 = files.find{ read ->
-            read.toString().contains('_R1.') || read.toString().contains('_R1_')
-        }
+        def read1 = files.find{ read -> file_stem(read) =~ /_R1(_dedup|_trimmed)*$/ }
         if (read1 == null) throw new Exception("reads_for_mode: no R1 found in "+item)
         return read1
     }
 }
 def fastq_patterns(samples, mode){
     return samples.collect{ sample ->
-        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.*fastq.gz"
-        if (params.gPAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.*fastq.gz"
-        return "${workflow.workDir}/../FASTQ/"+sample+".*fastq.gz"
+        if (mode == 'paired') return "${workflow.workDir}/../FASTQ/"+sample+"_{R1,R2}.fastq.gz"
+        if (params.gPAIRED in ['paired', 'singlecell']) return "${workflow.workDir}/../FASTQ/"+sample+"_R1.fastq.gz"
+        return "${workflow.workDir}/../FASTQ/"+sample+".fastq.gz"
     }
+}
+def file_stem(f){
+    return f.toString().split('/')[-1].replaceFirst(/\.(fastq|sam|bam|log|junction|fa|fasta|fna|gtf|gff|gff3)(\.b?gz)?$/, '')
 }
 def rep_basename(f){
     return f.toString().split('/')[-1]
