@@ -8,21 +8,27 @@ unik = get_dict_hash(keydict)
 rule themall:
     input:  expand("COUNTS/{combo}/{file}_counts.gz", combo=combo, file=samplecond(SAMPLES, config)),
 
-if paired == 'paired':
+# links to the reads that no step before COUNTING has written to TRIMMED_FASTQ. The rules are
+# those of dtu_base.smk, so that COUNTING and DTU of one run take the links of each other
+untrimmed = reads_to_link(SAMPLES, scombo, ['_R1', '_R2'] if paired == 'paired' else [''], config)
+
+if untrimmed and paired == 'paired':
     rule simulate_trim:
-        input:  r1 = lambda wildcards: "FASTQ/{rawfile}_R1.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not prededup else "DEDUP_FASTQ/{scombo}/{file}_R1_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file),
-                r2 = lambda wildcards: "FASTQ/{rawfile}_R2.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not prededup else "DEDUP_FASTQ/{scombo}/{file}_R2_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file)
-        output: r1 = "TRIMMED_FASTQ/{scombo}/{file}_R1_trimmed.fastq.gz",
-                r2 = "TRIMMED_FASTQ/{scombo}/{file}_R2_trimmed.fastq.gz"
+        wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+        input:  r1 = lambda wildcards: untrimmed[wildcards.file][0],
+                r2 = lambda wildcards: untrimmed[wildcards.file][1]
+        output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R1_trimmed.fastq.gz", scombo=scombo),
+                r2 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R2_trimmed.fastq.gz", scombo=scombo)
         threads: 1
         params: filetolink = lambda w, input: "{r}".format(r=os.path.abspath(input.r1)),
                 filetolink2 = lambda w, input: "{r}".format(r=os.path.abspath(input.r2))
         shell:  "ln -s {params.filetolink} {output.r1} && ln -s {params.filetolink2} {output.r2}"
 
-else:
+elif untrimmed:
     rule simulate_trim:
-        input:  r1 = lambda wildcards: "FASTQ/{rawfile}.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not prededup else "DEDUP_FASTQ/{scombo}/{file}_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file)
-        output: r1 = "TRIMMED_FASTQ/{scombo}/{file}_trimmed.fastq.gz"
+        wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+        input:  r1 = lambda wildcards: untrimmed[wildcards.file][0]
+        output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_trimmed.fastq.gz", scombo=scombo)
         threads: 1
         params: filetolink = lambda w, input: "{r}".format(r=os.path.abspath(input.r1))
         shell:  "ln -s {params.filetolink} {output.r1}"

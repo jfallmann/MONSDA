@@ -14,21 +14,29 @@ if COUNTTOOL == 'salmon':
                     linkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0]))
             shell:  "{params.mapp} index {params.ipara} {params.decoy} -p {threads} -t {input.fa} -i {output.uidx} &>> {log} && ln -fs {params.linkidx} {output.idx}"
 
-    if DTU_PAIRED == 'paired':
+    # of paired-end reads that are quantified as single-end reads, read 1
+    read1 = '_R1' if paired == 'paired' else ''
+
+    # links to the reads that no step before DTU has written to TRIMMED_FASTQ
+    untrimmed = reads_to_link(SAMPLES, scombo, ['_R1', '_R2'] if DTU_PAIRED == 'paired' else [read1], config)
+
+    if untrimmed and DTU_PAIRED == 'paired':
         rule simulate_trim:
-            input:  r1 = lambda wildcards: "FASTQ/{rawfile}_R1.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not usededup else "DEDUP_FASTQ/{scombo}/{file}_R1_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file),
-                    r2 = lambda wildcards: "FASTQ/{rawfile}_R2.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not usededup else "DEDUP_FASTQ/{scombo}/{file}_R2_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file)
-            output: r1 = "TRIMMED_FASTQ/{scombo}/{file}_R1_trimmed.fastq.gz",
-                    r2 = "TRIMMED_FASTQ/{scombo}/{file}_R2_trimmed.fastq.gz"
+            wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+            input:  r1 = lambda wildcards: untrimmed[wildcards.file][0],
+                    r2 = lambda wildcards: untrimmed[wildcards.file][1]
+            output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R1_trimmed.fastq.gz", scombo=scombo),
+                    r2 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R2_trimmed.fastq.gz", scombo=scombo)
             threads: 1
             params: filetolink = lambda w, input: "{r}".format(r=os.path.abspath(input.r1)),
                     filetolink2 = lambda w, input: "{r}".format(r=os.path.abspath(input.r2))
             shell:  "ln -s {params.filetolink} {output.r1} && ln -s {params.filetolink2} {output.r2}"
 
-    else:
+    elif untrimmed:
         rule simulate_trim:
-            input:  r1 = lambda wildcards: "FASTQ/{rawfile}.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not usededup else "DEDUP_FASTQ/{scombo}/{file}_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file)
-            output: r1 = "TRIMMED_FASTQ/{scombo}/{file}_trimmed.fastq.gz"
+            wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+            input:  r1 = lambda wildcards: untrimmed[wildcards.file][0]
+            output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}{read1}_trimmed.fastq.gz", scombo=scombo, read1=read1)
             threads: 1
             params: filetolink = lambda w, input: "{r}".format(r=os.path.abspath(input.r1))
             shell:  "ln -s {params.filetolink} {output.r1}"
@@ -52,7 +60,7 @@ if COUNTTOOL == 'salmon':
 
     else:
         rule mapping:
-            input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_trimmed.fastq.gz", scombo=scombo),
+            input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}{read1}_trimmed.fastq.gz", scombo=scombo, read1=read1),
                     uidx = FINISHED_INDEX or rules.salmon_index.output.uidx[0]
             output: cnts = report("DTU/{combo}/salmon/{file}_counts.sf.gz", category="COUNTING"),
                     ctsdir = report(directory("DTU/{combo}/salmon/{file}"), category="COUNTING")

@@ -41,6 +41,7 @@
   },
   "DTUBIN": "Analysis/DTU/DEXSEQ.R",
   "DTUENV": "dexseq_DTU",
+  "DTUREADS": "TRIMMED_FASTQ",
   "FINISHED_INDEX": "",
   "MAXTHREADS": "4",
   "RUNDEDUP": "enabled",
@@ -74,5 +75,6 @@
       "SEQUENCING": "paired",
       "TYPES": ""
     }
-  }
+  },
+  "UNTRIMMED": {}
 }

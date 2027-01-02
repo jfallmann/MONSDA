@@ -7,7 +7,7 @@ DASANNO = get_always('DASANNO')
 COUNTPARAMS = get_always('diego_DAS_params_QUANT') ?: ''
 DASPARAMS = get_always('diego_DAS_params_DAS') ?: ''
 DASSAMPLES = get_always('DASSAMPLES') ?: ''
-DASGROUPS = get_always('DASREPS') ?: ''
+DASGROUPS = get_always('DASGROUPS') ?: ''
 DASREPS = get_always('DASREPS') ?: ''
 DASCOMP = get_always('DASCOMP') ?: ''
 DASCOMPS = get_always('DASCOMPS') ?: ''
@@ -81,7 +81,7 @@ process create_samplemaps{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename == "samplemap.txt")      "DAS/${SCOMBO}/Tables/${COMBO}_samplemap.txt"
-        else if (filename == "groupings.txt")      "DAS/${SCOMBO}/Tables/${COMBO}_grouping.txt"
+        else if (filename == "groupings.txt")      "DAS/${SCOMBO}/Tables/${COMBO}_groupings.txt"
         else if (filename == "log")      "LOGS/${SCOMBO}/DAS/diego/${COMBO}_create_samplemaps.log"
     }
 
@@ -92,7 +92,7 @@ process create_samplemaps{
 
     script:
     """
-    set -o pipefail; echo $DASSAMPLES|sed -e 's/:/\\t/' -e 's/\\|/\\n/' 1> samplemap.txt 2>> log && echo $DASGROUPS|sed -e 's/:/\\t/' -e 's/\\|/\\n/' 1> groupings.txt 2>> log
+    set -o pipefail; echo '$DASSAMPLES' | tr ':|' '\\t\\n' 1> samplemap.txt 2>> log && echo '$DASGROUPS' | tr ':|' '\\t\\n' 1> groupings.txt 2>> log
     """
 }
 
@@ -122,8 +122,9 @@ process prepare_junction_usage_matrix{
     path "log", emit: log
 
     script:
+    repargs = rep_args(DASREPS, cts)
     """
-    python ${BINS}/Analysis/DAS/FeatureCounts2DIEGO.py $DASREPS --table junction_table.txt.gz --anno ANNOTATION.gz 2> log
+    python ${BINS}/Analysis/DAS/FeatureCounts2DIEGO.py $repargs --table junction_table.txt.gz --anno ANNOTATION.gz 2> log
     """
 }
 
@@ -136,7 +137,7 @@ process create_contrast_files{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("contrast.txt") > 0 )      "DAS/${SCOMBO}/Tables/${COMBO}_contrast.txt"
+        if (filename.indexOf("contrast.txt") > 0 )      "DAS/${SCOMBO}/Tables/${filename}"
         else if (filename == "log")      "LOGS/${SCOMBO}/DAS/diego/${COMBO}_create_contrast_files.log"
     }
 
@@ -149,7 +150,7 @@ process create_contrast_files{
 
     script:
     """
-    set -o pipefail; zcat $anno | python ${BINS}/Analysis/DAS/diego_contrast_files.py -a /dev/stdin -b $DASCOMPS -c $DASCOMP -o . 2> log
+    set -o pipefail; zcat $anno | python ${BINS}/Analysis/DAS/diego_contrast_files.py -a /dev/stdin -b $PCOMBO -c $DASCOMP -o . 2> log
     """
 }
 
@@ -164,7 +165,7 @@ process run_diego{
     saveAs: {filename ->
         if (filename.indexOf("csv") > 0)      "DAS/${SCOMBO}/Tables/${file(filename).getName()}"                
         else if (filename.indexOf("dendrogram") > 0)      "DAS/${SCOMBO}/Figures/${file(filename).getName()}"                
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}_${COMBO}_${DASCOMPS}/DAS/diego/run_diego.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DAS/diego/run_diego.log"
     }
 
     input:
@@ -179,9 +180,8 @@ process run_diego{
     script:    
     //outdir = "DAS"+File.separatorChar+"${SCOMBO}"
     bin = "${BINS}"+File.separatorChar+"${DASBIN}"
-    outcomb = "DAS_DIEGO_"+"${COMBO}"
-    """    
-    set -o pipefail; arr=($contrast); for i in \${!arr[@]}; do basecond=\$(head -n 1 \${arr[\$i]} | cut -f1); outcond=\$(echo \${basecond}|sed "s/_[0-9][0-9]*//g"); zcat $tbl | $bin -a /dev/stdin -b \${arr[\$i]} -x \${basecond} -e -f ${outcomb}_\${outcond}_figure_dendrogram &> log; zcat $tbl | $bin -a /dev/stdin -b \${arr[\$i]} -x \$basecond $DASPARAMS 1> ${outcomb}_\${outcond}_table_results.csv 2>> log;done
+    """
+    set -o pipefail; for comp in ${DASCOMPS.replace(',', ' ')}; do contrast=${COMBO}_\${comp}_contrast.txt; out=DAS_DIEGO_${COMBO}_\${comp}; basecond=\$(head -n 1 \$contrast | cut -f1); zcat $tbl | $bin -a /dev/stdin -b \$contrast -x \$basecond -e -f \${out}_figure_dendrogram &>> log; zcat $tbl | $bin -a /dev/stdin -b \$contrast -x \$basecond $DASPARAMS 1> \${out}_table_results.csv 2>> log;done
     """
 }
 
@@ -195,7 +195,7 @@ process filter_significant{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf("_table") > 0)      "DAS/${SCOMBO}/Tables/${file(filename).getName()}"                                
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DAS/diego/filter_deseq2.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DAS/diego/filter_diegoDAS.log"
     }
 
     input:
@@ -247,7 +247,7 @@ process create_summary_snippet{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf(".Rmd") > 0)         "REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd"                               
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DAS/diego/filter_diego.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DAS/diego/create_summary_snippet.log"
     }
 
     input:

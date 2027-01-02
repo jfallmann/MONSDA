@@ -18,7 +18,7 @@ process decompress_annotation_oarfish{
 
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("log") > 0)        "LOGS/${COMBO}/COUNTING/oarfish/decompress_annotation.log"
+        if (filename == "log")        "LOGS/${COMBO}/COUNTING/oarfish/decompress_annotation.log"
     }
 
     input:

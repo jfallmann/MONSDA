@@ -241,9 +241,8 @@ def _fastq_steps(preprocess, subworkflows, postprocess) -> list:
 def _fastq_available() -> bool:
     """Return True if at least one FASTQ file is present in the working directory.
 
-    FETCH and BASECALL produce the FASTQ files they work on, so before those
-    steps have run (e.g. with --save) there is nothing to collect and the
-    samples from the preprocessing step have to be kept.
+    FETCH, BASECALL and DEMUX write the FASTQ files, before those steps have
+    run (e.g. with --save) there are none.
     """
     for root, _dirs, files in os.walk("FASTQ"):
         if any(name.endswith(".fastq.gz") for name in files):
@@ -641,7 +640,8 @@ def run_snakemake(
                     logid
                     + f"Prepared {merged_lane_fastqs} lane-merged FASTQ files before sample collection"
                 )
-            SAMPLES = mp.get_samples(config) if SAMPLES is None or _fastq_available() else SAMPLES
+            config["SAMPLES_PENDING"] = mw.pending_samples(config)
+            SAMPLES = mp.get_samples(config)
         else:
             log.info(logid + "Only table based steps configured, no FASTQ samples needed")
             SAMPLES = []
@@ -1009,7 +1009,8 @@ def run_nextflow(
                     logid
                     + f"Prepared {merged_lane_fastqs} lane-merged FASTQ files before sample collection"
                 )
-            SAMPLES = mp.get_samples(config) if SAMPLES is None or _fastq_available() else SAMPLES
+            config["SAMPLES_PENDING"] = mw.pending_samples(config)
+            SAMPLES = mp.get_samples(config)
         else:
             log.info(logid + "Only table based steps configured, no FASTQ samples needed")
             SAMPLES = []

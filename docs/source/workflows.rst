@@ -547,6 +547,8 @@ named with its path below the run directory: ``results`` holds all features, ``S
 
   For DTU analyses, transcripts can optionally be pre-grouped with `terminus <https://github.com/COMBINE-lab/terminus>`_ to collapse transcripts that cannot be confidently distinguished. This is disabled by default and enabled per DTU tool via the ``TERMINUS`` option.
 
+  DTU quantifies paired-end and single-end reads with *salmon*: the trimmed reads of a run with ``TRIMMING`` or ``MAPPING``, otherwise the reads in ``DEDUP_FASTQ`` of a run with ``DEDUP`` or the ones in ``FASTQ``.
+
   DTU can be run on long-read data by setting the ``COUNTTOOL`` option of a DTU tool to ``oarfish`` (default ``salmon``), which quantifies directly from the mapped genome BAM instead of a salmon index/FASTQ quantification step. ``TERMINUS`` pre-grouping is only available when ``COUNTTOOL`` is ``salmon``.
 
   DE (DESeq2/edgeR) can also be run on long-read data via ``COUNTTOOL: oarfish`` (default ``featureCounts``): oarfish quantifies transcripts from the mapped genome BAM and transcript counts are aggregated to gene level into a featureCounts-compatible table, so the downstream DE steps are unchanged. Tool options are read from the ``QUANT`` option key for whichever ``COUNTTOOL`` is selected; a legacy ``COUNT`` key is still accepted as a fallback and ``QUANT`` wins on conflict.

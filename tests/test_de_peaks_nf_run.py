@@ -190,7 +190,7 @@ def small_machine(root):
     """The tasks of the counting ask for 16 GB, which the machine of the tests may not have: 15 GB
     is what the one of the CI has."""
     path = root / "test.config"
-    path.write_text("executor.memory = '15 GB'\nprocess { withName: 'featurecount.*|count_mappers' { memory = '1 GB' } }\n")
+    path.write_text("executor.memory = '15 GB'\nprocess { withName: 'featurecount.*|count_mappers|prepare_deu_annotation' { memory = '1 GB' } }\n")
     return path
 
 

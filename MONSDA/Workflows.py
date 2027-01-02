@@ -419,7 +419,7 @@ _UMI_TOOLS = ("umitools", "fgumi", "umicollapse")
 
 
 def _links_reads(config, step, tool, binary, conditions):
-    """True if the Snakemake rules of a quantifier link the raw reads, those of <tool>_trim.smk
+    """True if the Snakemake rules of a quantifier are those of <tool>_trim.smk, which can link the reads
 
     salmon and kallisto in a run without TRIMMING, but not salmon on the BAM files
     of the mapper (mp.salmon_bam) in the conditions.
@@ -428,6 +428,26 @@ def _links_reads(config, step, tool, binary, conditions):
         return False
     entries = [mu.get_from_dict(config.get(step, {}), [*x, tool]) for x in conditions]
     return binary == "kallisto" or not any(mp.salmon_bam(x[0]) for x in entries if x)
+
+
+def _untrimmed_reads(config, conditions, scombo):
+    """the reads that the Snakemake rules of a quantifier can link below TRIMMED_FASTQ, for mp.reads_to_link
+
+    {condition as path: [directory of its reads, True if a mapping links them as well]},
+    empty after TRIMMING. The directory is DEDUP_FASTQ for a condition whose UMIs a tool of
+    the combination extracts, otherwise FASTQ.
+    """
+    steps = mp.workflow_steps(config)
+    if "TRIMMING" in steps:
+        return {}
+    umis = "DEDUP" in steps and any(x in _UMI_TOOLS for x in scombo.split("-"))
+    return {
+        os.sep.join(x): [
+            "DEDUP_FASTQ" if umis and mp._step_has_entry(config, "DEDUP", x) else "FASTQ",
+            "MAPPING" in steps and mp._step_has_entry(config, "MAPPING", x),
+        ]
+        for x in conditions
+    }
 
 
 def tool_templates(config, step, tool, binary="", nextflow=False):
@@ -1066,6 +1086,8 @@ def create_subworkflow(
             exe = ""
 
         tempconf = mu.NestedDefaultDict()
+        if config.get("SAMPLES_PENDING"):
+            tempconf["SAMPLES_PENDING"] = config["SAMPLES_PENDING"]
         if env != "" and exe != "":
             toollist.append([env, exe])
             tempconf[subwork + "ENV"] = env
@@ -1230,6 +1252,15 @@ def create_subworkflow(
                             # templates take them out of the samples the header
                             # finds for SETTINGS (mp.without_excluded)
                             tempconf[subwork]["EXCLUDE"] = config[subwork]["EXCLUDE"]
+                        if subwork == "DTU":
+                            # the directory of the reads that salmon quantifies with Nextflow,
+                            # a mapping without TRIMMING writes TRIMMED_FASTQ as well
+                            before = mp.workflow_steps(config)
+                            tempconf["DTUREADS"] = "FASTQ"
+                            if "DEDUP" in before:
+                                tempconf["DTUREADS"] = "DEDUP_FASTQ"
+                            if "TRIMMING" in before or "MAPPING" in before:
+                                tempconf["DTUREADS"] = "TRIMMED_FASTQ"
                         if subwork == "PEAKS" and config[subwork].get("BLACKLIST"):
                             # step level blacklist of the filtered BAMs, the one of
                             # a condition comes with the entry of that condition
@@ -2508,7 +2539,11 @@ def _make_post_set(
                 subname = toolenv + ".smk"
                 smkf = os.path.abspath(os.path.join(workflowpath, subname))
 
-                if _links_reads(config, postworkflow, toolenv, toolbin, toolconds):
+                subconf.pop("UNTRIMMED", None)
+                links_reads = _links_reads(config, postworkflow, toolenv, toolbin, toolconds)
+                if links_reads or postworkflow == "DTU":
+                    subconf["UNTRIMMED"] = _untrimmed_reads(config, toolconds, scombo)
+                if links_reads:
                     log.debug(logid + "Simulated read trimming only!")
                     mu.makeoutdir("TRIMMED_FASTQ")
                     smkf = (
@@ -2651,7 +2686,11 @@ def _make_post_set(
             subname = toolenv + ".smk"
             smkf = os.path.abspath(os.path.join(workflowpath, subname))
 
-            if _links_reads(config, subwork, toolenv, toolbin, toolconds):
+            subconf.pop("UNTRIMMED", None)
+            links_reads = _links_reads(config, subwork, toolenv, toolbin, toolconds)
+            if links_reads or subwork == "DTU":
+                subconf["UNTRIMMED"] = _untrimmed_reads(config, toolconds, scombo)
+            if links_reads:
                 log.debug(logid + "Simulated read trimming only!")
                 mu.makeoutdir("TRIMMED_FASTQ")
                 smkf = (
@@ -2699,6 +2738,8 @@ def _summary_subconf(config, combinations):
     subconf = mu.NestedDefaultDict()
     for key in ["MAXTHREADS", "SETTINGS"]:
         subconf[key] = config[key]
+    if config.get("SAMPLES_PENDING"):
+        subconf["SAMPLES_PENDING"] = config["SAMPLES_PENDING"]
     subconf["BINS"] = binpath
     combname = mp.get_combo_name(combinations) if combinations else {}
     subconf["SUMMARYCOMBOS"] = sorted({str(x) for cond in combname for x in combname[cond]["envs"]})
@@ -3022,12 +3063,7 @@ def nf_fetch_params(
     elif config.get("FETCH", False):
         SAMPLES = [os.path.join(x) for x in mp.download_samples(config)]
     else:
-        # a pending DEMUX/BASECALL/FETCH (--save) has not written the FASTQ yet,
-        # take the names from the config
-        SAMPLES = [
-            os.path.join(x)
-            for x in mp.sampleslong(config, nocheck=config.get("SAMPLES_PENDING") or None)
-        ]
+        SAMPLES = [os.path.join(x) for x in mp.sampleslong(config)]
     if len(SAMPLES) < 1:
         log.error(logid + "No samples found, please check config file")
         sys.exit(logid + "ERROR: No samples found, please check config file")
@@ -3552,6 +3588,7 @@ def nf_fetch_params(
             retconf[x + "PVAL"] = pval
             retconf[x + "LFC"] = lfc
             if x == "DTU":
+                retconf["DTUREADS"] = config.get("DTUREADS")
                 COUNTTOOL = mp.tool_params(SAMPLES[0], None, config, x, XENV)[
                     "OPTIONS"
                 ].get("COUNTTOOL", "salmon")
@@ -3561,9 +3598,9 @@ def nf_fetch_params(
                 else:
                     # Long-read quantifiers (e.g. oarfish) quantify directly
                     # from the genome-mapped BAM, no transcript index needed.
-                    retconf[x + "IDX"] = ""
-                    retconf[x + "UIDX"] = ""
-                    retconf[x + "UIDXNAME"] = ""
+                    # Nextflow reads an empty parameter as true, 25.10 as a Boolean.
+                    for y in ("IDX", "UIDX", "UIDXNAME"):
+                        retconf[x + y] = "None"
             elif x == "DE":
                 retconf[x + "COUNTTOOL"] = mp.tool_params(
                     SAMPLES[0], None, config, x, XENV
@@ -3572,11 +3609,11 @@ def nf_fetch_params(
                 retconf[x + "COUNTTOOL"] = mp.tool_params(
                     SAMPLES[0], None, config, x, XENV
                 )["OPTIONS"].get("COUNTTOOL", "featureCounts")
-                if x == "DAS" and XBIN == "DIEGO.py":
+                if x == "DAS" and XENV.split("_")[0] == "diego":
+                    dedup = "_dedup" if rundedup else ""
                     cnd = [
-                        os.path.join(os.sep.join(["Just", "A", "Placeholder", "Here"]), x)
-                        + "_mapped_sorted_unique.counts.gz"
-                        for x in LONGSAMPLES
+                        f"DAS/{retconf['SCOMBO']}/Featurecounts/{s}_mapped_sorted_unique{dedup}.counts.gz"
+                        for s in LONGSAMPLES
                     ]
                     retconf[x + "SAMPLES"] = (
                         "'"
@@ -4267,7 +4304,7 @@ def nf_get_processes(config):
     return get_processes(config)
 
 
-def _pending_first_stage_samples(config):
+def pending_samples(config):
     """Samples a first stage step that has not run yet will write, [] if none is pending.
 
     DEMUX is pending until all its outputs exist, BASECALL and FETCH until every
@@ -4283,22 +4320,6 @@ def _pending_first_stage_samples(config):
         if config.get(step) and step in steps:
             return [] if mp.check_samples(config) else samples(config)
     return []
-
-
-def _nf_condition_samples(config, sconf, subconf, condition):
-    """Samples of one condition for nf_tool_params, collected from disk.
-
-    While a DEMUX, BASECALL or FETCH is pending (--save before it ran) its FASTQ do
-    not exist yet: the samples it will write for this condition are returned instead
-    and the subconfig gets SAMPLES_PENDING, so nf_fetch_params takes the names from
-    the config. Conditions without pending samples are collected from disk as usual.
-    """
-    prefix = os.sep.join(condition) + os.sep
-    pending = [s for s in _pending_first_stage_samples(config) if s.startswith(prefix)]
-    if pending:
-        subconf["SAMPLES_PENDING"] = True
-        return pending
-    return mp.get_samples(sconf)
 
 
 @check_run
@@ -4371,7 +4392,7 @@ def nf_make_pre(
                         if toolenv != envs[j] or toolbin is None:
                             continue
 
-                        subsamples = _nf_condition_samples(config, sconf, subconf, condition)
+                        subsamples = mp.get_samples(sconf)
                         if works[j] == "QC":
                             _qc_prefix = "POSTQC" if toolenv == "rustqc" else "PREQC"
                             sconf[_qc_prefix + "ENV"] = toolenv
@@ -4513,7 +4534,7 @@ def nf_make_pre(
 
             sconf = listofconfigs[0]
             if subwork == "QC":
-                subsamples = _nf_condition_samples(config, sconf, subconf, condition)
+                subsamples = mp.get_samples(sconf)
             elif subwork == "FETCH":
                 subsamples = mp.download_samples(sconf)
             elif subwork == "BASECALL":
@@ -4763,7 +4784,7 @@ def nf_make_sub(
                             "segemehl" in toolenv and "bisulfite" in toolenv
                         ):  # Here we can add tool specific extra cases, like e.g segehmehl bisulfite mode
                             subname = toolenv.replace("bisulfite", "_bisulfite") + ".nf"
-                        subsamples = _nf_condition_samples(config, sconf, subconf, condition)
+                        subsamples = mp.get_samples(sconf)
                         if works[j] == "QC":
                             _qc_prefix = "POSTQC" if toolenv == "rustqc" else "PREQC"
                             sconf[_qc_prefix + "ENV"] = toolenv
@@ -5043,7 +5064,7 @@ def nf_make_sub(
                     return None
 
                 sconf = listofconfigs[0]
-                subsamples = _nf_condition_samples(config, sconf, subconf, condition)
+                subsamples = mp.get_samples(sconf)
                 for i in range(0, len(listoftools)):
                     toolenv, toolbin = map(str, listoftools[i])
                     if toolenv is None or toolbin is None:

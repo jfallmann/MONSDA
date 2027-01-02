@@ -405,19 +405,32 @@ def _match_configured_samples(files: list, samples: list) -> dict:
 def _discover_condition(
     search: str, config: dict, nocheck: str = None, cache: dict = None
 ) -> tuple:
-    """Return configured samples and matched FASTQ paths of one condition."""
+    """Return configured samples and matched FASTQ paths of one condition.
+
+    A sample of SAMPLES_PENDING, which an earlier step of the run has not written yet, has
+    the paths it is going to have.
+    """
     if cache is None:
         cache = {}
     samples = _configured_samples(search, config)
     if nocheck is not None:
         return samples, [os.sep.join([os.sep.join(search), s]) for s in samples]
+    layout = str(mu.sub_dict(config["SETTINGS"], search).get("SEQUENCING") or "").split(",")[0]
+    ends = ("_R1", "_R2") if layout in ("paired", "singlecell") else ("",)
+    pending = {
+        os.sep.join(["FASTQ"] + list(search) + [f"{sample}{end}.fastq.gz"]): sample
+        for sample in samples
+        for end in ends
+        if os.sep.join(list(search) + [sample]) in (config.get("SAMPLES_PENDING") or ())
+    }
     for depth in range(len(search), len(search) - 2, -1):
         directory = os.sep.join(["FASTQ"] + list(search[0:depth]))
         files = _fastq_dir_files(directory, cache)
         matched = _match_configured_samples(files, samples)
         if matched:
-            return samples, matched
-        if files:
+            written = set(matched.values())
+            return samples, {**matched, **{k: v for k, v in pending.items() if v not in written}}
+        if files and not pending:
             error_msg = (
                 f"No sample files found for condition {os.sep.join(search)}. "
                 f"Expected to find files matching samples {samples} "
@@ -425,7 +438,7 @@ def _discover_condition(
             )
             log.error(scriptname + ".Params_get_samples_from_dir: " + error_msg)
             raise ValueError(error_msg)
-    return samples, {}
+    return samples, pending
 
 
 def _samplesheet_delimiter(samplesheet_path: str) -> str:
@@ -1371,7 +1384,7 @@ def get_samples_from_dir(search: str, config: dict, nocheck: str = None) -> list
     samples, matched = _discover_condition(search, config, nocheck, {})
     log.debug(logid + f"Samples: {samples}, Search: {search}, Check: {nocheck}")
     if nocheck is not None:
-        return list(set(matched))
+        return list(dict.fromkeys(matched))
     if matched:
         sequencing = str(
             mu.sub_dict(config["SETTINGS"], search).get("SEQUENCING") or ""
@@ -1853,6 +1866,13 @@ def _diego_sample(countfile: str) -> str:
     return sample
 
 
+def _diego_condition(countfile: str) -> list:
+    """condition of a count file: the directories below Featurecounts, the ones above it depend
+    on the steps before DAS"""
+    dirs = countfile.split(os.sep)[:-1]
+    return dirs[dirs.index("Featurecounts") + 1 :]
+
+
 def get_diego_samples(samples: list, config: dict, analysis: str) -> str:
     """samples for diego analysis
 
@@ -1884,7 +1904,7 @@ def get_diego_samples(samples: list, config: dict, analysis: str) -> str:
     log.debug(logid + "Samples: " + str(samples))
     ret = defaultdict(list)
     for sample in samples:
-        scond = sample.split(os.sep)[4:-1]
+        scond = _diego_condition(sample)
         log.debug(logid + "WORKING ON: " + str(sample) + " CONDITION: " + str(scond))
         wcfile = str.join("-", sample.split(os.sep)[-4:-1] + [_diego_sample(sample)])
         ret[wcfile].append(sample)
@@ -1932,7 +1952,7 @@ def get_diego_groups(samples: list, config: dict, analysis: str) -> str:
     log.debug(logid + "Samples: " + str(samples))
     ret = defaultdict(list)
     for sample in samples:
-        scond = sample.split(os.sep)[4:-1]
+        scond = _diego_condition(sample)
         log.debug(logid + "WORKING ON: " + str(sample) + " CONDITION: " + str(scond))
         partconf = mu.sub_dict(config["SETTINGS"], scond)
         log.debug(logid + "CONF: " + str(partconf))
@@ -2132,6 +2152,43 @@ def runstate_from_sample(sample: list, config: dict) -> list:
 
 
 @check_run
+def reads_to_link(files: list, scombo: str, ends: list, config: dict) -> dict:
+    """Reads that a quantifier links below TRIMMED_FASTQ, in the Snakemake rules without TRIMMING
+
+    Of a condition that is mapped only those without such a link: a new one in place of
+    that of the mapping would be newer than the BAM file, which was then made again.
+
+    Parameters
+    ----------
+    files : list
+        samples with the directory of their reads below FASTQ, which can be one above the
+        condition
+    scombo : str
+        combination of the tools before the quantifier, the directory below TRIMMED_FASTQ
+    ends : list
+        what follows the name of the sample in its files: _R1 and _R2, or an empty string
+    config : dict
+        config of the sub-workflow, UNTRIMMED is the one of _untrimmed_reads of Workflows.py
+
+    Returns
+    -------
+    dict
+        sample with its condition path -> paths of its reads, one per entry of ends
+    """
+    links = {}
+    for raw, name in zip(files, samplecond(files, config)):
+        folder, mapped = config["UNTRIMMED"].get(os.path.dirname(name), ("", False))
+        made = [f"TRIMMED_FASTQ/{scombo}/{name}{x}_trimmed.fastq.gz" for x in ends]
+        if folder and not (mapped and all(os.path.exists(x) for x in made)):
+            links[name] = [
+                f"{folder}/{scombo}/{name}{x}_dedup.fastq.gz"
+                if folder == "DEDUP_FASTQ"
+                else f"{folder}/{raw}{x}.fastq.gz"
+                for x in ends
+            ]
+    return links
+
+
 def samplecond(sample: str, config: dict) -> list:
     """condition for sample based on config
 
@@ -2167,11 +2224,7 @@ def samplecond(sample: str, config: dict) -> list:
         paired = checkpaired([s], config)
         if any(p in paired for p in ["paired", "singlecell"]):
             s = re.sub(r"_[r|R|][1|2]\.", "", s)
-        r = os.sep.join(tmplist)
-        if r not in s:
-            ret.append(os.sep.join([r, os.path.basename(s)]))
-        else:
-            ret.append(os.sep.join([os.path.dirname(s), os.path.basename(s)]))
+        ret.append(os.sep.join([*tmplist, os.path.basename(s)]))
     log.debug(logid + "RETURN: " + str(ret))
     return ret
 
@@ -7331,7 +7384,7 @@ def comparable_as_string(config: dict, subwork: str, samples: list = None) -> st
                 set(val for sublist in groups_by_condition for val in sublist)
             )
             log.debug(logid + "Flattened groups: " + str(flattened))
-            combined = list(set(itertools.permutations(flattened, 2)))
+            combined = list(itertools.permutations(flattened, 2))
         log.debug(logid + "Combined groups: " + str(combined))
         complist = []
         for key, value in combined:

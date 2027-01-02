@@ -56,6 +56,7 @@ def samples_ch(){
 }
 params.gDTUENV = get_always('DTUENV')
 params.gDTUBIN = get_always('DTUBIN')
+params.gDTUREADS = get_always('DTUREADS')
 params.gDTUREF = get_always('DTUREF')
 params.gDTUREFDIR = "${workflow.workDir}/../"+get_always('DTUREFDIR')
 params.gDTUANNO = get_always('DTUANNO')
@@ -181,6 +182,16 @@ def get_sortmem(memory, sorts = 1){
     return Math.max(giga.intdiv(sorts), 1)
 }
 
+def dtu_reads(){
+    def ends = params.gDTUPAIRED == 'paired' ? ['_R1', '_R2'] : [params.gPAIRED == 'paired' ? '_R1' : '']
+    def (folder, step, names) = params.gDTUREADS == 'FASTQ' ? ['FASTQ', '', params.gSAMPLES] : ["${params.gDTUREADS}/${params.gCOMBO}", params.gDTUREADS == 'DEDUP_FASTQ' ? '_dedup' : '_trimmed', params.gLONGSAMPLES]
+    def reads = names.collect{ name -> ends.collect{ end -> file("${workflow.workDir}/../${folder}/${name}${end}${step}.fastq.gz") } }
+    def missing = reads.flatten().findAll{ read -> !read.exists() }
+    if (missing){
+        throw new Exception("DTU: these reads do not exist: "+missing.collect{ read -> read.normalize() }.join(', '))
+    }
+    return Channel.fromList([params.gLONGSAMPLES as List, reads].transpose())
+}
 process salmon_quant{
     conda "<REPO>/envs/${params.gCOUNTENV}"+".yaml"
     container "oras://ghcr.io/jfallmann/monsda:"+"${params.gCOUNTENV}"+"-VERSION"
@@ -189,15 +200,17 @@ process salmon_quant{
     publishDir "${workflow.workDir}/../" , mode: 'copyNoFollow',
     saveAs: {filename ->
         if (filename.indexOf(".log") >0)        "LOGS/${params.gSCOMBO}/${params.gCONDITION}/DTU/salmon/${file(filename).getName()}"
-        else                                    "DTU/${params.gSCOMBO}/salmon/${params.gCONDITION}/"+"${filename.replaceAll(/trimmed./,"")}"
+        else if (filename.endsWith("_counts.gz"))   "DTU/${params.gSCOMBO}/salmon/${sample}_counts.sf.gz"
+        else                                    "DTU/${params.gSCOMBO}/salmon/${sample}"
     }
     input:
-    path reads
+    tuple path(idx), val(sample), path(reads)
     output:
-    path "*.gz", emit: counts
+    path "*_counts.gz", emit: counts
+    path "${name_of(sample)}", type: 'dir', emit: quant
     path "*.log", emit: logs
     script:
-    idx = reads[0]
+    fn = name_of(sample)
     if (params.gDTUPAIRED == 'paired'){
         if (params.gDTUSTRANDED == 'fr' || params.gDTUSTRANDED == 'ISF'){
             stranded = '-l ISF'
@@ -206,10 +219,9 @@ process salmon_quant{
         }else{
             stranded = '-l IU'
         }
-        rs = reads[1..2].sort { a,b -> a[0] <=> b[0] == 0 ? (a[1..-1] as int) <=> (b[1..-1] as int) : a[0] <=> b[0] }
+        rs = sort_reads(reads)
         r1 = rs[0]
         r2 = rs[1]
-        fn = file(r1).getSimpleName().replaceAll(/\Q_R1_trimmed\E/,"")
         lf = "salmon_"+fn+".log"
         of = fn+"/quant.sf"
         oz = fn+"/quant.sf.gz"
@@ -225,14 +237,12 @@ process salmon_quant{
         }else{
             stranded = '-l U'
         }
-        read = reads[1]
-        fn = file(reads[1]).getSimpleName().replaceAll(/\Q_trimmed\E/,"")
         lf = "salmon_"+fn+".log"
         of = fn+"/quant.sf"
         oz = fn+"/quant.sf.gz"
         ol = fn+"_counts.gz"
         """
-        ${params.gCOUNTBIN} quant -p ${task.cpus} -i $idx $stranded -o $fn ${params.gCOUNTPARAMS} -r $read &>> $lf && gzip $of && ln -fs $oz $ol
+        ${params.gCOUNTBIN} quant -p ${task.cpus} -i $idx $stranded -o $fn ${params.gCOUNTPARAMS} -r $reads &>> $lf && gzip $of && ln -fs $oz $ol
         """
     }
 }
@@ -243,7 +253,7 @@ process decompress_annotation_dtu{
 	cache 'lenient'
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
-        if (filename.indexOf("log") > 0)        "LOGS/${params.gSCOMBO}/DTU/"+"${params.gCOUNTENV}"+"/decompress_annotation.log"
+        if (filename == "log")        "LOGS/${params.gSCOMBO}/DTU/"+"${params.gCOUNTENV}"+"/decompress_annotation.log"
     }
     input:
     path anno
@@ -277,18 +287,17 @@ process oarfish_dtu_quant{
     publishDir "${workflow.workDir}/../" , mode: 'copyNoFollow',
     saveAs: {filename ->
         if (filename.indexOf(".log") >0)        "LOGS/${params.gSCOMBO}/${params.gCONDITION}/DTU/"+"${params.gCOUNTENV}"+"/${file(filename).getName()}"
-        else                                    "DTU/${params.gSCOMBO}/"+"${params.gCOUNTENV}"+"/${params.gCONDITION}/${file(filename).getName()}"
+        else if (filename.endsWith("_counts.gz"))   "DTU/${params.gSCOMBO}/"+"${params.gCOUNTENV}"+"/${sample}_counts.sf.gz"
+        else                                    "DTU/${params.gSCOMBO}/"+"${params.gCOUNTENV}"+"/${sample}"
     }
     input:
-    path fls
+    tuple path(anno), path(genomefa), val(sample), path(bam)
     output:
-    path "*.gz", includeInputs:false, emit: counts
+    path "*_counts.gz", emit: counts
+    path "${name_of(sample)}", type: 'dir', emit: quant
     path "*.log", emit: logs
     script:
-    anno = fls[0]
-    genomefa = fls[1]
-    bam = fls[2]
-    fn = file(bam).getSimpleName().replaceAll(/\Q_mapped_sorted\E/,"")
+    fn = name_of(sample)
     lf = "${params.gCOUNTENV}_"+fn+".log"
     prefix = fn+"/"+params.gCOUNTENV
     oz = fn+"/quant.sf.gz"
@@ -326,7 +335,7 @@ process create_summary_snippet{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf(".Rmd") > 0)         "REPORTS/SUMMARY/RmdSnippets/${params.gSCOMBO}.Rmd"                               
-        else if (filename.indexOf("log") > 0)        "LOGS/${params.gSCOMBO}/DTU/salmon/create_summary_snippet.log"
+        else if (filename == "log")        "LOGS/${params.gSCOMBO}/DTU/"+"${params.gDTUENV}".split('_')[0]+"/create_summary_snippet.log"
     }
     input:
     path de
@@ -419,7 +428,7 @@ process run_dexseq{
         else if (filename.indexOf("_figure") > 0)      "DTU/${params.gSCOMBO}/Figures/${file(filename).getName()}" 
         else if (filename.indexOf(".html") > 0)      "DTU/${params.gSCOMBO}/DEXSeqReport_${params.gCOMBO}_${params.gDTUCOMP}/${file(filename).getName()}"
         else if (filename.indexOf("SESSION") > 0)      "DTU/${params.gSCOMBO}/${file(filename).getName()}"                     
-        else if (filename.indexOf("log") > 0)        "LOGS/${params.gSCOMBO}/DTU/dexseq/run_dexseq.log"
+        else if (filename == "log")        "LOGS/${params.gSCOMBO}/DTU/dexseq/run_dexseq.log"
     }
     input:path counts
     path anno
@@ -458,39 +467,23 @@ workflow DTU{
     main:
     annofile = Channel.fromPath(params.gDTUANNO)
     if (params.gCOUNTTOOL == 'salmon'){
-        TRIMSAMPLES = params.gLONGSAMPLES.collect{
-                element -> return "${workflow.workDir}/../TRIMMED_FASTQ/${params.gCOMBO}/"+element+"_{R1,R2}*.fastq.gz"
-            }
-        trimsamples_ch =  Channel.fromPath(TRIMSAMPLES.sort())
         checkidx = file(params.gDTUUIDX, checkIfExists: get_always('DTUFINISHED') as boolean)
         if (checkidx.exists()){
             idxfile = Channel.fromPath(params.gDTUUIDX)
-            if (params.gDTUPAIRED == 'paired'){
-                salmon_quant(idxfile.combine(trimsamples_ch.collate(2)))
-            } else{
-                salmon_quant(idxfile.combine(trimsamples_ch.collate(1)))
-            }        
+            salmon_quant(idxfile.combine(dtu_reads()))
         }
         else{
             genomefile = Channel.fromPath(params.gDTUREF)
             salmon_idx(genomefile)
-            if (params.gDTUPAIRED == 'paired'){
-                salmon_quant(salmon_idx.out.idx.combine(trimsamples_ch.collate(2)))
-            } else{
-                salmon_quant(salmon_idx.out.idx.combine(trimsamples_ch.collate(1)))
-            }
+            salmon_quant(salmon_idx.out.idx.combine(dtu_reads()))
         }
         quantcounts = salmon_quant.out.counts
     }
     else{
-        MAPPEDSAMPLES = params.gLONGSAMPLES.collect{
-                element -> return "${workflow.workDir}/../MAPPED/${params.gCOMBO}/"+element+"_mapped_sorted.bam"
-            }
-        mapsamples_ch = Channel.fromPath(MAPPEDSAMPLES.sort())
         decompress_annotation_dtu(annofile)
         annogtf_dtu = decompress_annotation_dtu.out.anno_plain
         decompress_genome_dtu(Channel.fromPath(params.gDTUREF))
-        oarfish_dtu_quant(annogtf_dtu.combine(decompress_genome_dtu.out.genome_plain).combine(mapsamples_ch.collate(1)))
+        oarfish_dtu_quant(annogtf_dtu.combine(decompress_genome_dtu.out.genome_plain).combine(sample_inputs("MAPPED/${params.gCOMBO}", "_mapped_sorted.bam")))
         quantcounts = oarfish_dtu_quant.out.counts
     }
     prepare_dtu_annotation()

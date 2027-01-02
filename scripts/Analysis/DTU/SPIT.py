@@ -22,7 +22,7 @@ cmd_subfolder = os.path.join(
     os.path.dirname(
         os.path.realpath(os.path.abspath(inspect.getfile(inspect.currentframe())))
     ),
-    "../lib",
+    "../../lib",
 )
 if cmd_subfolder not in sys.path:
     sys.path.insert(0, cmd_subfolder)

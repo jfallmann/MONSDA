@@ -44,9 +44,9 @@ rule featurecount_unique:
 
 rule prepare_count_table:
     input:   cnd  = expand(rules.featurecount_unique.output.cts, combo=combo, file=samplecond(SAMPLES, config))
-    output:  tbl  = "DEU/{combo}/Tables/{scombo}_COUNTS.gz",
-             anno = "DEU/{combo}/Tables/{scombo}_ANNOTATION.gz"
-    log:     "LOGS/{combo}/DEU/edger/{scombo}_prepare_count_table.log"
+    output:  tbl  = "DEU/{combo}/Tables/"+scombo+"_COUNTS.gz",
+             anno = "DEU/{combo}/Tables/"+scombo+"_ANNOTATION.gz"
+    log:     "LOGS/{combo}/DEU/edger/"+scombo+"_prepare_count_table.log"
     conda:   ""+DEUENV+".yaml"
     container: "oras://jfallmann/monsda:"+DEUENV+""
     threads: 1

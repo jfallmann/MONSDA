@@ -60,9 +60,9 @@ rule featurecount_unique:
 
 rule prepare_count_table:
     input:   cnd  = expand(rules.featurecount_unique.output.cts, combo=combo, file=samplecond(SAMPLES, config))
-    output:  tbl  = "DEU/{combo}/Tables/{scombo}_COUNTS.gz",
-             anno = "DEU/{combo}/Tables/{scombo}_ANNOTATION.gz"
-    log:     "LOGS/{combo}/DEU/dexseq/{scombo}_prepare_count_table.log"
+    output:  tbl  = "DEU/{combo}/Tables/"+scombo+"_COUNTS.gz",
+             anno = "DEU/{combo}/Tables/"+scombo+"_ANNOTATION.gz"
+    log:     "LOGS/{combo}/DEU/dexseq/"+scombo+"_prepare_count_table.log"
     conda:   ""+DEUENV+".yaml"
     container: "oras://jfallmann/monsda:"+DEUENV+""
     threads: 1
@@ -90,7 +90,7 @@ rule run_dexseq:
             pcombo = scombo if scombo != '' else 'none',
             ref = ANNOTATION,
             deupara = lambda wildcards: tool_params(samplecond(SAMPLES, config)[0], None, config, "DEU", DEUENV.split('_')[0])['OPTIONS'].get('DEU', "")
-    shell:  "Rscript --no-environ --no-restore --no-save {params.bins} {input.anno} {input.cnt} {params.ref} {input.flat} {params.outdir} {params.compare} {params.pcombo} {threads} \'{params.deupara}\' 2> {log}"
+    shell:  "Rscript --no-environ --no-restore --no-save {params.bins} {input.anno} {input.cnt} {params.ref} {input.flat} {params.outdir} {params.compare} {params.pcombo} {threads} \'{params.deupara}\' 2> {log[0]}"
 
 rule filter_significant:
     input:  tbl = rules.themall.input.tbl

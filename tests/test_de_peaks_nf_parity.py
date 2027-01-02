@@ -285,7 +285,7 @@ THREADS = {
 
 def _log(rule):
     """The log of a rule in the notation of the Nextflow templates."""
-    text = _section(rule, "log").strip()
+    text = _section(rule, "log").strip().replace('"+scombo+"', "{scombo}")
     found = re.fullmatch(r'(?:expand\()?"([^"]+)"(?:, combo=combo\))?', text)
     assert found, text
     return _de_path(found.group(1))
@@ -366,7 +366,7 @@ def test_count_paths_are_the_ones_of_the_rule(tool):
 
 @pytest.mark.parametrize("tool", TOOLS)
 def test_table_paths_are_the_ones_of_the_rule(tool):
-    rule = pk._smk_rule(_smk(tool), "prepare_count_table")
+    rule = pk._smk_rule(_smk(tool), "prepare_count_table").replace('"+scombo+"', "{scombo}")
     process = pk._nf_process(_nf(tool), "prepare_count_table")
     # the count tables of the DE samples, in their order
     assert "cnd  = expand(rules.featurecount_unique.output.cts, combo=combo, file=DESAMPLES)" in rule

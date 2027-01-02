@@ -16,7 +16,7 @@ for x in cmd_subfolder:
     if x not in sys.path:
         sys.path.insert(0, x)
 from MONSDA.Logger import makelogdir, setup_logger
-from MONSDA.Params import checkpaired, checkstranded, check_IP, sampleslong, basecall_samples, download_samples, env_bin_from_config, tool_params, samplecond, conditiononly, comparable_as_string, get_cutoff_as_string, get_reps, get_reps_file, get_diego_samples, get_diego_groups, get_pairing, set_pairing, get_samples_postprocess, fixRunParameters, resolve_sequencing, step_sequencing, carried_mapping_sequencing, sample_from_wildcard
+from MONSDA.Params import checkpaired, checkstranded, check_IP, sampleslong, basecall_samples, download_samples, env_bin_from_config, tool_params, samplecond, conditiononly, comparable_as_string, get_cutoff_as_string, get_reps, get_reps_file, get_diego_samples, get_diego_groups, get_pairing, set_pairing, get_samples_postprocess, fixRunParameters, resolve_sequencing, step_sequencing, carried_mapping_sequencing, sample_from_wildcard, reads_to_link
 from MONSDA.Utils import get_dict_hash, path_for_name, sub_dict, makeoutdir, keysets_from_dict, dict_inst
 from MONSDA.Demux import demux_samples
 loglevel='INFO'
@@ -380,7 +380,6 @@ dtuimport = tool_params(SAMPLES[0], None, config, 'DTU', DTUENV)['OPTIONS'].get(
 importmode = dtuimport if (COUNTTOOL == 'oarfish' and dtuimport) else ('no' if COUNTTOOL == 'oarfish' else 'scaledTPM')
 comparison = comparable_as_string(config,'DTU')
 compstr = [i.split(":")[0] for i in comparison.split(",")]
-usededup = config.get('RUNDEDUP', False)
 TERMINUSENV = 'terminus'
 termpara = tool_params(SAMPLES[0], None, config, 'DTU', DTUENV)['OPTIONS'].get('TERMINUS', None)
 runterminus = termpara is not None
@@ -414,20 +413,26 @@ if COUNTTOOL == 'salmon':
                     decoy = f"-d {os.path.abspath(DECOY)}" if DECOY else '',
                     linkidx = lambda wildcards, output: str(os.path.abspath(output.uidx[0]))
             shell:  "{params.mapp} index {params.ipara} {params.decoy} -p {threads} -t {input.fa} -i {output.uidx} &>> {log} && ln -fs {params.linkidx} {output.idx}"
-    if DTU_PAIRED == 'paired':
+    # of paired-end reads that are quantified as single-end reads, read 1
+    read1 = '_R1' if paired == 'paired' else ''
+    # links to the reads that no step before DTU has written to TRIMMED_FASTQ
+    untrimmed = reads_to_link(SAMPLES, scombo, ['_R1', '_R2'] if DTU_PAIRED == 'paired' else [read1], config)
+    if untrimmed and DTU_PAIRED == 'paired':
         rule simulate_trim:
-            input:  r1 = lambda wildcards: "FASTQ/{rawfile}_R1.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not usededup else "DEDUP_FASTQ/{scombo}/{file}_R1_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file),
-                    r2 = lambda wildcards: "FASTQ/{rawfile}_R2.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not usededup else "DEDUP_FASTQ/{scombo}/{file}_R2_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file)
-            output: r1 = "TRIMMED_FASTQ/{scombo}/{file}_R1_trimmed.fastq.gz",
-                    r2 = "TRIMMED_FASTQ/{scombo}/{file}_R2_trimmed.fastq.gz"
+            wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+            input:  r1 = lambda wildcards: untrimmed[wildcards.file][0],
+                    r2 = lambda wildcards: untrimmed[wildcards.file][1]
+            output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R1_trimmed.fastq.gz", scombo=scombo),
+                    r2 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_R2_trimmed.fastq.gz", scombo=scombo)
             threads: 1
             params: filetolink = lambda w, input: "{r}".format(r=os.path.abspath(input.r1)),
                     filetolink2 = lambda w, input: "{r}".format(r=os.path.abspath(input.r2))
             shell:  "ln -s {params.filetolink} {output.r1} && ln -s {params.filetolink2} {output.r2}"
-    else:
+    elif untrimmed:
         rule simulate_trim:
-            input:  r1 = lambda wildcards: "FASTQ/{rawfile}.fastq.gz".format(rawfile=sample_from_wildcard(wildcards.file, SAMPLES)) if not usededup else "DEDUP_FASTQ/{scombo}/{file}_dedup.fastq.gz".format(scombo=scombo, file=wildcards.file)
-            output: r1 = "TRIMMED_FASTQ/{scombo}/{file}_trimmed.fastq.gz"
+            wildcard_constraints: file = "|".join(re.escape(x) for x in untrimmed)
+            input:  r1 = lambda wildcards: untrimmed[wildcards.file][0]
+            output: r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}{read1}_trimmed.fastq.gz", scombo=scombo, read1=read1)
             threads: 1
             params: filetolink = lambda w, input: "{r}".format(r=os.path.abspath(input.r1))
             shell:  "ln -s {params.filetolink} {output.r1}"
@@ -449,7 +454,7 @@ if COUNTTOOL == 'salmon':
             shell: "{params.mapp} quant -p {threads} -i {input.uidx} {params.stranded} {params.cpara} -o {output.ctsdir} -1 {input.r1} -2 {input.r2} &>> {log} && gzip {output.ctsdir}/quant.sf && ln -fs {params.linksf}/quant.sf.gz {output.cnts} &>> {log}"
     else:
         rule mapping:
-            input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}_trimmed.fastq.gz", scombo=scombo),
+            input:  r1 = expand("TRIMMED_FASTQ/{scombo}/{{file}}{read1}_trimmed.fastq.gz", scombo=scombo, read1=read1),
                     uidx = FINISHED_INDEX or rules.salmon_index.output.uidx[0]
             output: cnts = report("DTU/{combo}/salmon/{file}_counts.sf.gz", category="COUNTING"),
                     ctsdir = report(directory("DTU/{combo}/salmon/{file}"), category="COUNTING")

@@ -52,6 +52,7 @@ def base_cfg(glob="paired"):
         "SETTINGS": {
             "A": {
                 "SAMPLES": ["ip1", "in1"],
+                "GROUPS": ["ip", "in"],
                 "SEQUENCING": glob,
                 "REFERENCE": "GENOMES/ref.fa",
                 "ANNOTATION": {"GTF": "GENOMES/ref.gtf"},
@@ -142,7 +143,7 @@ def smk_values(sub, step, tmp_path, monkeypatch, cond=("A",)):
 def nf_values(sub, step, tmp_path, monkeypatch, cond=("A",)):
     f = tmp_path / "config.json"
     f.write_text(json.dumps(sub))
-    ret = mw.nf_fetch_params(str(f), condition=cond, combi=("combo", ""))
+    ret = mw.nf_fetch_params(str(f), condition=cond, combi=("combo", TOOLS.get(step, "")))
     return ret[nf_key(step)], ret[nf_key(step, "STRANDED")]
 
 

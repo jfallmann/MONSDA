@@ -112,7 +112,7 @@ process run_edger{
         if (filename.indexOf("_table") > 0)      "DEU/${SCOMBO}/Tables/${file(filename).getName()}"                
         else if (filename.indexOf("_figure") > 0)      "DEU/${SCOMBO}/Figures/${file(filename).getName()}"                
         else if (filename.indexOf("SESSION") > 0)      "DEU/${SCOMBO}/${file(filename).getName()}"                     
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DEU/edger/run_edger.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DEU/edger/run_edger.log"
     }
 
     input:
@@ -147,7 +147,7 @@ process filter_significant{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf("_table") > 0)      "DEU/${SCOMBO}/Tables/${file(filename).getName()}"                                
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DEU/edger/filter_deseq2.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DEU/edger/filter_edgerDEU.log"
     }
 
     input:
@@ -173,7 +173,7 @@ process create_summary_snippet{
     publishDir "${workflow.workDir}/../" , mode: 'link',
     saveAs: {filename ->
         if (filename.indexOf(".Rmd") > 0)         "REPORTS/SUMMARY/RmdSnippets/${SCOMBO}.Rmd"                               
-        else if (filename.indexOf("log") > 0)        "LOGS/${SCOMBO}/DEU/edger/filter_edger.log"
+        else if (filename == "log")        "LOGS/${SCOMBO}/DEU/edger/create_summary_snippet.log"
     }
 
     input:
